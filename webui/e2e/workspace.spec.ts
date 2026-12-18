@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { applyPreset as preset, openAndTakeControl, openGroup, pickTileDevice, showRail } from "./helpers";
 
-// The workspace of doc/webui.md#workspace on the sim: presets, tiles that draw, dividers, maximize, close, tabs, focus,
-// persistence and the layout file. The presets and the layout actions live in the General card of the rail, which the
-// specs show first. Every wait stays within 10 s (playwright.config.ts).
+// The workspace on the sim: presets, tiles that draw, dividers, maximize, close, tabs, focus, persistence and the
+// layout file. The presets and the layout actions live in the General card of the rail, which the specs show first.
+// Every wait stays within 10 s (playwright.config.ts).
 
 const tiles = (page: Page) => page.locator("section.tile");
 
@@ -15,7 +15,7 @@ async function widthOf(page: Page, index: number): Promise<number> {
 
 /**
  * Opens a second sim device through a WebSocket of the page and returns its id; the address differs by its seed, so the
- * server makes a second device of it (doc/plugins/sim.md).
+ * server makes a second device of it.
  */
 async function openSecondDevice(page: Page): Promise<string> {
   return page.evaluate(

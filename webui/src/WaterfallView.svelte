@@ -21,8 +21,8 @@
     windowKey,
   } from "./lib/waterfall";
 
-  // The waterfall view of doc/webui.md#workspace: a spectrogram of a trace stream, drawn from the frames of its own
-  // subscription to the session; the display settings belong to the tile.
+  // The waterfall view: a spectrogram of a trace stream, drawn from the frames of its own subscription to the session;
+  // the display settings belong to the tile.
   let {
     session,
     stream,
@@ -211,7 +211,7 @@
   {/if}
   <div class="canvas-box" bind:this={box}>
     <canvas bind:this={canvas} data-waterfall={stream.id}></canvas>
-    <!-- The overload and input badges sit in the canvas box's top-left corner (doc/webui.md#screens). -->
+    <!-- The overload and input badges sit in the canvas box's top-left corner. -->
     <PlotBadges {session} streamId={stream.id} />
   </div>
   <div class="axis"><span>{xLeft}</span><span>{xRight}</span></div>

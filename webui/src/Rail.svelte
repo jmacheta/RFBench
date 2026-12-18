@@ -9,9 +9,9 @@
   import type { SchemeChoice } from "./lib/theme";
   import type { ProtocolClient } from "./lib/protocol";
 
-  // The device rail of doc/webui.md#workspace: the General card (the colour scheme and the layout presets and actions
-  // of the old bar above the plots) over one card per device the active tab shows, or the "not open" cards. The rail
-  // stands as an overlay over the plots (Workspace positions it); the tiles beside it are views only.
+  // The device rail: the General card (the colour scheme, the layout presets and the actions) over one card per device
+  // the active tab shows, or the "not open" cards. The rail stands as an overlay over the plots (Workspace positions
+  // it); the tiles beside it are views only.
   let {
     tiles,
     devices,
@@ -51,7 +51,7 @@
   const scheme_choices: SchemeChoice[] = ["auto", "light", "dark"];
   let cards = $derived(railCards(tiles, devices));
   // The device's first Time domain tile, by address: its Distance switch and channel decide the unit and the distance
-  // rule the card's time boxes are typed in (doc/webui.md#vna-views).
+  // rule the card's time boxes are typed in.
   const timeTiles = $derived.by(() => {
     const out = new Map<string, Tile>();
     for (const tile of tiles) {

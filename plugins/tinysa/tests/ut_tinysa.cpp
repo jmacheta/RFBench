@@ -1,5 +1,5 @@
-// The tinysa plugin replayed against recorded sessions (doc/plugins/tinysa.md §5): the recordings are hardware sessions;
-// the only edits are added {"dir":"quiet"} lines, each making one 50 ms read time out. No hardware is touched here.
+// The tinysa plugin replayed against recorded sessions: the recordings are hardware sessions; the only edits are added
+// {"dir":"quiet"} lines, each making one 50 ms read time out. No hardware is touched here.
 
 #include <algorithm>
 #include <array>
@@ -224,7 +224,7 @@ std::unique_ptr<Session> open_session(char const *name) {
 
 using rfbench::tinysa_spy::SpyStream;
 
-// A stream that answers each written command from a map, for the tests whose commands no recording holds (§5).
+// A stream that answers each written command from a map, for the tests whose commands no recording holds.
 class ScriptedStream final : public transport::Stream {
 public:
   transport::Result<void> write(std::string_view data) override {
@@ -310,7 +310,7 @@ std::vector<std::string> split_tokens(std::string_view command) {
   return tokens;
 }
 
-// The never-send table of tinysa.md §2b: a command whose first token is listed, or listed with arguments.
+// The never-send table: a command whose first token is listed, or listed with arguments.
 bool is_never_send(std::string_view command) {
   auto const tokens = split_tokens(command);
   if (tokens.empty()) {
@@ -326,7 +326,7 @@ bool is_never_send(std::string_view command) {
   bool const has_argument = tokens.size() > 1;
   if (has_argument && (tokens[0] == "if" || tokens[0] == "correction" || tokens[0] == "leveloffset" ||
                        tokens[0] == "caloutput")) {
-    return true; // these are never-send only with values (§2b)
+    return true; // these are never-send only with values
   }
   if (tokens[0] == "output" && has_argument && tokens[1] == "on") {
     return true;
@@ -334,7 +334,7 @@ bool is_never_send(std::string_view command) {
   return tokens[0] == "mode" && !tokens.back().empty() && tokens.back() == "output"; // mode ... output
 }
 
-// The write of every P3 parameter as the FM-band hardware session performs it; the unit tests replay that session.
+// The write of every parameter as the FM-band hardware session performs it; the unit tests replay that session.
 Values fm_matrix() {
   return {{Id{"sweep.start"}, Value{88e6}},
           {Id{"sweep.stop"}, Value{108e6}},
@@ -351,7 +351,7 @@ Values fm_matrix() {
           {Id{"continuous"}, Value{true}}};
 }
 
-// Opens the FM session and applies the matrix; the tests then assert one parameter each (§4 rows marked P3).
+// Opens the FM session and applies the matrix; the tests then assert one parameter each.
 struct MatrixSession {
   std::unique_ptr<Session> session;
   std::optional<WriteReport> report;
@@ -396,14 +396,14 @@ TEST(TinySa, ATinySaIsDiscoveredByUsbIdAndProduct) {
   ASSERT_FALSE(context.serial_ports.empty());
   TinySaDriver driver;
   auto const found = driver.discover(context);
-  ASSERT_EQ(found.size(), 1U) << "only the tinySA4 port matches; the NanoVNA shares the USB ID (§1)";
+  ASSERT_EQ(found.size(), 1U) << "only the tinySA4 port matches; the NanoVNA shares the USB ID";
   EXPECT_EQ(found[0].address, "tinysa:/dev/ttyACM0");
   EXPECT_EQ(found[0].label, "tinySA4");
-  EXPECT_TRUE(found[0].serial.empty()); // the CDC serial is 400 on every unit (§1)
+  EXPECT_TRUE(found[0].serial.empty()); // the CDC serial is 400 on every unit
   EXPECT_FALSE(found[0].in_use);
 }
 
-// §1: newer firmware enumerates under the tinysa.org ID with a unit serial, which discovery reports.
+// Newer firmware enumerates under the tinysa.org ID with a unit serial, which discovery reports.
 TEST(TinySa, ATinySaWithTheTinysaOrgUsbIdIsDiscoveredWithItsSerial) {
   DiscoveryContext context;
   context.serial_ports = transport::list_usb_serial_ports(std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / "sysfs-tinysa-org");
@@ -416,8 +416,8 @@ TEST(TinySa, ATinySaWithTheTinysaOrgUsbIdIsDiscoveredWithItsSerial) {
   EXPECT_EQ(found[0].serial, "2052305B2039");
 }
 
-// §1: a configured tinysa: address is listed under that exact address when its resolved path is a matching port;
-// other ports and other plugins' addresses are not listed, and two configured addresses for one port list the first only.
+// A configured tinysa: address is listed under that exact address when its resolved path is a matching port; other
+// ports and other plugins' addresses are not listed, and two configured addresses for one port list the first only.
 TEST(TinySa, ATinySaListsAConfiguredAddressByItsSysfsIdentity) {
   DiscoveryContext context;
   context.serial_ports = transport::list_usb_serial_ports(std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / "sysfs");
@@ -428,11 +428,12 @@ TEST(TinySa, ATinySaListsAConfiguredAddressByItsSysfsIdentity) {
   auto const plain = driver.discover(context);
   ASSERT_EQ(plain.size(), 1U);
   EXPECT_EQ(plain[0].address, "tinysa:/dev/ttyACM0");
-  EXPECT_EQ(plain[0].label, "tinySA4"); // the identity comes from sysfs, not from the address (§1)
+  EXPECT_EQ(plain[0].label, "tinySA4"); // the identity comes from sysfs, not from the address
   EXPECT_TRUE(plain[0].serial.empty());
   EXPECT_FALSE(plain[0].in_use);
 
-  // A symlink under a fresh directory in testing::TempDir() stands for /dev/serial/by-id/...; the target need not exist (§1).
+  // A symlink under a fresh directory in testing::TempDir() stands for /dev/serial/by-id/...; the target need not
+  // exist.
   std::error_code ec;
   auto const dir = std::filesystem::path{testing::TempDir()} / ("tinysa-" + std::to_string(std::random_device{}()));
   std::filesystem::create_directories(dir, ec);
@@ -443,12 +444,12 @@ TEST(TinySa, ATinySaListsAConfiguredAddressByItsSysfsIdentity) {
 
   context.configured = {"tinysa:" + link.string()};
   auto const linked = driver.discover(context);
-  ASSERT_EQ(linked.size(), 1U) << "the port is listed under the configured address, not again under its own path (§1)";
+  ASSERT_EQ(linked.size(), 1U) << "the port is listed under the configured address, not again under its own path";
   EXPECT_EQ(linked[0].address, "tinysa:" + link.string());
 
   context.configured = {"tinysa:" + link.string(), "tinysa:/dev/ttyACM0"};
   auto const both = driver.discover(context);
-  ASSERT_EQ(both.size(), 1U) << "two configured addresses for one port list only the first (§1)";
+  ASSERT_EQ(both.size(), 1U) << "two configured addresses for one port list only the first";
   EXPECT_EQ(both[0].address, "tinysa:" + link.string());
 
   std::filesystem::remove_all(dir, ec);
@@ -489,7 +490,7 @@ TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
   auto session = open_session("ATinySaOpens");
   ASSERT_TRUE(session->ok());
   auto const schema = session->device().schema();
-  EXPECT_EQ(schema.device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347-gb87432b)"); // §2b: the firmware answers its build's git hash
+  EXPECT_EQ(schema.device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347-gb87432b)"); // the firmware answers its build's git hash
   for (auto const *id : {"mode", "sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "rbw",
                          "rbw.auto", "attenuation", "attenuation.auto", "sweep_time", "preamp", "spur_removal",
                          "ref_level", "display.range", "enbw_ratio", "battery", "status", "continuous",
@@ -508,11 +509,11 @@ TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
   ASSERT_EQ(schema.actions.size(), 1U);
   EXPECT_EQ(schema.actions[0].id, "single_sweep");
 
-  auto const values = session->device().read({}, session->progress()); // read({}) answers every readable value (§4.2)
+  auto const values = session->device().read({}, session->progress()); // read({}) answers every readable value
   ASSERT_TRUE(values.has_value()) << values.error().message;
   auto find = [&](char const *id) -> Value const * { return find_value(*values, id); };
   ASSERT_TRUE(find("mode") != nullptr);
-  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find("mode"))); // the open reads no mode: the device prints none (§2b)
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(*find("mode"))); // the open reads no mode: the device prints none
   EXPECT_GT(std::get<double>(*find("battery")), 2.5);
   EXPECT_LT(std::get<double>(*find("battery")), 5.5);
   EXPECT_GT(std::get<double>(*find("rbw")), 0.0);
@@ -521,9 +522,8 @@ TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
   EXPECT_TRUE(std::get<bool>(*find("continuous")));
 }
 
-// P5z (device model §4, tinysa.md §2b): the open reads the device's settings and changes nothing — no `output off`,
-// no `mode low input`, no reset of an RBW, attenuation, LNA or spur state and no resume of a paused device; the
-// acquisition sends the mode it needs (§2b).
+// The open reads the device's settings and changes nothing — no `output off`, no `mode low input`, no reset of an RBW,
+// attenuation, LNA or spur state and no resume of a paused device; the acquisition sends the mode it needs.
 TEST(TinySa, ATinySaOpenSendsNoResetCommand) {
   auto stream = transport::replay(recording("ATinySaOpens"));
   ASSERT_TRUE(stream.has_value()) << stream.error().message;
@@ -539,17 +539,16 @@ TEST(TinySa, ATinySaOpenSendsNoResetCommand) {
   EXPECT_EQ(log.writes, reads_only);
 }
 
-// P5y (tinysa.md §3): the device prints no RBW or attenuation auto state, no LNA and no spur-removal state; the open
-// reads what the device reports and answers no value for the rest until a write sets them (device model §4.2). Q7a
-// extends it: the trigger and the Ultra settings hold no value too, while ext_gain and the trace mode — which the open
-// reads neither (§2c) — hold what this read queried (§2).
+// The device prints no RBW or attenuation auto state, no LNA and no spur-removal state; the open reads what the device
+// reports and answers no value for the rest until a write sets them. The trigger and the Ultra settings hold no value
+// too, while ext_gain and the trace mode — which the open reads neither — hold what this read queried.
 TEST(TinySa, ATinySaOpenReadsTheUnreportedStatesAsNoValue) {
   auto session = open_session("ATinySaOpens");
   ASSERT_TRUE(session->ok());
   auto const values = session->device().read({}, session->progress());
   ASSERT_TRUE(values.has_value()) << values.error().message;
   auto find = [&](char const *id) -> Value const * { return find_value(*values, id); };
-  // The values the device reports hold what the open read (§2b); ext_gain joins them, queried by this read (§2c).
+  // The values the device reports hold what the open read; ext_gain joins them, queried by this read.
   for (auto const *id : {"sweep.start", "sweep.stop", "rbw", "attenuation", "sweep_time", "ref_level", "display.range", "battery",
                          "ext_gain"}) {
     ASSERT_TRUE(find(id) != nullptr) << "no value for " << id;
@@ -558,8 +557,8 @@ TEST(TinySa, ATinySaOpenReadsTheUnreportedStatesAsNoValue) {
   ASSERT_TRUE(find("status") != nullptr);
   EXPECT_TRUE(std::holds_alternative<std::string>(*find("status")));
   ASSERT_TRUE(find("trace[1].mode") != nullptr);
-  EXPECT_TRUE(std::holds_alternative<std::string>(*find("trace[1].mode"))) << "the trace mode this read queried (§2)";
-  // The states the device does not report hold no value until a write (§3).
+  EXPECT_TRUE(std::holds_alternative<std::string>(*find("trace[1].mode"))) << "the trace mode this read queried";
+  // The states the device does not report hold no value until a write.
   for (auto const *id : {"rbw.auto",     "attenuation.auto", "preamp",         "spur_removal", "lna2", "agc",
                          "avoid",        "ultra",            "trigger.mode",   "trigger.level"}) {
     ASSERT_TRUE(find(id) != nullptr) << "no value entry for " << id;
@@ -567,9 +566,8 @@ TEST(TinySa, ATinySaOpenReadsTheUnreportedStatesAsNoValue) {
   }
 }
 
-// P5z (device model §4, tinysa.md §2b): the acquisition sends the mode it needs — `mode low input` — once, because
-// the plugin does not know the device is in it after the open; the open's list holds none and the next acquisition
-// sends none.
+// The acquisition sends the mode it needs — `mode low input` — once, because the plugin does not know the device is in
+// it after the open; the open's list holds none and the next acquisition sends none.
 Values short_window(); // defined below with the sessions that write it
 
 TEST(TinySa, ATinySaAcquireSendsTheModeOnce) {
@@ -579,7 +577,7 @@ TEST(TinySa, ATinySaAcquireSendsTheModeOnce) {
   SpyStream const &log = *spy;
   QuietHost host;
   TestProgress progress;
-  progress.pause_after_frames(1); // one frame ends the call (§4.5)
+  progress.pause_after_frames(1); // one frame ends the call
   auto device = open_tinysa(std::move(spy), host, progress);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
   auto changes = short_window(); // the session's write: the recording holds it between the open and the scan
@@ -594,12 +592,12 @@ TEST(TinySa, ATinySaAcquireSendsTheModeOnce) {
   EXPECT_EQ(scan, 1);
 }
 
-// P5z (tinysa.md §4): the generator mode is offered; its writes go to the device in the generator mode and are
-// rejected outside it. The scripted replies stand in for the device (no hardware test: its port carries an antenna).
+// The generator mode is offered; its writes go to the device in the generator mode and are rejected outside it. The
+// scripted replies stand in for the device (no hardware test: its port carries an antenna).
 TEST(TinySa, ATinySaGeneratorModeWrites) {
   auto stream = std::make_unique<ScriptedStream>();
   // Each reply carries the device's echo of the command and its lines; the stream appends the `ch> ` prompt.
-  stream->answers = {{"", "?\r\n"}, // the sync's empty line: the shell answers `?` (§2b)
+  stream->answers = {{"", "?\r\n"}, // the sync's empty line: the shell answers `?`
                      {"version", "version\r\ntinySA4_v1.4-347\r\n"},
                      {"info", "info\r\ntinySA ULTRA+ ZS407\r\n"},
                      {"sweep", "sweep\r\n88000000 108000000 450\r\n"},
@@ -620,11 +618,11 @@ TEST(TinySa, ATinySaGeneratorModeWrites) {
   TestProgress progress;
   auto device = open_tinysa(std::move(stream), host, progress);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
-  // Outside the generator mode the generator's entries are rejected and send nothing (§4).
+  // Outside the generator mode the generator's entries are rejected and send nothing.
   auto report = (*device)->write({{Id{"generator.frequency"}, Value{433e6}}}, progress);
   ASSERT_TRUE(report.has_value()) << report.error().message;
   EXPECT_EQ(result_for(*report, "generator.frequency")->outcome, Outcome::rejected);
-  // The mode write switches the device and changes the schema (device model §5).
+  // The mode write switches the device and changes the schema.
   report = (*device)->write({{Id{"mode"}, Value{std::string{"generator"}}}}, progress);
   ASSERT_TRUE(report.has_value()) << report.error().message;
   EXPECT_EQ(result_for(*report, "mode")->outcome, Outcome::applied);
@@ -643,14 +641,14 @@ TEST(TinySa, ATinySaGeneratorModeWrites) {
   EXPECT_NE(std::ranges::find(writes, std::string{"freq 433000000\r"}), writes.end());
   EXPECT_NE(std::ranges::find(writes, std::string{"level -20\r"}), writes.end());
   EXPECT_NE(std::ranges::find(writes, std::string{"output on\r"}), writes.end());
-  // A level outside the device's range is coerced to its limit (device model §4.2).
+  // A level outside the device's range is coerced to its limit.
   report = (*device)->write({{Id{"generator.level"}, Value{0.0}}}, progress);
   ASSERT_TRUE(report.has_value()) << report.error().message;
   EXPECT_EQ(result_for(*report, "generator.level")->outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(result_for(*report, "generator.level")->value), -19.0);
 }
 
-// One test per P3 parameter: the write's outcome and the value as read back (§4.2).
+// One test per parameter: the write's outcome and the value as read back.
 TEST(TinySa, ATinySaWritesAndReadsBackSweepStart) {
   auto matrix = open_matrix();
   ASSERT_TRUE(matrix.report.has_value());
@@ -675,7 +673,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackSweepCenter) {
   ASSERT_TRUE(matrix.report.has_value());
   auto const *result = result_for(*matrix.report, "sweep.center");
   ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied); // the center derives from the window start and stop (§4)
+  EXPECT_EQ(result->outcome, Outcome::applied); // the center derives from the window start and stop
   EXPECT_DOUBLE_EQ(std::get<double>(result->value), 98e6);
 }
 
@@ -693,7 +691,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackSweepPoints) {
   ASSERT_TRUE(matrix.report.has_value());
   auto const *result = result_for(*matrix.report, "sweep.points");
   ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied); // no device command: the copy and the scan argument move (§4)
+  EXPECT_EQ(result->outcome, Outcome::applied); // no device command: the copy and the scan argument move
   ASSERT_TRUE(std::get_if<std::int64_t>(&result->value) != nullptr);
   EXPECT_EQ(std::get<std::int64_t>(result->value), 450);
 }
@@ -704,7 +702,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackRbw) {
   auto const *result = result_for(*matrix.report, "rbw");
   ASSERT_TRUE(result != nullptr);
   EXPECT_NE(result->outcome, Outcome::rejected);
-  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 10e3); // the device's `rbw` answer is the value (§4)
+  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 10e3); // the device's `rbw` answer is the value
 }
 
 TEST(TinySa, ATinySaWritesAndReadsBackRbwAuto) {
@@ -722,7 +720,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackAttenuation) {
   auto const *result = result_for(*matrix.report, "attenuation");
   ASSERT_TRUE(result != nullptr);
   EXPECT_NE(result->outcome, Outcome::rejected);
-  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 0.0); // read back from `attenuate` (§4)
+  EXPECT_DOUBLE_EQ(std::get<double>(result->value), 0.0); // read back from `attenuate`
 }
 
 TEST(TinySa, ATinySaWritesAndReadsBackAttenuationAuto) {
@@ -740,7 +738,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackSweepTime) {
   auto const *result = result_for(*matrix.report, "sweep_time");
   ASSERT_TRUE(result != nullptr);
   EXPECT_NE(result->outcome, Outcome::rejected);
-  EXPECT_GT(std::get<double>(result->value), 0.0); // the device raises 0.5 s to its minimum for the span (§4)
+  EXPECT_GT(std::get<double>(result->value), 0.0); // the device raises 0.5 s to its minimum for the span
 }
 
 TEST(TinySa, ATinySaWritesAndReadsBackPreamp) {
@@ -748,7 +746,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackPreamp) {
   ASSERT_TRUE(matrix.report.has_value());
   auto const *result = result_for(*matrix.report, "preamp");
   ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied); // the device reports no LNA state; the copy answers (§3)
+  EXPECT_EQ(result->outcome, Outcome::applied); // the device reports no LNA state; the copy answers
   EXPECT_FALSE(std::get<bool>(result->value));
 }
 
@@ -766,11 +764,11 @@ TEST(TinySa, ATinySaWritesAndReadsBackContinuous) {
   ASSERT_TRUE(matrix.report.has_value());
   auto const *result = result_for(*matrix.report, "continuous");
   ASSERT_TRUE(result != nullptr);
-  EXPECT_EQ(result->outcome, Outcome::applied); // no device command: acquire decides the scanning (§4)
+  EXPECT_EQ(result->outcome, Outcome::applied); // no device command: acquire decides the scanning
   EXPECT_TRUE(std::get<bool>(result->value));
 }
 
-// The `trace` reply parse of tinysa.md §2, as a pure function (§5).
+// The `trace` reply parse, as a pure function.
 TEST(TinySa, ATraceReplyParsesToReferenceLevelAndScale) {
   auto const bench = parse_trace("1: dBm -20.000000000 10.000000000 ");
   ASSERT_TRUE(bench.has_value());
@@ -787,8 +785,8 @@ TEST(TinySa, ATraceReplyParsesToReferenceLevelAndScale) {
   EXPECT_FALSE(parse_trace("1: dBm x 10").has_value()); // not a number
 }
 
-// Q7a (tinysa.md §2b): the scanraw parse takes the data block by its length — the `{` exactly points·3 + 1 bytes before
-// the last `}` — and ignores whatever precedes it, the `{}` the firmware flushes for an aborted scan (§5: pure function).
+// The scanraw parse takes the data block by its length — the `{` exactly points·3 + 1 bytes before the last `}` — and
+// ignores whatever precedes it, the `{}` the firmware flushes for an aborted scan (pure function).
 TEST(TinySa, AParseScanrawIgnoresBytesBeforeTheDataBlock) {
   // Five points, each the uint16 2688: 2688 / 32 − 174 = −90 dBm. The x byte is skipped.
   std::string block = "{";
@@ -815,8 +813,8 @@ TEST(TinySa, AParseScanrawIgnoresBytesBeforeTheDataBlock) {
   EXPECT_FALSE(parse_scanraw(block + "extra}", 5).has_value()); // the last `}` is past the block's length
 }
 
-// §2b: a window entry that would leave start above stop is coerced onto the written edge with span 0; the hardware
-// session of the same name holds the writes and the restore the unit test replays.
+// A window entry that would leave start above stop is coerced onto the written edge with span 0; the hardware session
+// of the same name holds the writes and the restore the unit test replays.
 TEST(TinySa, ATinySaCoercesAWindowWithStartAboveStop) {
   auto session = open_session("ATinySaCoercesAWindowWithStartAboveStop");
   ASSERT_TRUE(session->ok());
@@ -825,7 +823,7 @@ TEST(TinySa, ATinySaCoercesAWindowWithStartAboveStop) {
   auto const start0 = std::get<double>(before->at(0).second);
   auto const stop0 = std::get<double>(before->at(1).second);
 
-  // A start above the stop collapses the window onto the written start (§2b).
+  // A start above the stop collapses the window onto the written start.
   auto const above = session->device().write({{Id{"sweep.start"}, Value{stop0 + 10e6}}}, session->progress());
   ASSERT_TRUE(above.has_value()) << above.error().message;
   ASSERT_EQ(above->results.size(), 1U);
@@ -846,7 +844,7 @@ TEST(TinySa, ATinySaCoercesAWindowWithStartAboveStop) {
   EXPECT_DOUBLE_EQ(std::get<double>(low->at(0).second), start0);
   EXPECT_DOUBLE_EQ(std::get<double>(low->at(1).second), start0);
 
-  // The window goes back to what the session found (§5: the hardware test restores it).
+  // The window goes back to what the session found (the hardware test restores it).
   auto const restore = session->device().write({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}},
                                                session->progress());
   ASSERT_TRUE(restore.has_value()) << restore.error().message;
@@ -859,8 +857,8 @@ TEST(TinySa, ATinySaCoercesAWindowWithStartAboveStop) {
   EXPECT_DOUBLE_EQ(std::get<double>(back->at(1).second), stop0);
 }
 
-// Device model §4.2: a point count outside the model's range is coerced to the limit; the write sends no device command
-// (the copy and the scan argument move, §4).
+// A point count outside the model's range is coerced to the limit; the write sends no device command (the copy and the
+// scan argument move).
 TEST(TinySa, ATinySaCoercesAPointCountOutsideItsRange) {
   auto session = open_session("ATinySaSweepsTheFmBand");
   ASSERT_TRUE(session->ok());
@@ -875,7 +873,7 @@ TEST(TinySa, ATinySaCoercesAPointCountOutsideItsRange) {
   EXPECT_EQ(std::get<std::int64_t>(points_back->at(0).second), 450);
 }
 
-// §4: the display values write and read back; the device rounds the scale up to its ladder, so 80 dB reads back 100 (§2).
+// The display values write and read back; the device rounds the scale up to its ladder, so 80 dB reads back 100.
 TEST(TinySa, ATinySaWritesAndReadsBackTheDisplayValues) {
   auto session = open_session("ATinySaWritesAndReadsBackTheDisplayValues");
   ASSERT_TRUE(session->ok());
@@ -890,12 +888,12 @@ TEST(TinySa, ATinySaWritesAndReadsBackTheDisplayValues) {
   auto const *ref = result_for(*report, "ref_level");
   auto const *range = result_for(*report, "display.range");
   ASSERT_TRUE(ref != nullptr && range != nullptr);
-  EXPECT_EQ(ref->outcome, Outcome::applied); // the device reads the level back unchanged (§2)
+  EXPECT_EQ(ref->outcome, Outcome::applied); // the device reads the level back unchanged
   EXPECT_DOUBLE_EQ(std::get<double>(ref->value), -30);
-  EXPECT_EQ(range->outcome, Outcome::coerced); // the device rounds the scale 8 up to 10 (§2)
+  EXPECT_EQ(range->outcome, Outcome::coerced); // the device rounds the scale 8 up to 10
   EXPECT_DOUBLE_EQ(std::get<double>(range->value), 100);
 
-  // What the session read at its start goes back, and reads back (§5).
+  // What the session read at its start goes back, and reads back.
   auto const restore = session->device().write({{Id{"ref_level"}, Value{ref0}}, {Id{"display.range"}, Value{range0}}},
                                                session->progress());
   ASSERT_TRUE(restore.has_value()) << restore.error().message;
@@ -912,8 +910,8 @@ TEST(TinySa, ATinySaWritesAndReadsBackTheDisplayValues) {
   EXPECT_DOUBLE_EQ(std::get<double>(values->at(1).second), range0);
 }
 
-// §2b: the device recomputes the auto RBW from the span and the sweep time from the span and RBW; a window write in
-// RBW auto reads both back and they land in changed (device model §4.2). The hardware session of the same name records it.
+// The device recomputes the auto RBW from the span and the sweep time from the span and RBW; a window write in RBW auto
+// reads both back and they land in changed. The hardware session of the same name records it.
 TEST(TinySa, ATinySaWindowWriteInRbwAutoReportsTheRecomputedRbwAndSweepTime) {
   auto session = open_session("ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime");
   ASSERT_TRUE(session->ok());
@@ -938,7 +936,7 @@ TEST(TinySa, ATinySaWindowWriteInRbwAutoReportsTheRecomputedRbwAndSweepTime) {
   EXPECT_DOUBLE_EQ(std::get<double>(*sweep_time), 1.857); // the recorded value at RBW 1 kHz over the 100 kHz span
 }
 
-// §2b: an rbw write reads the sweep time back — the device sets it from the span and the new RBW — and it lands in changed.
+// An rbw write reads the sweep time back — the device sets it from the span and the new RBW — and it lands in changed.
 TEST(TinySa, ATinySaRbwWriteReportsTheRecomputedSweepTime) {
   auto session = open_session("ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime");
   ASSERT_TRUE(session->ok());
@@ -980,7 +978,7 @@ Value const *provenance_value(Frame const &frame, std::string_view id) {
 TEST(TinySa, ATinySaScanBecomesAFrameWithProvenanceAndSequence) {
   auto matrix = open_matrix();
   ASSERT_TRUE(matrix.report.has_value());
-  EXPECT_EQ(matrix.report->settings_sequence, 2U); // the matrix moved shaping values: the counter moved once (§6.1)
+  EXPECT_EQ(matrix.report->settings_sequence, 2U); // the matrix moved shaping values: the counter moved once
   Session &session = *matrix.session;
   session.progress().pause_after_frames(1);
   auto const acquired = session.device().acquire(session.progress());
@@ -989,7 +987,7 @@ TEST(TinySa, ATinySaScanBecomesAFrameWithProvenanceAndSequence) {
   ASSERT_EQ(frames.size(), 1U);
   auto const &frame = *frames[0];
   EXPECT_EQ(frame.stream, "spectrum");
-  EXPECT_EQ(frame.settings_sequence, 2U); // the sequence current when the sweep started (§6.1)
+  EXPECT_EQ(frame.settings_sequence, 2U); // the sequence current when the sweep started
   auto const *grid = std::get_if<Grid>(&frame.x.points);
   ASSERT_TRUE(grid != nullptr);
   EXPECT_EQ(frame.x.unit, "Hz");
@@ -1001,24 +999,24 @@ TEST(TinySa, ATinySaScanBecomesAFrameWithProvenanceAndSequence) {
   auto const *data = std::get_if<std::vector<float>>(&frame.channels[0].data);
   ASSERT_TRUE(data != nullptr);
   EXPECT_EQ(data->size(), grid->count);
-  EXPECT_TRUE(frame.complete); // the recording holds all 450 points (§2b)
+  EXPECT_TRUE(frame.complete); // the recording holds all 450 points
   auto const *rbw = provenance_value(frame, "rbw");
-  ASSERT_TRUE(rbw != nullptr); // every shapes_data value travels with the frame (§6.2)
+  ASSERT_TRUE(rbw != nullptr); // every shapes_data value travels with the frame
   EXPECT_DOUBLE_EQ(std::get<double>(*rbw), 10e3);
   EXPECT_DOUBLE_EQ(std::get<double>(*provenance_value(frame, "sweep.center")), 98e6);
   EXPECT_FALSE(std::get<bool>(*provenance_value(frame, "preamp")));
   EXPECT_EQ(std::get<std::string>(*provenance_value(frame, "mode")), "analyzer");
-  EXPECT_TRUE(provenance_value(frame, "continuous") == nullptr); // continuous is not shapes_data (§4)
+  EXPECT_TRUE(provenance_value(frame, "continuous") == nullptr); // continuous is not shapes_data
   EXPECT_TRUE(provenance_value(frame, "battery") == nullptr);
 }
 
-// Q3: the zero-span session (start equal to stop) gives the frame's x in s from 0 to the sweep time the device holds
-// (device model §6); the unit test replays the hardware session of the same name.
+// The zero-span session (start equal to stop) gives the frame's x in s from 0 to the sweep time the device holds; the
+// unit test replays the hardware session of the same name.
 TEST(TinySa, ATinySaZeroSpanScanHasATimeAxis) {
   auto session = open_session("ATinySaZeroSpanScanHasATimeAxis");
   ASSERT_TRUE(session->ok());
   // the session's own start state: the hardware test read these five values before its write, and the replay holds the
-  // read's queries (§5: the unit test replays the session byte-exactly)
+  // read's queries (the unit test replays the session byte-exactly)
   auto const before =
       session->device().read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"sweep_time"}},
                              session->progress());
@@ -1030,7 +1028,7 @@ TEST(TinySa, ATinySaZeroSpanScanHasATimeAxis) {
                                               {Id{"sweep_time"}, Value{0.2}}},
                                              session->progress());
   ASSERT_TRUE(batch.has_value()) << batch.error().message;
-  // the device's answer to the sweep time write; the frame's x ends there (§2b)
+  // The device's answer to the sweep time write; the frame's x ends there
   auto const time_result = std::ranges::find_if(batch->results,
                                                 [](WriteResult const &result) { return result.id == "sweep_time"; });
   ASSERT_NE(time_result, batch->results.end());
@@ -1055,7 +1053,7 @@ TEST(TinySa, ATinySaZeroSpanScanHasATimeAxis) {
   for (float const level : *data) {
     EXPECT_TRUE(std::isfinite(level)) << level;
   }
-  // the provenance carries the sweep's settings as always (§6.2)
+  // The provenance carries the sweep's settings as always
   EXPECT_DOUBLE_EQ(std::get<double>(*provenance_value(frame, "sweep.center")), 100e6);
   EXPECT_DOUBLE_EQ(std::get<double>(*provenance_value(frame, "sweep.span")), 0.0);
   EXPECT_DOUBLE_EQ(std::get<double>(*provenance_value(frame, "sweep_time")), held_s);
@@ -1071,20 +1069,20 @@ TEST(TinySa, ATinySaLongScanReportsBusy) {
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const busy_ends = session->progress().busy_ends();
-  ASSERT_FALSE(busy_ends.empty()) << "an estimate over 2 s announces busy before the scan (§2b)";
+  ASSERT_FALSE(busy_ends.empty()) << "an estimate over 2 s announces busy before the scan";
   auto const first = busy_ends[0] - before;
-  EXPECT_GE(first, 27.97s); // the estimate is the device's sweeptime 23.31 s × 1.2 + 0.5 s = 28.47 s, ±0.5 s (§2b)
+  EXPECT_GE(first, 27.97s); // the estimate is the device's sweeptime 23.31 s × 1.2 + 0.5 s = 28.47 s, ±0.5 s
   EXPECT_LE(first, 28.97s);
   auto const frames = session->progress().frames();
   ASSERT_EQ(frames.size(), 1U);
   auto const *grid = std::get_if<Grid>(&frames[0]->x.points);
   ASSERT_TRUE(grid != nullptr);
   EXPECT_DOUBLE_EQ(grid->start, 88e6);
-  EXPECT_GT(session->progress().not_busy_count(), 0U) << "reading the scan's output clears busy (§2b)";
+  EXPECT_GT(session->progress().not_busy_count(), 0U) << "reading the scan's output clears busy";
 }
 
 // A copy of the FM session with 120 quiet lines between the scan command and its output: the 6 s of quiet slices run
-// past the 5.49 s estimate, so the plugin announces 50 % more and then delivers the frame (§2b).
+// past the 5.49 s estimate, so the plugin announces 50 % more and then delivers the frame.
 TEST(TinySa, ATinySaScanPastItsEstimateExtendsBusy) {
   auto session = open_session("ATinySaSweepsTheFmBand.quiet");
   ASSERT_TRUE(session->ok());
@@ -1095,14 +1093,14 @@ TEST(TinySa, ATinySaScanPastItsEstimateExtendsBusy) {
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const busy_ends = session->progress().busy_ends();
-  ASSERT_GE(busy_ends.size(), 2U) << "the 120 quiet slices run the scan past its announced end (§2b)";
-  EXPECT_GT(busy_ends[1], busy_ends[0]) << "past the announced end the plugin announces 50 % more (§2b)";
+  ASSERT_GE(busy_ends.size(), 2U) << "the 120 quiet slices run the scan past its announced end";
+  EXPECT_GT(busy_ends[1], busy_ends[0]) << "past the announced end the plugin announces 50 % more";
   auto const estimate = busy_ends[0] - before;
-  EXPECT_GE(estimate, 4.99s); // the estimate is the device's raised sweeptime 4.159 s × 1.2 + 0.5 s = 5.49 s, ±0.5 s (§2b)
+  EXPECT_GE(estimate, 4.99s); // the estimate is the device's raised sweeptime 4.159 s × 1.2 + 0.5 s = 5.49 s, ±0.5 s
   EXPECT_LE(estimate, 5.99s);
   auto const frames = session->progress().frames();
   ASSERT_EQ(frames.size(), 1U);
-  EXPECT_EQ(session->progress().not_busy_count(), 1U) << "reading the scan's output clears busy once (§2b)";
+  EXPECT_EQ(session->progress().not_busy_count(), 1U) << "reading the scan's output clears busy once";
 }
 
 // The runner session, driven past its setup: the session's own batch write, then the two full reads a runner makes
@@ -1113,7 +1111,7 @@ std::unique_ptr<Session> open_runner_to_scan(std::unique_ptr<Session> session) {
   EXPECT_TRUE(batch.has_value()) << (batch.has_value() ? "" : batch.error().message);
   auto const first_read = session->device().read({}, session->progress()); // the runner reads all values at start and
   EXPECT_TRUE(first_read.has_value());
-  auto const second_read = session->device().read({}, session->progress()); // again when watching begins (§8)
+  auto const second_read = session->device().read({}, session->progress()); // again when watching begins
   EXPECT_TRUE(second_read.has_value());
   return session;
 }
@@ -1137,8 +1135,8 @@ TEST(TinySa, ATinySaShortScanAfterALongOneClearsBusy) {
   ASSERT_TRUE(long_scan.has_value()) << long_scan.error().message;
   ASSERT_EQ(session->progress().frames().size(), 1U);
   auto const busy_after_long = session->progress().busy_ends().size();
-  ASSERT_GT(busy_after_long, 0U) << "the long scan announced busy (§2b)";
-  ASSERT_EQ(session->progress().not_busy_count(), 1U) << "reading the long scan's output clears busy (§2b)";
+  ASSERT_GT(busy_after_long, 0U) << "the long scan announced busy";
+  ASSERT_EQ(session->progress().not_busy_count(), 1U) << "reading the long scan's output clears busy";
 
   auto const window = session->device().write(short_window(), session->progress());
   ASSERT_TRUE(window.has_value()) << window.error().message;
@@ -1149,15 +1147,15 @@ TEST(TinySa, ATinySaShortScanAfterALongOneClearsBusy) {
   ASSERT_EQ(frames.size(), 2U);
   EXPECT_EQ(std::get<Grid>(frames[1]->x.points).count, 200U);
   EXPECT_EQ(session->progress().busy_ends().size(), busy_after_long)
-      << "new settings: estimate 462 ms × 1.2 + 0.5 s = 1.05 s, not the long scan's duration: no busy (§2b)";
+      << "new settings: estimate 462 ms × 1.2 + 0.5 s = 1.05 s, not the long scan's duration: no busy";
   EXPECT_EQ(session->progress().not_busy_count(), 1U);
 }
 
 TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
   auto session = open_runner_to_scan(open_session("ATinySaRunsInARunnerForSixtySeconds"));
   ASSERT_TRUE(session->ok());
-  // The acquire loop checks twice before a scan starts and once per read slice: checks 1..3 are scan 1, check 4
-  // sends scan 2, and check 6 pauses mid-scan-2 - the scan stays pending (§2b).
+  // The acquire loop checks twice before a scan starts and once per read slice: checks 1..3 are scan 1, check 4 sends
+  // scan 2, and check 6 pauses mid-scan-2 - the scan stays pending.
   session->progress().pause_after_checks(6);
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
@@ -1167,8 +1165,8 @@ TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
   auto const report = session->device().write({{Id{"rbw"}, Value{1000.0}}}, session->progress());
   ASSERT_TRUE(report.has_value()) << report.error().message;
   EXPECT_EQ(session->progress().not_busy_count(), not_busy_before + 1)
-      << "the write clears busy when it has read the pending scan's output (§2b end, §4.5)";
-  EXPECT_EQ(report->settings_sequence, 3U); // session batch moved 1 to 2, this write to 3; the frame drops (§6.1, §2b)
+      << "the write clears busy when it has read the pending scan's output";
+  EXPECT_EQ(report->settings_sequence, 3U); // session batch moved 1 to 2, this write to 3; the frame drops
   auto const *rbw = result_for(*report, "rbw");
   ASSERT_TRUE(rbw != nullptr);
   EXPECT_NE(rbw->outcome, Outcome::rejected);
@@ -1178,7 +1176,7 @@ TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
   ASSERT_TRUE(resumed.has_value()) << resumed.error().message;
   auto const frames = session->progress().frames();
   ASSERT_EQ(frames.size(), 2U);
-  EXPECT_EQ(frames[1]->settings_sequence, 3U); // the next frame is the new scan, not the dropped pending one (§2b)
+  EXPECT_EQ(frames[1]->settings_sequence, 3U); // the next frame is the new scan, not the dropped pending one
   auto const *provenance = provenance_value(*frames[1], "rbw");
   ASSERT_TRUE(provenance != nullptr);
   EXPECT_DOUBLE_EQ(std::get<double>(*provenance), 1e3);
@@ -1187,7 +1185,7 @@ TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
 TEST(TinySa, ATinySaReadDuringAScanKeepsItsFrameForTheNextAcquire) {
   auto session = open_runner_to_scan(open_session("ATinySaRunsInARunnerForSixtySeconds"));
   ASSERT_TRUE(session->ok());
-  session->progress().pause_after_checks(6); // pause mid-scan-2 - it stays pending (§2b)
+  session->progress().pause_after_checks(6); // pause mid-scan-2 - it stays pending
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   ASSERT_EQ(session->progress().frames().size(), 1U);
@@ -1197,7 +1195,7 @@ TEST(TinySa, ATinySaReadDuringAScanKeepsItsFrameForTheNextAcquire) {
   EXPECT_EQ(std::get<std::string>(values->at(0).second), "analyzer");
   session->progress().pause_after_checks(2); // acquire delivers the kept frame, then stops before a new scan
   auto const resumed = session->device().acquire(session->progress());
-  ASSERT_TRUE(resumed.has_value()) << resumed.error().message; // no scan is sent: the kept frame comes first (§2b)
+  ASSERT_TRUE(resumed.has_value()) << resumed.error().message; // no scan is sent: the kept frame comes first
   auto const frames = session->progress().frames();
   ASSERT_EQ(frames.size(), 2U);
   EXPECT_EQ(frames[1]->settings_sequence, 2U); // the finished pending scan keeps the sequence it was sent under
@@ -1210,15 +1208,15 @@ TEST(TinySa, ATinySaStoppedScansOnlyWhenArmed) {
   auto session = open_session("ATinySaScansOnceWhenArmed");
   ASSERT_TRUE(session->ok());
   auto changes = short_window();
-  changes.emplace_back(Id{"continuous"}, Value{false}); // no command: continuous is the plugin's copy (§4)
+  changes.emplace_back(Id{"continuous"}, Value{false}); // no command: continuous is the plugin's copy
   auto const written = session->device().write(changes, session->progress());
   ASSERT_TRUE(written.has_value()) << written.error().message;
   auto const stopped = session->device().acquire(session->progress());
-  ASSERT_TRUE(stopped.has_value()) << stopped.error().message; // stopped: acquire returns without a scan (§4.5)
+  ASSERT_TRUE(stopped.has_value()) << stopped.error().message; // stopped: acquire returns without a scan
   EXPECT_TRUE(session->progress().frames().empty());
   auto const armed = session->device().run("single_sweep", {}, session->progress());
-  ASSERT_TRUE(armed.has_value()) << armed.error().message; // arming sends nothing (§4.4)
-  auto const scanned = session->device().acquire(session->progress()); // no pause: it returns on its own (§4.5)
+  ASSERT_TRUE(armed.has_value()) << armed.error().message; // arming sends nothing
+  auto const scanned = session->device().acquire(session->progress()); // no pause: it returns on its own
   ASSERT_TRUE(scanned.has_value()) << scanned.error().message;
   EXPECT_EQ(session->progress().frames().size(), 1U);
   // The recording ends after the one scan: a second `scanraw` line would fail on the replay.
@@ -1227,17 +1225,17 @@ TEST(TinySa, ATinySaStoppedScansOnlyWhenArmed) {
   EXPECT_EQ(session->progress().frames().size(), 1U);
 }
 
-// The fake stream of ATinySaDrainsPendingInputAtOpen (§5): the last session's pending scan output ending in its
-// `ch> ` prompt, then an endless binary stream that stops at the first `\r`; after that the stream answers the open's
-// commands in order.
+// The fake stream of ATinySaDrainsPendingInputAtOpen: the last session's pending scan output ending in its `ch> `
+// prompt, then an endless binary stream that stops at the first `\r`; after that the stream answers the open's commands
+// in order.
 class DrainStream final : public transport::Stream {
 public:
-  // What the last session left pending (§3), ending with its prompt: read as an answer it would desync the stream.
+  // What the last session left pending, ending with its prompt: read as an answer it would desync the stream.
   DrainStream() : buffer("stale scan output\r\nch> ") {}
   transport::Result<void> write(std::string_view data) override {
     if (data == "\r") {
       streaming = false;
-      buffer += "?\r\nch> "; // the shell answers the empty line; the binary stream has stopped (§2b)
+      buffer += "?\r\nch> "; // the shell answers the empty line; the binary stream has stopped
     } else {
       buffer += answers[answer_index++];
     }
@@ -1262,7 +1260,7 @@ private:
   bool streaming = true;
   std::string buffer;
   std::size_t answer_index = 0;
-  // the answers of the open sequence of §2b, in the order the driver sends them (P5z: the open sends reads only)
+  // The answers of the open sequence, in the order the driver sends them (the open sends reads only)
   std::vector<std::string> answers{"version\r\ntinySA4_v1.4-347\r\nch> ",
                                           "info\r\ntinySA ULTRA+ ZS407\r\nch> ",
                                           "sweep\r\n88000000 108000000 450\r\nch> ",
@@ -1282,7 +1280,7 @@ TEST(TinySa, ATinySaDrainsPendingInputAtOpen) {
   EXPECT_EQ((*device)->schema().device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347)");
 }
 
-// Q17b (tinysa.md §3): max_input_level reads the model's absolute maximum, +6 dBm on an Ultra and +10 dBm on the Basic.
+// `max_input_level` reads the model's absolute maximum, +6 dBm on an Ultra and +10 dBm on the Basic.
 TEST(TinySa, ATinySaReportsTheMaximumInputOfItsModel) {
   for (auto const &[version, info, expected_dbm] :
        {std::tuple{"tinySA4_v1.4-347", "tinySA ULTRA+ ZS407", 6.0}, std::tuple{"tinySA_v0.1-123", "tinySA", 10.0}}) {
@@ -1313,11 +1311,11 @@ TEST(TinySa, ATinySaReportsTheMaximumInputOfItsModel) {
   }
 }
 
-// Q7a (tinysa.md §2b): the `{}` an aborted scan flushes rides the first reply after the discard — ahead of a value or
-// on its own line; ask() strips it, so every value parses as if the flush had never come.
+// The `{}` an aborted scan flushes rides the first reply after the discard — ahead of a value or on its own line; ask()
+// strips it, so every value parses as if the flush had never come.
 TEST(TinySa, ATinySaStripsTheFlushedEmptyBlockFromAReply) {
   auto stream = std::make_unique<ScriptedStream>();
-  stream->answers = {{"", "?\r\n"}, // the sync's empty line: the shell answers `?` (§2b)
+  stream->answers = {{"", "?\r\n"}, // the sync's empty line: the shell answers `?`
                      {"version", "version\r\n{}tinySA4_v1.4-347\r\n"},
                      {"info", "info\r\n{}\r\ntinySA ULTRA+ ZS407\r\n"},
                      {"sweep", "sweep\r\n{}88000000 108000000 450\r\n"},
@@ -1340,9 +1338,9 @@ TEST(TinySa, ATinySaStripsTheFlushedEmptyBlockFromAReply) {
   EXPECT_DOUBLE_EQ(std::get<double>(values->at(1).second), 108e6);
 }
 
-// Q7a (tinysa.md §4): the new settings reject client-side — a value of the wrong type, a choice the plugin does not
-// offer or a non-finite number is rejected with its message and sends nothing to the device.
-TEST(TinySa, ATinySaRejectsTheQ7aWritesWithoutSendingAnything) {
+// The settings reject client-side — a value of the wrong type, a choice the plugin does not offer or a non-finite
+// number is rejected with its message and sends nothing to the device.
+TEST(TinySa, ATinySaRejectsTheControlWritesWithoutSendingAnything) {
   auto stream = std::make_unique<ScriptedStream>();
   stream->answers = {{"", "?\r\n"},
                      {"version", "version\r\ntinySA4_v1.4-347\r\n"},
@@ -1384,9 +1382,9 @@ TEST(TinySa, ATinySaRejectsTheQ7aWritesWithoutSendingAnything) {
   EXPECT_EQ(spy->writes.size(), open_writes) << "a rejected entry sends nothing";
 }
 
-// Q7a (tinysa.md §4, device model §5): the two trigger parameters carry the shared spectrum.trigger tag and the trace
-// mode the shared spectrum.trace_mode tag; the other new settings carry no tag.
-TEST(TinySa, ATinySaTheQ7aParametersCarryTheirTags) {
+// The two trigger parameters carry the shared spectrum.trigger tag and the trace mode the shared spectrum.trace_mode
+// tag; the other settings carry no tag.
+TEST(TinySa, ATinySaTheControlParametersCarryTheirTags) {
   auto session = open_session("ATinySaOpens");
   ASSERT_TRUE(session->ok());
   auto const tag_of = [&](std::string_view id) -> std::string {
@@ -1407,12 +1405,12 @@ TEST(TinySa, ATinySaTheQ7aParametersCarryTheirTags) {
   EXPECT_EQ(tag_of("ultra"), "");
 }
 
-// The Q7a settings the hardware test writes, in order (tinysa.md §5); every setting twice but trigger.level.
-struct Q7aWrite {
+// The settings the hardware test writes, in order; every setting twice but trigger.level.
+struct ControlWrite {
   Id id;
   Value value;
 };
-constexpr std::array<Q7aWrite, 15> q7a_writes = {{
+constexpr std::array<ControlWrite, 15> control_writes = {{
     {.id = Id{"ext_gain"}, .value = Value{5.0}},
     {.id = Id{"ext_gain"}, .value = Value{150.0}},
     {.id = Id{"lna2"}, .value = Value{"3"}},
@@ -1430,40 +1428,40 @@ constexpr std::array<Q7aWrite, 15> q7a_writes = {{
     {.id = Id{"trigger.mode"}, .value = Value{"auto"}},
 }};
 
-// One Q7a step's outcome: the write's report and the values its read-back answered.
-struct Q7aStep {
+// One step's outcome: the write's report and the values its read-back answered.
+struct ControlStep {
   Id id;
   Result<WriteReport> report;
   Result<Values> back;
 };
 
-// Replays the ATinySaWritesAndReadsBackTheQ7aSettings session up to and including the last write of `setting`: the
+// Replays the ATinySaWritesAndReadsBackTheControlSettings session up to and including the last write of `setting`: the
 // read-before the hardware test does, then each write and read-back in order. The steps before `setting` are replayed
 // to keep the recording's events aligned; the caller asserts the step(s) of `setting`.
-std::vector<Q7aStep> replay_q7a_up_to(Session &session, Id const &setting) {
+std::vector<ControlStep> replay_control_writes_up_to(Session &session, Id const &setting) {
   std::size_t through = 0;
-  for (std::size_t i = 0; i < q7a_writes.size(); ++i) {
-    if (q7a_writes[i].id == setting) {
+  for (std::size_t i = 0; i < control_writes.size(); ++i) {
+    if (control_writes[i].id == setting) {
       through = i;
     }
   }
-  std::vector<Q7aStep> steps;
+  std::vector<ControlStep> steps;
   auto const before = session.device().read({Id{"ext_gain"}, Id{"lna2"}, Id{"agc"}, Id{"avoid"}, Id{"ultra"},
                                              Id{"trace[1].mode"}, Id{"trigger.level"}},
                                             session.progress());
   (void)before; // the read-before only aligns the replay with the recording
   for (std::size_t i = 0; i <= through; ++i) {
-    auto const &[id, value] = q7a_writes[i];
+    auto const &[id, value] = control_writes[i];
     auto report = session.device().write({{id, value}}, session.progress());
     auto back = session.device().read({id}, session.progress());
-    steps.push_back(Q7aStep{.id = id, .report = std::move(report), .back = std::move(back)});
+    steps.push_back(ControlStep{.id = id, .report = std::move(report), .back = std::move(back)});
   }
   return steps;
 }
 
 // The replayed steps of one setting.
-std::vector<Q7aStep const *> q7a_steps_for(std::vector<Q7aStep> const &steps, Id const &id) {
-  std::vector<Q7aStep const *> out;
+std::vector<ControlStep const *> control_steps_for(std::vector<ControlStep> const &steps, Id const &id) {
+  std::vector<ControlStep const *> out;
   for (auto const &step : steps) {
     if (step.id == id) {
       out.push_back(&step);
@@ -1472,13 +1470,13 @@ std::vector<Q7aStep const *> q7a_steps_for(std::vector<Q7aStep> const &steps, Id
   return out;
 }
 
-// Q7a (tinysa.md §4, §5): each new setting written and read back on the bench recording; the hardware session of the
-// same name records it and these tests replay it one setting at a time.
+// Each setting written and read back on the bench recording; the hardware session of the same name records it and these
+// tests replay it one setting at a time.
 TEST(TinySa, ATinySaWritesAndReadsBackExtGain) {
-  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  auto session = open_session("ATinySaWritesAndReadsBackTheControlSettings");
   ASSERT_TRUE(session->ok());
-  auto const all = replay_q7a_up_to(*session, Id{"ext_gain"});
-  auto const steps = q7a_steps_for(all, Id{"ext_gain"});
+  auto const all = replay_control_writes_up_to(*session, Id{"ext_gain"});
+  auto const steps = control_steps_for(all, Id{"ext_gain"});
   ASSERT_EQ(steps.size(), 2U);
   ASSERT_TRUE(steps[0]->report.has_value()) << steps[0]->report.error().message;
   EXPECT_EQ(steps[0]->report->results[0].outcome, Outcome::applied);
@@ -1486,21 +1484,21 @@ TEST(TinySa, ATinySaWritesAndReadsBackExtGain) {
   ASSERT_TRUE(steps[0]->back.has_value());
   EXPECT_DOUBLE_EQ(std::get<double>(steps[0]->back->at(0).second), 5.0);
   ASSERT_TRUE(steps[1]->report.has_value()) << steps[1]->report.error().message;
-  EXPECT_EQ(steps[1]->report->results[0].outcome, Outcome::coerced) << "150 clamps to 100 (§4)";
+  EXPECT_EQ(steps[1]->report->results[0].outcome, Outcome::coerced) << "150 clamps to 100";
   EXPECT_DOUBLE_EQ(std::get<double>(steps[1]->report->results[0].value), 100.0);
   ASSERT_TRUE(steps[1]->back.has_value());
   EXPECT_DOUBLE_EQ(std::get<double>(steps[1]->back->at(0).second), 100.0);
 }
 
 TEST(TinySa, ATinySaWritesAndReadsBackLna2) {
-  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  auto session = open_session("ATinySaWritesAndReadsBackTheControlSettings");
   ASSERT_TRUE(session->ok());
-  auto const all = replay_q7a_up_to(*session, Id{"lna2"});
-  auto const steps = q7a_steps_for(all, Id{"lna2"});
+  auto const all = replay_control_writes_up_to(*session, Id{"lna2"});
+  auto const steps = control_steps_for(all, Id{"lna2"});
   ASSERT_EQ(steps.size(), 2U);
   for (auto const *step : steps) {
     ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
-    EXPECT_EQ(step->report->results[0].outcome, Outcome::applied); // the device prints none; the copy answers (§3)
+    EXPECT_EQ(step->report->results[0].outcome, Outcome::applied); // the device prints none; the copy answers
     ASSERT_TRUE(step->back.has_value());
     EXPECT_EQ(std::get<std::string>(step->report->results[0].value), std::get<std::string>(step->back->at(0).second));
   }
@@ -1509,10 +1507,10 @@ TEST(TinySa, ATinySaWritesAndReadsBackLna2) {
 }
 
 TEST(TinySa, ATinySaWritesAndReadsBackAgc) {
-  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  auto session = open_session("ATinySaWritesAndReadsBackTheControlSettings");
   ASSERT_TRUE(session->ok());
-  auto const all = replay_q7a_up_to(*session, Id{"agc"});
-  auto const steps = q7a_steps_for(all, Id{"agc"});
+  auto const all = replay_control_writes_up_to(*session, Id{"agc"});
+  auto const steps = control_steps_for(all, Id{"agc"});
   ASSERT_EQ(steps.size(), 2U);
   for (auto const *step : steps) {
     ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
@@ -1523,10 +1521,10 @@ TEST(TinySa, ATinySaWritesAndReadsBackAgc) {
 }
 
 TEST(TinySa, ATinySaWritesAndReadsBackAvoid) {
-  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  auto session = open_session("ATinySaWritesAndReadsBackTheControlSettings");
   ASSERT_TRUE(session->ok());
-  auto const all = replay_q7a_up_to(*session, Id{"avoid"});
-  auto const steps = q7a_steps_for(all, Id{"avoid"});
+  auto const all = replay_control_writes_up_to(*session, Id{"avoid"});
+  auto const steps = control_steps_for(all, Id{"avoid"});
   ASSERT_EQ(steps.size(), 2U);
   for (auto const *step : steps) {
     ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
@@ -1537,10 +1535,10 @@ TEST(TinySa, ATinySaWritesAndReadsBackAvoid) {
 }
 
 TEST(TinySa, ATinySaWritesAndReadsBackUltra) {
-  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  auto session = open_session("ATinySaWritesAndReadsBackTheControlSettings");
   ASSERT_TRUE(session->ok());
-  auto const all = replay_q7a_up_to(*session, Id{"ultra"});
-  auto const steps = q7a_steps_for(all, Id{"ultra"});
+  auto const all = replay_control_writes_up_to(*session, Id{"ultra"});
+  auto const steps = control_steps_for(all, Id{"ultra"});
   ASSERT_EQ(steps.size(), 2U);
   for (auto const *step : steps) {
     ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
@@ -1551,29 +1549,29 @@ TEST(TinySa, ATinySaWritesAndReadsBackUltra) {
 }
 
 TEST(TinySa, ATinySaWritesAndReadsBackCalcMode) {
-  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  auto session = open_session("ATinySaWritesAndReadsBackTheControlSettings");
   ASSERT_TRUE(session->ok());
-  auto const all = replay_q7a_up_to(*session, Id{"trace[1].mode"});
-  auto const steps = q7a_steps_for(all, Id{"trace[1].mode"});
+  auto const all = replay_control_writes_up_to(*session, Id{"trace[1].mode"});
+  auto const steps = control_steps_for(all, Id{"trace[1].mode"});
   ASSERT_EQ(steps.size(), 2U);
   for (auto const *step : steps) {
     ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
-    EXPECT_EQ(step->report->results[0].outcome, Outcome::applied); // the device reads the mode back (§2)
+    EXPECT_EQ(step->report->results[0].outcome, Outcome::applied); // the device reads the mode back
   }
   EXPECT_EQ(std::get<std::string>(steps[0]->back->at(0).second), "maxh");
   EXPECT_EQ(std::get<std::string>(steps[1]->back->at(0).second), "off");
 }
 
 TEST(TinySa, ATinySaWritesAndReadsBackTriggerModeAndLevel) {
-  auto session = open_session("ATinySaWritesAndReadsBackTheQ7aSettings");
+  auto session = open_session("ATinySaWritesAndReadsBackTheControlSettings");
   ASSERT_TRUE(session->ok());
-  auto const steps = replay_q7a_up_to(*session, Id{"trigger.mode"});
-  auto const level = q7a_steps_for(steps, Id{"trigger.level"});
-  auto const mode = q7a_steps_for(steps, Id{"trigger.mode"});
+  auto const steps = replay_control_writes_up_to(*session, Id{"trigger.mode"});
+  auto const level = control_steps_for(steps, Id{"trigger.level"});
+  auto const mode = control_steps_for(steps, Id{"trigger.mode"});
   ASSERT_EQ(level.size(), 1U);
   ASSERT_EQ(mode.size(), 2U);
   ASSERT_TRUE(level[0]->report.has_value()) << level[0]->report.error().message;
-  EXPECT_EQ(level[0]->report->results[0].outcome, Outcome::applied); // the device reports none; the copy answers (§2)
+  EXPECT_EQ(level[0]->report->results[0].outcome, Outcome::applied); // the device reports none; the copy answers
   EXPECT_DOUBLE_EQ(std::get<double>(level[0]->back->at(0).second), -30.0);
   for (auto const *step : mode) {
     ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
@@ -1586,7 +1584,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackTriggerModeAndLevel) {
 // The prefix of ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait the unit replays share: the open, the window
 // read-before, the zero-span + trigger write, and the runner's two start reads. The acquire then sends the zero-span
 // `scanraw`, and the recording holds no reply for it — the device waits for its trigger — so the replay's reads time
-// out and the scan runs past the 2 s threshold, where the plugin announces the wait (§2b).
+// out and the scan runs past the 2 s threshold, where the plugin announces the wait.
 std::unique_ptr<Session> open_zero_span_waiting() {
   auto session = open_session("ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait");
   if (!session->ok()) {
@@ -1611,8 +1609,8 @@ std::unique_ptr<Session> open_zero_span_waiting() {
   return session;
 }
 
-// Q7a (tinysa.md §2b, §5): a zero-span scan under trigger.mode normal waits for its trigger and reports
-// busy_until(max, "waiting for trigger"); no frame comes while it waits.
+// A zero-span scan under trigger.mode normal waits for its trigger and reports busy_until(max, "waiting for trigger");
+// no frame comes while it waits.
 TEST(TinySa, ATinySaZeroSpanTriggerWaitReportsWaitingForTrigger) {
   auto session = open_zero_span_waiting();
   ASSERT_TRUE(session->ok());
@@ -1627,7 +1625,7 @@ TEST(TinySa, ATinySaZeroSpanTriggerWaitReportsWaitingForTrigger) {
   EXPECT_EQ(ends.back(), SteadyTime::max()) << "the wait has no end";
 }
 
-// Q7a: a write during the wait discards the pending scan — no pending frame — and the write's command is answered.
+// A write during the wait discards the pending scan — no pending frame — and the write's command is answered.
 TEST(TinySa, ATinySaWriteDuringAZeroSpanTriggerWaitDiscardsThePendingScan) {
   auto session = open_zero_span_waiting();
   ASSERT_TRUE(session->ok());
@@ -1643,7 +1641,7 @@ TEST(TinySa, ATinySaWriteDuringAZeroSpanTriggerWaitDiscardsThePendingScan) {
   EXPECT_EQ(std::get<std::string>(report->results[0].value), "auto");
 }
 
-// Q7a: a close during the wait ends acquire at once with Code::cancelled; the device keeps waiting (§2b).
+// A close during the wait ends acquire at once with Code::cancelled; the device keeps waiting.
 TEST(TinySa, ATinySaCloseDuringAZeroSpanTriggerWaitReturnsAtOnce) {
   auto session = open_zero_span_waiting();
   ASSERT_TRUE(session->ok());

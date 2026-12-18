@@ -1,5 +1,5 @@
-// The write of the rsa plugin (doc/plugins/rsa.md §2e): the validation entry by entry against the working values, the
-// vendor calls in request order, and the read-back that decides every entry's outcome.
+// The write of the rsa plugin: the validation entry by entry against the working values, the vendor calls in request
+// order, and the read-back that decides every entry's outcome.
 
 #include "rsa_internal.hpp"
 
@@ -30,7 +30,7 @@ bool in_range(double value, double low, double high) {
   return value >= low && value <= high; // false for NaN
 }
 
-// §2e step 5: frequencies agree within 1e-9 relative, other reals within 1e-6 relative, absolute 1e-9.
+// Frequencies agree within 1e-9 relative, other reals within 1e-6 relative, absolute 1e-9.
 constexpr double frequency_tolerance = 1e-9;
 constexpr double real_tolerance = 1e-6;
 // The library rounds an RBW or VBW by a few ppm (bench 2026-12-14: 3 kHz reads 2999.98 Hz); that is the value asked for.
@@ -57,7 +57,7 @@ bool same_as_requested(Id const &id, Value const &requested, Value const &actual
                  (linear_level && id == "ref_level" ? 0.0 : absolute_tolerance);
 }
 
-// The ids whose entries move the sweep window (§2e step 1).
+// The ids whose entries move the sweep window.
 bool is_sweep_id(std::string_view id) {
   return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span";
 }
@@ -68,17 +68,17 @@ bool is_read_only_id(std::string_view id) {
          id == "generator.frequency";
 }
 
-// The entries that share the CONFIG_SetCenterFreq call (§2e step 3).
+// The entries that share the CONFIG_SetCenterFreq call.
 bool is_center_id(std::string_view id) {
   return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "iq.center";
 }
 
-// The entries that share the SPECTRUM_SetSettings call with sweep.start, sweep.stop and sweep.span (§2e step 3).
+// The entries that share the SPECTRUM_SetSettings call with sweep.start, sweep.stop and sweep.span.
 bool is_edge_id(std::string_view id) {
   return id == "sweep.start" || id == "sweep.stop" || id == "sweep.span";
 }
 
-// §2e step 4: which entries of a SPECTRUM_SetSettings call a rejecting status names.
+// Which entries of a SPECTRUM_SetSettings call a rejecting status names.
 bool settings_entry_hit(std::string_view entry, int status) {
   if (status == v::errorParameterTraceLength) {
     return entry == "sweep.points";
@@ -92,7 +92,7 @@ bool settings_entry_hit(std::string_view entry, int status) {
   return true;
 }
 
-// Adds the entry to the shared call of its kind, creating the call at its first entry (§2e step 3).
+// Adds the entry to the shared call of its kind, creating the call at its first entry.
 void add_to_shared_call(WriteState &state, bool &exists, std::size_t &index, WriteCallKind kind, std::size_t entry) {
   if (!exists) {
     state.calls.push_back(WriteCall{.kind = kind, .number = 0, .flag = false, .entries = {}});
@@ -160,14 +160,14 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) const
   }
 }
 
-// The window math of §2e step 1 for one sweep entry: clamped to its range (device model §4.2), the written edge wins
-// over the other one, and the working values move with the entries.
+// The window math for one sweep entry: clamped to its range, the written edge wins over the other one, and the working
+// values move with the entries.
 std::string RsaDevice::check_sweep_entry(Id const &id, Value const &value, WriteState &state) const {
   auto const number = real_of(value);
   if (!number.has_value() || !std::isfinite(number.value())) {
     return "a number is expected";
   }
-  if (id == "sweep.span" && number.value() < 0) { // a negative span has no edge to keep (device model §4.2)
+  if (id == "sweep.span" && number.value() < 0) { // a negative span has no edge to keep
     return "the window must end above its start";
   }
   double low = std::max(0.0, min_center_hz - (limits.maxSpan / 2));
@@ -176,16 +176,16 @@ std::string RsaDevice::check_sweep_entry(Id const &id, Value const &value, Write
     low = min_center_hz;
     high = max_center_hz;
   } else if (id == "sweep.span") {
-    low = 0; // zero span (rsa.md §4); a span between 0 and minSpan is coerced up to minSpan below
+    low = 0; // zero span; a span between 0 and minSpan is coerced up to minSpan below
     high = limits.maxSpan;
   }
-  double wanted = std::clamp(number.value(), low, high); // device model §4.2: coerced to the nearest limit
+  double wanted = std::clamp(number.value(), low, high); // coerced to the nearest limit
   if (id == "sweep.span" && wanted > 0 && wanted < limits.minSpan) {
     wanted = limits.minSpan;
   }
   if (id == "sweep.start") {
     state.start_hz = wanted;
-    if (state.start_hz > state.stop_hz) { // the written edge wins; the other moves toward it, minSpan the smallest span (§2e)
+    if (state.start_hz > state.stop_hz) { // the written edge wins; the other moves toward it, minSpan the smallest span
       state.span_hz = limits.minSpan;
       state.stop_hz = state.start_hz + state.span_hz;
       state.window_coerced = true;
@@ -218,8 +218,8 @@ std::string RsaDevice::check_sweep_entry(Id const &id, Value const &value, Write
 }
 
 /**
- * Validates one `iq.*` entry (rsa.md §4 IQ mode): the center joins the shared center call, the sample rate and the
- * bandwidth set one working bandwidth, the later entry winning, and share one IQSTREAM_SetAcqBandwidth call.
+ * Validates one `iq.*` entry: the center joins the shared center call, the sample rate and the bandwidth set one
+ * working bandwidth, the later entry winning, and share one IQSTREAM_SetAcqBandwidth call.
  *
  * @param id the entry's parameter id
  * @param value the requested value
@@ -234,7 +234,7 @@ std::string RsaDevice::check_stream_entry(Id const &id, Value const &value, std:
     return "a number is expected";
   }
   if (id == "iq.center") {
-    state.center_hz = std::clamp(number.value(), min_center_hz, max_center_hz); // device model §4.2
+    state.center_hz = std::clamp(number.value(), min_center_hz, max_center_hz);
     return "";
   }
   double bandwidth = number.value();
@@ -253,13 +253,13 @@ std::string RsaDevice::check_stream_entry(Id const &id, Value const &value, std:
   return "";
 }
 
-// The zero-span sweep time of rsa.md §4: coerced into its range, kept by the plugin (the library has none).
+// The zero-span sweep time: coerced into its range, kept by the plugin (the library has none).
 std::string RsaDevice::check_sweep_time_entry(Value const &value, std::size_t index, WriteState &state) {
   auto const number = real_of(value);
   if (!number.has_value() || !std::isfinite(number.value())) {
     return "a number is expected";
   }
-  state.sweep_time_s = std::clamp(number.value(), min_sweep_time_s, max_sweep_time_s); // device model §4.2
+  state.sweep_time_s = std::clamp(number.value(), min_sweep_time_s, max_sweep_time_s);
   state.calls.push_back(WriteCall{.kind = WriteCallKind::no_call, .number = state.sweep_time_s, .flag = false, .entries = {index}});
   return "";
 }
@@ -270,8 +270,8 @@ std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, st
     if (integer == nullptr) {
       return "a whole number is expected";
     }
-    // device model §4.2: coerced to the nearest limit, and an even count up to the next odd one (the library takes odd
-    // counts only, RSA_API.h; both limits are odd) (rsa.md §4).
+    // Coerced to the nearest limit, and an even count up to the next odd one (the library takes odd counts only,
+    // RSA_API.h; both limits are odd).
     std::int64_t const clamped = std::clamp<std::int64_t>(*integer, limits.minTraceLength, limits.maxTraceLength);
     state.points = clamped + (1 - (clamped % 2));
     add_to_shared_call(state, state.settings_call, state.settings_call_index, WriteCallKind::settings, index);
@@ -283,7 +283,7 @@ std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, st
       return "a number is expected";
     }
     if (id == "rbw") {
-      state.rbw_hz = std::clamp(number.value(), limits.minRBW, limits.maxRBW); // device model §4.2
+      state.rbw_hz = std::clamp(number.value(), limits.minRBW, limits.maxRBW);
     } else {
       state.vbw_hz = std::clamp(number.value(), limits.minVBW, limits.maxVBW);
     }
@@ -326,17 +326,17 @@ std::string RsaDevice::check_control_entry(Id const &id, Value const &value, std
       return "a number is expected";
     }
     if (id == "ref_level") {
-      // The value is in the unit the working state holds; the API takes dBm (rsa.md §4).
+      // The value is in the unit the working state holds; the API takes dBm.
       if (unit_is_linear(state.unit) && !(number.value() > 0)) {
         return "the reference level must be above 0 in " + name_of(units, state.unit);
       }
       state.calls.push_back(WriteCall{.kind = WriteCallKind::reference,
                                       .number = std::clamp(to_dbm(number.value(), state.unit), min_ref_level_dbm, max_ref_level_dbm),
-                                      .flag = false, .entries = {index}}); // device model §4.2
+                                      .flag = false, .entries = {index}});
       return "";
     }
     if (id == "display.range") {
-      // device model §4.2: coerced to the nearest limit; the plugin keeps the value, the library has none (rsa.md §4).
+      // Coerced to the nearest limit; the plugin keeps the value, the library has none.
       state.calls.push_back(WriteCall{.kind = WriteCallKind::no_call,
                                       .number = std::clamp(number.value(), min_display_range_db, max_display_range_db),
                                       .flag = false, .entries = {index}});
@@ -346,7 +346,7 @@ std::string RsaDevice::check_control_entry(Id const &id, Value const &value, std
       return "switch off attenuation.auto first";
     }
     state.calls.push_back(WriteCall{.kind = WriteCallKind::attenuation, .number = std::clamp(number.value(), 0.0, max_attenuation_db),
-                                    .flag = false, .entries = {index}}); // device model §4.2
+                                    .flag = false, .entries = {index}});
     return "";
   }
   if (id == "detector") {
@@ -376,7 +376,7 @@ std::string RsaDevice::check_control_entry(Id const &id, Value const &value, std
   return "";
 }
 
-// The trace rules of rsa.md §4: the enabled flag and the detector of trace 2 or 3 share one SPECTRUM_SetTraceType.
+// The trace rules: the enabled flag and the detector of trace 2 or 3 share one SPECTRUM_SetTraceType.
 std::string RsaDevice::check_trace_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
   std::size_t const slot = id.starts_with("trace[2]") ? 1 : 2;
   if (id.ends_with(".enabled")) {
@@ -402,8 +402,8 @@ std::string RsaDevice::check_trace_entry(Id const &id, Value const &value, std::
   return "";
 }
 
-// The trigger rules of rsa.md §4 (Q7h): the choices send their vendor enum, the level goes as the device takes it (the
-// library reports no range) and the position is coerced to the plugin's 0-100 before the call.
+// The trigger rules: the choices send their vendor enum, the level goes as the device takes it (the library reports no
+// range) and the position is coerced to the plugin's 0-100 before the call.
 std::string RsaDevice::check_trigger_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
   if (id == "trigger.level" || id == "trigger.position") {
     auto const number = real_of(value);
@@ -411,8 +411,8 @@ std::string RsaDevice::check_trigger_entry(Id const &id, Value const &value, std
       return "a number is expected";
     }
     auto const position = id == "trigger.position";
-    // The position's range 0-100 is the plugin's (rsa.md §4): coerced to the nearest limit before the call; the level
-    // carries no range and goes as the device takes it.
+    // The position's range 0-100 is the plugin's: coerced to the nearest limit before the call; the level carries no
+    // range and goes as the device takes it.
     double const sent = position ? std::clamp(number.value(), 0.0, 100.0) : number.value();
     state.calls.push_back(WriteCall{.kind = position ? WriteCallKind::trigger_position : WriteCallKind::trigger_level,
                                     .number = sent, .flag = false, .entries = {index}});
@@ -441,8 +441,8 @@ std::string RsaDevice::check_trigger_entry(Id const &id, Value const &value, std
   return "";
 }
 
-// The reference and GNSS rules of rsa.md §4 (Q7i): a choice sends its vendor enum, a boolean its flag; the plugin adds no
-// limit of its own, the read-back decides applied or coerced and the library's status rejects.
+// The reference and GNSS rules: a choice sends its vendor enum, a boolean its flag; the plugin adds no limit of its
+// own, the read-back decides applied or coerced and the library's status rejects.
 std::string RsaDevice::check_reference_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
   if (id == "gps.receiver" || id == "gnss.antenna_power" || id == "gnss.time_align") {
     auto const *const flag = std::get_if<bool>(&value);
@@ -477,8 +477,8 @@ std::string RsaDevice::check_reference_entry(Id const &id, Value const &value, s
   return "";
 }
 
-// The generator rules of rsa.md §4: the level is sent as the device takes it, a switch on needs a level, and a level
-// written while the output is off is only kept.
+// The generator rules: the level is sent as the device takes it, a switch on needs a level, and a level written while
+// the output is off is only kept.
 std::string RsaDevice::check_generator_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
   if (id == "generator.level") {
     auto const number = real_of(value);
@@ -516,8 +516,8 @@ std::string RsaDevice::check_generator_entry(Id const &id, Value const &value, s
   return "";
 }
 
-// The sweep window check of §2e step 1: a derived window outside the ranges rejects every sweep entry and sends no
-// sweep call; the working center and span go back to what the write started with.
+// The sweep window check: a derived window outside the ranges rejects every sweep entry and sends no sweep call; the
+// working center and span go back to what the write started with.
 void RsaDevice::reject_sweep_entries(WriteState &state) const {
   if (!state.sweep_entries.empty() && state.sweep_problem.empty()) {
     bool const zero = state.span_hz == 0 && state.start_hz == state.stop_hz; // zero span: the window is the center
@@ -543,8 +543,8 @@ void RsaDevice::reject_sweep_entries(WriteState &state) const {
 }
 
 /**
- * Configures the IQ block of the zero span (rsa.md §4): the spectrum measurement is disabled first (the library aborts the
- * process on an IQ block with it enabled, also when the plugin never enabled it), the bandwidth is the RBW clamped to the
+ * Configures the IQ block of the zero span: the spectrum measurement is disabled first (the library aborts the process
+ * on an IQ block with it enabled, also when the plugin never enabled it), the bandwidth is the RBW clamped to the
  * library's range, and the record holds the sweep time at the rate that bandwidth gives, up to the longest record.
  *
  * @param state the working values of the write
@@ -610,7 +610,7 @@ int send_settings(Api const &api, v::Spectrum_Settings settings, WriteState cons
   return api.SPECTRUM_SetSettings(settings);
 }
 
-// The output goes on, then its level is set; a failed level switches the output off again (§2e step 4) and names its function.
+// The output goes on, then its level is set; a failed level switches the output off again and names its function.
 int switch_generator_on(Api const &api, double level_dbm, char const *&function) {
   int status = api.TRKGEN_SetEnable(true);
   if (status == v::noError) {
@@ -625,8 +625,8 @@ int switch_generator_on(Api const &api, double level_dbm, char const *&function)
 
 } // namespace
 
-// Steps 2 to 4 of §2e: the device stops before the first call that needs it, then every call goes out in request
-// order; a status of the disconnected, unsupported, transfer or timeout set ends the write with its Error.
+// The device stops before the first call that needs it, then every call goes out in request order; a status of the
+// disconnected, unsupported, transfer or timeout set ends the write with its Error.
 Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
   bool const sweep_given = !state.sweep_entries.empty() && state.sweep_problem.empty();
   for (WriteCall &call : state.calls) {
@@ -734,12 +734,12 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
       status = api.IQSTREAM_SetAcqBandwidth(state.stream_bandwidth_hz);
       break;
     case WriteCallKind::no_call: {
-      // The call is dispatched by its entry's id: a generator.output entry while the output is on changes nothing (rsa.md §4).
+      // The call is dispatched by its entry's id: a generator.output entry while the output is on changes nothing.
       std::string_view const entry = changes[call.entries.front()].first;
       if (entry == "continuous") {
         continuous = call.flag;
       } else if (entry == "display.range") {
-        display_range_db = call.number; // the plugin-side display range (rsa.md §4)
+        display_range_db = call.number; // the plugin-side display range
       } else if (entry == "sweep_time") {
         sweep_time_s = call.number;
       }
@@ -748,7 +748,7 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
     }
     if (status == v::noError) {
       if (call.kind == WriteCallKind::generator_level) {
-        generator_level_copy = call.number; // the copy follows every successful level write (§4)
+        generator_level_copy = call.number; // the copy follows every successful level write
       }
       continue;
     }
@@ -764,8 +764,8 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
   return {};
 }
 
-// §2e step 4: a rejecting status makes the entries of its call rejected with the vendor text; a SetSettings status
-// names only the spectrum entries it is about.
+// A rejecting status makes the entries of its call rejected with the vendor text; a SetSettings status names only the
+// spectrum entries it is about.
 void RsaDevice::reject_call_entries(WriteCall const &call, int status, std::string const &message, Values const &changes,
                                     WriteState &state) {
   if (call.kind == WriteCallKind::settings) {
@@ -781,7 +781,7 @@ void RsaDevice::reject_call_entries(WriteCall const &call, int status, std::stri
   }
 }
 
-// §4: a failed switch on rejects the generator entries of the write and the kept level goes back to what it was.
+// A failed switch on rejects the generator entries of the write and the kept level goes back to what it was.
 void RsaDevice::fail_generator_entries(WriteState &state, Values const &changes, std::optional<double> const &level_before) {
   for (auto const [position, entry] : enumerate(changes)) {
     auto const index = static_cast<std::size_t>(position);
@@ -792,8 +792,8 @@ void RsaDevice::fail_generator_entries(WriteState &state, Values const &changes,
   generator_level_copy = level_before;
 }
 
-// Step 5 of §2e: every accepted entry is applied when the read-back equals the request, else coerced; changed holds
-// every value that differs from before the write, and the settings sequence rises once when one that shapes the data did.
+// Every accepted entry is applied when the read-back equals the request, else coerced; changed holds every value that
+// differs from before the write, and the settings sequence rises once when one that shapes the data did.
 WriteReport RsaDevice::build_report(Values const &changes, WriteState const &state, Values const &before) {
   WriteReport report;
   for (auto const [position, entry] : enumerate(changes)) {
@@ -809,8 +809,8 @@ WriteReport RsaDevice::build_report(Values const &changes, WriteState const &sta
       result.outcome = Outcome::rejected;
       result.message = rejection.value();
     } else if (coerced_window || !same_as_requested(id, requested, result.value, unit_is_linear(read_back.settings.verticalUnit))) {
-      // The entries of a coerced window write report the window the library holds, whatever the read-back equality of
-      // §2e step 5 would say.
+      // The entries of a coerced window write report the window the library holds, whatever the read-back equality
+      // would say.
       result.outcome = Outcome::coerced;
     } else {
       result.outcome = Outcome::applied;
@@ -905,7 +905,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   auto const traces_before = enabled_traces();
   auto const unit_before = read_back.settings.verticalUnit;
   std::optional<double> const level_before = generator_level_copy;
-  // Step 1: validate in order against the working values.
+  // Validate in order against the working values.
   WriteState state;
   state.rejected.assign(changes.size(), std::nullopt);
   auto const mode_switched = apply_mode(changes, state);
@@ -955,14 +955,14 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   }
   bool const needs_call = std::ranges::any_of(state.calls, [](WriteCall const &call) { return has_call(call.kind); });
 
-  // Step 2.
+  // The device stops before the calls that need it.
   if (needs_call) {
     if (auto const stopped = stop_run(); !stopped.has_value()) {
       return std::unexpected{stopped.error()};
     }
   }
 
-  // Steps 3 and 4.
+  // The calls go out; a failed generator switch rejects the generator entries.
   if (auto const sent = send_calls(changes, state); !sent.has_value()) {
     return std::unexpected{sent.error()};
   }
@@ -975,20 +975,21 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
     zero_span = state.zero_span;
   }
 
-  // Step 5; a write that made no call reads nothing back, so a pending acquisition sees no Get.
+  // Read back the groups the write touched; a write that made no call reads nothing, so a pending acquisition sees no
+  // Get.
   if (needs_call) {
     GroupFlags groups = iq_mode ? (write_groups | stream_group) : write_groups;
     for (auto const &entry : changes) {
       if ((groups_of(entry.first) & family_groups) != 0) {
-        groups |= family_groups; // a clock, GNSS or GPS entry reads the whole family back (§2e)
+        groups |= family_groups; // a clock, GNSS or GPS entry reads the whole family back
       }
     }
     if (auto const refreshed = refresh(groups); !refreshed.has_value()) {
       return std::unexpected{refreshed.error()};
     }
   }
-  // A change of the enabled traces or of the unit is a schema change (device model §5 Units): the stream's channels
-  // and the unit strings follow; the parameters keep their order.
+  // A change of the enabled traces or of the unit is a schema change: the stream's channels and the unit strings
+  // follow; the parameters keep their order.
   bool const schema_changed = mode_changed || enabled_traces() != traces_before || read_back.settings.verticalUnit != unit_before;
   if (schema_changed) {
     built_schema = build_schema();

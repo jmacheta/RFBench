@@ -134,7 +134,7 @@ public:
   device::Result<void> acquire(std::chrono::milliseconds first_limit, std::optional<Probe::Arm> arm = std::nullopt);
 
   Probe probe;                       ///< the Progress and Sink of every call
-  std::uint64_t latest_sequence = 1; ///< the settings sequence the session has seen (device model §6.1)
+  std::uint64_t latest_sequence = 1; ///< the settings sequence the session has seen
 
 private:
   Fixture const *target;

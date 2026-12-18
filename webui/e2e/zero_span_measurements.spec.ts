@@ -1,10 +1,10 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { card, openAndTakeControl, openGroup, OwnServer } from "./helpers";
 
-// Q9f: the zero-span measurements of layer 2 on the sim analyzer (doc/measurement.md): the Measure chip's select lists
-// the zero-span kinds on a zero-span view, the AM depth of the sim's envelope (depth 0.5 at 100 Hz, doc/plugins/sim.md)
-// reads 50 % ± 2 % with its modulation frequency at 100 Hz ± 2 %, and the burst measurement shows a value on the same
-// signal. The spec runs its own server; every test fails on a console error, a page error or an error banner.
+// The zero-span measurements of layer 2 on the sim analyzer: the Measure chip's select lists the zero-span kinds on a
+// zero-span view, the AM depth of the sim's envelope (depth 0.5 at 100 Hz) reads 50 % ± 2 % with its modulation
+// frequency at 100 Hz ± 2 %, and the burst measurement shows a value on the same signal. The spec runs its own server;
+// every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(19110);
 const address = "sim:analyzer";
@@ -80,11 +80,11 @@ const rowNumber = async (page: Page, label: string): Promise<number> => {
 test("the zero-span view lists the zero-span measurements and the AM depth reads the sim's envelope", async ({ page }) => {
   await openZeroSpan(page);
   await openMeasure(page);
-  // The select lists the zero-span kinds on a view whose x axis is in s, and not the spectrum ones (doc/webui.md#layer-2).
+  // The select lists the zero-span kinds on a view whose x axis is in s, and not the spectrum ones.
   const select = page.getByLabel("Measurement", { exact: true });
   await expect(select.locator("option")).toHaveText(["None", "Burst", "Gate", "AM depth"]);
-  // The AM depth of the sim's envelope (depth 0.5, doc/plugins/sim.md): 50 % ± 2 %, and the modulation frequency
-  // 100 Hz ± 2 % from the envelope's period.
+  // The AM depth of the sim's envelope (depth 0.5): 50 % ± 2 %, and the modulation frequency 100 Hz ± 2 % from the
+  // envelope's period.
   await select.selectOption("am");
   // One poll on the range: the depth stays within 48–52 % and the modulation frequency within 98–102 Hz.
   await expect

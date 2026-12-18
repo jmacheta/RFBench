@@ -92,7 +92,7 @@ describe("SessionPool", () => {
     // an end in sight: the countdown to it
     emit("device.busy", { device: "d1", busy: true, until: "2026-12-14T12:00:40Z", note: "sweep" });
     expect(session.busyText).toMatch(/^busy until \d{2}:\d{2}:\d{2} \(40 s\)$/);
-    // no end: the device waits for an external event and the note says which (doc/webui.md#screens)
+    // No end: the device waits for an external event and the note says which
     emit("device.busy", { device: "d1", busy: true, until: null, note: "waiting for trigger" });
     expect(session.busyText).toBe("waiting for trigger");
     emit("device.busy", { device: "d1", busy: true, until: null });

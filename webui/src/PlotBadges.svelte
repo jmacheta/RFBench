@@ -6,10 +6,10 @@
   import { measureOf } from "./lib/measure.svelte";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The plot's top-left corner badges of doc/webui.md#screens: `OVLD` while the stream's newest frame carries
-  // `overload` and for 1 s after, and the frame's `input_warning` beside it with the same hold. The state machine
-  // is lib/badges.ts; every frame that arrives feeds it, not only the drawn ones. `onVisible` tells the plot whether
-  // any badge stands, so its own top-left art can start below the badge row (doc/webui.md#vna-views).
+  // The plot's top-left corner badges: `OVLD` while the stream's newest frame carries `overload` and for 1 s after, and
+  // the frame's `input_warning` beside it with the same hold. The state machine is lib/badges.ts; every frame that
+  // arrives feeds it, not only the drawn ones. `onVisible` tells the plot whether any badge stands, so its own top-left
+  // art can start below the badge row.
   let {
     session,
     streamId,
@@ -23,8 +23,8 @@
   } = $props();
 
   let badges = $state<BadgeState>(no_badges);
-  // The verdict badges belong to the stream's limit lines and ripple tables: with none set, a stale verdict from
-  // before the deletion is not shown (doc/webui.md#screens).
+  // The verdict badges belong to the stream's limit lines and ripple tables: with none set, a stale verdict from before
+  // the deletion is not shown.
   const measure = $derived(measureOf(session));
   const hasLines = $derived((measure.of(streamId).limits?.length ?? 0) > 0);
   const hasRipple = $derived((measure.of(streamId).ripple?.length ?? 0) > 0);

@@ -1,8 +1,8 @@
 #ifndef RFBENCH_PLUGIN_SOAPY_FAKE_SOAPY_HPP
 #define RFBENCH_PLUGIN_SOAPY_FAKE_SOAPY_HPP
 
-// The fake of the Soapy interface for the unit tests (doc/plugins/soapy.md §2a): script, state and an ordered call log (with
-// the direction of every call, so ASoapyMakesNoTransmitCall can check) in one mutex-protected global that each test resets.
+// The fake of the Soapy interface for the unit tests: script, state and an ordered call log (with the direction of
+// every call, so ASoapyMakesNoTransmitCall can check) in one mutex-protected global that each test resets.
 
 #include <cmath>
 #include <complex>
@@ -31,7 +31,7 @@ struct Call {
   int direction;
 };
 
-// The format and kwargs one setup_stream call carried, so a test can check skipCal (§2b) and the wire format (§6d).
+// The format and kwargs one setup_stream call carried, so a test can check skipCal and the wire format.
 struct SetupCall {
   std::string format;
   std::map<std::string, std::string> kwargs;
@@ -44,13 +44,13 @@ struct Fake {
   std::map<std::string, std::string> hardware_info{{"name", "LimeSDR-USB"}, {"serial", "0009070602503135"}};
   std::size_t num_channels = 2;
   s::SoapyRangeList frequency_range{{70e6, 6e9, 0}};
-  s::SoapyRangeList sample_rate_range{{1, 20e6, 0}, {20e6 + 1, 61e6, 0}}; // a gap, as the device model §3 describes
+  s::SoapyRangeList sample_rate_range{{1, 20e6, 0}, {20e6 + 1, 61e6, 0}}; // a gap, as a device's sample rate range can carry
   s::SoapyRangeList bandwidth_range{{200e3, 28e6, 0}};
   s::SoapyRange gain_range{0, 72, 1};
   std::vector<std::string> gain_elements{"LNA", "TIA"};
   std::map<std::string, s::SoapyRange> gain_element_ranges{{"LNA", {0, 40, 1}}, {"TIA", {0, 20, 1}}, {"VGA", {0, 15, 1}}};
   std::vector<std::string> antennas{"LNAP", "LNAW", "BX"};
-  // what a channel other than 0 reports, so a test can check the schema follows the channel (§4)
+  // What a channel other than 0 reports, so a test can check the schema follows the channel
   std::vector<std::string> other_gain_elements{"LNA", "TIA", "VGA"};
   std::vector<std::string> other_antennas{"LNAP", "LNAW", "BX", "LNAH"};
   double full_scale = 32767;
@@ -62,10 +62,10 @@ struct Fake {
   double gain = 20;
   std::map<std::string, double> element_gains{{"LNA", 20}, {"TIA", 0}};
   std::string antenna = "LNAP";
-  // every set_frequency value in order, so a test can check the LOs a stepped sweep wrote (§3b step 8)
+  // Every set_frequency value in order, so a test can check the LOs a stepped sweep wrote
   std::vector<double> frequency_writes;
 
-  // ---- Q7f state (§2a): the corrections, the gain mode, the clocking, the settings, the sensors, the libiio ----
+  // ---- the receive controls: the corrections, the gain mode, the clocking, the settings, the sensors, the libiio ----
   // The Lime script's answers; set_pluto() turns the ones the module lacks off.
   bool has_dc_offset_mode = true;
   bool dc_offset_mode_auto = false;
@@ -91,11 +91,11 @@ struct Fake {
   std::map<std::string, s::SoapySensorInfo> channel_sensor_infos{
       {"lo_locked", {.is_bool = true, .unit = "", .name = "LO Locked"}}};
   std::map<std::string, std::string> channel_sensor_values{{"lo_locked", "true"}};
-  // the libiio context (§6f): present when iio_present, the attributes in iio_attrs keyed "device.attr" or
+  // The libiio context: present when iio_present, the attributes in iio_attrs keyed "device.attr" or
   // "device.channel.attr"; a test fills it for the Pluto over ip: and leaves it empty over usb
   bool iio_present = false;
   std::map<std::string, std::string> iio_attrs;
-  // every write_setting/write_device_setting call, so a test can check what reached the device (§5)
+  // Every write_setting/write_device_setting call, so a test can check what reached the device
   std::vector<std::pair<std::string, std::string>> setting_writes;
 
   // ---- read script ----
@@ -104,7 +104,7 @@ struct Fake {
   double tone_amplitude_mod = 0;  // the depth of the tone's amplitude modulation; the envelope is 1 + depth·cos(2π·rate·t)
   double tone_mod_rate_hz = 0;    // the modulation rate in Hz; t runs on the fake's stream clock
   int burst_reads = 0;            // the tone is on for the first n read_stream calls and off after; 0 keeps it on
-  double dc_amplitude = 0.0;      // a constant (DC) component at the LO, the spike the LO leakage makes (§3b)
+  double dc_amplitude = 0.0;      // a constant (DC) component at the LO, the spike the LO leakage makes
   double noise_sigma = 0;         // the per-component sigma of the Gaussian noise added to every sample; 0 adds none
   int overflow_nth = 0;           // the nth read_stream call returns SOAPY_SDR_OVERFLOW; 0 never
   bool block_reads = false;       // read_stream waits out its timeout instead of returning data
@@ -113,7 +113,7 @@ struct Fake {
   int read_count = 0;             // read_stream calls so far
   int setup_count = 0;            // setup_stream calls so far
   int activate_count = 0;         // activate_stream calls so far
-  std::string last_setup_format;  // the format of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16 (§6d)
+  std::string last_setup_format;  // the format of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16
   bool cs16_stream = false;       // set by the latest setup_stream, so read() fills the buffer the way the module does
   long long stream_time_ns = 1000000000; // the fake stream's clock, advanced by every read
 
@@ -186,8 +186,8 @@ struct Fake {
     stream_time_ns = 1000000000;
   }
 
-  // The Pluto-like script of the bench LibreSDR (doc/plugins/soapy.md §6b): one channel, the PGA element, the A_BALANCED
-  // antenna, the module's ranges, and the CS16 full scale 2048. Called after reset() by the plutosdr unit tests.
+  // The Pluto-like script of the bench LibreSDR: one channel, the PGA element, the A_BALANCED antenna, the module's
+  // ranges, and the CS16 full scale 2048. Called after reset() by the plutosdr unit tests.
   void set_pluto() {
     std::scoped_lock const lock{mutex};
     driver_key = "PlutoSDR";
@@ -210,8 +210,8 @@ struct Fake {
     gain = 20;
     element_gains = {{"PGA", 20}};
     antenna = "A_BALANCED";
-    // The module's Q7f answers (PlutoSDR_Settings.cpp): no DC offset mode, the gain mode yes, no clocking, no settings,
-    // the 14 sensors of listSensors, no channel sensors, and no libiio context until a test opens one (ip:).
+    // The module's answers (PlutoSDR_Settings.cpp): no DC offset mode, the gain mode yes, no clocking, no settings, the
+    // 14 sensors of listSensors, no channel sensors, and no libiio context until a test opens one (ip:).
     has_dc_offset_mode = false;
     has_gain_mode = true;
     gain_mode_auto = false; // the module's constructor sets the RX gain mode manual (PlutoSDR_Settings.cpp:45)
@@ -258,7 +258,7 @@ struct Fake {
     }
     return false;
   }
-  // True when every setup_stream the plugin made carried skipCal=true (§2b).
+  // True when every setup_stream the plugin made carried skipCal=true.
   [[nodiscard]] bool every_setup_skips_calibration() const {
     std::scoped_lock const lock{mutex};
     if (setups.empty()) {
@@ -487,7 +487,7 @@ public:
   }
   void close_stream(void *) override { fake().log("close_stream", -1); }
 
-  // The Q7f seam methods (§2a): each logs its call and answers the fake's scripted state.
+  // The receive-control seam methods: each logs its call and answers the fake's scripted state.
   bool has_dc_offset_mode(int direction, std::size_t) override {
     fake().log("has_dc_offset_mode", direction);
     return fake().has_dc_offset_mode;
@@ -664,14 +664,14 @@ public:
 };
 
 // The drivers the fake enumeration was asked for, so a discovery test can check it walked the plugin's driver list and
-// nothing else (doc/plugins/soapy.md §6e).
+// nothing else.
 inline std::vector<std::string> &pluto_enumerated() {
   static std::vector<std::string> asked;
   return asked;
 }
 
 // The fake enumeration of the plutosdr driver: the bench LibreSDR listed twice, once per transport, with the kwargs the
-// module's find produces (device, uri, label; no serial, no name — doc/plugins/soapy.md §6a). Empty for every other driver.
+// module's find produces (device, uri, label; no serial, no name). Empty for every other driver.
 inline std::vector<std::map<std::string, std::string>> pluto_enumerate(std::string const &driver) {
   pluto_enumerated().push_back(driver);
   if (driver != "plutosdr") {

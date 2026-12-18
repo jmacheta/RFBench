@@ -1,8 +1,8 @@
-// The server's layer-2 hardware tests (doc/server.md#tests, doc/development/hardware_bench.md#setup-names): the
-// LibreVNA's S21 of the thru (port 1 through 3 dB to port 2) divided by its stored memory reads ≈ 0 dB / 0° over the
-// sweep, through the manager's measure.store and the memory_math setting; and the FSH's own noise marker agrees with
-// the layer-2 noise marker over the quiet band fsh_input_10db. They skip unless
-// RFBENCH_HARDWARE=1 and RFBENCH_RF_SETUP names their setup; the fixtures end the devices at their end, also on failure.
+// The server's layer-2 hardware tests: the LibreVNA's S21 of the thru (port 1 through 3 dB to port 2) divided by its
+// stored memory reads ≈ 0 dB / 0° over the sweep, through the manager's measure.store and the memory_math setting; and
+// the FSH's own noise marker agrees with the layer-2 noise marker over the quiet band fsh_input_10db. They skip unless
+// RFBENCH_HARDWARE=1 and RFBENCH_RF_SETUP names their setup; the fixtures end the devices at their end, also on
+// failure.
 
 #include <gtest/gtest.h>
 
@@ -265,15 +265,14 @@ TEST_F(HwMeasure, ALibreVnaThruDividedByItsStoredMemoryReadsZero) {
   std::ranges::sort(phases);
   std::println("[M] the medians of the S21 divided by the memory: {:.2f} dB, {:.1f}°", magnitudes.at(magnitudes.size() / 2),
                phases.at(phases.size() / 2));
-  // The two sweeps differ by the receiver noise at the test's IF bandwidth (doc/server.md#tests).
+  // The two sweeps differ by the receiver noise at the test's IF bandwidth.
   EXPECT_NEAR(magnitudes.at(magnitudes.size() / 2), 0.0, 1.0) << "the median |S21| of the thru divided by its memory";
   EXPECT_NEAR(phases.at(phases.size() / 2), 0.0, 15.0) << "the median phase of the thru divided by its memory";
 }
 
-// The advanced tier: the FSH's own noise marker against the
-// layer-2 noise marker over the quiet band fsh_input_10db, 16 pairs per detector. It skips unless
-// RFBENCH_HARDWARE=1, RFBENCH_FSH_HOST names the unit and RFBENCH_RF_SETUP names the setup; the fixture closes the
-// device at its end, also on failure.
+// The advanced tier: the FSH's own noise marker against the layer-2 noise marker over the quiet band fsh_input_10db, 16
+// pairs per detector. It skips unless RFBENCH_HARDWARE=1, RFBENCH_FSH_HOST names the unit and RFBENCH_RF_SETUP names
+// the setup; the fixture closes the device at its end, also on failure.
 class HwMeasureFsh : public ::testing::Test {
 protected:
   void SetUp() override {

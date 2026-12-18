@@ -1,5 +1,5 @@
-# rfbench_add_plugin(<name> SOURCES ... [OUTPUT_DIRECTORY <dir>]): a plugin module rfbench_plugin_<name>.so, linked to the
-# device and transport libraries and exportable only through its entry point. See doc/server.md#files-at-run-time.
+# rfbench_add_plugin(<name> SOURCES ... [OUTPUT_DIRECTORY <dir>]): a plugin module rfbench_plugin_<name>.so, linked to
+# the device and transport libraries and exportable only through its entry point.
 function(rfbench_add_plugin name)
   cmake_parse_arguments(ARG "" "OUTPUT_DIRECTORY" "SOURCES" ${ARGN})
   if (ARG_UNPARSED_ARGUMENTS)

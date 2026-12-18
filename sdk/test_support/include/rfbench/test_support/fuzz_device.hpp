@@ -1,4 +1,4 @@
-// The host, the progress and the sink of the device fuzz targets (doc/development/building_and_testing.md#fuzzing).
+// The host, the progress and the sink of the device fuzz targets.
 #ifndef RFBENCH_TEST_SUPPORT_FUZZ_DEVICE_HPP
 #define RFBENCH_TEST_SUPPORT_FUZZ_DEVICE_HPP
 

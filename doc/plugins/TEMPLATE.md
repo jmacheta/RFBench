@@ -16,10 +16,10 @@ device does not report, firmware bugs and their workarounds.
 
 ## 4. Schema
 
-| Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Step |
+| Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 
-Every function of the device has a row; the Step column says when it is implemented.
+Every function of the device has a row; the Status column says whether it is implemented and, where it is not, why.
 
 ## 5. Tests
 

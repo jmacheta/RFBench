@@ -63,7 +63,7 @@
         {
             "name": "native-linux-coverage",
             "displayName": "[Coverage] Linux native (gcov)",
-            "description": "Unit tests instrumented for gcov; the report is made with gcovr (doc/development/building_and_testing.md)",
+            "description": "Unit tests instrumented for gcov; the report is made with gcovr",
             "inherits": "native-linux",
             "cacheVariables": {
                 "CMAKE_CXX_FLAGS": "--coverage -fprofile-update=atomic -g -O0",
@@ -77,7 +77,7 @@
         {
             "name": "native-linux-fuzz",
             "displayName": "[Fuzz] Linux native (clang, libFuzzer, ASan+UBSan)",
-            "description": "clang 21: the fuzz targets (fuzz/) as libFuzzer executables, the libraries with AddressSanitizer and UndefinedBehaviorSanitizer (doc/development/building_and_testing.md#fuzzing)",
+            "description": "clang 21: the fuzz targets (fuzz/) as libFuzzer executables, the libraries with AddressSanitizer and UndefinedBehaviorSanitizer",
             "inherits": "native-linux",
             "cacheVariables": {
                 "CMAKE_CXX_COMPILER": "clang++-21",

@@ -1,6 +1,6 @@
 /**
- * The keyboard on a focused plot (doc/webui.md#layer-2): what one key press does to the markers of one stream. Pure
- * functions, no Svelte; the caller sends the marker list with `measure.set` and the centre write as a device write.
+ * The keyboard on a focused plot: what one key press does to the markers of one stream. Pure functions, no Svelte; the
+ * caller sends the marker list with `measure.set` and the centre write as a device write.
  */
 
 import { addMarker, deleteMarker, nextMarkerId, placeMarker, type MarkerSetting } from "./measure";
@@ -18,7 +18,7 @@ export interface KeyContext {
   centre: number;         // the x window's centre, in its unit
 }
 
-/** The help line the plot's tooltip lists (doc/webui.md#layer-2). */
+/** The help line the plot's tooltip lists. */
 export const key_help = "←/→ move the marker · Shift+←/→ a tenth of the window · ↑/↓ next peak right/left · p peak · n new marker · Delete remove · c to centre";
 
 /**

@@ -1,6 +1,6 @@
-// The requests that reach the device (doc/server.md#threads): device.read, device.write, device.run and
-// operation.cancel. The controller's reads, writes, actions and cancels are enqueued on the runner under the manager
-// mutex; their done callbacks build the answer and put it in the client's queue.
+// The requests that reach the device: device.read, device.write, device.run and operation.cancel. The controller's
+// reads, writes, actions and cancels are enqueued on the runner under the manager mutex; their done callbacks build the
+// answer and put it in the client's queue.
 
 #include <algorithm>
 #include <memory>
@@ -328,7 +328,7 @@ void DeviceManager::Impl::do_run(ClientId const &client, std::weak_ptr<Client> c
       }
     }
   }
-  write_answer(answered); // the answer is queued before the mutex is released (doc/server.md)
+  write_answer(answered); // the answer is queued before the mutex is released
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id and params are different protocol fields; a wrapper type adds noise

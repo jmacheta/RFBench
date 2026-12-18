@@ -1,8 +1,8 @@
-// The plugin replayed against sessions recorded on the bench LibreVNA (doc/plugins/librevna.md §5): the recordings are
-// real sessions of the hardware tests, copied from the files they recorded, and replay strictly — a send that differs
-// from the recording fails the test. The steps of each test are the steps of the hardware test of the same name. The
-// replay tests use the recordings, not the fake device; the last one scripts a failing fake to check the error lines the
-// recorder writes. No hardware is touched.
+// The plugin replayed against sessions recorded on the bench LibreVNA: the recordings are real sessions of the hardware
+// tests, copied from the files they recorded, and replay strictly — a send that differs from the recording fails the
+// test. The steps of each test are the steps of the hardware test of the same name. The replay tests use the
+// recordings, not the fake device; the last one scripts a failing fake to check the error lines the recorder writes. No
+// hardware is touched.
 
 #include <filesystem>
 #include <fstream>
@@ -23,14 +23,14 @@ std::filesystem::path recording(std::string const &name) {
   return std::filesystem::path{RFBENCH_UT_LIBREVNA_DATA} / ("ALibreVna" + name + ".jsonl");
 }
 
-// Whether a recording was made before Q7d/Q7e: read({}) asks for the stored tables and the frequency correction
-// since (librevna.md §2c), and a recording whose sends carry none of those three request types is stale — the bench
-// re-makes it and the replay follows (librevna.md §5).
-bool recording_predates_q7d(std::filesystem::path const &path) {
+// Whether a recording predates the stored-table and frequency-correction reads: read({}) asks for those tables and the
+// correction, and a recording whose sends carry none of the three request types is stale — the bench re-makes it and
+// the replay follows.
+bool recording_predates_stored_table_reads(std::filesystem::path const &path) {
   std::ifstream file(path);
   std::string line;
-  bool saw_q7d_request = false;
-  while (std::getline(file, line) && !saw_q7d_request) {
+  bool saw_stored_table_request = false;
+  while (std::getline(file, line) && !saw_stored_table_request) {
     if (line.find(R"("dir":"tx")") == std::string::npos) {
       continue;
     }
@@ -40,9 +40,9 @@ bool recording_predates_q7d(std::filesystem::path const &path) {
     }
     // The type byte is the fourth of the packet: the hex characters 6-7 of the line's hex field.
     std::string const type_hex = line.substr(hex_start + 7 + 6, 2);
-    saw_q7d_request = type_hex == "10" || type_hex == "11" || type_hex == "15"; // RequestSourceCal, RequestReceiverCal, RequestFrequencyCorrection
+    saw_stored_table_request = type_hex == "10" || type_hex == "11" || type_hex == "15"; // RequestSourceCal, RequestReceiverCal, RequestFrequencyCorrection
   }
-  return !saw_q7d_request;
+  return !saw_stored_table_request;
 }
 
 // The value of a read as the type the test expects; a missing entry or the wrong type fails the test and the return is
@@ -87,8 +87,8 @@ TEST(LibreVna, ARecordedOpenOfTheBenchLibreVnaGivesItsSchema) {
   if (!std::filesystem::exists(recording("IsDiscoveredAndOpens"))) {
     GTEST_SKIP() << "the recording is re-made by the bench run";
   }
-  if (recording_predates_q7d(recording("IsDiscoveredAndOpens"))) {
-    GTEST_SKIP() << "the recording is re-made by the bench run (Q7d/Q7e reads)";
+  if (recording_predates_stored_table_reads(recording("IsDiscoveredAndOpens"))) {
+    GTEST_SKIP() << "the recording is re-made by the bench run (it predates the stored-table reads)";
   }
   Replayed session;
   ASSERT_TRUE(session.open("IsDiscoveredAndOpens"));

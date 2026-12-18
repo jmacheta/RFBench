@@ -1,6 +1,5 @@
-// The simulated network analyzer `sim:vna` (doc/plugins/sim.md): the LibreVNA's network analyzer schema and its
-// `s_parameters` stream, measuring the band-pass filter of vna_model.cpp with noise that follows the IF bandwidth and the
-// stimulus level.
+// The simulated network analyzer `sim:vna`: the LibreVNA's network analyzer schema and its `s_parameters` stream,
+// measuring the band-pass filter of vna_model.cpp with noise that follows the IF bandwidth and the stimulus level.
 
 #include "sim_internal.hpp"
 
@@ -162,11 +161,11 @@ public:
         if (stop == StopReason::close) {
           return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""});
         }
-        return Result<void>{}; // the sweep stays pending for the next acquire (§4.5)
+        return Result<void>{}; // the sweep stays pending for the next acquire
       }
       if (!pending.has_value()) {
         if (!continuous && !armed) {
-          return Result<void>{}; // stopped: the runner calls acquire again later (§4.5)
+          return Result<void>{}; // stopped: the runner calls acquire again later
         }
         armed = false;
         double const sweep_s = static_cast<double>(settings.points) / settings.if_bandwidth_hz / options.speed;
@@ -193,7 +192,7 @@ private:
   };
 
   /**
-   * The channel ids of the stream, in the device model's order.
+   * The channel ids of the stream.
    *
    * @param full whether all four S-parameters are measured
    *
@@ -266,7 +265,7 @@ private:
 
   /**
    * Applies one change: numbers outside their range are coerced to the nearest limit, a window edge past the other
-   * edge drags it along (device model §4.2).
+   * edge drags it along.
    *
    * @param id the parameter
    * @param value the requested value

@@ -1,14 +1,14 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, OwnServer, showRail } from "./helpers";
 
-// The VNA formats of the UI (doc/webui.md#vna-views, #layer-2): smoothing changing the drawn trace, a phase limit
-// line's PASS/FAIL badge, a ripple band's brackets and result, and the marker's impedance in the Smith chart's corner.
-// The spec runs its own server on 18980. Every test fails on a console error, a page error or an error banner.
+// The VNA formats of the UI: smoothing changing the drawn trace, a phase limit line's PASS/FAIL badge, a ripple band's
+// brackets and result, and the marker's impedance in the Smith chart's corner. The spec runs its own server on 18980.
+// Every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18980);
 const address = "sim:vna?speed=5";
-// The screenshots of the VNA scene: test-results by default, the Q9D_SHOTS directory when the environment sets one.
-const shots = process.env.Q9D_SHOTS ?? "test-results";
+// The screenshots of the VNA scene: test-results by default, the SHOT_DIR directory when the environment sets one.
+const shots = process.env.SHOT_DIR ?? "test-results";
 
 const test = base.extend<{ problems: string[] }>({
   problems: [
@@ -47,7 +47,7 @@ async function openVna(page: Page): Promise<void> {
   await expect(page.locator("section.tile")).toHaveCount(4);
 }
 
-/** Opens the Measure chip of the VNA card and one of its sections; the card shows one chip at a time (doc/webui.md#workspace). */
+/** Opens the Measure chip of the VNA card and one of its sections; the card shows one chip at a time. */
 async function openMeasure(page: Page, section: "limit-lines" | "ripple"): Promise<Locator> {
   await showRail(page);
   const vna = card(page, address);
@@ -162,8 +162,8 @@ for (const [width, height] of [[1920, 1080], [1366, 768]] as const) {
     await expect(page.getByTestId("limit-badge").first()).toHaveAttribute("data-passed", "false");
     await expect(page.getByTestId("ripple-badge").first()).toHaveAttribute("data-passed", "false");
     await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
-    await page.screenshot({ path: `${shots}/q9d-measure-${width}x${height}.png` });
-    // The Traces chip: the Data section with smoothing on; the card shows one chip at a time (doc/webui.md#workspace).
+    await page.screenshot({ path: `${shots}/measure-${width}x${height}.png` });
+    // The Traces chip: the Data section with smoothing on; the card shows one chip at a time.
     const vna = card(page, address);
     await vna.getByRole("button", { name: "Traces", exact: true }).click();
     await vna.locator("[data-trace-data] .shexpand").click();
@@ -173,6 +173,6 @@ for (const [width, height] of [[1920, 1080], [1366, 768]] as const) {
     await expect(vna.locator("[data-trace-data] .st")).toContainText("smooth 40%");
     await expect(page.getByTestId("ripple-badge").first()).toHaveAttribute("data-passed", "false");
     await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
-    await page.screenshot({ path: `${shots}/q9d-data-${width}x${height}.png` });
+    await page.screenshot({ path: `${shots}/data-${width}x${height}.png` });
   });
 }

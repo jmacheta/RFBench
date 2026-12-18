@@ -25,9 +25,9 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import { isSParameterStream } from "./lib/vna";
 
-  // The Measure chip of a device card (doc/webui.md#layer-2): the measurements layer 2 computes as a select, the
-  // chosen one's settings in the chip grid, the newest frame's result as a compact table, and the stream's limit
-  // lines with their verdicts. Nothing mock: a measurement the server does not compute is not listed.
+  // The Measure chip of a device card: the measurements layer 2 computes as a select, the chosen one's settings in the
+  // chip grid, the newest frame's result as a compact table, and the stream's limit lines with their verdicts. Nothing
+  // mock: a measurement the server does not compute is not listed.
   let { session }: { session: DeviceSession } = $props();
 
   const measure = $derived(measureOf(session));
@@ -69,7 +69,7 @@
   );
   const list = $derived(measurementsFor(pointUnit, sParameter));
   const chosen = $derived(list.find((descriptor) => descriptor.id === settings.measurement?.id) ?? null);
-  // The OBW's mode select and the result table's rows (doc/webui.md#layer-2).
+  // The OBW's mode select and the result table's rows.
   const obwMode = $derived(settings.measurement?.mode ?? "percent");
   const rows = $derived(measurementRows(result, pointUnit, frame?.channels[0]?.unit ?? ""));
   // The threshold's unit column: the newest frame's channel unit, dBm until a frame arrives.
@@ -186,7 +186,7 @@
     void measure.update(stream, { measurement: { ...held, mode: mode === "db_down" ? "db_down" : "percent" } });
   }
 
-  /** Adds an adjacent channel at the main channel's width (doc/webui.md#layer-2). */
+  /** Adds an adjacent channel at the main channel's width. */
   function addAdjacent(): void {
     const held = settings.measurement;
     if (held === undefined) {
@@ -221,7 +221,7 @@
     void measure.update(stream, { measurement: { ...held, adjacent } });
   }
 
-  /** Adds a limit line across the newest frame's window, in the frame's channel unit — `dB` on a complex channel (doc/webui.md#layer-2). */
+  /** Adds a limit line across the newest frame's window, in the frame's channel unit — `dB` on a complex channel. */
   function addLine(): void {
     fieldError = "";
     const xs = frame === null ? [] : axisValues(frame.header.x);
@@ -232,12 +232,15 @@
     measure.addLimitLine(stream, from, to, unit);
   }
 
-  /** A band's max unit column: the unit the server reports for the table in `ripple.tables[].unit`, the format's unit until a frame carries one (doc/measurement.md#ripple-limits). */
+  /**
+   * A band's max unit column: the unit the server reports for the table in `ripple.tables[].unit`, the format's unit
+   * until a frame carries one.
+   */
   function rippleUnit(table: RippleTableSetting): string {
     return header?.ripple?.tables.find((candidate) => candidate.id === table.id)?.unit ?? sFormatUnit(table.format ?? "logmag");
   }
 
-  /** A number box's text in its unit: the SI mantissa for an `s` or `Hz` unit, the plain formatter's for the rest (doc/webui.md#screens). */
+  /** A number box's text in its unit: the SI mantissa for an `s` or `Hz` unit, the plain formatter's for the rest. */
   function unitParts(unit: string, value: number): { mantissa: string; unit: string } {
     return unit === "s" || unit === "Hz" ? formatSI(value, unit) : formatParts(value, unit);
   }
@@ -271,7 +274,7 @@
     measure.patchLimitLine(stream, line.id, { points: line.points.map((point, at) => (at === index ? { ...point, [which]: value } : point)) });
   }
 
-  // The ripple tables of the stream (doc/webui.md#layer-2): up to eight, edited in their own section.
+  // The ripple tables of the stream: up to eight, edited in their own section.
   const rippleTables = $derived(settings.ripple ?? []);
   let openRipple = $state(false);
   let rippleInput = $state<HTMLInputElement | undefined>(undefined);
@@ -906,7 +909,7 @@
   p.message {
     color: #d13c1e;
   }
-  /* The Limit lines section (doc/webui.md#layer-2), in the sections' style of the Traces card. */
+  /* The Limit lines section, in the sections' style of the Traces card. */
   .sect {
     display: flex;
     flex-direction: column;

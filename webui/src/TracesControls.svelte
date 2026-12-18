@@ -19,10 +19,10 @@
   import type { Tile } from "./lib/layout";
   import { shownChannels, timeBoxRule } from "./lib/vna";
 
-  // The Traces chip of a device card (doc/webui.md#layer-2): the device's own traces as sections set up by the
-  // schema's trace parameters, "+ Add trace" for the server-computed traces up to T6 in total, and the memory
-  // sections under them. The stream select is shared with the Measure key. `timeTile` is the device's first Time
-  // domain tile: its Distance switch and channel decide the unit and the distance rule the time boxes follow.
+  // The Traces chip of a device card: the device's own traces as sections set up by the schema's trace parameters, "+
+  // Add trace" for the server-computed traces up to T6 in total, and the memory sections under them. The stream select
+  // is shared with the Measure key. `timeTile` is the device's first Time domain tile: its Distance switch and channel
+  // decide the unit and the distance rule the time boxes follow.
   let { session, timeTile = undefined }: { session: DeviceSession; timeTile?: Tile } = $props();
 
   const measure = $derived(measureOf(session));
@@ -33,7 +33,7 @@
   const channels = $derived(streams.find((candidate) => candidate.id === stream)?.channels ?? []);
   const dev = $derived(measure.devTraces(stream));
   const devNumbers = $derived(new Set(dev.map((entry) => entry.number)));
-  // The sections: the device's traces first, then the server's, in trace order (doc/webui.md#layer-2).
+  // The sections: the device's traces first, then the server's, in trace order.
   const sections = $derived.by(() => {
     const out: { trace: TraceSetting; kind: "dev" | "srv" }[] = [];
     for (const entry of dev) {
@@ -49,7 +49,7 @@
     }
     return out;
   });
-  // The memory slots, in slot order: every slot is a section, the empty ones reading "empty" (doc/webui.md#layer-2).
+  // The memory slots, in slot order: every slot is a section, the empty ones reading "empty".
   const memories = $derived(memory_slots);
   // The open sections of this chip; the state lives here, not in the settings.
   let openSects = $state<Record<string, boolean>>({});
@@ -68,7 +68,7 @@
     }
   }
 
-  /** The math options of a server trace: none, the two trace maths and the memory one (doc/webui.md#layer-2). */
+  /** The math options of a server trace: none, the two trace maths and the memory one. */
   const mathOptions = [
     { value: "", label: "None" },
     { value: "sub", label: "Ta − Tb" },
@@ -116,7 +116,7 @@
   let complex = $state(false);
   let memoryReason = $state("");
   // The transform's time grid and the time of its highest peak, from the newest frame that computed one: the time
-  // boxes' placeholders read the grid's ends and the gate's first tick seeds around the peak (doc/webui.md#vna-views).
+  // boxes' placeholders read the grid's ends and the gate's first tick seeds around the peak.
   let timeGrid = $state<{ lo: number; hi: number; peakTime: number } | null>(null);
   // The stream's frequency step, so the gate's first tick has a valid seed before any frame carried a transform.
   let freqStep = $state(0);
@@ -175,7 +175,7 @@
     });
   });
 
-  // The Data section's smoothing and group delay aperture (doc/measurement.md#smoothing, #group-delay).
+  // The Data section's smoothing and group delay aperture.
   const smoothing = $derived(settings.smoothing ?? 0);
   const delayUnit = $derived(settings.delay_aperture_unit ?? "pts");
   const delayValue = $derived(settings.delay_aperture ?? 2);
@@ -241,8 +241,8 @@
     void measure.update(stream, { delay_aperture: delayValue, delay_aperture_unit: unit === "hz" ? "hz" : "pts" });
   }
 
-  // The Data section's time domain (doc/measurement.md#time-domain): the stream's transform settings, every field at
-  // its default until the user changes it, and sent whole so the server's defaults and the chip's agree.
+  // The Data section's time domain: the stream's transform settings, every field at its default until the user changes
+  // it, and sent whole so the server's defaults and the chip's agree.
   const time_defaults: TimeDomainSetting = {
     mode: "off",
     window: "rect",
@@ -255,8 +255,8 @@
   const time = $derived(settings.time_domain ?? time_defaults);
   const gate = $derived(time.gate ?? gate_defaults);
   // The unit the group's four time boxes are typed in and the distance rule that converts it: the device's first Time
-  // domain tile's Distance switch and shown channel, the same resolution the view follows (doc/webui.md#vna-views).
-  // A UI preference only — the server's time domain always takes seconds.
+  // domain tile's Distance switch and shown channel, the same resolution the view follows. A UI preference only — the
+  // server's time domain always takes seconds.
   const shownTimeChannel = $derived(
     shownChannels(timeTile === undefined ? {} : { channel: timeTile.settings.channel }, channels, false, true)[0] ?? "",
   );
@@ -375,7 +375,7 @@
   /**
    * Turns the gate on or off: a tick on an interval already above its start keeps it, and a tick on an invalid one
    * seeds a valid interval around the transform's highest peak, so the first tick never sends a gate the server
-   * refuses (doc/webui.md#vna-views).
+   * refuses.
    *
    * @param checked the box's new state
    */
@@ -394,7 +394,7 @@
       return;
     }
     if (freqStep > 0) {
-      // Before a frame carried the transform, 0…1/(10Δf) is a valid seed for any grid (doc/webui.md#vna-views).
+      // Before a frame carried the transform, 0…1/(10Δf) is a valid seed for any grid.
       commitGate({ on: true, start: 0, stop: 1 / (10 * freqStep) });
       return;
     }

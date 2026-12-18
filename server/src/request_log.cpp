@@ -1,6 +1,6 @@
-// The answering and the logging of requests (doc/server.md#logging): one answer queued under the manager mutex carries
-// its log line, which the caller writes after it released the mutex; and the frame statistics thread, one line per
-// watched device every stats_period.
+// The answering and the logging of requests: one answer queued under the manager mutex carries its log line, which the
+// caller writes after it released the mutex; and the frame statistics thread, one line per watched device every
+// stats_period.
 
 #include <chrono>
 #include <cmath>
@@ -35,7 +35,7 @@ std::string answer_line(ClientId const &client, RequestLog const &log, std::stri
          " ms";
 }
 
-// One line of a device's frame statistics for the window that just ended (doc/server.md#logging).
+// One line of a device's frame statistics for the window that just ended.
 std::string statistics_line(std::string const &device_id, std::string const &address, FrameStats const &stats) {
   auto const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - stats.window_begin).count();
   auto const frames = static_cast<double>(stats.frames);

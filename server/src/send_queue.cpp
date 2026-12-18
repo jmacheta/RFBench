@@ -1,5 +1,5 @@
-// The per-client send queue (doc/server.md#send-queue-per-client): text messages are never dropped and device.values of
-// one device are merged per id; per (device, stream) the newest frame waits and a stream set to "none" is dropped.
+// The per-client send queue: text messages are never dropped and device.values of one device are merged per id; per
+// (device, stream) the newest frame waits and a stream set to "none" is dropped.
 
 #include <algorithm>
 #include <chrono>

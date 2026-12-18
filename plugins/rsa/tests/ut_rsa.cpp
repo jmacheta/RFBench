@@ -1,5 +1,5 @@
-// The rsa plugin on the scripted fake of the vendor library (doc/plugins/rsa.md §2b): statuses and values are scripted and every call is
-// logged with its arguments. No test needs the analyzer.
+// The rsa plugin on the scripted fake of the vendor library: statuses and values are scripted and every call is logged
+// with its arguments. No test needs the analyzer.
 
 #include <array>
 #include <atomic>
@@ -414,8 +414,8 @@ TEST_F(Rsa, ARsaRefusesLibraryVersion2_0_0096) {
 
 TEST_F(Rsa, ARsaOpensIntoTheAnalyzer) {
   open();
-  // P5z (device model §4): the open reads every value with the library's getters and changes nothing — no preset,
-  // no default, no output switched off, no stop of a running measurement.
+  // The open reads every value with the library's getters and changes nothing — no preset, no default, no output
+  // switched off, no stop of a running measurement.
   std::vector<std::string> const expected = {
       "DEVICE_GetAPIVersion", "DEVICE_Search", "DEVICE_Connect", "DEVICE_GetInfo", "TRKGEN_GetHwInstalled", "GNSS_GetHwInstalled",
       "CONFIG_GetMinCenterFreq", "CONFIG_GetMaxCenterFreq", "SPECTRUM_GetLimits", "IQBLK_GetMinIQBandwidth", "IQBLK_GetMaxIQBandwidth", "IQSTREAM_GetMinAcqBandwidth", "IQSTREAM_GetMaxAcqBandwidth",
@@ -433,8 +433,8 @@ TEST_F(Rsa, ARsaOpensIntoTheAnalyzer) {
   EXPECT_EQ(claimed_serial(), (std::optional<std::string>{serial}));
 }
 
-// P5z (device model §4): the open switches no output off — a generator or GNSS power the device holds is read,
-// not switched, and no value stays on fails the open.
+// The open switches no output off — a generator or GNSS power the device holds is read, not switched, and no value
+// stays on fails the open.
 TEST_F(Rsa, ARsaOpenSwitchesNoOutputOff) {
   fake().generator_on = true;
   fake().gnss_power_on = true;
@@ -576,8 +576,8 @@ TEST_F(Rsa, ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopDisconnectOnTheThr
   device.reset();
   EXPECT_LT(std::chrono::steady_clock::now() - started, 200ms) << "close does not wait for the disconnect";
   ASSERT_TRUE(wait_for([] { return fake().count_of("DEVICE_Disconnect") == 1; }));
-  // P5z (device model §4): close ends the session only — it stops the plugin's own running acquisition and
-  // disconnects; it switches no output off.
+  // Close ends the session only — it stops the plugin's own running acquisition and disconnects; it switches no output
+  // off.
   EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_Stop", "DEVICE_Disconnect"}));
   EXPECT_FALSE(wait_until_released(50ms));
   EXPECT_EQ(claimed_serial(), (std::optional<std::string>{serial}));
@@ -659,8 +659,8 @@ TEST_F(Rsa, ARsaWritesAndReadsBackEveryParameter) {
   EXPECT_EQ(parameter_of(dev().schema(), "detector")->choices.at(2).label, "RMS");
 }
 
-// Q7h (rsa.md §4): vbw and vbw.enabled go into the one SPECTRUM_SetSettings; the read-back is Spectrum_Settings.vbw
-// (the fake's actualVBW reads 0, as the bench's does); a vbw outside minVBW..maxVBW is coerced.
+// Vbw and vbw.enabled go into the one SPECTRUM_SetSettings; the read-back is Spectrum_Settings.vbw (the fake's
+// actualVBW reads 0, as the bench's does); a vbw outside minVBW..maxVBW is coerced.
 TEST_F(Rsa, ARsaWritesAndReadsBackTheVbw) {
   open();
   EXPECT_EQ(std::get<bool>(*find(values({"vbw.enabled"}), "vbw.enabled")), false);
@@ -694,8 +694,8 @@ TEST_F(Rsa, ARsaWritesAndReadsBackTheVbw) {
   EXPECT_DOUBLE_EQ(vbw->ranges.at(0).max, 10e6);
 }
 
-// Q7h: trace[2] and trace[3] are one SPECTRUM_SetTraceType each; enabling one is a schema change, the stream's
-// channels follow, and a frame carries exactly the enabled traces, each read by its own SPECTRUM_GetTrace.
+// `trace[2]` and `trace[3]` are one SPECTRUM_SetTraceType each; enabling one is a schema change, the stream's channels
+// follow, and a frame carries exactly the enabled traces, each read by its own SPECTRUM_GetTrace.
 TEST_F(Rsa, ARsaTracesTwoAndThreeAreSchemaChangesAndFramesCarryTheEnabledOnes) {
   open();
   auto const channels = [&] { return dev().schema().streams.at(0).channels; };
@@ -751,8 +751,8 @@ TEST_F(Rsa, ARsaTracesTwoAndThreeAreSchemaChangesAndFramesCarryTheEnabledOnes) {
   EXPECT_EQ(result_for(bad, "trace[3].detector").outcome, Outcome::rejected);
 }
 
-// Q7h (device model §5 Units): unit.power sends the vendor unit in SPECTRUM_SetSettings and is a schema change; the
-// reference level converts between dBm (the API) and the unit at 50 ohm; the frame channel carries the unit symbol.
+// `unit.power` sends the vendor unit in SPECTRUM_SetSettings and is a schema change; the reference level converts
+// between dBm (the API) and the unit at 50 ohm; the frame channel carries the unit symbol.
 TEST_F(Rsa, ARsaUnitPowerSendsTheVendorUnitConvertsTheReferenceLevelAndLabelsTheFrame) {
   open();
   struct Row {
@@ -819,7 +819,7 @@ TEST_F(Rsa, ARsaUnitPowerSendsTheVendorUnitConvertsTheReferenceLevelAndLabelsThe
   EXPECT_NEAR(real(values({"display.range"}), "display.range"), 100.0, 0) << "dB values stay dB";
 }
 
-// Q7h: generator.frequency is the read-only center frequency, present with the generator only.
+// `generator.frequency` is the read-only center frequency, present with the generator only.
 TEST_F(Rsa, ARsaGeneratorFrequencyFollowsTheCenterAndIsAbsentWithoutAGenerator) {
   open();
   EXPECT_DOUBLE_EQ(real(values({"generator.frequency"}), "generator.frequency"), 1.5e9);
@@ -840,8 +840,8 @@ TEST_F(Rsa, ARsaGeneratorFrequencyFollowsTheCenterAndIsAbsentWithoutAGenerator) 
   EXPECT_EQ(parameter_of(dev().schema(), "generator.frequency"), nullptr);
 }
 
-// Q7h (rsa.md §4, unverified on hardware): the five trigger entries send one TRIG_Set each with its vendor enum or
-// number, the read-back equals the request; the position is coerced to the plugin's 0-100 before the call.
+// Unverified on hardware: the five trigger entries send one TRIG_Set each with its vendor enum or number, the read-back
+// equals the request; the position is coerced to the plugin's 0-100 before the call.
 TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
   open();
   struct Row {
@@ -920,8 +920,8 @@ TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
   EXPECT_EQ(result_for(rejected, "trigger.level").outcome, Outcome::rejected);
   EXPECT_TRUE(fake().calls().empty());
 
-  // The write stops a pending acquisition like any other vendor-call entry (§2e step 2), and its read-back carries
-  // the five trigger Gets.
+  // The write stops a pending acquisition like any other vendor-call entry, and its read-back carries the five trigger
+  // Gets.
   fake().ready_after = 1000;
   probe.pause_after_waits(1);
   ASSERT_TRUE(dev().acquire(probe).has_value());
@@ -975,8 +975,8 @@ TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {
   EXPECT_EQ(result_for(report, "sweep.span").outcome, Outcome::applied);
 }
 
-// Device model §4.2 (P5u): a number outside a parameter's range is coerced to the nearest limit, and the result
-// carries the value applied; the device then holds that value.
+// A number outside a parameter's range is coerced to the nearest limit, and the result carries the value applied; the
+// device then holds that value.
 TEST_F(Rsa, ARsaCoercesNumbersOutsideTheirRanges) {
   open();
   // A written sweep value outside its own range is clamped; the sweep call goes out with the clamped value. The order
@@ -1012,8 +1012,8 @@ TEST_F(Rsa, ARsaCoercesNumbersOutsideTheirRanges) {
   EXPECT_TRUE(mutating(fake().calls()).empty());
 }
 
-// §2e: an edge entry that would leave start above stop is coerced: the written edge wins, the other moves toward it,
-// the span is minSpan; the sweep call is sent. The library holds exactly this window (bench 2026-12-18, rsa.md §4).
+// An edge entry that would leave start above stop is coerced: the written edge wins, the other moves toward it, the
+// span is minSpan; the sweep call is sent. The library holds exactly this window.
 TEST_F(Rsa, ARsaCoercesAWindowWithStartAboveStop) {
   open();
   // A start above the stop collapses the window onto the written start, span minSpan (the fake's 1000 Hz).
@@ -1040,7 +1040,7 @@ TEST_F(Rsa, ARsaCoercesAWindowWithStartAboveStop) {
   EXPECT_DOUBLE_EQ(real(low, "sweep.stop"), 1e9);
   EXPECT_DOUBLE_EQ(real(low, "sweep.span"), 1000);
 
-  // A coerced window whose center falls outside the library's ranges rejects every sweep entry (§2e).
+  // A coerced window whose center falls outside the library's ranges rejects every sweep entry.
   fake().clear_calls();
   auto const outside = written({{Id{"sweep.start"}, Value{7.5e9 + 4}}}); // inside the edge range, past the max center
   EXPECT_EQ(result_for(outside, "sweep.start").outcome, Outcome::rejected) << result_for(outside, "sweep.start").message;
@@ -1048,8 +1048,8 @@ TEST_F(Rsa, ARsaCoercesAWindowWithStartAboveStop) {
   EXPECT_FALSE(contains(mutating(fake().calls()), "CONFIG_SetCenterFreq")) << "no sweep call";
 }
 
-// §4: the display range is plugin-side: the default 100, a write that makes no vendor call, and a value outside
-// 10-200 coerced to the limit (device model §4.2).
+// The display range is plugin-side: the default 100, a write that makes no vendor call, and a value outside 10-200
+// coerced to the limit.
 TEST_F(Rsa, ARsaWritesDisplayRangeWithoutAVendorCall) {
   open();
   auto const initial = values({"display.range"});
@@ -1073,7 +1073,7 @@ TEST_F(Rsa, ARsaWritesDisplayRangeWithoutAVendorCall) {
 }
 
 // A second `generator.output: true` while the output is already on changes nothing: the display range stands in the
-// read and out of `changed` (the no-call op is dispatched by its entry id, §4).
+// read and out of `changed` (the no-call op is dispatched by its entry id).
 TEST_F(Rsa, ARsaWritingGeneratorOutputOnAgainKeepsTheDisplayRange) {
   open();
   written({{Id{"generator.level"}, Value{-25.0}}});
@@ -1106,8 +1106,8 @@ TEST_F(Rsa, ARsaAttenuationWhileAutoIsRejectedAndAfterSwitchingItOffInTheSameWri
   EXPECT_DOUBLE_EQ(fake().attenuator, -10.0);
 }
 
-// Q17b (rsa.md §2j): max_input_level is the data sheet's rule of the attenuation and the center the device holds; a write
-// that moves the rule's inputs reports the new value.
+// `max_input_level` is the data sheet's rule of the attenuation and the center the device holds; a write that moves the
+// rule's inputs reports the new value.
 TEST_F(Rsa, ARsaMaximumInputFollowsTheAttenuationAndTheCenter) {
   open();
   auto const maximum = [&] { return std::get<double>(values({Id{"max_input_level"}}).at(0).second); };
@@ -1292,8 +1292,7 @@ TEST_F(Rsa, ARsaGeneratorRulesForLevelAndSwitchOn) {
   EXPECT_NE(result_for(report, "generator.output").message.find("set generator.level first"), std::string::npos);
   EXPECT_TRUE(mutating(fake().calls()).empty());
 
-  // P5z (device model §4.2): a level above -3 dBm is applied as the device takes it — the plugin adds no limit of
-  // its own; NaN is rejected.
+  // A level above -3 dBm is applied as the device takes it — the plugin adds no limit of its own; NaN is rejected.
   for (double level : {-2.9, 0.0}) {
     report = written({{Id{"generator.level"}, Value{level}}});
     EXPECT_EQ(result_for(report, "generator.level").outcome, Outcome::applied) << level;
@@ -1648,8 +1647,8 @@ TEST_F(Rsa, ARsaAcquisitionOfTenMinutesEndsInATimeoutAndKeepsTheAcquisitionPendi
   EXPECT_FALSE(contains(fake().calls(), "DEVICE_Stop"));
 }
 
-// Q7h (rsa.md §2f): a triggered acquisition that waits stays responsive: acquire returns without a frame after the
-// trigger wait slice and the next call waits for the same acquisition; a read ends it with DEVICE_Stop instead of waiting.
+// A triggered acquisition that waits stays responsive: acquire returns without a frame after the trigger wait slice and
+// the next call waits for the same acquisition; a read ends it with DEVICE_Stop instead of waiting.
 TEST_F(Rsa, ARsaTriggeredAcquisitionWaitsWithoutBlockingAndAReadEndsIt) {
   open();
   ASSERT_EQ(written({{Id{"trigger.mode"}, Value{"normal"}}}).results.at(0).outcome, Outcome::applied);
@@ -1725,8 +1724,8 @@ TEST_F(Rsa, ARsaVendorStatusesMapToErrorCodes) {
   }
 }
 
-// Q7i (rsa.md §4): the source reads and writes through the vendor enum; what the bench's device did with a source it
-// could not take (2026-12-14) is the fake's behavior.
+// The source reads and writes through the vendor enum; what the bench's device did with a source it could not take
+// (2026-12-14) is the fake's behavior.
 TEST_F(Rsa, ARsaClockSourceWritesReadsBackAndReportsWhatTheDeviceDidNotTake) {
   open();
   Schema const schema_copy = dev().schema(); // schema() returns a copy: keep it alive while a pointer into it is used
@@ -1770,8 +1769,8 @@ TEST_F(Rsa, ARsaClockSourceWritesReadsBackAndReportsWhatTheDeviceDidNotTake) {
   EXPECT_EQ(result_for(written({{Id{"clock.source"}, Value{true}}}), "clock.source").outcome, Outcome::rejected);
 }
 
-// Q7i: the receiver switch, the satellite system (no value while the receiver is off: 107), the antenna power as a
-// write, and the two corrections with their status values.
+// The receiver switch, the satellite system (no value while the receiver is off: 107), the antenna power as a write,
+// and the two corrections with their status values.
 TEST_F(Rsa, ARsaGnssReceiverSystemAntennaAndCorrectionsReadAndWrite) {
   open();
   EXPECT_EQ(parameter_of(dev().schema(), "gps.receiver")->access, Access::read_write);
@@ -1834,7 +1833,7 @@ TEST_F(Rsa, ARsaGnssReceiverSystemAntennaAndCorrectionsReadAndWrite) {
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(values({"gnss.system"}), "gnss.system")));
 }
 
-// Q7i: the position comes from the GGA sentences of GNSS_GetNavMessageData: the fix is none until a GGA reports a quality
+// The position comes from the GGA sentences of GNSS_GetNavMessageData: the fix is none until a GGA reports a quality
 // above 0, the last sentence of a read wins, a sentence split across two reads is joined, and a bad checksum or another
 // sentence is ignored.
 TEST_F(Rsa, ARsaPositionComesFromTheGgaSentencesOfTheNavMessageBuffer) {
@@ -1914,7 +1913,7 @@ TEST_F(Rsa, ARsaPositionComesFromTheGgaSentencesOfTheNavMessageBuffer) {
   EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(gone, "position.latitude")));
 }
 
-// Q7i: the status poll of the stopped device reads the buffer and reports a position that arrived.
+// The status poll of the stopped device reads the buffer and reports a position that arrived.
 TEST_F(Rsa, ARsaStatusPollReportsAPositionThatArrived) {
   fake().gnss_enabled = true;
   open();
@@ -1939,7 +1938,7 @@ TEST_F(Rsa, ARsaReadsTheReferenceTimeSource) {
   EXPECT_EQ(parameter_of(dev().schema(), "status.reference_time_source")->access, Access::read);
 }
 
-// Q7i: the power rows exist only when POWER_GetStatus succeeds at open; the bench's 3502 leaves them out and the open
+// The power rows exist only when POWER_GetStatus succeeds at open; the bench's 3502 leaves them out and the open
 // succeeds.
 TEST_F(Rsa, ARsaPowerRowsExistOnlyWhenPowerStatusAnswersAtOpen) {
   open();
@@ -1970,7 +1969,7 @@ TEST_F(Rsa, ARsaPowerRowsExistOnlyWhenPowerStatusAnswersAtOpen) {
   EXPECT_EQ(result_for(written({{Id{"status.battery_level"}, Value{1.0}}}), "status.battery_level").outcome, Outcome::rejected);
 }
 
-// Q7i: a failure of POWER_GetStatus of the disconnected kind fails the open; any other status leaves the rows out.
+// A failure of POWER_GetStatus of the disconnected kind fails the open; any other status leaves the rows out.
 TEST_F(Rsa, ARsaPowerStatusOfAnotherFailureLeavesTheRowsOutAndADisconnectFailsTheOpen) {
   fake().power_status = 3603;
   open();
@@ -1984,7 +1983,7 @@ TEST_F(Rsa, ARsaPowerStatusOfAnotherFailureLeavesTheRowsOutAndADisconnectFailsTh
   ASSERT_TRUE(wait_until_released(5s));
 }
 
-// Q7i: every frame updates the flags of its acqDataStatus and the event status; a change goes to Sink::changed, a repeat
+// Every frame updates the flags of its acqDataStatus and the event status; a change goes to Sink::changed, a repeat
 // does not, and frame.info keeps acq_status.
 TEST_F(Rsa, ARsaAcquisitionFlagsAndEventsFollowEveryFrameAndAreReportedWhenTheyChange) {
   open();
@@ -2038,7 +2037,7 @@ TEST_F(Rsa, ARsaAcquisitionFlagsAndEventsFollowEveryFrameAndAreReportedWhenTheyC
   EXPECT_FALSE(std::get<bool>(*find(changed[1].first, "status.event_1pps")));
 }
 
-// Q7i: a read that finishes a pending acquisition takes the frame's flags too; the held frame's delivery reports them.
+// A read that finishes a pending acquisition takes the frame's flags too; the held frame's delivery reports them.
 TEST_F(Rsa, ARsaFlagsOfAFrameFinishedByAReadAreReportedWhenItsFrameIsDelivered) {
   open();
   fake().ready_after = 3;
@@ -2054,8 +2053,8 @@ TEST_F(Rsa, ARsaFlagsOfAFrameFinishedByAReadAreReportedWhenItsFrameIsDelivered) 
   EXPECT_TRUE(std::get<bool>(*find(probe.changed_values()[0].first, "status.adc_overrange")));
 }
 
-// Q7i (rsa.md §2i): the align action stops the acquisition like a write, announces the deaf time, runs the alignment and
-// reads the status back; it is not cancellable and carries the confirmation text.
+// The align action stops the acquisition like a write, announces the deaf time, runs the alignment and reads the status
+// back; it is not cancellable and carries the confirmation text.
 TEST_F(Rsa, ARsaAlignStopsTheAcquisitionRunsTheAlignmentAndReadsTheStatusBack) {
   open();
   auto const schema = dev().schema();
@@ -2095,7 +2094,7 @@ TEST_F(Rsa, ARsaAlignStopsTheAcquisitionRunsTheAlignmentAndReadsTheStatusBack) {
   EXPECT_EQ(probe.not_busy_count(), not_busy_before + 3) << "busy ends on a failure too";
 }
 
-// ---- zero span from the IQ block (rsa.md §4) ----
+// ---- zero span from the IQ block ----
 
 TEST_F(Rsa, ARsaSpanZeroIsZeroSpanItsWindowIsTheCenterAndItConfiguresTheIqBlock) {
   open();
@@ -2238,7 +2237,7 @@ TEST_F(Rsa, ARsaZeroSpanFlagsFollowTheIqBlockStatusAndTheSpectrumComesBackWithAS
 }
 
 
-// ---- the IQ mode (rsa.md §4 IQ mode) ----
+// ---- the IQ mode ----
 
 TEST_F(Rsa, ARsaIqModeIsAModeWriteThatSwapsTheSpectrumForTheIqStreamAndBack) {
   open();
@@ -2468,7 +2467,7 @@ TEST_F(Rsa, ARsaIqStreamSeesTheMissingBlocksOfAGapInX) {
 
 } // namespace
 
-// ---- the recordings of tests/data (doc/plugins/rsa.md §5): each states its settings and level in a JSON beside it ----
+// ---- the recordings of tests/data: each states its settings and level in a JSON beside it ----
 
 namespace {
 

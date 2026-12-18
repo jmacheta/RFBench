@@ -1,6 +1,6 @@
-// The open and close of the plugin (doc/plugins/librevna.md §2b): open reads and changes nothing, the version check
-// refuses a stale device, the observation sets the mode, and close sends nothing. The fake device is scripted from the
-// document, not recorded; no hardware is touched here.
+// The open and close of the plugin: open reads and changes nothing, the version check refuses a stale device, the
+// observation sets the mode, and close sends nothing. The fake device is scripted from the document, not recorded; no
+// hardware is touched here.
 
 #include <string>
 #include <vector>
@@ -14,7 +14,7 @@ namespace {
 using namespace rfbench::librevna_test;
 using namespace rfbench::plugins::librevna;
 
-// The packet types open may send: the two reads and nothing else (librevna.md §2b).
+// The packet types open may send: the two reads and nothing else.
 bool is_read_only(PacketType type) {
   return type == PacketType::RequestDeviceInfo || type == PacketType::RequestDeviceStatus;
 }
@@ -30,14 +30,14 @@ std::vector<std::string> sent_types(Session const &session) {
 TEST(LibreVna, ALibreVnaOpenSendsNothingThatChangesState) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
-  // Exactly the two reads, in order: no sweep, no generator, no SetIdle (librevna.md §2b).
+  // Exactly the two reads, in order: no sweep, no generator, no SetIdle.
   EXPECT_EQ(sent_types(session), (std::vector<std::string>{"RequestDeviceInfo", "RequestDeviceStatus"}));
   for (Packet const &packet : session.fake->sent_packets()) {
     EXPECT_TRUE(is_read_only(packet.type)) << std::string{packet_name(packet.type)};
   }
   EXPECT_TRUE(session.fake->unlisted_packets().empty());
   EXPECT_TRUE(session.fake->never_sent_packets().empty());
-  // The copies start at what a fresh GUI held (recorded 2026-12-12, librevna.md §2b).
+  // The copies start at what a fresh GUI held (recorded 2026-12-12).
   auto const values = session.read({"mode", "sweep.start", "sweep.stop", "sweep.points", "if_bandwidth", "generator.level",
                                     "s_parameters.select", "trace[1].average_count"});
   ASSERT_TRUE(values.has_value()) << values.error().message;
@@ -57,7 +57,7 @@ TEST(LibreVna, ALibreVnaOpenSendsNothingThatChangesState) {
   EXPECT_EQ(session.device->schema().device_label, "LibreVNA 1 Rev.B (firmware 1.6.5)");
 }
 
-// Q17b (librevna.md §3): the user manual's +10 dBm limit, a read-only parameter with the tag, from the open on.
+// The user manual's +10 dBm limit, a read-only parameter with the tag, from the open on.
 TEST(LibreVna, ALibreVnaReportsTenDbmAsItsMaximumInput) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
@@ -96,7 +96,7 @@ TEST(LibreVna, ALibreVnaOpenRefusesAnotherHardware) {
 }
 
 TEST(LibreVna, ALibreVnaOpenPropagatesLinkFailures) {
-  // A claim another program holds is busy; a device that is gone is disconnected (librevna.md §2).
+  // A claim another program holds is busy; a device that is gone is disconnected.
   Session busy;
   busy.fake->fail_send = Error{.code = Code::busy, .message = "librevna: claiming the interface: Device or resource busy", .id = ""};
   EXPECT_FALSE(busy.open());
@@ -126,7 +126,7 @@ TEST(LibreVna, ALibreVnaOpenCancelsCleanly) {
 }
 
 TEST(LibreVna, ALibreVnaOpenObservesWhatTheDeviceIsDoing) {
-  // A session left sweeping the network analyzer: the observation sees its datapoints (§2b).
+  // A session left sweeping the network analyzer: the observation sees its datapoints.
   Session vna;
   vna.fake->left_sweep = LeftSweep::vna;
   ASSERT_TRUE(vna.open()) << vna.error.message;
@@ -159,7 +159,7 @@ TEST(LibreVna, ALibreVnaOpenBuildsTheSchemaForItsMode) {
   ASSERT_EQ(schema.streams.size(), 1U);
   EXPECT_EQ(schema.streams.front().id, "spectrum");
   EXPECT_EQ(schema.streams.front().channels, (std::vector<std::string>{"trace[1]"}));
-  // The Q7d/Q7e analyzer settings and the values every mode carries (librevna.md §4).
+  // The analyzer settings and the values every mode carries.
   for (char const *id : {"signal_id", "dft_mode", "apply_receiver_correction", "apply_source_correction", "trace[2].enabled",
                          "acquisition.limit", "temperature.source", "temperature.lo", "temperature.cpu", "clock.source",
                          "reference.output", "frequency.correction", "calibration.source", "calibration.receiver"}) {
@@ -179,7 +179,7 @@ TEST(LibreVna, ALibreVnaOpenBuildsTheSchemaForItsMode) {
     EXPECT_NE(find_parameter(vna_schema, id), nullptr) << id;
   }
   EXPECT_EQ(find_parameter(vna_schema, "signal_id"), nullptr); // the analyzer's id
-  // The defaults are the GUI's (librevna.md §4).
+  // The defaults are the GUI's.
   EXPECT_TRUE(std::get<bool>(*find_value(analyzer.read({}).value(), "signal_id")));
   EXPECT_TRUE(std::get<bool>(*find_value(analyzer.read({}).value(), "dft_mode")));
   EXPECT_TRUE(std::get<bool>(*find_value(analyzer.read({}).value(), "apply_receiver_correction")));
@@ -208,7 +208,7 @@ TEST(LibreVna, ALibreVnaCloseSendsNothing) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
   auto const before = session.fake->sent_packets().size();
-  session.device.reset(); // close: it drops the input and releases the link, sending nothing (librevna.md §2b)
+  session.device.reset(); // close: it drops the input and releases the link, sending nothing
   EXPECT_EQ(session.fake->sent_packets().size(), before);
 }
 

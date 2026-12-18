@@ -1,6 +1,6 @@
 /**
- * The device rail of doc/webui.md#workspace: which device gets a card in the active tab, and the state chips of a card
- * (the correction or calibration state and the run state). Pure functions, no Svelte.
+ * The device rail: which device gets a card in the active tab, and the state chips of a card (the correction or
+ * calibration state and the run state). Pure functions, no Svelte.
  */
 
 import type { OpenDevice } from "./devices";
@@ -83,7 +83,7 @@ export function stateChips(schema: SchemaJson | null, values: Record<string, Jso
     chips.push({ id: "state", label: "streaming", cal: false });
   }
   // The position chip of the `device.position` tag: the fix label with the satellite count, no chip while no fix is
-  // valid (doc/webui.md#screens).
+  // valid.
   const fixParameter = parameters.find((parameter: SchemaParameter) => parameter.tag === "device.position" && parameter.id.endsWith(".fix"));
   const fixValue = fixParameter === undefined ? undefined : values[fixParameter.id];
   const label = typeof fixValue === "string" && fixValue !== "none" ? (fixParameter?.choices ?? []).find((choice) => choice.id === fixValue)?.label ?? fixValue : "";

@@ -32,19 +32,19 @@
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/logging.hpp"
 
-// The server core's internal interface: the DeviceManager::Impl class, the structs and helpers more than one source file
-// shares, and the constants; everything else stays file-local. The sources are split by concern
-// (doc/architecture.md#project-layout): device_manager.cpp (the clients and the request dispatch), discovery.cpp,
-// open_close.cpp, watch.cpp, write_action.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
+// The server core's internal interface: the DeviceManager::Impl class, the structs and helpers more than one source
+// file shares, and the constants; everything else stays file-local. The sources are split by concern:
+// device_manager.cpp (the clients and the request dispatch), discovery.cpp, open_close.cpp, watch.cpp,
+// write_action.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
 
 namespace rfbench::server {
 
 using std::views::enumerate;
 using std::views::iota;
 
-// How long one discovery round may take (doc/server.md).
+// How long one discovery round may take.
 constexpr auto discover_deadline = std::chrono::seconds(5);
-// How often the frame statistics of every watched device are logged (doc/server.md#logging).
+// How often the frame statistics of every watched device are logged.
 constexpr auto stats_period = std::chrono::seconds(10);
 // The threads that run discovery, Driver::open and DeviceRunner::close.
 constexpr std::size_t worker_count = 4;
@@ -74,7 +74,7 @@ inline nlohmann::json event(std::string_view name, nlohmann::json params) {
 }
 
 // What one request carries to its answer: the method, its id and when it arrived, so that the log of the answer names
-// them and gives the time it took (doc/server.md#logging).
+// them and gives the time it took.
 struct RequestLog {
   std::string method;
   std::string id;
@@ -87,7 +87,7 @@ struct QueuedAnswer {
   device::Level level = device::Level::debug;  // warning for a refusal
 };
 
-// The frame statistics of one device for the window that has not been logged yet (doc/server.md#logging).
+// The frame statistics of one device for the window that has not been logged yet.
 struct FrameStats {
   steady_time window_begin{};         // when the window started, with the first watcher
   std::uint64_t frames = 0;           // frames since then
@@ -146,7 +146,7 @@ public:
     ClientId client;
   };
 
-  // The RunnerEvents of one device; it refers to its entry by reference (doc/server.md).
+  // The RunnerEvents of one device; it refers to its entry by reference.
   class DeviceEvents final : public device::RunnerEvents {
   public:
     DeviceEvents(Impl &manager, DeviceEntry &entry) : manager(manager), entry(entry) {}
@@ -207,7 +207,7 @@ public:
     }
 
     // The open is answered or failed: its logs go to the watchers of the device. Under the manager mutex, because
-    // send_log reads opening under it and a plugin thread may still be logging (device model §4.1).
+    // send_log reads opening under it and a plugin thread may still be logging.
     void open_finished() {
       std::scoped_lock const lock{manager.mutex};
       opening.reset();
@@ -224,7 +224,7 @@ public:
 
   // One open device: its runner, its events, its watchers, its controller and its cache.
   struct DeviceEntry {
-    std::string id;     // <plugin>_<serial> or <plugin>_<n> (doc/protocol.md)
+    std::string id;     // <plugin>_<serial> or <plugin>_<n>
     std::string address;
     std::string plugin;
     std::string label;
@@ -242,15 +242,14 @@ public:
     bool closing = false; // device.close took it; it keeps its id and address until the runner has closed
     // Opens that arrived while it was closing; they run once it has left the table.
     std::vector<std::function<void()>> after_close;
-    // Layer 2: the processor of each client and trace stream that has settings (doc/measurement.md).
+    // Layer 2: the processor of each client and trace stream that has settings.
     std::map<std::pair<ClientId, device::Id>, measure::Processor> measures;
-    // Layer 2: the memory of each client and trace stream the fan-out has delivered a frame of (doc/measurement.md).
+    // Layer 2: the memory of each client and trace stream the fan-out has delivered a frame of.
     std::map<std::pair<ClientId, device::Id>, measure::Memory> memories;
     // The device's last frame per stream, the raw one, for the measure.load check's channel units.
     std::map<device::Id, std::shared_ptr<device::Frame const>> last_frames;
 
-    // A device answers requests only once its first schema event filled the cache, and none after it closed itself
-    // (doc/server.md).
+    // A device answers requests only once its first schema event filled the cache, and none after it closed itself.
     [[nodiscard]] bool ready() const { return runner != nullptr && cache.has_schema && !dead && !closing; }
   };
 
@@ -293,7 +292,7 @@ public:
   // The pairing the steady times of the plugins are converted with when they are encoded.
   steady_time steady_base;
   std::chrono::system_clock::time_point system_base;
-  // The watchdog spans of every runner (doc/device_model.md §8); the tests lower them.
+  // The watchdog spans of every runner; the tests lower them.
   device::WatchdogTiming watchdog;
 
   std::vector<std::string> configured;
@@ -321,7 +320,7 @@ public:
   std::condition_variable pool_cv;
   bool pool_stopping = false;
 
-  // One mutex per plugin around Driver::open; opens of one driver run one at a time (device model §4.1).
+  // One mutex per plugin around Driver::open; opens of one driver run one at a time.
   std::map<std::string, std::shared_ptr<std::mutex>> open_mutexes;
 
   // The frame statistics: one line per open device that has watchers, every stats_period.
@@ -432,7 +431,7 @@ public:
   [[nodiscard]] static EncodedFrame measured_frame(DeviceEntry &entry, ClientId const &client,
                                                    std::shared_ptr<device::Frame const> const &frame,
                                                    measure::Memory &memory, nlohmann::json const &input_extra);
-  // The stop on fail of one stream (doc/measurement.md#limit-lines): the write of the continuous parameter.
+  // The stop on fail of one stream: the write of the continuous parameter.
   static void stop_continuous_run(DeviceEntry &entry, std::string const &stream, std::string const &reason);
 
   // The reads, writes, actions and cancels that reach the device (write_action.cpp).

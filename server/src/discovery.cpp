@@ -1,6 +1,6 @@
-// Discovery and the device list (doc/server.md#discovery): devices.discover runs one task per driver on the worker pool
-// with one shared deadline, and the list a client sees is sorted by plugin, then label, then address; devices.list lists
-// the open devices the same way.
+// Discovery and the device list: devices.discover runs one task per driver on the worker pool with one shared deadline,
+// and the list a client sees is sorted by plugin, then label, then address; devices.list lists the open devices the
+// same way.
 
 #include <algorithm>
 #include <atomic>
@@ -97,7 +97,7 @@ void DeviceManager::Impl::finish_discover(std::weak_ptr<Client> const &who, nloh
                                           std::shared_ptr<std::vector<device::Found>> const &found,
                                           RequestLog const &log) {
   nlohmann::json devices = nlohmann::json::array();
-  // The drivers answer in the order their tasks finish; the list a client sees is sorted (doc/protocol.md).
+  // The drivers answer in the order their tasks finish; the list a client sees is sorted.
   std::ranges::sort(*found, [](device::Found const &left, device::Found const &right) {
     return listing_key(left.address, left.label) < listing_key(right.address, right.label);
   });
@@ -138,7 +138,7 @@ void DeviceManager::Impl::do_list(std::weak_ptr<Client> const &who, nlohmann::js
                                                                                   : nlohmann::json{}}});
     }
   }
-  // Sorted like the discovery list (doc/protocol.md), so the order does not follow the ids' text order.
+  // Sorted like the discovery list, so the order does not follow the ids' text order.
   // NOLINTNEXTLINE(modernize-use-ranges,boost-use-ranges): nlohmann::json is not a std::ranges random-access range
   std::sort(listed.begin(), listed.end(), [](nlohmann::json const &left, nlohmann::json const &right) {
     return listing_key(left["address"].get<std::string>(), left["label"].get<std::string>()) <

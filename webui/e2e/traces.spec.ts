@@ -1,10 +1,10 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
 
-// W4b: the Traces chip (doc/webui.md#layer-2): the device's own trace sections from the schema's trace parameters,
-// "+ Add trace" for the server-computed traces up to T6 in total, a server trace's math `Ta − MEM1` over a stored
-// memory, the memory sections under the traces with their show switch and trash, and the split layout with a drag zoom.
-// The spec runs its own server; every test fails on a console error, a page error or an error banner.
+// The Traces chip: the device's own trace sections from the schema's trace parameters, "+ Add trace" for the
+// server-computed traces up to T6 in total, a server trace's math `Ta − MEM1` over a stored memory, the memory sections
+// under the traces with their show switch and trash, and the split layout with a drag zoom. The spec runs its own
+// server; every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18850);
 const address = "sim:analyzer";
@@ -102,7 +102,7 @@ test("the Traces key opens the chip: the device's trace section, the add button,
 test("a server trace with Ta − MEM1 over a stored memory, and the reason when the memory is cleared", async ({ page }) => {
   await openTraces(page);
   // A server trace on the device's channel, averaging so the processor runs: the memory stored from the device's trace
-  // then holds the same channels as the processed frame, and the math's channel rule fits (doc/measurement.md#trace-math).
+  // then holds the same channels as the processed frame, and the math's channel rule fits.
   await traces(page).getByRole("button", { name: "Add trace" }).click();
   await sect(page, 2).locator(".shexpand").click();
   await page.getByLabel("Mode of trace 2").selectOption("average");

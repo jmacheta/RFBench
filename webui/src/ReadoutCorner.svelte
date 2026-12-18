@@ -2,10 +2,9 @@
   import { cornerNumber } from "./lib/measure";
   import type { CornerRow, LimitCorner, MeasurementHeadline } from "./lib/measure";
 
-  // The plot's top-right corner (doc/webui.md#layer-2): every marker of the stream, one line each — name, x, y, the
-  // Δ of a delta marker — in aligned columns; the active marker's line stands out. The measurement's headline and
-  // the limit lines' smallest worst margin sit under them, in red while any line fails (doc/measurement.md#limit-lines),
-  // and the time domain's warnings under all of it (doc/webui.md#vna-views).
+  // The plot's top-right corner: every marker of the stream, one line each — name, x, y, the Δ of a delta marker — in
+  // aligned columns; the active marker's line stands out. The measurement's headline and the limit lines' smallest
+  // worst margin sit under them, in red while any line fails, and the time domain's warnings under all of it.
   let { rows, limits = null, measurement = null, warnings = [] }: {
     rows: CornerRow[];
     limits?: LimitCorner | null;
@@ -19,7 +18,7 @@
 </script>
 
 <!-- A group, not a live region: it updates with every frame and a live region would announce each one. The corner
-     shows nothing while no marker, limit line or measurement is on (doc/webui.md#layer-2). -->
+     shows nothing while no marker, limit line or measurement is on. -->
 {#if rows.length > 0 || limits !== null || measurement !== null || warnings.length > 0}
   <div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
     {#each rows as row (row.id)}

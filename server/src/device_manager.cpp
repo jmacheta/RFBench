@@ -1,6 +1,6 @@
-// The server core (doc/server.md): the plugin loader, the client table, the request dispatch and the worker pool that
-// runs discovery, Driver::open and DeviceRunner::close. The other concerns live in their own files: discovery.cpp,
-// open_close.cpp, watch.cpp, write_action.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
+// The server core: the plugin loader, the client table, the request dispatch and the worker pool that runs discovery,
+// Driver::open and DeviceRunner::close. The other concerns live in their own files: discovery.cpp, open_close.cpp,
+// watch.cpp, write_action.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
 
 #include <algorithm>
 #include <filesystem>
@@ -155,7 +155,7 @@ void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &
   auto const id_it = message.find("id");
   auto const method_it = message.find("method");
   if (id_it == message.end() || method_it == message.end() || !method_it->is_string()) {
-    // A message that cannot be answered gets the error with the id null (doc/protocol.md).
+    // A message that cannot be answered gets the error with the id null.
     reply_error(who, nlohmann::json{}, "bad_request", "the message has no id or no method", "", unknown);
     return;
   }
@@ -312,7 +312,7 @@ void DeviceManager::Impl::disconnect(ClientId const &client) {
   for (std::string const &line : released) {
     logging::server_log(device::Level::info, line); // outside the manager mutex
   }
-  self->queue->close(); // the sender of P4b ends with it
+  self->queue->close(); // the client's sender ends with it
 }
 
 DeviceManager::DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured,

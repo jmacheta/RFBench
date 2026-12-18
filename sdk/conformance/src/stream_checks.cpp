@@ -1,5 +1,4 @@
-// Checks 5 and 6: the frames of a running device, and the stops of its calls within their limits (device model §4.1,
-// §4.4, §4.5, §6).
+// Checks 5 and 6: the frames of a running device, and the stops of its calls within their limits.
 
 #include <algorithm>
 #include <chrono>
@@ -41,7 +40,7 @@ std::size_t axis_count(Axis const &axis) {
 }
 
 /**
- * Writes the running values of the fixture and runs its action (device model §4.5).
+ * Writes the running values of the fixture and runs its action.
  *
  * @param session the session of the check
  * @param fixture the offline device with its running state
@@ -86,7 +85,7 @@ std::optional<Clock::duration> acquire_until_stop(Session &session, Fixture cons
   auto const started = Clock::now();
   while (true) {
     auto result = session.acquire(fixture.first_frame_limit, arm);
-    // a close ends the call with cancelled (device model §4.1); any other error is a failure
+    // A close ends the call with cancelled; any other error is a failure
     bool const closed_by_stop = !result.has_value() && result.error().code == device::Code::cancelled && session.probe.requested_at().has_value();
     if (!result.has_value() && !closed_by_stop) {
       ADD_FAILURE() << "acquire failed: " << result.error().message;
@@ -190,8 +189,8 @@ void check_cancel(Session &session, Fixture const &fixture, Schema const &schema
     ADD_FAILURE() << "the cancel_action " << cancel.id << " is not in the schema";
     return;
   }
-  EXPECT_TRUE(action->long_running) << cancel.id << " is not long_running (device model §4.4)";
-  EXPECT_TRUE(action->cancellable) << cancel.id << " is not cancellable (device model §4.4)";
+  EXPECT_TRUE(action->long_running) << cancel.id << " is not long_running";
+  EXPECT_TRUE(action->cancellable) << cancel.id << " is not cancellable";
   auto result = session.run(cancel.id, cancel.arguments, fixture.first_frame_limit, Probe::Arm{.reason = StopReason::cancel, .frame_count = 1, .on_report = true});
   if (session.probe.timed_out() || session.probe.reports == 0) {
     ADD_FAILURE() << cancel.id << " reports no progress within the first-frame limit";

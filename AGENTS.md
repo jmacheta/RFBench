@@ -15,5 +15,3 @@ Instructions for AI coding agents. This file is a table of contents; the documen
 | Building and testing | [doc/development/building_and_testing.md](doc/development/building_and_testing.md) |
 | Hardware tests, the instruments and their rules | [doc/development/hardware_bench.md](doc/development/hardware_bench.md) |
 | Code, comments, tests, commits | [doc/development/conventions.md](doc/development/conventions.md) |
-
-`attic/` holds the previous implementation as reference for device facts only; see [attic/README.md](attic/README.md).

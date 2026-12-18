@@ -1,11 +1,11 @@
 #ifndef RFBENCH_LIBREVNA_FAKE_DEVICE_HPP
 #define RFBENCH_LIBREVNA_FAKE_DEVICE_HPP
 
-// The scripted stand-in for the LibreVNA of the unit tests (librevna.md §5): a stateful fake, scripted from the
-// document, not recorded. It keeps the settings the plugin sent, answers the requests with Ack/DeviceInfo/DeviceStatus
-// packets, and generates VNADatapoint/SpectrumAnalyzerResult packets for the sweeps it is told to run. FakeLink
-// implements PacketLink over it, so a test keeps an inspectable handle while the device lives; the fake logs every
-// packet it receives and flags a packet type it does not list or that is on the never-send list.
+// The scripted stand-in for the LibreVNA of the unit tests: a stateful fake, scripted from the document, not recorded.
+// It keeps the settings the plugin sent, answers the requests with Ack/DeviceInfo/DeviceStatus packets, and generates
+// VNADatapoint/SpectrumAnalyzerResult packets for the sweeps it is told to run. FakeLink implements PacketLink over it,
+// so a test keeps an inspectable handle while the device lives; the fake logs every packet it receives and flags a
+// packet type it does not list or that is on the never-send list.
 
 #include <chrono>
 #include <cmath>
@@ -27,7 +27,7 @@ namespace rfbench::librevna_test {
 using namespace rfbench::device;
 using namespace rfbench::plugins::librevna;
 
-// What a session left running when the plugin opened it (librevna.md §2b).
+// What a session left running when the plugin opened it.
 enum class LeftSweep { none, vna, sa };
 
 namespace fake_detail {
@@ -75,7 +75,7 @@ public:
   std::uint8_t temp_lo = 31;
   std::uint8_t temp_mcu = 32;
 
-  // What a session left running at open, for the observation window (librevna.md §2b).
+  // What a session left running at open, for the observation window.
   LeftSweep left_sweep = LeftSweep::none;
 
   // The values the generated points carry: the receiver values of every stage, and the analyzer's port 1 level.
@@ -355,7 +355,7 @@ public:
     return std::nullopt;
   }
 
-  /** Drops what a stopped sweep left: the answers that are no longer needed. */
+  /** Drops what a stopped sweep left: the answers the stopped sweep will not consume. */
   void discard_input() {
     std::scoped_lock const lock{mutex};
     responses.clear();
@@ -402,7 +402,7 @@ private:
   std::int64_t points_until_status = -1;
 
   static bool is_listed(PacketType type) {
-    // The packet types the plugin can send (librevna.md §5).
+    // The packet types the plugin can send.
     switch (type) {
     case PacketType::RequestDeviceInfo:
     case PacketType::RequestDeviceStatus:
@@ -524,7 +524,7 @@ private:
     ++generated;
     if (gen_next >= points) {
       gen_next = 0;
-      ++gen_pass; // the device repeats its sweep until SetIdle (librevna.md §3)
+      ++gen_pass; // the device repeats its sweep until SetIdle
       if (one_pass) {
         sweeping = false; // the standby sweep ran once; the device waits again (FW VNA.cpp:429)
         one_pass = false;
@@ -593,7 +593,7 @@ private:
     std::vector<std::uint8_t> payload;
     auto const level = gen_pass >= 1 && second_pass_level.has_value() ? *second_pass_level : sa_level;
     fake_detail::put<float>(payload, level);   // port 1, trace[1]
-    fake_detail::put<float>(payload, sa_level2); // port 2, trace[2] (librevna.md §2e)
+    fake_detail::put<float>(payload, sa_level2); // port 2, trace[2]
     fake_detail::put<float>(payload, 0.0F);
     fake_detail::put<float>(payload, 0.0F);
     fake_detail::put<std::int64_t>(payload, point_frequency(point));

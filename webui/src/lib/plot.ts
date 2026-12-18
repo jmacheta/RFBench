@@ -1,7 +1,7 @@
 /**
- * Plot data of doc/webui.md#screens: a decoded frame becomes the x values, the axis units and one series per channel,
- * the provenance becomes one line, and a frame is stale while its settings sequence is older than the last write's.
- * Pure functions, no Svelte and no uPlot.
+ * Plot data: a decoded frame becomes the x values, the axis units and one series per channel, the provenance becomes
+ * one line, and a frame is stale while its settings sequence is older than the last write's. Pure functions, no Svelte
+ * and no uPlot.
  */
 
 import { formatQuantity, formatValue } from "./format";
@@ -37,7 +37,7 @@ export interface PlotMarker {
   unit?: string;
 }
 
-/** One plot of a trace view (doc/webui.md#layer-2): what it draws and what a click or a key on it acts on. */
+/** One plot of a trace view: what it draws and what a click or a key on it acts on. */
 export interface PlotUnit {
   key: string; // its identity across frames and layouts
   trace?: number; // the layer-2 trace the split plot draws; unset in the overlay, where a new marker sits on trace 1
@@ -50,7 +50,7 @@ export interface PlotUnit {
   readouts: Readout[]; // the drawn frame's marker readouts
 }
 
-/** The SI prefixes a Hz axis scales to, smallest first (doc/webui.md#screens). */
+/** The SI prefixes a Hz axis scales to, smallest first. */
 const frequency_scales: { factor: number; unit: string }[] = [
   { factor: 1, unit: "Hz" },
   { factor: 1e3, unit: "kHz" },
@@ -108,7 +108,7 @@ export function scaleFrequency(values: number[], unit: string): { values: number
   return { values: values.map((value) => value / largest.factor), unit: largest.unit };
 }
 
-/** The SI prefixes a seconds or metres axis shows its ticks in, largest unit first (doc/webui.md#screens). */
+/** The SI prefixes a seconds or metres axis shows its ticks in, largest unit first. */
 const time_scales: { factor: number; unit: string }[] = [
   { factor: 1, unit: "s" },
   { factor: 1e-3, unit: "ms" },
@@ -128,7 +128,7 @@ const length_scales: { factor: number; unit: string }[] = [
  * `0`. The seconds' prefixes are 1000× apart and the metres' 100× then 10×, so the chosen unit lands the mantissa at
  * least 1. The plot's values stay in the raw
  * unit — only the ticks and the label take this prefix, because the readout, the fault marks and the specs' x attributes
- * read the raw seconds or metres (doc/webui.md#screens, #layer-2). Any other unit passes through unscaled.
+ * read the raw seconds or metres. Any other unit passes through unscaled.
  *
  * @param values the axis values in the given unit
  * @param unit the axis unit, `s` or `m`
@@ -175,8 +175,7 @@ export function channelValues(channel: DecodedChannel): Float64Array {
 }
 
 /**
- * The plot data of one frame, or null when the frame is not plotted: 2-D frames carry a y axis and wait for P6
- * (doc/webui.md#screens).
+ * The plot data of one frame, or null when the frame is not plotted: 2-D frames carry a y axis and are not plotted.
  *
  * @param frame the decoded frame
  *
@@ -219,7 +218,7 @@ export function plotProvenance(provenance: Record<string, unknown>, schema: Sche
 }
 
 /**
- * A frame is stale while its settings sequence is older than the last write's (doc/webui.md#screens).
+ * A frame is stale while its settings sequence is older than the last write's.
  *
  * @param frameSettingsSequence the frame's settings sequence
  * @param lastWriteSequence the settings sequence of the last write
@@ -236,8 +235,8 @@ function levelNumber(value: JsonValue | undefined): number | null {
 }
 
 /**
- * The fixed level axis of a plot (doc/webui.md#screens): `ref_level − display_range … ref_level`, from the device
- * values whose parameters carry the tags `spectrum.ref_level` and `spectrum.display_range` — found by tag, never by id.
+ * The fixed level axis of a plot: `ref_level − display_range … ref_level`, from the device values whose parameters
+ * carry the tags `spectrum.ref_level` and `spectrum.display_range` — found by tag, never by id.
  *
  * @param values the device values by id
  * @param schema the device schema
@@ -261,8 +260,8 @@ export function levelAxis(values: Record<string, JsonValue | undefined>, schema:
 }
 
 /**
- * The stable level axis of a plot on a device without the level tags (doc/webui.md#screens, P5s1): the range of the
- * frame's values, rounded out to whole 10 dB steps, so the axis does not rescale on every frame.
+ * The stable level axis of a plot on a device without the level tags: the range of the frame's values, rounded out to
+ * whole 10 dB steps, so the axis does not rescale on every frame.
  *
  * @param data the plot data of the frame the axis is taken from
  *

@@ -8,8 +8,8 @@
   import { offersOf, views, viewsFor } from "./lib/views";
   import { viewComponents } from "./view_components";
 
-  // One tile of the workspace (doc/webui.md#workspace): a header with its controls, and the tile's view of the tile's
-  // stream. It holds a share of its device's session for as long as it lives.
+  // One tile of the workspace: a header with its controls, and the tile's view of the tile's stream. It holds a share
+  // of its device's session for as long as it lives.
   let {
     tile,
     scheme,
@@ -61,7 +61,7 @@
   /** Whether the tile's own (stream, view) is among the offers; a select needs the current value among its options. */
   const current = $derived(offers.some((offer) => offer.stream === tile.stream && offer.view === tile.view));
 
-  // The calibration state of the tile's stream, from the frames' `uncalibrated` flag (doc/webui.md#vna-views).
+  // The calibration state of the tile's stream, from the frames' `uncalibrated` flag.
   let uncalibrated = $state(false);
   $effect(() => {
     const id = tile.stream;
@@ -251,7 +251,7 @@
     max-width: 11rem;
   }
   /* The device list: a button wide enough for the instrument name, an ellipsis for a longer one and its full name on
-     hover; the arrow makes it read as a list (doc/webui.md#workspace). */
+     hover; the arrow makes it read as a list. */
   .devlist {
     position: relative;
     min-width: 0;

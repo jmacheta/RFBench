@@ -1,5 +1,5 @@
-// The conformance suite on the FSH's replayed sessions. A replay refuses any command the recording does
-// not hold next, so each check opens the recording of its own sequence; a check with no recording of its sequence is opted out.
+// The conformance suite on the FSH's replayed sessions. A replay refuses any command the recording does not hold next,
+// so each check opens the recording of its own sequence; a check with no recording of its sequence is opted out.
 
 #include <chrono>
 #include <memory>
@@ -83,7 +83,7 @@ std::vector<Fixture> fixtures() {
     return open_fsh(std::make_unique<SpyStream>(std::move(*replayed), harness->log), host, progress, options);
   };
   fixture.sent = [harness] { return harness->log == nullptr ? std::vector<std::string>{} : commands_of(*harness->log); };
-  // the open's queries; *CLS, the directory changes of the transducer read and the error queue change no setting
+  // The open's queries; *CLS, the directory changes of the transducer read and the error queue change no setting
   fixture.read_only = {
       {"*IDN?", "the device's identity; it changes no setting"},
       {"*OPT?", "the device's options; it changes no setting"},
@@ -105,7 +105,7 @@ std::vector<Fixture> fixtures() {
   fixture.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "an analyzer's level unit is dBm"};
   fixture.shapes_data_deviations = {{"ref_level", true, "the FSH's ref_level sets the input range"}};
   fixture.x_units = {{"spectrum", "Hz"}};
-  // the values the unit tests write before a sweep (AFshSweepsOnce): the running state of acquire
+  // The values the unit tests write before a sweep (AFshSweepsOnce): the running state of acquire
   fixture.running = rfbench::conformance::Running{
       .values = {{"sweep.center", Value{433.92e6}}, {"sweep.span", Value{2e6}}, {"rbw.auto", Value{false}}, {"rbw", Value{30e3}},
                  {"vbw.auto", Value{true}}, {"trace[1].mode", Value{std::string{"clear_write"}}},

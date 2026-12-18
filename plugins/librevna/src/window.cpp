@@ -1,4 +1,4 @@
-// The window a write's start, stop, center and span entries end with (librevna.md §2c, device model §4.2).
+// The window a write's start, stop, center and span entries end with.
 
 #include "librevna_internal.hpp"
 

@@ -1,5 +1,5 @@
-// The limit lines of doc/measurement.md#limit-lines: the settings check and the per-frame evaluation — the
-// interpolation at the trace points, the margins, the failing ranges and the relative references.
+// The limit lines: the settings check and the per-frame evaluation — the interpolation at the trace points, the
+// margins, the failing ranges and the relative references.
 
 #include <algorithm>
 #include <cmath>
@@ -53,7 +53,7 @@ std::optional<double> line_level(LimitSpec const &line, double at_x) {
 
 /**
  * The level of one channel point in the scale the line compares in: the value for a real channel, the point's value
- * in the line's format for a complex one (doc/measurement.md#limit-lines); nullopt for a non-finite level.
+ * in the line's format for a complex one; nullopt for a non-finite level.
  *
  * @param channel the channel
  * @param index the point's index
@@ -308,10 +308,9 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
       shift_y = shifts->second;
     }
     std::vector<double> const coords = x_values(frame.x, data_points(channel));
-    // A relative line compares in log mag dB whatever its format field says (doc/measurement.md#limit-lines).
+    // A relative line compares in log mag dB whatever its format field says.
     SFormat const format = line.relative ? SFormat::logmag : line.format;
-    // A `delay` line compares the stream's group delay, an `unwrap` line the channel's unwrapped phase
-    // (doc/measurement.md#group-delay, #limit-lines).
+    // A `delay` line compares the stream's group delay, an `unwrap` line the channel's unwrapped phase.
     std::vector<double> levels;
     if (complex_channel && format == SFormat::delay) {
       levels = group_delay(channel, coords, aperture);

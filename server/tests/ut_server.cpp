@@ -1,5 +1,5 @@
-// The server core's tests (doc/server.md#tests): a DeviceManager with the sim module on real time, clients that talk to
-// it through connect, request and their send queue.
+// The server core's tests: a DeviceManager with the sim module on real time, clients that talk to it through connect,
+// request and their send queue.
 
 #include <gtest/gtest.h>
 
@@ -157,8 +157,8 @@ std::optional<nlohmann::json> wait_event(DeviceManager &manager, ClientId const 
   }
 }
 
-// The header JSON of one encoded frame message (doc/protocol.md#binary-frames): a uint32 little-endian length, the
-// JSON header, the padding and the channels.
+// The header JSON of one encoded frame message: a uint32 little-endian length, the JSON header, the padding and the
+// channels.
 nlohmann::json frame_header(std::shared_ptr<std::string const> const &frame) {
   std::uint32_t length = 0;
   std::memcpy(&length, frame->data(), sizeof(length));
@@ -182,7 +182,7 @@ std::optional<nlohmann::json> wait_frame_header(DeviceManager &manager, ClientId
   return std::nullopt;
 }
 
-// The client helpers every fixture shares (doc/server.md#tests); each fixture builds its own manager.
+// The client helpers every fixture shares; each fixture builds its own manager.
 class ManagerTest : public ::testing::Test {
 protected:
   void TearDown() override { manager.reset(); }
@@ -333,7 +333,7 @@ TEST_F(Server, OpeningAnOpenAddressReturnsItsId) {
   ClientId const client = hello();
   std::string const first = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(first.empty());
-  // Opened before any discovery, the device has no serial and takes the sim plugin's counter id (doc/protocol.md).
+  // Opened before any discovery, the device has no serial and takes the sim plugin's counter id.
   EXPECT_EQ(first, "sim_1");
 
   manager->request(client, request(3, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
@@ -355,7 +355,7 @@ TEST_F(Server, DevicesListCarriesTheSerial) {
   // Id 3 keeps the discover request clear of the id open_device takes from the fixture counter.
   manager->request(client, request(3, "devices.discover"));
   ASSERT_TRUE(wait_answer(*manager, client, 3).has_value());
-  // The open device carries the label and serial of the discovery entry it was opened from (doc/protocol.md).
+  // The open device carries the label and serial of the discovery entry it was opened from.
   std::string const device = open_device(client, "sim:analyzer");
   ASSERT_FALSE(device.empty());
 
@@ -496,8 +496,8 @@ TEST_F(Server, AWatchersReadIsAnsweredFromTheCache) {
   watch(watcher, device);
   ASSERT_TRUE(wait_event(*manager, watcher, "device.schema").has_value());
 
-  // The write moves the noise floor with the RBW and reports it in changed (device model §4.2): the answer carries it,
-  // the watchers hear it, and the cache the watcher's read is answered from holds it.
+  // The write moves the noise floor with the RBW and reports it in changed: the answer carries it, the watchers hear
+  // it, and the cache the watcher's read is answered from holds it.
   manager->request(controller, request(6, "device.write",
                                         {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"rbw", 100000.0})})}}));
   auto const answer = wait_answer(*manager, controller, 6);
@@ -598,8 +598,8 @@ TEST_F(Server, ARefreshUpdatesTheCacheAndOtherWatchers) {
 }
 
 TEST_F(Server, TheFrameHeaderCarriesTheInputWarning) {
-  // doc/measurement.md#input-warning: the server compares the frame's highest `dBm` level with the device's maximum
-  // and carries the warning in the frame's header; the sim's maximum is +20 dBm (sim.md).
+  // The server compares the frame's highest `dBm` level with the device's maximum and carries the warning in the
+  // frame's header; the sim's maximum is +20 dBm.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -694,7 +694,7 @@ TEST(SendQueue, QueuedValuesAreMergedPerId) {
 }
 
 TEST(SendQueue, ANoneStreamDropsTheFrameItAlreadyHolds) {
-  // doc/protocol.md#delivery: a stream set to none gets no frames, not even one already waiting.
+  // A stream set to none gets no frames, not even one already waiting.
   SendQueue queue;
   queue.set_streams("d1", {{"spectrum", "latest"}});
   queue.push_frame("d1", "spectrum", std::make_shared<std::string const>("held"));
@@ -853,7 +853,7 @@ TEST_F(Server, ClosingADeviceSendsClosedOnceAndRemovesIt) {
 
   auto const closed = wait_event(*manager, client, "device.closed");
   ASSERT_TRUE(closed.has_value());
-  // A close on request sends the event with `"reason": null`, the key present (doc/protocol.md#events).
+  // A close on request sends the event with `"reason": null`, the key present.
   EXPECT_TRUE(closed->contains("reason"));
   EXPECT_TRUE((*closed)["reason"].is_null());
   EXPECT_FALSE(wait_event(*manager, client, "device.closed", std::chrono::milliseconds(300)).has_value());
@@ -1032,7 +1032,7 @@ TEST_F(Server, CancelEndsARunningOperationAsCancelled) {
 }
 
 TEST_F(Server, ACancelByAClientThatIsNotTheControllerIsRefused) {
-  // doc/protocol.md#methods: operation.cancel needs control.
+  // `operation.cancel` needs control.
   ClientId const controller = hello();
   ClientId const watcher = hello();
   std::string const device = open_device(controller, "sim:analyzer?speed=1"); // the self test takes 5 s
@@ -1160,7 +1160,7 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
                                     {"average_count", 4}, {"excursion", 0.0}, {"markers", markers}}));
   auto const answer = wait_answer(*manager, client, 50);
   ASSERT_TRUE(answer.has_value());
-  // The answer carries the effective marker list, the chain rule applied (doc/protocol.md#layer-2).
+  // The answer carries the effective marker list, the chain rule applied.
   auto const &markers_answer = (*answer)["result"]["markers"];
   ASSERT_EQ(markers_answer.size(), 4U);
   EXPECT_EQ(markers_answer[0]["kind"], "peak");
@@ -1176,7 +1176,7 @@ TEST_F(Server, MeasureSetSendsTheClientProcessedFramesWithItsMarkerReadouts) {
   EXPECT_EQ(measure["average_count"], 4);
   auto const &peak = measure["markers"][0];
   EXPECT_TRUE(peak["found"].get<bool>());
-  EXPECT_NEAR(peak["x"].get<double>(), 100e6, 20e3); // the sim's tone, sim.md
+  EXPECT_NEAR(peak["x"].get<double>(), 100e6, 20e3); // the sim's tone
   EXPECT_NEAR(peak["y"].get<double>(), -40.0, 1.0);
   EXPECT_EQ(peak["unit"], "dBm");
   auto const &next = measure["markers"][1];
@@ -1241,9 +1241,8 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
   EXPECT_EQ((*missing)["error"]["code"], "no_such_device");
 }
 
-// The limit lines of doc/measurement.md#limit-lines in the server: measure.set carries them and the frame header
-// returns their verdicts, the import parses untrusted files, the export returns a line, and stop on fail stops the
-// device's continuous run.
+// The limit lines in the server: measure.set carries them and the frame header returns their verdicts, the import
+// parses untrusted files, the export returns a line, and stop on fail stops the device's continuous run.
 
 // The params' file of a limit file's text, as the protocol's base64 Bytes object.
 nlohmann::json limit_file(std::string const &text) {
@@ -1281,7 +1280,7 @@ TEST_F(Server, LimitLinesReachTheFrameHeaderWithTheirVerdicts) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  // The sim's −40 dBm tone (sim.md) fails the −50 line and passes the −30 one.
+  // The sim's −40 dBm tone fails the −50 line and passes the −30 one.
   manager->request(client, request(50, "measure.set",
                                    {{"device", device}, {"stream", "spectrum"},
                                     {"limits", nlohmann::json::array({limit_params(-50.0)})}}));
@@ -1404,8 +1403,8 @@ TEST_F(Server, LimitImportMergesJsonLinesAndRefusesBrokenRules) {
   EXPECT_EQ((*refused)["error"]["message"], "limit L3: reference names no marker");
 }
 
-// The parser of the untrusted limit files refuses every shape it cannot parse, with a clear reason
-// (doc/protocol.md#limit-files); the shapes are the fuzz targets' feed, kept as regression cases.
+// The parser of the untrusted limit files refuses every shape it cannot parse, with a clear reason; the shapes are the
+// fuzz targets' feed, kept as regression cases.
 TEST_F(Server, LimitImportRefusesMalformedFiles) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer");
@@ -1429,7 +1428,7 @@ TEST_F(Server, LimitImportRefusesMalformedFiles) {
       {"", "the CSV needs a header row"},
       {"not a limit file", "the CSV needs a header row"},
       {"{ broken", "the file is not JSON"},
-      {"[1, 2]", "a limit is not an object of the fields of doc/protocol.md#layer-2"},
+      {"[1, 2]", "a limit must be an object with the limit fields"},
       {R"({"id": "L1", "kind": "sometimes", "unit": "dBm", "points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}]})",
        "limit L1: kind is not upper or lower"},
       {R"({"id": "L1", "kind": "upper", "interp": "cubic", "unit": "dBm", "points": [{"x": 0, "y": 0}, {"x": 1, "y": 0}]})",
@@ -1462,8 +1461,8 @@ TEST_F(Server, LimitImportRefusesMalformedFiles) {
   }
 }
 
-// The ripple tables of doc/measurement.md#ripple-limits in the server: measure.set carries them and the frame header
-// returns their verdicts, the import parses files, the export returns a table.
+// The ripple tables in the server: measure.set carries them and the frame header returns their verdicts, the import
+// parses files, the export returns a table.
 
 TEST_F(Server, RippleImportParsesCsvAndExportReturnsTheTable) {
   ClientId const client = hello();
@@ -1518,7 +1517,7 @@ TEST_F(Server, RippleImportRefusesMalformedFiles) {
       {"", "the CSV needs a header row"},
       {"not a ripple file", "the CSV needs a header row"},
       {"{ broken", "the file is not JSON"},
-      {"[1, 2]", "a ripple table is not an object of the fields of doc/protocol.md#layer-2"},
+      {"[1, 2]", "a ripple table must be an object with the ripple table fields"},
       {"# format=logmag\nf1,f2,max\n1,2,3\n", "the CSV needs a header row"},
       {"# trace=1 format=sometimes\nf1,f2,max\n1,2,3\n", "the CSV header's format is not logmag, phase, delay, swr, mag, re, im or unwrap"},
       {"# trace=1\nf1,f2\n1,2\n", "the CSV row is not f1,f2,max"},
@@ -1542,9 +1541,9 @@ TEST_F(Server, RippleImportRefusesMalformedFiles) {
   }
 }
 
-// The VNA results of doc/measurement.md#vna-formats in the server on the sim VNA: the processed frame carries the
-// group delay of its complex channels and the marker readout's formats, a phase limit line and a ripple table reach
-// their verdicts, and the span rules of the delay aperture and the ripple bands refuse against the last frame.
+// The VNA results in the server on the sim VNA: the processed frame carries the group delay of its complex channels and
+// the marker readout's formats, a phase limit line and a ripple table reach their verdicts, and the span rules of the
+// delay aperture and the ripple bands refuse against the last frame.
 
 TEST_F(Server, TheVnaFormatsAndDelayReachTheFrameHeader) {
   ClientId const client = hello();
@@ -1847,7 +1846,7 @@ TEST_F(Server, MeasureSetCarriesThePerTraceHeader) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  // Two traces on one source — the cheap way of doc/measurement.md#traces — and no entry for traces 3–6.
+  // Two traces on one source — the cheap way — and no entry for traces 3–6.
   nlohmann::json const traces = nlohmann::json::array({{{"id", 1}, {"mode", "max_hold"}},
                                                        {{"id", 2}, {"source", "trace[1]"}, {"mode", "average"},
                                                         {"count", 4}}});
@@ -1923,6 +1922,8 @@ TEST_F(Server, MeasureSetRefusesTracesSettings) {
        "trace 1: mode is not clear_write, average, max_hold, min_hold, view or blank"},
       {traces(nlohmann::json::array({{{"id", 1}, {"count", 1}}})), "trace 1: count is not within 2-10000"},
       {traces(nlohmann::json::array({{{"id", 1}, {"count", 2.5}}})), "trace 1: count is not within 2-10000"},
+      {markers(nlohmann::json::array({nlohmann::json::array({1, 2})})),
+       "a marker must be an object with the marker fields"},
       {markers(nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"trace_no", 7}}})),
        "marker m1: trace_no is not within 1-6"},
       {markers(nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"trace_no", "x"}}})),
@@ -1984,8 +1985,8 @@ TEST_F(Server, AStoredVnaMemoryCarriesTheServersDelay) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
   ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
-  // The store of an S-parameter stream, with no setting changed, carries the server's group delay in the file's
-  // measure header, and the load keeps it so the save answers with the same file (doc/measurement.md#memory-traces).
+  // The store of an S-parameter stream, with no setting changed, carries the server's group delay in the file's measure
+  // header, and the load keeps it so the save answers with the same file.
   int id = 140;
   manager->request(client, request(++id, "measure.store", {{"device", device}, {"stream", "s_parameters"}, {"slot", "MEM1"}}));
   auto const stored = wait_answer(*manager, client, id);
@@ -2038,7 +2039,7 @@ TEST_F(Server, MeasureSetAppliesTheLegacyFieldsToTraceOneAfterTheTracesList) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  // The list names trace 2 only; the legacy fields set trace 1 after it (doc/protocol.md#layer-2).
+  // The list names trace 2 only; the legacy fields set trace 1 after it.
   manager->request(client, request(130, "measure.set",
                                    {{"device", device},
                                     {"stream", "spectrum"},
@@ -2060,7 +2061,7 @@ TEST_F(Server, MeasureSetAppliesTheLegacyFieldsToTraceOneAfterTheTracesList) {
 }
 
 TEST_F(Server, MeasureSetParsesTraceMathAndAnswersTheEffectiveTraces) {
-  // doc/protocol.md#layer-2: a trace's `math` parses and round-trips through the answer's marker list and the header.
+  // A trace's `math` parses and round-trips through the answer's marker list and the header.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2081,7 +2082,7 @@ TEST_F(Server, MeasureSetParsesTraceMathAndAnswersTheEffectiveTraces) {
 }
 
 TEST_F(Server, MeasureSetRefusesTraceMathThatNamesItsOwnTrace) {
-  // doc/protocol.md#layer-2: a trace's math may not name the trace itself.
+  // A trace's math may not name the trace itself.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2095,7 +2096,7 @@ TEST_F(Server, MeasureSetRefusesTraceMathThatNamesItsOwnTrace) {
 }
 
 TEST_F(Server, MeasureSetParsesTheMeasurementAndCarriesItInTheHeader) {
-  // doc/protocol.md#layer-2: the stream's measurement parses and the header carries its id, unit and value.
+  // The stream's measurement parses and the header carries its id, unit and value.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2118,8 +2119,8 @@ TEST_F(Server, MeasureSetParsesTheMeasurementAndCarriesItInTheHeader) {
 }
 
 TEST_F(Server, MeasureSetCarriesTheAclrResultInTheHeader) {
-  // doc/protocol.md#layer-2: the ACLR result carries the main channel's power and every adjacent channel's sides
-  // with their power and ratio in dBc.
+  // The ACLR result carries the main channel's power and every adjacent channel's sides with their power and ratio in
+  // dBc.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2150,8 +2151,7 @@ TEST_F(Server, MeasureSetCarriesTheAclrResultInTheHeader) {
 }
 
 TEST_F(Server, MeasureSetParsesAMarkerSwitchedOffAndAnswersItDisabled) {
-  // doc/protocol.md#layer-2: a marker's `enabled` parses; the answer's effective list carries it and the header reads
-  // out the on marker only.
+  // A marker's `enabled` parses; the answer's effective list carries it and the header reads out the on marker only.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2211,7 +2211,7 @@ TEST_F(Server, MeasureStoreRefusesTheTraceBeforeTheNoFrameYet) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
-  // No watch: the memory holds no frame, and the refusals still name the trace first (doc/protocol.md#layer-2).
+  // No watch: the memory holds no frame, and the refusals still name the trace first.
   manager->request(client, request(132, "measure.store",
                                    {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}, {"trace", 3}}));
   auto const blank = wait_answer(*manager, client, 132);
@@ -2227,7 +2227,7 @@ TEST_F(Server, MeasureStoreRefusesTheTraceBeforeTheNoFrameYet) {
 }
 
 TEST_F(Server, ATextMessageThatIsNoObjectIsRefusedWithANullId) {
-  // doc/protocol.md#text-messages: a message that lacks id or method gets bad_request with id null.
+  // A message that lacks id or method gets bad_request with id null.
   ClientId const client = hello();
   manager->request(client, nlohmann::json::array({request(3, "devices.list")}));
   auto const answer = next_message(*manager, client);
@@ -2239,7 +2239,7 @@ TEST_F(Server, ATextMessageThatIsNoObjectIsRefusedWithANullId) {
 }
 
 TEST_F(Server, ARunByAWatcherOrOnAnUnknownDeviceIsRefused) {
-  // doc/protocol.md#methods: device.run needs control; a device that does not exist answers no_such_device.
+  // `device.run` needs control; a device that does not exist answers no_such_device.
   ClientId const controller = hello();
   ClientId const watcher = hello();
   std::string const device = open_device(controller, "sim:analyzer?speed=1000");
@@ -2258,7 +2258,7 @@ TEST_F(Server, ARunByAWatcherOrOnAnUnknownDeviceIsRefused) {
 }
 
 TEST_F(Server, AWriteToAnUnknownDeviceIsRefusedWithNoSuchDevice) {
-  // doc/protocol.md#methods: a device that does not exist answers no_such_device.
+  // A device that does not exist answers no_such_device.
   ClientId const client = hello();
   manager->request(client, request(3, "device.write", {{"device", "d99"}, {"changes", nlohmann::json::array()}}));
   auto const answer = wait_answer(*manager, client, 3);
@@ -2268,7 +2268,7 @@ TEST_F(Server, AWriteToAnUnknownDeviceIsRefusedWithNoSuchDevice) {
 }
 
 TEST_F(Server, MeasureStoreWithNoFrameYetIsRefused) {
-  // doc/protocol.md#memory-slots: with no frame yet a store is refused with `no frame yet`.
+  // With no frame yet a store is refused with `no frame yet`.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2281,7 +2281,7 @@ TEST_F(Server, MeasureStoreWithNoFrameYetIsRefused) {
 }
 
 TEST_F(Server, MeasureLoadRefusesAFileWhoseHeaderHasNoTraceMode) {
-  // doc/protocol.md#memory-slots: the file's trace_mode is one of the five non-blank mode names.
+  // The file's trace_mode is one of the five non-blank mode names.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2301,7 +2301,7 @@ TEST_F(Server, MeasureLoadRefusesAFileWhoseHeaderHasNoTraceMode) {
 }
 
 TEST_F(Server, MeasureLoadOfAFileWithoutAMeasureHeaderIsAccepted) {
-  // doc/protocol.md#memory-slots: a file without the measure header loads as clear_write, trace 1.
+  // A file without the measure header loads as clear_write, trace 1.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2331,7 +2331,7 @@ TEST_F(Server, MeasureLoadOfAFileWithoutAMeasureHeaderIsAccepted) {
 }
 
 TEST_F(Server, MeasureSlotsAreMem1ToMem4) {
-  // doc/protocol.md#memory-slots: slot is MEM1, MEM2, MEM3 or MEM4; any other slot is refused with its reason.
+  // Slot is MEM1, MEM2, MEM3 or MEM4; any other slot is refused with its reason.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2348,7 +2348,7 @@ TEST_F(Server, MeasureSlotsAreMem1ToMem4) {
 }
 
 TEST_F(Server, MeasureLoadRefusesAFileThatIsNoFrameMessage) {
-  // doc/protocol.md#memory-slots: a message that is not a frame is refused with the reason.
+  // A message that is not a frame is refused with the reason.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2366,7 +2366,7 @@ TEST_F(Server, MeasureLoadRefusesAFileThatIsNoFrameMessage) {
 }
 
 TEST_F(Server, MeasureSetRefusesAnUnknownMarkerKind) {
-  // doc/protocol.md#layer-2: `kind` is x, peak, min, next_peak, peak_left, peak_right, ndb or noise.
+  // `kind` is x, peak, min, next_peak, peak_left, peak_right, ndb or noise.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2383,7 +2383,7 @@ TEST_F(Server, MeasureSetRefusesAnUnknownMarkerKind) {
 }
 
 TEST_F(Server, MeasureSetRefusesAMarkersListAndAnExcursionOfTheWrongType) {
-  // doc/protocol.md#layer-2: markers is an array; excursion is a number of at least 0 dB.
+  // Markers is an array; excursion is a number of at least 0 dB.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2400,7 +2400,7 @@ TEST_F(Server, MeasureSetRefusesAMarkersListAndAnExcursionOfTheWrongType) {
 }
 
 TEST_F(Server, MeasureHeaderNamesTheDeviceTraceModeOnceItIsNotClearWrite) {
-  // doc/protocol.md#layer-2: device_trace_mode is present when the device's trace mode is not clear_write and a trace processes.
+  // `device_trace_mode` is present when the device's trace mode is not clear_write and a trace processes.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2458,8 +2458,8 @@ TEST_F(Server, MeasureLoadWithoutAFileIsRefused) {
 }
 
 TEST_F(Server, MeasureLoadChecksUnitsOnlyAgainstAFrameTheDeviceHas) {
-  // doc/protocol.md#memory-slots: the unit is checked against the device's last frame on the stream, and none is checked
-  // while the device has no frame yet.
+  // The unit is checked against the device's last frame on the stream, and none is checked while the device has no
+  // frame yet.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2474,7 +2474,7 @@ TEST_F(Server, MeasureLoadChecksUnitsOnlyAgainstAFrameTheDeviceHas) {
 }
 
 TEST_F(Server, MeasureLoadFitsAChannelTheDevicesLastFrameLacks) {
-  // doc/protocol.md#memory-slots: a channel the device's last frame does not carry is not checked against it.
+  // A channel the device's last frame does not carry is not checked against it.
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
@@ -2532,7 +2532,7 @@ TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
   EXPECT_NE(held.str().find("acquire mean"), std::string::npos) << held.str();
 }
 
-// The refusals of doc/protocol.md#refusals: one test per method's distinct refusal, checking the reply shape.
+// The refusals: one test per method's distinct refusal, checking the reply shape.
 
 TEST_F(Server, HelloWithAnUnsupportedProtocolIsRefused) {
   ClientId const client = manager->connect();
@@ -2733,8 +2733,8 @@ TEST_F(Server, DeviceRunRefusesAnArgumentThatDoesNotConvert) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   take_control(client, device);
-  // self_test takes no arguments, so an object argument has no typed parameter and fails the untyped conversion;
-  // the error's id is empty, so the refusal carries no target (doc/protocol.md#refusals).
+  // `self_test` takes no arguments, so an object argument has no typed parameter and fails the untyped conversion; the
+  // error's id is empty, so the refusal carries no target.
   nlohmann::json const params{{"device", device}, {"action", "self_test"}, {"arguments", {{"x", {{"foo", 1}}}}}};
   manager->request(client, request(3, "device.run", params));
   auto const answer = wait_answer(*manager, client, 3);
@@ -2841,9 +2841,9 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
   }
 }
 
-// The time domain's refusals and header of doc/protocol.md#layer-2 in the server: measure.set refuses every
-// time_domain error the parser and the settings check can reach from JSON, and the frame header carries the transform's
-// fields, the applied gate and the provenance entry — and none of them when the gate is refused per frame.
+// The time domain's refusals and header in the server: measure.set refuses every time_domain error the parser and the
+// settings check can reach from JSON, and the frame header carries the transform's fields, the applied gate and the
+// provenance entry — and none of them when the gate is refused per frame.
 TEST_F(Server, MeasureSetRefusesTimeDomainErrors) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
@@ -2864,7 +2864,7 @@ TEST_F(Server, MeasureSetRefusesTimeDomainErrors) {
       {with(nlohmann::json{{"mode", "bandpass"}, {"points", 10002}}), "time_domain points is not within 2-10001"},
       {with(nlohmann::json{{"mode", "bandpass"}, {"gate", 5}}), "time_domain gate is not an object"},
       {with(nlohmann::json{{"mode", "bandpass"}, {"gate", nlohmann::json{{"on", true}, {"start", "x"}}}}),
-       "time_domain gate is not an object of the fields of doc/protocol.md#layer-2"},
+       "a time_domain gate must be an object with the gate fields"},
       {with(nlohmann::json{{"mode", "nope"}}),
        "time_domain mode is not off, lowpass_impulse, lowpass_step or bandpass"},
       {with(nlohmann::json{{"mode", "bandpass"}, {"window", "nope"}}),
@@ -3014,7 +3014,7 @@ TEST_F(EvTest, AnOpenTakesThePluginAndSerialAsItsId) {
 TEST_F(EvTest, AnOpenSanitisesTheSerialOfItsId) {
   ClientId const client = hello();
   discover(client);
-  // The serial "a/b c:d" keeps only [A-Za-z0-9_-]; the rest becomes '-', so the id stays safe in links (doc/protocol.md).
+  // The serial "a/b c:d" keeps only [A-Za-z0-9_-]; the rest becomes '-', so the id stays safe in links.
   EXPECT_EQ(open_device(client, "evtest:dirty"), "evtest_a-b-c-d");
 }
 
@@ -3139,7 +3139,7 @@ TEST_F(EvTest, AnOpenLogsToTheClientThatAsked) {
       logs.push_back(text["params"]);
     }
   }
-  // The warning reaches the client; the trace line the plugin logged stays in the server log (doc/protocol.md).
+  // The warning reaches the client; the trace line the plugin logged stays in the server log.
   ASSERT_EQ(logs.size(), 1U) << answer.dump();
   EXPECT_EQ(logs[0]["device"], device);
   EXPECT_EQ(logs[0]["level"], "warning");
@@ -3162,7 +3162,7 @@ TEST_F(EvTest, AWatchedCallPastItsExpectedEndIsReportedUnresponsive) {
   ASSERT_TRUE(since.has_value());
   EXPECT_EQ((*since)["device"], device);
   EXPECT_TRUE((*since)["since"].is_string()) << since->dump();
-  // The call returns: the device is responsive again, with a null since (doc/protocol.md).
+  // The call returns: the device is responsive again, with a null since.
   auto const again = wait_event(*manager, client, "device.unresponsive");
   ASSERT_TRUE(again.has_value());
   EXPECT_EQ((*again)["device"], device);
@@ -3300,8 +3300,8 @@ std::set<std::string> doc_table_names(std::string const &text, std::string const
   return names;
 }
 
-// The drift check of doc/plan.md Q15: the names the server dispatches and emits equal the names protocol.md lists, so a
-// message added without a doc entry fails here.
+// The drift check: the names the server dispatches and emits equal the names protocol.md lists, so a message added
+// without a doc entry fails here.
 TEST(ProtocolDoc, EveryDispatchedMethodAndEventIsDocumented) {
   std::string code;
   for (auto const &entry : std::filesystem::directory_iterator{RFBENCH_SERVER_SRC}) {

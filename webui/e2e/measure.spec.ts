@@ -1,11 +1,10 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { applyPreset, card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
 
-// Layer 2 on the sim analyzer (doc/measurement.md, doc/webui.md#layer-2): the power average narrows the noise, max hold
-// stays at or above every frame it held, the Measure chip computes the channel power with its value visible, a marker
-// finds the sim's tone (100 MHz, −40 dBm, doc/plugins/sim.md), a marker that does not track stays put, a window change
-// restarts a hold, and two tiles show the markers. The spec runs its own server; every test fails on a console error,
-// a page error or an error banner.
+// Layer 2 on the sim analyzer: the power average narrows the noise, max hold stays at or above every frame it held, the
+// Measure chip computes the channel power with its value visible, a marker finds the sim's tone (100 MHz, −40 dBm), a
+// marker that does not track stays put, a window change restarts a hold, and two tiles show the markers. The spec runs
+// its own server; every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18550);
 const address = "sim:analyzer";
@@ -111,7 +110,7 @@ function noiseSpread(frame: Received): number {
 
 const tile = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
-/** One marker's line in the plot's readout corner (doc/webui.md#layer-2). */
+/** One marker's line in the plot's readout corner. */
 const row = (page: Page, id: string) => page.getByTestId("readout-corner").first().locator(`[data-marker="${id}"]`);
 /** One marker section of the Markers chip. */
 const sect = (page: Page, id: string): Locator => page.getByRole("group", { name: "Markers" }).locator(`.sect[data-marker="${id}"]`);
@@ -318,8 +317,7 @@ test("each measurement selected shows a value", async ({ page }) => {
 test("the channel power in a narrow window reads the sim's tone level", async ({ page }) => {
   await openMeasure(page);
   await page.getByLabel("Measurement", { exact: true }).selectOption("channel_power");
-  // The window holds the tone's centre point alone, so the summed power is the tone level, −40 dBm
-  // (doc/plugins/sim.md), within 0.5 dB.
+  // The window holds the tone's centre point alone, so the summed power is the tone level, −40 dBm, within 0.5 dB.
   await setField(page, "Start", "99.99M");
   await setField(page, "Stop", "100.01M");
   await expect.poll(async () => await headline(page)).toBeGreaterThan(-40.5);
@@ -336,16 +334,16 @@ test("the measurements draw on the plot and the screenshots show them", async ({
   await setField(page, "A1 width", "1M");
   await expect(page.locator('[data-testid="measurement-corner"]')).toBeVisible();
   await expect(page.locator('[data-testid="measurement-row"]').nth(1)).toContainText("dBc");
-  await page.screenshot({ path: "test-results/q9c-aclr-1920x1080.png" });
+  await page.screenshot({ path: "test-results/aclr-1920x1080.png" });
   await page.setViewportSize({ width: 1366, height: 768 });
-  await page.screenshot({ path: "test-results/q9c-aclr-1366x768.png" });
+  await page.screenshot({ path: "test-results/aclr-1366x768.png" });
   await page.setViewportSize({ width: 1920, height: 1080 });
   // OBW: the edges as vertical lines across the plot.
   await page.getByLabel("Measurement", { exact: true }).selectOption("obw");
   await expect(page.locator('[data-testid="measurement-corner"]')).toContainText("OBW");
-  await page.screenshot({ path: "test-results/q9c-obw-1920x1080.png" });
+  await page.screenshot({ path: "test-results/obw-1920x1080.png" });
   await page.setViewportSize({ width: 1366, height: 768 });
-  await page.screenshot({ path: "test-results/q9c-obw-1366x768.png" });
+  await page.screenshot({ path: "test-results/obw-1366x768.png" });
   await page.setViewportSize({ width: 1920, height: 1080 });
   // Harmonics: the span keeps the fundamental away from the Measure chip and the second harmonic inside it, the third
   // and beyond outside — the table's rows, the marks on the plot.
@@ -353,15 +351,15 @@ test("the measurements draw on the plot and the screenshots show them", async ({
   await page.getByLabel("Measurement", { exact: true }).selectOption("harmonics");
   await expect(page.locator('[data-testid="measurement-row"]')).toHaveCount(8); // f0, H2 and its level, H3–H5, the two THD rows
   await expect(page.locator('[data-testid="measurement-row"]').nth(3)).toContainText("outside span");
-  await page.screenshot({ path: "test-results/q9c-harmonics-1920x1080.png" });
+  await page.screenshot({ path: "test-results/harmonics-1920x1080.png" });
   await page.setViewportSize({ width: 1366, height: 768 });
-  await page.screenshot({ path: "test-results/q9c-harmonics-1366x768.png" });
+  await page.screenshot({ path: "test-results/harmonics-1366x768.png" });
 });
 
 test("a window change restarts a max hold and two tiles show the markers", async ({ page }) => {
   const device = await openMeasure(page);
   await controlWrite(server, device, [["sweep_time", 0.25]]); // four sweeps a second, so the restarted count is seen low
-  // The layer-2 hold: a server trace on the device's channel in max hold (doc/measurement.md#traces).
+  // The layer-2 hold: a server trace on the device's channel in max hold.
   await openGroup(page, "Traces", card(page, address));
   await page.getByRole("group", { name: "Traces" }).getByRole("button", { name: "Add trace" }).click();
   await page.getByRole("group", { name: "Traces" }).locator(".sect[data-trace='2'] .shexpand").click();

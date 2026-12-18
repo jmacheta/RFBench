@@ -26,7 +26,7 @@
   "average"
  ],
  "trace_unit": "W",
- "samples_note": "frame 3 of a run; the bitmap (161001 float32, row 0 = y_top) is in ~/Dokumenty/strata/rsa_captures",
+ "samples_note": "frame 3 of a run; the bitmap is 161001 float32, row 0 = y_top",
  "expected_tone_dbm": -50.0,
  "tone_tolerance_db": 1.5,
  "tone_index": 400,

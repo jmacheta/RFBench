@@ -1,7 +1,7 @@
-# The plugin conformance suite (doc/plugin_guide.md#conformance-suite): eight checks of the device model, run on the device a
-# plugin opens offline. A static library; each plugin's tests/conformance.cpp expands the suite. The sources are split by
-# concern (doc/architecture.md#project-layout): the run and the opt-outs, the session with the probe, the schema check, the
-# call checks (open and close, read, write, errors) and the stream checks (acquire and stop).
+# The plugin conformance suite: eight checks of the device model, run on the device a plugin opens offline. A static
+# library; each plugin's tests/conformance.cpp expands the suite. The sources are split by concern: the run and the
+# opt-outs, the session with the probe, the schema check, the call checks (open and close, read, write, errors) and the
+# stream checks (acquire and stop).
 project(rfbench_conformance LANGUAGES CXX)
 
 add_library(rfbench_conformance STATIC

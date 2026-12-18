@@ -1,5 +1,5 @@
-// The device and the driver seam of the fsh plugin: the open that brings an FSH into the analyzer
-// mode and reads every value, and the driver's discovery over configured addresses and USB.
+// The device and the driver seam of the fsh plugin: the open that brings an FSH into the analyzer mode and reads every
+// value, and the driver's discovery over configured addresses and USB.
 
 #include "fsh_internal.hpp"
 
@@ -100,9 +100,9 @@ FshDevice::open_device(std::unique_ptr<transport::Stream> stream, Host &host, Pr
       return std::unexpected(ok.error());
     }
   } else {
-    // The open sends no state-changing command besides the transducer catalog's directory writes, which are
-    // restored: INIT:CONT, FORM, FREQ:MODE and TRIG:SOUR move into the operations that need them, and the
-    // instrument keeps the settings it holds.
+    // The open sends no state-changing command besides the transducer catalog's directory writes, which are restored:
+    // INIT:CONT, FORM, FREQ:MODE and TRIG:SOUR move into the operations that need them, and the instrument keeps the
+    // settings it holds.
     if (auto const ok = opened->read_settings(); !ok.has_value()) {
       return std::unexpected(ok.error());
     }

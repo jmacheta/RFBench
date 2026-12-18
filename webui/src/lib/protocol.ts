@@ -1,9 +1,9 @@
 /**
- * The protocol client of doc/protocol.md: one WebSocket, `hello` first, one promise per request, events and decoded
- * binary frames to subscribers.
+ * The protocol client: one WebSocket, `hello` first, one promise per request, events and decoded binary frames to
+ * subscribers.
  */
 
-/** The result of `hello` (doc/protocol.md). */
+/** The result of `hello`. */
 export interface HelloResult {
   server: string;
   protocol: number;
@@ -11,7 +11,7 @@ export interface HelloResult {
   plugins: string[];
 }
 
-/** The error object of a response (doc/protocol.md). */
+/** The error object of a response. */
 export interface ErrorBody {
   code: string;
   message: string;
@@ -36,7 +36,7 @@ export class ProtocolError extends Error {
   }
 }
 
-/** An axis of a frame header: a range with a count or explicit points (doc/protocol.md#binary-frames). */
+/** An axis of a frame header: a range with a count or explicit points. */
 export interface Axis {
   start?: number;
   stop?: number;
@@ -52,7 +52,7 @@ export interface ChannelSpec {
   complex: boolean;
 }
 
-/** The frame's `input_warning` (doc/protocol.md#binary-frames, doc/measurement.md#input-warning). */
+/** The frame's `input_warning`. */
 export interface InputWarning {
   state: "near" | "over";
   level: number; // the frame's highest level, dBm
@@ -103,8 +103,8 @@ function axisCount(axis: Axis | undefined): number {
 }
 
 /**
- * Decodes one binary frame message as doc/protocol.md#binary-frames lays it out: a little-endian uint32 header
- * length, the JSON header, 0–3 zero padding bytes and the channels back to back as float32 little endian.
+ * Decodes one binary frame message as the server lays it out: a little-endian uint32 header length, the JSON header,
+ * 0–3 zero padding bytes and the channels back to back as float32 little endian.
  *
  * @param buffer the bytes of one binary WebSocket message
  *
@@ -128,7 +128,7 @@ export function decodeFrame(buffer: ArrayBuffer): DecodedFrame {
   if (!Array.isArray(header.channels) || header.x === undefined) {
     throw new Error("a frame header has channels and an x axis");
   }
-  // The padding aligns the data to 4 bytes and is not counted in the header length (doc/protocol.md).
+  // The padding aligns the data to 4 bytes and is not counted in the header length.
   const pad = (4 - (length % 4)) % 4;
   const xCount = axisCount(header.x);
   const yCount = header.y === null ? 1 : axisCount(header.y);
@@ -192,7 +192,7 @@ export function perfDone(counter: { count: number; total: number; max: number } 
   counter.max = Math.max(counter.max, ms);
 }
 
-/** The WebSocket URL of the server that served the page (doc/protocol.md). */
+/** The WebSocket URL of the server that served the page. */
 function defaultUrl(): string {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${scheme}//${window.location.host}/ws`;
@@ -228,7 +228,7 @@ export class ProtocolClient {
   }
 
   /**
-   * Opens the socket and sends `hello`, the first request of a connection (doc/protocol.md).
+   * Opens the socket and sends `hello`, the first request of a connection.
    *
    * @return the result of `hello`
    */

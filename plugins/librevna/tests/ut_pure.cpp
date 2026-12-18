@@ -1,5 +1,5 @@
-// The librevna plugin's pure functions, discovery and module (doc/plugins/librevna.md §1, §2, §5). The fake device the
-// other unit tests use is scripted from the document, not recorded; no hardware is touched here.
+// The librevna plugin's pure functions, discovery and module. The fake device the other unit tests use is scripted from
+// the document, not recorded; no hardware is touched here.
 
 #include <cstdint>
 #include <cstring>
@@ -36,7 +36,7 @@ std::vector<std::filesystem::path> recordings() {
   return files;
 }
 
-// The packet types a recording holds: what the plugin sends and what the device answers with (librevna.md §2).
+// The packet types a recording holds: what the plugin sends and what the device answers with.
 bool is_listed_for_replay(PacketType type) {
   switch (type) {
   case PacketType::RequestDeviceInfo:
@@ -103,7 +103,7 @@ TEST(LibreVna, ALibreVnaLocatorRefusesEveryFaultyPartAndNamesIt) {
 
 TEST(LibreVna, ACrcMatchesTheZlibCrc32) {
   // The check values of CRC-32/ISO-HDLC: the zlib `crc32` answers them, and the firmware's CRC32 (FW Protocol.cpp:15)
-  // computes the same over header, length, type and payload (librevna.md §2).
+  // computes the same over header, length, type and payload.
   EXPECT_EQ(crc32({}), 0x00000000U);
   EXPECT_EQ(crc32(ascii("123456789")), 0xCBF43926U);
   auto const header = ascii(std::string_view{"\x5a\x08\x00\x07", 4}); // an empty SetIdle's bytes before its CRC
@@ -207,8 +207,8 @@ TEST(LibreVna, ADecodeFollowsTheFirmwareRules) {
   }
 }
 
-// A DeviceInfo payload too short for the identity bytes is a device error, never a throw out of the plugin (device
-// model §4.1); the replay path is the trust boundary that can carry one.
+// A DeviceInfo payload too short for the identity bytes is a device error, never a throw out of the plugin; the replay
+// path is the trust boundary that can carry one.
 TEST(LibreVna, AShortDeviceInfoPayloadIsAnErrorNotAThrow) {
   std::vector<std::uint8_t> const payload{0x0E, 0x00, 0x01, 0x06, 0x05, 0x01}; // six bytes: the version and four of the five identity bytes
   auto const info = parse_device_info(payload);
@@ -216,7 +216,7 @@ TEST(LibreVna, AShortDeviceInfoPayloadIsAnErrorNotAThrow) {
   EXPECT_EQ(info.error().code, Code::device_error);
 }
 
-// The never-send list of librevna.md §5 in every spelling: the type numbers the firmware lists (FW Protocol.hpp:573).
+// The never-send list in every spelling: the type numbers the firmware lists (FW Protocol.hpp:573).
 TEST(LibreVna, TheNeverSendListIsRefusedInEveryPacketType) {
   std::vector<PacketType> all;
   for (int number = 0; number <= 34; ++number) {
@@ -233,7 +233,7 @@ TEST(LibreVna, TheNeverSendListIsRefusedInEveryPacketType) {
   }
 }
 
-// The scan: every packet the plugin can build passes the guard (librevna.md §5).
+// The scan: every packet the plugin can build passes the guard.
 TEST(LibreVna, EveryPacketThePluginCanBuildPassesTheGuard) {
   SweepSettings sweep; // the builders with edge values
   sweep.f_start = 0;
@@ -281,8 +281,8 @@ TEST(LibreVna, EveryPacketThePluginCanBuildPassesTheGuard) {
   }
 }
 
-// The Q7d/Q7e fields of the two settings packets, exactly as librevna.md §2 lays them out.
-TEST(LibreVna, TheQ7dQ7eSettingsPacketsCarryTheirBits) {
+// The fields of the two settings packets, exactly as the firmware lays them out.
+TEST(LibreVna, TheSettingsPacketsCarryTheirBits) {
   SweepSettings const sweep{.f_start = 1000000000,
                             .f_stop = 1000000000,
                             .points = 101,
@@ -445,7 +445,7 @@ TEST(LibreVna, ALibreVnaDiscoversUsbAndConfiguredAddresses) {
   LibreVnaDriver driver;
   auto const found = driver.discover(usb_context());
   // The LibreCAL is never listed, a device without a serial is not listed, and the configured addresses come only
-  // through the bus match: one entry, in_use because the address is open (librevna.md §1).
+  // through the bus match: one entry, in_use because the address is open.
   ASSERT_EQ(found.size(), 1U);
   EXPECT_EQ(found.at(0).address, "librevna:209D30805532");
   EXPECT_EQ(found.at(0).label, "LibreVNA 209D30805532");

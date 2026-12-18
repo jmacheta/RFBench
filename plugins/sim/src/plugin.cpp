@@ -1,4 +1,4 @@
-// The module entry of the sim plugin (doc/device_model.md §9).
+// The module entry of the sim plugin.
 
 #include "rfbench/device/plugin.hpp"
 

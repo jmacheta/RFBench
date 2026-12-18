@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { commaNumber, display_digits, field_digits, formatParts, formatQuantity, formatReadonly, formatSI, outcomeText, parseQuantity } from "./format";
 
-// The prefix rules and the display examples of doc/webui.md#screens.
+// The prefix rules and the display examples of the UI.
 
 /** The value a parsed quantity stands for; the test fails when the text is no quantity of the unit. */
 function parsed(text: string, unit: string): number {
@@ -18,7 +18,7 @@ function refused(text: string, unit: string): string {
 }
 
 describe("parseQuantity", () => {
-  it("parses every example of doc/webui.md#screens", () => {
+  it("parses every display example", () => {
     expect(parsed("100M", "Hz")).toBe(100e6);
     expect(parsed("100 MHz", "Hz")).toBe(100e6);
     expect(parsed("100mhz", "Hz")).toBe(100e6);
@@ -29,7 +29,7 @@ describe("parseQuantity", () => {
   });
 
   it("takes the prefixes case-insensitively where that is unambiguous", () => {
-    // doc/webui.md#screens (plan P5u): 1g, 1G, 1 GHz and 1ghz all give 1e9 in a Hz field.
+    // 1g, 1G, 1 GHz and 1ghz all give 1e9 in a Hz field.
     expect(parsed("1g", "Hz")).toBe(1e9);
     expect(parsed("1G", "Hz")).toBe(1e9);
     expect(parsed("1 GHz", "Hz")).toBe(1e9);
@@ -90,7 +90,7 @@ describe("parseQuantity", () => {
 });
 
 describe("formatQuantity", () => {
-  it("shows every example of doc/webui.md#screens", () => {
+  it("shows every display example", () => {
     expect(formatQuantity(100e6, "Hz")).toBe("100 MHz");
     expect(formatQuantity(433.92e6, "Hz")).toBe("433.92 MHz");
     expect(formatQuantity(2.4e9, "Hz")).toBe("2.4 GHz");
@@ -148,8 +148,8 @@ describe("formatQuantity", () => {
   });
 });
 
-describe("the SI input rule of the owner's review", () => {
-  it("parses a decimal comma and the prefix examples of doc/webui.md#screens", () => {
+describe("the SI input rule", () => {
+  it("parses a decimal comma and the prefix examples", () => {
     expect(parsed("1,1g", "Hz")).toBe(1.1e9);
     expect(parsed("868,5M", "Hz")).toBe(868.5e6);
     expect(parsed("450MHz", "Hz")).toBe(450e6);
@@ -160,7 +160,7 @@ describe("the SI input rule of the owner's review", () => {
   });
 
   it("keeps the old value on text that is no quantity: the parser refuses and the value stays", () => {
-    // An invalid input sends nothing, so the field keeps showing the value it had (doc/webui.md#screens).
+    // An invalid input sends nothing, so the field keeps showing the value it had.
     expect(refused("1,1x", "Hz")).toBe("unknown unit `x`");
     expect(refused("", "s")).toBe("not a number");
     expect(parsed("100M", "Hz")).toBe(100e6); // the value of the field itself never changes in the parser

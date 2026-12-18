@@ -1,7 +1,7 @@
 # The fsh plugin: the R&S FSH4, FSH8, FSH13 and FSH20 in spectrum mode over SCPI. The device is a static library so the
-# module and the tests share it; no source file is compiled into two targets. The sources are split by concern
-#: the SCPI layer and the reply parsers, the schema, the read, the write, the acquire
-# loops and frames, and the device and discovery seam.
+# module and the tests share it; no source file is compiled into two targets. The sources are split by concern: the SCPI
+# layer and the reply parsers, the schema, the read, the write, the acquire loops and frames, and the device and
+# discovery seam.
 project(fsh LANGUAGES CXX)
 
 add_library(rfbench_fsh STATIC
@@ -37,7 +37,7 @@ if (RFBENCH_TESTS)
     RFBENCH_UT_MODULE_FSH="$<TARGET_FILE:rfbench_plugin_fsh>")
   gtest_discover_tests(rfbench_ut_fsh)
 
-  # the conformance suite on the replayed sessions, label conformance
+  # The conformance suite on the replayed sessions, label conformance
   add_executable(rfbench_conformance_fsh tests/conformance.cpp)
   target_include_directories(rfbench_conformance_fsh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
   target_link_libraries(rfbench_conformance_fsh PRIVATE rfbench_fsh rfbench_conformance GTest::gtest_main)
@@ -49,8 +49,8 @@ if (RFBENCH_TESTS)
 
   add_executable(rfbench_hw_fsh tests/hw_fsh.cpp)
   target_link_libraries(rfbench_hw_fsh PRIVATE rfbench_fsh rfbench_test_support GTest::gtest_main)
-  # the label, the time limit, and hw_long on the 60 s runner test;
-  # the advanced tier carries hardware_rf and is registered separately below
+  # The label, the time limit, and hw_long on the 60 s runner test; the advanced tier carries hardware_rf and is
+  # registered separately below
   gtest_discover_tests(rfbench_hw_fsh
     TEST_FILTER "-FshHardware.AFshRunsInARunnerForSixtySeconds:FshHardware.AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen:FshHardware.AFshSweepsOnceSeesTheNoiseFloor:FshHardware.AFshMeasuresTheThruOfTheTrackingGenerator"
     PROPERTIES LABELS hardware TIMEOUT 120)
@@ -58,11 +58,12 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_hw_fsh
     TEST_FILTER "FshHardware.AFshRunsInARunnerForSixtySeconds"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 120)
-  # the keep-settings test stays well inside a minute: two writes, a close and an open, no sweep
+  # The keep-settings test stays well inside a minute: two writes, a close and an open, no sweep
   gtest_discover_tests(rfbench_hw_fsh
     TEST_FILTER "FshHardware.AFshKeepsTheRbwAndAttenuationAcrossACloseAndOpen"
     PROPERTIES LABELS hardware TIMEOUT 60)
-  # the advanced tier: the noise floor and the tracking generator's thru need the setup fsh_input_10db and skip without it
+  # The advanced tier: the noise floor and the tracking generator's thru need the setup fsh_input_10db and skip without
+  # it
   gtest_discover_tests(rfbench_hw_fsh
     TEST_FILTER "FshHardware.AFshSweepsOnceSeesTheNoiseFloor:FshHardware.AFshMeasuresTheThruOfTheTrackingGenerator"
     PROPERTIES LABELS hardware_rf TIMEOUT 120)

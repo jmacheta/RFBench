@@ -1,6 +1,6 @@
 /**
- * Layer 2 in the web UI (doc/webui.md#layer-2): the settings a client sends with `measure.set`, the marker list edits, and
- * the texts of the `measure` header of a processed frame (doc/protocol.md#layer-2). Pure functions, no Svelte.
+ * Layer 2 in the web UI: the settings a client sends with `measure.set`, the marker list edits, and the texts of the
+ * `measure` header of a processed frame. Pure functions, no Svelte.
  */
 
 import { commaNumber, formatParts, formatQuantity, formatValue } from "./format";
@@ -10,7 +10,7 @@ import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
 export type TraceMode = "clear_write" | "average" | "max_hold" | "min_hold" | "view" | "blank";
 export type MarkerKind = "x" | "peak" | "min" | "next_peak" | "peak_left" | "peak_right" | "ndb" | "noise";
 
-/** One layer-2 trace as `measure.set` takes it (doc/protocol.md#layer-2); its number is its id. */
+/** One layer-2 trace as `measure.set` takes it; its number is its id. */
 export interface TraceSetting {
   id: number; // 1–6
   source?: string; // the channel it processes; the stream's first when unset
@@ -34,7 +34,7 @@ export interface MarkerSetting {
   enabled?: boolean; // false: switched off — not evaluated, no readout, not drawn
 }
 
-/** One measurement as `measure.set` takes it (doc/measurement.md#measurements); the fields of the other kinds are optional. */
+/** One measurement as `measure.set` takes it; the fields of the other kinds are optional. */
 export interface MeasurementSetting {
   id: string; // "channel_power", "aclr", "obw", "cnr", "harmonics", "toi" or "peak_table"
   start?: number; // the window's low edge, in the frame's x unit
@@ -69,7 +69,7 @@ export interface MeasurementField {
   optional?: boolean; // an empty box leaves the field unset
 }
 
-/** One measurement the server computes, with its settings fields (doc/measurement.md#measurements). */
+/** One measurement the server computes, with its settings fields. */
 export interface MeasurementDescriptor {
   id: string;
   label: string;
@@ -141,7 +141,7 @@ export const measurements: MeasurementDescriptor[] = [
   },
 ];
 
-/** The zero-span measurements of layer 2 (doc/measurement.md#measurements), listed only on a zero-span view. */
+/** The zero-span measurements of layer 2, listed only on a zero-span view. */
 export const zero_span_measurements: MeasurementDescriptor[] = [
   {
     id: "burst",
@@ -165,9 +165,9 @@ export const zero_span_measurements: MeasurementDescriptor[] = [
 ];
 
 /**
- * The measurements the Measure chip's select lists for a view's x axis (doc/webui.md#layer-2): the zero-span
- * measurements on a view whose x axis is in s, the spectrum ones on any other axis, and the cable loss only on a
- * stream whose channels are S-parameters — it reads a complex reflection channel.
+ * The measurements the Measure chip's select lists for a view's x axis: the zero-span measurements on a view whose x
+ * axis is in s, the spectrum ones on any other axis, and the cable loss only on a stream whose channels are
+ * S-parameters — it reads a complex reflection channel.
  *
  * @param xUnit the frame's x unit, `s` for a zero span
  * @param sParameter whether the stream is an S-parameter stream
@@ -180,8 +180,8 @@ export function measurementsFor(xUnit: string, sParameter = false): MeasurementD
 }
 
 /**
- * The settings a measurement starts with when it is picked (doc/webui.md#layer-2): the window from the schema's
- * current one, and the kind's defaults around it.
+ * The settings a measurement starts with when it is picked: the window from the schema's current one, and the kind's
+ * defaults around it.
  *
  * @param id the measurement's id
  * @param start the schema's current start, in the frame's x unit
@@ -215,10 +215,10 @@ export function defaultMeasurement(id: string, start: number, stop: number): Mea
   }
 }
 
-/** An S-parameter format a limit line, a ripple table or a corner row compares and shows in (doc/measurement.md#vna-formats). */
+/** An S-parameter format a limit line, a ripple table or a corner row compares and shows in. */
 export type SFormat = "logmag" | "phase" | "delay" | "swr" | "mag" | "re" | "im" | "unwrap";
 
-/** The S-parameter formats with their labels and units (doc/measurement.md#vna-formats). */
+/** The S-parameter formats with their labels and units. */
 export const s_formats: { id: SFormat; label: string; unit: string }[] = [
   { id: "logmag", label: "Log mag", unit: "dB" },
   { id: "phase", label: "Phase", unit: "°" },
@@ -231,7 +231,7 @@ export const s_formats: { id: SFormat; label: string; unit: string }[] = [
 ];
 
 /**
- * The unit of a format, "" for the unitless ones (doc/measurement.md#vna-formats).
+ * The unit of a format, "" for the unitless ones.
  *
  * @param format the format
  *
@@ -244,13 +244,13 @@ export function sFormatUnit(format: SFormat): string {
 export type LimitKind = "upper" | "lower";
 export type LimitInterp = "lin" | "log";
 
-/** One point of a limit line: x in the frame's x unit, y in the line's unit (doc/measurement.md#limit-lines). */
+/** One point of a limit line: x in the frame's x unit, y in the line's unit. */
 export interface LimitPoint {
   x: number;
   y: number;
 }
 
-/** One limit line as `measure.set` takes it (doc/protocol.md#layer-2). */
+/** One limit line as `measure.set` takes it. */
 export interface LimitSetting {
   id: string;
   name?: string; // the display name
@@ -265,14 +265,14 @@ export interface LimitSetting {
   format?: SFormat; // the format an absolute line on a complex channel compares in; `logmag` when unset
 }
 
-/** One ripple band: f1…f2 in the frame's x unit, max in the table's format's unit (doc/measurement.md#ripple-limits). */
+/** One ripple band: f1…f2 in the frame's x unit, max in the table's format's unit. */
 export interface RippleBandSetting {
   f1: number;
   f2: number;
   max: number;
 }
 
-/** One ripple table as `measure.set` takes it (doc/protocol.md#layer-2). */
+/** One ripple table as `measure.set` takes it. */
 export interface RippleTableSetting {
   id: string; // R1…
   name?: string; // the display name
@@ -300,8 +300,7 @@ export function nextRippleId(tables: RippleTableSetting[]): string {
 }
 
 /**
- * The summary line of a ripple table's section: its trace, format and band count — `T1 · Log mag · 2 bands`
- * (doc/webui.md#layer-2).
+ * The summary line of a ripple table's section: its trace, format and band count — `T1 · Log mag · 2 bands`.
  *
  * @param table the ripple table
  *
@@ -313,7 +312,7 @@ export function rippleSummary(table: RippleTableSetting): string {
   return [`T${table.trace_no ?? 1}`, label, `${bands} ${bands === 1 ? "band" : "bands"}`].join(" · ");
 }
 
-/** The time gate of a stream's time domain (doc/measurement.md#time-domain): a window in the time domain on the transformed response. */
+/** The time gate of a stream's time domain: a window in the time domain on the transformed response. */
 export interface TimeGateSetting {
   on: boolean; // false: the gate does not apply
   start: number; // the gate's low edge, s
@@ -322,7 +321,7 @@ export interface TimeGateSetting {
   type: "bandpass" | "notch"; // keeps the interval or removes it
 }
 
-/** The time domain of a stream as `measure.set` takes it (doc/measurement.md#time-domain). */
+/** The time domain of a stream as `measure.set` takes it. */
 export interface TimeDomainSetting {
   mode: "off" | "lowpass_impulse" | "lowpass_step" | "bandpass";
   window: "rect" | "hamming" | "hann" | "kaiser";
@@ -352,8 +351,8 @@ export interface StreamSettings {
 }
 
 /**
- * Every format of one complex S point, as the readout carries it (doc/protocol.md#layer-2): a finite number, or the
- * texts `nan`, `inf` and `-inf` for the values no number holds; `delay` in seconds, `unwrap` the unwrapped phase in °.
+ * Every format of one complex S point, as the readout carries it: a finite number, or the texts `nan`, `inf` and `-inf`
+ * for the values no number holds; `delay` in seconds, `unwrap` the unwrapped phase in °.
  */
 export interface PointFormats {
   logmag: number | string;
@@ -392,7 +391,7 @@ export interface Readout {
   trace?: string; // the memory slot the marker is on; the live trace when unset
 }
 
-/** One non-blank trace's entry in the `measure` header (doc/protocol.md#layer-2). */
+/** One non-blank trace's entry in the `measure` header. */
 export interface TraceEntry {
   id: number;
   source: string; // the trace's resolved channel id
@@ -403,7 +402,7 @@ export interface TraceEntry {
   math_reason?: string; // why the trace's math did not apply to this frame, absent when it did or is off
 }
 
-/** One IM3 product and its TOI of a TOI result (doc/measurement.md#measurements). */
+/** One IM3 product and its TOI of a TOI result. */
 export interface ToiSide {
   x?: number; // the point the product was read at; absent: outside the span
   power?: number; // the product's level, in the channel's unit
@@ -411,7 +410,7 @@ export interface ToiSide {
   reason: string; // "outside span" when it was not searched, "" otherwise
 }
 
-/** One adjacent channel's result of an ACLR measurement (doc/measurement.md#measurements). */
+/** One adjacent channel's result of an ACLR measurement. */
 export interface AclrBand {
   offset: number;
   bandwidth: number;
@@ -421,7 +420,7 @@ export interface AclrBand {
   upper_ratio?: number; // dBc
 }
 
-/** One harmonic of a harmonics result (doc/measurement.md#measurements). */
+/** One harmonic of a harmonics result. */
 export interface HarmonicEntry {
   n: number;
   x?: number; // the point the level was read at; absent: outside the span
@@ -429,25 +428,25 @@ export interface HarmonicEntry {
   reason: string; // "outside span" when it was not searched, "" otherwise
 }
 
-/** One peak of a peak table result (doc/measurement.md#measurements). */
+/** One peak of a peak table result. */
 export interface PeakEntry {
   x: number;
   y: number; // in the channel's unit
 }
 
-/** One on-period of a burst measurement (doc/measurement.md#measurements): the x range at or above the threshold. */
+/** One on-period of a burst measurement: the x range at or above the threshold. */
 export interface BurstPeriod {
   start: number; // in the frame's x unit (s)
   end: number;
 }
 
-/** One 10 % or 90 % point of a burst's rise or fall (doc/measurement.md#measurements). */
+/** One 10 % or 90 % point of a burst's rise or fall. */
 export interface BurstPoint {
   x: number; // in the frame's x unit (s)
   level: number; // in the channel's unit
 }
 
-/** The measurement's result in the `measure` header (doc/measurement.md#measurements); the fields each kind fills are named there. */
+/** The measurement's result in the `measure` header; the fields each kind fills are named by its id. */
 export interface MeasurementReadout {
   id: string;
   value?: number; // the headline result; absent when the frame gives none
@@ -493,7 +492,7 @@ export interface MeasurementReadout {
   per_metre?: number; // cable_loss: the mean loss per metre, dB/m; absent without a length
 }
 
-/** One row of the measurement's result table in the Measure chip (doc/webui.md#layer-2): its text carries the unit. */
+/** One row of the measurement's result table in the Measure chip: its text carries the unit. */
 export interface MeasurementRow {
   label: string;
   value: string;
@@ -537,8 +536,8 @@ export function measurementValue(readout: MeasurementReadout | null): string {
 }
 
 /**
- * The rows of the measurement's result table (doc/measurement.md#measurements): one row per result field of the
- * kind, the headline value itself staying in the chip's value row.
+ * The rows of the measurement's result table: one row per result field of the kind, the headline value itself staying
+ * in the chip's value row.
  *
  * @param readout the frame's measurement result, or null when the frame carries none
  * @param xUnit the frame's x unit, for the x values
@@ -715,7 +714,7 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
   return rows;
 }
 
-/** The readout corner's measurement line (doc/webui.md#layer-2): the headline value, or the warnings without one. */
+/** The readout corner's measurement line: the headline value, or the warnings without one. */
 export interface MeasurementHeadline {
   label: string;
   value: string;
@@ -739,7 +738,7 @@ const headline_labels: Record<string, string> = {
 };
 
 /**
- * The readout corner's line of a measurement result (doc/webui.md#layer-2).
+ * The readout corner's line of a measurement result.
  *
  * @param readout the frame's measurement result, or null when the frame carries none
  *
@@ -759,7 +758,10 @@ export function measurementHeadline(readout: MeasurementReadout | null): Measure
   };
 }
 
-/** The measurement's geometry on the plot (doc/webui.md#layer-2): shaded bands, vertical and horizontal lines and labelled marks, the x in the frame's x unit. */
+/**
+ * The measurement's geometry on the plot: shaded bands, vertical and horizontal lines and labelled marks, the x in the
+ * frame's x unit.
+ */
 export interface MeasurementArt {
   bands: { from: number; to: number }[];
   lines: { x: number }[];
@@ -779,11 +781,10 @@ function atLevel(base: number, dbC: number, unit: string): number {
 }
 
 /**
- * The geometry a measurement draws beside the trace (doc/webui.md#layer-2): the channel bands of channel power,
- * ACLR and CNR, the OBW edges as lines, and the fundamental, the harmonics in the span, the tones, the IM3 products
- * in the span and the peaks as labelled marks. The zero-span kinds draw the burst's threshold line, on-periods and
- * rise and fall points, the gate's edges and span and the AM's Vmax and Vmin lines. The browser draws the geometry;
- * the numbers are the server's.
+ * The geometry a measurement draws beside the trace: the channel bands of channel power, ACLR and CNR, the OBW edges as
+ * lines, and the fundamental, the harmonics in the span, the tones, the IM3 products in the span and the peaks as
+ * labelled marks. The zero-span kinds draw the burst's threshold line, on-periods and rise and fall points, the gate's
+ * edges and span and the AM's Vmax and Vmin lines. The browser draws the geometry; the numbers are the server's.
  *
  * @param readout the frame's measurement result, or null when the frame carries none
  * @param setting the stream's measurement settings, or undefined when none is set
@@ -905,7 +906,7 @@ export function measurementArt(
   return art;
 }
 
-/** One limit line's entry in the `measure` header's `limits` (doc/protocol.md#layer-2). */
+/** One limit line's entry in the `measure` header's `limits`. */
 export interface LimitEntry {
   id: string;
   name: string;
@@ -917,13 +918,13 @@ export interface LimitEntry {
   reason: string; // why the line was skipped, "" when it was evaluated
 }
 
-/** The limit lines' result in the `measure` header (doc/measurement.md#limit-lines). */
+/** The limit lines' result in the `measure` header. */
 export interface LimitsReport {
   passed: boolean; // every evaluated line passed
   lines: LimitEntry[];
 }
 
-/** One band's result of a ripple table (doc/measurement.md#ripple-limits). */
+/** One band's result of a ripple table. */
 export interface RippleBandResult {
   f1: number;
   f2: number;
@@ -933,7 +934,7 @@ export interface RippleBandResult {
   measured?: number | string; // the peak-to-peak in the table's unit, absent without a point; `inf` for an infinite one
 }
 
-/** One ripple table's result in the `measure` header (doc/measurement.md#ripple-limits). */
+/** One ripple table's result in the `measure` header. */
 export interface RippleTableResult {
   id: string;
   name: string;
@@ -943,13 +944,13 @@ export interface RippleTableResult {
   bands?: RippleBandResult[];
 }
 
-/** The ripple tables' result in the `measure` header (doc/measurement.md#ripple-limits). */
+/** The ripple tables' result in the `measure` header. */
 export interface RippleReport {
   passed: boolean; // every evaluated band passed
   tables: RippleTableResult[];
 }
 
-/** One distance-to-fault of a reflection channel's band-pass transform (doc/measurement.md#time-domain). */
+/** One distance-to-fault of a reflection channel's band-pass transform. */
 export interface TimeDomainFault {
   distance: number; // m
   level_db: number; // dB re full reflection
@@ -960,8 +961,7 @@ export const speed_of_light = 299792458;
 
 /**
  * The seconds a distance along a cable covers: a reflection's round trip 2·d/(vf·c) or a transmission's one-way
- * d/(vf·c) (doc/measurement.md#time-domain). The time domain's settings are typed in metres only here; the server
- * always gets seconds.
+ * d/(vf·c). The time domain's settings are typed in metres only here; the server always gets seconds.
  *
  * @param distance the distance in m
  * @param velocityFactor the cable's velocity factor, 0 < vf ≤ 1
@@ -986,7 +986,7 @@ export function distanceOfSeconds(seconds: number, velocityFactor: number, refle
   return (seconds * velocityFactor * speed_of_light) / (reflection ? 2 : 1);
 }
 
-/** The time domain's result in the `measure` header (doc/measurement.md#time-domain); a non-finite number reads `"nan"`. */
+/** The time domain's result in the `measure` header; a non-finite number reads `"nan"`. */
 export interface TimeDomainReadout {
   mode: string; // the mode that produced it
   reason: string; // why the transform refused, "" when it computed
@@ -1017,8 +1017,8 @@ export interface MeasureHeader {
 }
 
 /**
- * The time domain view's notice (doc/webui.md#vna-views): the transform's reason, for the view's empty-state text, and
- * its warnings, for the readout corner; empty when the header carries no time domain result.
+ * The time domain view's notice: the transform's reason, for the view's empty-state text, and its warnings, for the
+ * readout corner; empty when the header carries no time domain result.
  *
  * @param header the frame's measure header, or null
  *
@@ -1028,10 +1028,10 @@ export function timeDomainNotice(header: MeasureHeader | null | undefined): { re
   return { reason: header?.time_domain?.reason ?? "", warnings: header?.time_domain?.warnings ?? [] };
 }
 
-/** The memory slots, in their order (doc/measurement.md#memory-traces). */
+/** The memory slots, in their order. */
 export const memory_slots = ["MEM1", "MEM2", "MEM3", "MEM4"] as const;
 
-/** The six layer-2 traces, in their order (doc/measurement.md#traces). */
+/** The six layer-2 traces, in their order. */
 export const trace_ids = [1, 2, 3, 4, 5, 6] as const;
 
 export const trace_modes: { id: TraceMode; label: string }[] = [
@@ -1044,8 +1044,8 @@ export const trace_modes: { id: TraceMode; label: string }[] = [
 ];
 
 /**
- * The trace list with a new server trace at the lowest free number, and that number (doc/webui.md#layer-2): the free
- * number's blank placeholder is replaced, never appended to, so no id goes out twice.
+ * The trace list with a new server trace at the lowest free number, and that number: the free number's blank
+ * placeholder is replaced, never appended to, so no id goes out twice.
  *
  * @param traces the effective traces
  *
@@ -1064,7 +1064,7 @@ export function addServerTraceAt(traces: TraceSetting[]): { traces: TraceSetting
 }
 
 /**
- * The trace numbers the tile draws: the non-blank ones minus the hidden (doc/webui.md#layer-2).
+ * The trace numbers the tile draws: the non-blank ones minus the hidden.
  *
  * @param traces the settings' traces
  * @param hidden the traces the user switched off
@@ -1192,7 +1192,7 @@ export function setReference(markers: MarkerSetting[], id: string, reference: st
 }
 
 /**
- * Sets the trace a marker sits on: the live trace or a memory slot MEM1–MEM4 (doc/webui.md#layer-2).
+ * Sets the trace a marker sits on: the live trace or a memory slot MEM1–MEM4.
  *
  * @param markers the markers
  * @param id the marker
@@ -1205,7 +1205,7 @@ export function setMarkerTrace(markers: MarkerSetting[], id: string, trace: stri
 }
 
 /**
- * Sets the layer-2 trace a live marker sits on: its readout is on that trace's result (doc/measurement.md#markers).
+ * Sets the layer-2 trace a live marker sits on: its readout is on that trace's result.
  *
  * @param markers the markers
  * @param id the marker
@@ -1247,7 +1247,7 @@ export function nextLimitId(lines: LimitSetting[]): string {
 }
 
 /**
- * A new upper limit line at 0 across `from`…`to` (the window's ends), in `unit` (doc/webui.md#layer-2).
+ * A new upper limit line at 0 across `from`…`to` (the window's ends), in `unit`.
  *
  * @param lines the stream's lines, for the id
  * @param from the window's first x, in the frame's x unit
@@ -1262,7 +1262,7 @@ export function newLimit(lines: LimitSetting[], from: number, to: number, unit: 
 
 /**
  * The summary line of a limit line's section: its kind, trace, unit and point count — `Upper · T1 · dBm · 2
- * points` — with its reference when it is relative (doc/webui.md#layer-2).
+ * points` — with its reference when it is relative.
  *
  * @param line the limit line
  *
@@ -1279,7 +1279,7 @@ export function limitSummary(line: LimitSetting): string {
 /**
  * The line's y at each frame x, in the plot's x unit: NaN where the line does not reach. The relative line's
  * reference offsets — shiftX in the frame's x unit, shiftY in its levels — move the line with its reference; the
- * browser draws the geometry, the verdict is the server's (doc/webui.md#layer-2).
+ * browser draws the geometry, the verdict is the server's.
  *
  * @param line the limit line
  * @param xs the frame's x values, in the plot's x unit
@@ -1317,7 +1317,7 @@ export function sampleLimitLine(line: LimitSetting, xs: ArrayLike<number>, unit:
   });
 }
 
-/** The readout corner's limit line: the smallest worst margin of the evaluated lines (doc/webui.md#layer-2). */
+/** The readout corner's limit line: the smallest worst margin of the evaluated lines. */
 export interface LimitCorner {
   passed: boolean;
   worst: number;
@@ -1365,7 +1365,7 @@ export function worstLimit(report: LimitsReport | null | undefined): LimitCorner
 }
 
 /**
- * The tooltip of the plot's PASS/FAIL badge: the failing lines with their worst margins (doc/webui.md#layer-2).
+ * The tooltip of the plot's PASS/FAIL badge: the failing lines with their worst margins.
  *
  * @param report the frame's limit results
  *
@@ -1388,7 +1388,7 @@ export function limitTooltip(report: LimitsReport): string {
 }
 
 /**
- * The tooltip of the plot's ripple PASS/FAIL badge: the failing bands with their measured ripple (doc/webui.md#layer-2).
+ * The tooltip of the plot's ripple PASS/FAIL badge: the failing bands with their measured ripple.
  *
  * @param report the frame's ripple results
  *
@@ -1429,7 +1429,7 @@ function measuredText(value: number | string | undefined, unit: string | undefin
   return ` ${commaNumber(value.toFixed(2))}${suffix}`;
 }
 
-/** One device trace of a stream: its layer-2 number and its channel (doc/webui.md#layer-2). */
+/** One device trace of a stream: its layer-2 number and its channel. */
 export interface DevTrace {
   number: number; // the layer-2 trace number, the channel's index
   channel: string; // the stream's channel id
@@ -1438,7 +1438,7 @@ export interface DevTrace {
 /**
  * The device's own traces of a stream: the channels that carry a trace parameter in the schema — `trace[1]` with the
  * stream's detector, trace mode or average count, `trace[n]` with its own detector or enable switch. An SDR's schema
- * carries none, so it has no device traces (doc/webui.md#layer-2).
+ * carries none, so it has no device traces.
  *
  * @param schema the device schema
  * @param channels the stream's channel ids
@@ -1465,8 +1465,8 @@ export function devTraces(schema: SchemaJson | null, channels: string[]): DevTra
 }
 
 /**
- * The detector parameter of a channel (doc/webui.md#layer-2): the parameter tagged `spectrum.detector` whose id is the
- * channel's own `<id>.detector`, else the stream's `detector` for `trace[1]`; undefined when the schema carries none.
+ * The detector parameter of a channel: the parameter tagged `spectrum.detector` whose id is the channel's own
+ * `<id>.detector`, else the stream's `detector` for `trace[1]`; undefined when the schema carries none.
  *
  * @param schema the device schema
  * @param channel the channel's id
@@ -1492,7 +1492,7 @@ function choiceLabel(parameter: SchemaParameter | undefined, value: JsonValue | 
 
 /**
  * The summary line of a trace section: the readable labels of the trace — the device's mode and detector for a device
- * trace, the layer-2 mode, the average count and the math for a server trace — never a raw id (doc/webui.md#layer-2).
+ * trace, the layer-2 mode, the average count and the math for a server trace — never a raw id.
  *
  * @param trace the trace's settings
  * @param kind "dev" for a device trace, "srv" for a server trace
@@ -1537,7 +1537,7 @@ export function traceSummary(trace: TraceSetting, kind: "dev" | "srv", schema: S
 }
 
 /**
- * The readable label of a trace's math: `Ta − Tb`, `Ta + Tb` or `Ta − MEMn` (doc/webui.md#layer-2).
+ * The readable label of a trace's math: `Ta − Tb`, `Ta + Tb` or `Ta − MEMn`.
  *
  * @param math the trace's math field
  *
@@ -1553,7 +1553,7 @@ export function mathLabel(math: string): string {
   return `Ta − ${math}`;
 }
 
-/** The readable label of a marker kind (doc/webui.md#layer-2). */
+/** The readable label of a marker kind. */
 export function markerKindLabel(kind: MarkerKind): string {
   switch (kind) {
     case "x":
@@ -1577,7 +1577,7 @@ export function markerKindLabel(kind: MarkerKind): string {
 
 /**
  * The summary line of a marker section: its kind, trace and delta reference — `Next peak · T1 · Δ M1` — with "off"
- * when the marker is switched off (doc/webui.md#layer-2).
+ * when the marker is switched off.
  *
  * @param marker the marker
  *
@@ -1596,7 +1596,7 @@ export function markerSummary(marker: MarkerSetting): string {
 
 /**
  * The summary line of a memory section: its slot, the stored time and the trace it was stored from — `MEM1 · 12:07:10 ·
- * from T1` — or "empty" (doc/webui.md#layer-2).
+ * from T1` — or "empty".
  *
  * @param slot the slot's name
  * @param file the slot's stored frame, or undefined when it holds none
@@ -1617,7 +1617,7 @@ export function memorySummary(slot: string, file: DecodedFrame | undefined): str
   return parts.join(" · ");
 }
 
-/** One marker of the `measure.set` answer (doc/protocol.md#layer-2). */
+/** One marker of the `measure.set` answer. */
 export interface AnswerMarker {
   id: string;
   kind: MarkerKind;
@@ -1634,7 +1634,7 @@ export interface AnswerMarker {
 
 /**
  * The marker list of the `measure.set` answer as the settings' markers: the server's effective list after the chain
- * rule, which the client adopts (doc/protocol.md#layer-2).
+ * rule, which the client adopts.
  *
  * @param answer the answer's markers, or undefined
  *
@@ -1677,9 +1677,9 @@ export function adoptMarkers(answer: AnswerMarker[] | undefined): MarkerSetting[
 /**
  * Places the active marker at an x (a click, a drag, a keyboard move): an already-fixed marker (`x` or `noise`) keeps
  * its kind and moves its x, a tracking marker becomes a fixed `x` marker there — a placed marker stops tracking — and a
- * new `x` marker is added when the stream has none (doc/webui.md#layer-2). A placed marker keeps its channel and trace
- * number; a new one takes the channel and trace number passed, the stream's default trace when none is (a trace view's
- * click keeps the marker's, a split plot's new marker sits on the plot's trace, a VNA tile's on its channel).
+ * new `x` marker is added when the stream has none. A placed marker keeps its channel and trace number; a new one takes
+ * the channel and trace number passed, the stream's default trace when none is (a trace view's click keeps the
+ * marker's, a split plot's new marker sits on the plot's trace, a VNA tile's on its channel).
  *
  * @param markers the markers
  * @param activeId the active marker's id, or "" for none
@@ -1741,7 +1741,7 @@ function withoutNullLevels(readout: MeasurementReadout): MeasurementReadout {
 
 /**
  * Whether two x axes are the same: the unit and the points form (a grid's start, stop and count, or the points vector) —
- * the same check the trace math's axis rule makes (doc/measurement.md#trace-math).
+ * the same check the trace math's axis rule makes.
  *
  * @param a the shown frame's x axis
  * @param b the memory's x axis
@@ -1821,8 +1821,8 @@ export function writableParameter(schema: SchemaJson | null, tag: string): Schem
 }
 
 /**
- * Whether a device write of a parameter may happen: the schema carries a writable one and this client has control
- * (doc/webui.md#layer-2). The value itself comes from the active marker's readout, which the caller reads.
+ * Whether a device write of a parameter may happen: the schema carries a writable one and this client has control. The
+ * value itself comes from the active marker's readout, which the caller reads.
  *
  * @param parameter the writable parameter, or undefined
  * @param hasControl whether this client controls the device
@@ -1934,7 +1934,7 @@ export function calibrationText(frame: DecodedFrame, schema: SchemaJson): string
   return texts;
 }
 
-/** One memory the provenance line names: the slot and its stored frame (doc/webui.md#layer-2). */
+/** One memory the provenance line names: the slot and its stored frame. */
 export interface MemoryNote {
   slot: string;
   frame: DecodedFrame;
@@ -1953,8 +1953,8 @@ function clockOf(frame: DecodedFrame): string {
 }
 
 /**
- * The compact provenance line under every trace (doc/webui.md#layer-2): device, time, sweep, layer-2 state, each shown
- * memory with its time, calibration.
+ * The compact provenance line under every trace: device, time, sweep, layer-2 state, each shown memory with its time,
+ * calibration.
  *
  * @param frame the shown frame
  * @param schema the device schema
@@ -2063,8 +2063,8 @@ export function cornerNumber(value: number, digits = 2): string {
 }
 
 /**
- * The corner's y of a complex readout in the tile's format (doc/webui.md#vna-views): the server's `formats` of the
- * point — the browser computes no format (doc/measurement.md#vna-formats); an em dash when the frame carries none.
+ * The corner's y of a complex readout in the tile's format: the server's `formats` of the point — the browser computes
+ * no format; an em dash when the frame carries none.
  *
  * @param formats the readout's formats, or null or undefined
  * @param format the tile's format — logmag, phase, magphase, vswr, delay, smith or polar; undefined: the dB magnitude
@@ -2104,9 +2104,8 @@ function complexCorner(formats: PointFormats | null | undefined, format: string 
 
 /**
  * The lines of the readout corner of a plot: every marker of the list, one line each, the active one marked, a delta
- * marker with its Δ values and a marker the frame did not find with its warnings (doc/webui.md#layer-2). The numbers
- * carry the decimal comma of the UI's readouts; a complex readout shows the tile's format of the server's point
- * formats (doc/webui.md#vna-views).
+ * marker with its Δ values and a marker the frame did not find with its warnings. The numbers carry the decimal comma
+ * of the UI's readouts; a complex readout shows the tile's format of the server's point formats.
  *
  * @param readouts the frame's marker readouts to list
  * @param xUnit the frame's x unit, `Hz` or `s`
@@ -2178,9 +2177,9 @@ function partsText(parts: { mantissa: string; unit: string }): string {
 }
 
 /**
- * The frame channel index a live marker's readout sits on (doc/webui.md#layer-2): its `channel` by id, else the
- * delivered channel of its trace — the header entry's position — else the first channel with its trace's source id,
- * which is what a `trace_no` naming a blank trace reads.
+ * The frame channel index a live marker's readout sits on: its `channel` by id, else the delivered channel of its trace
+ * — the header entry's position — else the first channel with its trace's source id, which is what a `trace_no` naming
+ * a blank trace reads.
  *
  * @param readout the readout
  * @param setting the marker's setting, when the frame's readouts have one

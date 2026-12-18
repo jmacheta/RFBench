@@ -1,15 +1,14 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, openGroup, OwnServer, showRail } from "./helpers";
 
-// The VNA time domain of the UI (doc/webui.md#vna-views, #layer-2, doc/measurement.md#time-domain): a harmonic grid's
-// band-pass transform peaking at the DUT's delay, a gate around that peak leaving the pass band in the Log mag view,
-// and the cable loss on S11. The spec runs its own server on 19120. Every test fails on a console error, a page error
-// or an error banner.
+// The VNA time domain of the UI: a harmonic grid's band-pass transform peaking at the DUT's delay, a gate around that
+// peak leaving the pass band in the Log mag view, and the cable loss on S11. The spec runs its own server on 19120.
+// Every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(19120);
 const address = "sim:vna?speed=5";
-// The screenshots of the time domain: test-results by default, the Q9I_SHOTS directory when the environment sets one.
-const shots = process.env.Q9I_SHOTS ?? "test-results";
+// The screenshots of the time domain: test-results by default, the SHOT_DIR directory when the environment sets one.
+const shots = process.env.SHOT_DIR ?? "test-results";
 
 const test = base.extend<{ problems: string[] }>({
   problems: [
@@ -92,7 +91,7 @@ async function openData(page: Page): Promise<Locator> {
 
 /**
  * Puts tile 1 on a view and sets its channel: switching a view clears the tile's settings, so the channel goes after
- * it, not before (doc/webui.md#vna-views).
+ * it, not before.
  *
  * @param page the page to drive
  * @param view the view's id
@@ -154,7 +153,7 @@ test("the band-pass time domain of a harmonic grid peaks at the DUT's delay and 
   await openData(page);
   await vna.getByLabel("Time gate").check();
   // The first tick seeds a valid interval around the transform's highest peak, so the gate validates at once and the
-  // badge shows; it stays through the edges below (doc/webui.md#vna-views).
+  // badge shows; it stays through the edges below.
   await expect(page.getByTestId("gated-badge").first()).toBeVisible();
   const gate = vna.getByLabel("Time gate start");
   await gate.fill("0");
@@ -213,7 +212,7 @@ for (const [width, height] of [[1920, 1080], [1366, 768]] as const) {
     await vna.getByLabel("Time domain mode").scrollIntoViewIfNeeded();
     await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
     await page.waitForTimeout(600); // the plot paints a frame after setting its data attributes; the settle lets that frame land so the capture shows the view, not a blank tile
-    await page.screenshot({ path: `${shots}/q9i-time-${width}x${height}.png` });
+    await page.screenshot({ path: `${shots}/time-${width}x${height}.png` });
     // The same view in distance, with the DTF marks: the x axis turns to metres and the faults are labelled. The first
     // Escape closes the open Traces chip (the card takes it first), the second hides the rail so the plot takes the click.
     await page.keyboard.press("Escape");
@@ -226,7 +225,7 @@ for (const [width, height] of [[1920, 1080], [1366, 768]] as const) {
       .not.toBe("");
     await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
     await page.waitForTimeout(600); // the view repaints when it turns to distance; the settle lets that frame land so the capture shows the marks, not a blank tile
-    await page.screenshot({ path: `${shots}/q9i-distance-${width}x${height}.png` });
+    await page.screenshot({ path: `${shots}/distance-${width}x${height}.png` });
   });
 }
 

@@ -1,5 +1,5 @@
-// The unit tests of the hardware tier helpers (sdk/test_support, plan P5h2): the environment parsing every hardware
-// test's skip check runs on. The fixture saves and restores the two variables it touches.
+// The unit tests of the hardware tier helpers: the environment parsing every hardware test's skip check runs on. The
+// fixture saves and restores the two variables it touches.
 
 #include <cstdlib>
 #include <optional>

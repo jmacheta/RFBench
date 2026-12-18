@@ -1,11 +1,10 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { openAndTakeControl, openGroup, OwnServer } from "./helpers";
 
-// Q17: the sim's overloaded frames show the OVLD badge in the plot's top-left corner and it clears when clean again;
-// the input warning shows the INPUT (near) or INPUT MAX (over) badge beside it (doc/webui.md#screens,
-// doc/measurement.md#input-warning). The sim's maximum safe input is +20 dBm (sim.md), its frames overload while the
-// tone stands more than 10 dB above the reference level. The spec runs its own server; every test fails on a console
-// error, a page error or an error banner.
+// The sim's overloaded frames show the OVLD badge in the plot's top-left corner and it clears when clean again; the
+// input warning shows the INPUT (near) or INPUT MAX (over) badge beside it. The sim's maximum safe input is +20 dBm,
+// its frames overload while the tone stands more than 10 dB above the reference level. The spec runs its own server;
+// every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18950);
 
@@ -61,11 +60,11 @@ test("the sim's overloaded frames show the OVLD badge and it clears when clean",
   const ovld = page.getByTestId("ovld-badge");
   await expect(ovld).toHaveCount(0); // the default tone −40 dBm stands below the −20 dBm reference level + 10 dB
 
-  // The tone 20 dB above the reference level overloads the frames (sim.md); the badge names the device.
+  // The tone 20 dB above the reference level overloads the frames; the badge names the device.
   await writeField(page, "Setup", "Tone level", "0");
   await expect(ovld).toBeVisible();
   await expect(ovld).toHaveAttribute("title", /reports an overloaded input$/);
-  await page.screenshot({ path: "test-results/q17-ovld.png" });
+  await page.screenshot({ path: "test-results/ovld.png" });
 
   // The tone back at −40 dBm: the badge clears 1 s after the last overloaded frame.
   await writeField(page, "Setup", "Tone level", "-40");
@@ -86,14 +85,14 @@ test("the input warning shows the INPUT and the INPUT MAX badges", async ({ page
   await expect(input).toHaveAttribute("data-state", "near");
   await expect(input).toHaveText("INPUT");
   await expect(input).toHaveAttribute("title", /Input 12 dBm, maximum 20 dBm/);
-  await page.screenshot({ path: "test-results/q17-input-near.png" });
+  await page.screenshot({ path: "test-results/input-near.png" });
 
   // A tone at 25 dBm stands at or above the maximum — `over`, red.
   await writeField(page, "Setup", "Tone level", "25");
   await expect(input).toHaveAttribute("data-state", "over");
   await expect(input).toHaveText("INPUT MAX");
   await expect(page.getByTestId("ovld-badge")).toHaveCount(0); // 25 dBm stays below the +40 dBm reference + 10 dB
-  await page.screenshot({ path: "test-results/q17-input-over.png" });
+  await page.screenshot({ path: "test-results/input-over.png" });
 
   // The tone back down: the badge clears 1 s after the last warned frame.
   await writeField(page, "Setup", "Tone level", "-40");

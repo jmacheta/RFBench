@@ -1,7 +1,7 @@
-// The P5c manual check on the bench (doc/development/hardware_bench.md): the tinySA in the web UI, a sweep at the FM
-// band and at a 10 MHz span, with screenshots in build/p5c/. Not part of CTest: run it with
-// `node webui/e2e/manual/tinysa.ts` from the repository root. The script starts `rfb serve` on 18090 itself and stops
-// it by its PID, because one shell command cannot reach a server started by another.
+// The manual check on the bench: the tinySA in the web UI, a sweep at the FM band and at a 10 MHz span, with
+// screenshots in build/tinysa/. Not part of CTest: run it with `node webui/e2e/manual/tinysa.ts` from the repository
+// root. The script starts `rfb serve` on 18090 itself and stops it by its PID, because one shell command cannot reach a
+// server started by another.
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
@@ -9,9 +9,9 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const base = "http://127.0.0.1:18090";
-const shots = fileURLToPath(new URL("../../../build/p5c/", import.meta.url));
+const shots = fileURLToPath(new URL("../../../build/tinysa/", import.meta.url));
 mkdirSync(shots, { recursive: true });
-const log = openSync(fileURLToPath(new URL("../../../build/p5c_serve.log", import.meta.url)), "w");
+const log = openSync(fileURLToPath(new URL("../../../build/tinysa_serve.log", import.meta.url)), "w");
 
 const server = spawn(
   `${repoRoot}build/native-linux/Debug/rfb`,
@@ -61,7 +61,7 @@ try {
     });
   });
   await page.goto(base);
-  // Discovery runs on its own while the list is shown (doc/plan.md#p5n), so the script waits for the table.
+  // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 10_000 });
   const row = page.getByRole("row").filter({ hasText: "tinysa:" });
   // A scan of a previous session can still be in the device's output; its version query then reads scan lines, so
@@ -80,8 +80,8 @@ try {
   if (!opened) {
     throw new Error("the tinySA did not open within 90 s");
   }
-  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button and the fields live in
-  // the device card (doc/webui.md#workspace).
+  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button and the fields live in the
+  // device card.
   const rail = page.getByRole("button", { name: "Show the device rail" });
   if (await rail.isVisible()) {
     await rail.click();
