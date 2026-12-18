@@ -19,7 +19,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/runner.hpp"
 
-// The server core (doc/server.md#core-api-p4a2): plugin loading, discovery, open and close on a worker pool, one
+// The server core (doc/server.md#core-api): plugin loading, discovery, open and close on a worker pool, one
 // DeviceRunner per device, control holders, watcher sets, the per-device cache and the send queue of every client. It
 // knows nothing of the network; P4b puts a WebSocket in front of it.
 

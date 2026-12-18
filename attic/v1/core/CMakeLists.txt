@@ -1,8 +1,0 @@
-add_subdirectory(dsp)
-add_subdirectory(host)
-add_subdirectory(acquisition)
-add_subdirectory(analysis)
-if (RFBENCH_SERVER)
-  add_subdirectory(server)
-endif ()
-add_subdirectory(rfb)

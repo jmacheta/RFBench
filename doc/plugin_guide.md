@@ -72,8 +72,8 @@ pass `transport::replay(file)`.
 
 ## Rules
 
-- Everything the device can do goes into the schema eventually; an MVP plugin may start with the functions listed in its
-  plan step, and the document shows the rest as not implemented.
+- Everything the device can do goes into the schema eventually; the document's schema table shows the rest as not
+  implemented.
 - No limits beyond the device's own: a value the device accepts is sent. Reject only what the device would silently
   misinterpret.
 - Never block longer than the plugin's I/O timeout without calling `busy_until` first.

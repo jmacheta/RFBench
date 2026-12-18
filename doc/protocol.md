@@ -150,9 +150,9 @@ safe input, [measurement](measurement.md#input-warning)). Each channel holds `x.
 
 - A client receives frames of the devices it watches, per stream as chosen in `device.watch`:
   - `latest` (default for `trace` streams): at most one frame waits to be sent; a newer frame replaces an unsent one.
-  - `all` (served from step P8; earlier servers treat it as `latest`): a queue of up to 1024 frames; when full, the oldest
+  - `all`: a queue of up to 1024 frames; when full, the oldest
     is dropped. The relay, recorders and layer 2
-    outside the server use it; a jump in `sequence` shows what was dropped.
+    outside the server use it; a jump in `sequence` shows what was dropped. The server treats `all` as `latest`.
   - `none` (default for `iq` streams): no frames.
 - Text messages are never dropped. Queued `device.values` of one device are merged per id (the newest value wins).
 - Text messages of one device arrive in the order they happened; a frame may arrive after text messages that happened
@@ -172,8 +172,8 @@ without a `measure` header.
 | --- | --- |
 | `stream` | a stream of kind `trace` in the schema |
 | `traces` | array, default: trace 1 `clear_write` on the stream's first channel and traces 2–6 `blank`; a trace the list does not name is `blank`; each `{"id", "source", "mode", "count", "math"}`: `id` an integer 1–6, unique in the list; `source` a channel of the stream or `""` (default: the stream's first); `mode` `clear_write`, `average`, `max_hold`, `min_hold`, `view` or `blank` (default `clear_write`); `count` an integer 2–10000, default 10, used by `average`; `math` (default `""`, none) the trace's math against another trace or a memory slot: `T<n>` (n 1–6, not the trace's own id) `Ta − Tb`, `+T<n>` `Ta + Tb` in power, `MEM1`–`MEM4` `Ta − MEMn` — the trace math ([measurement](measurement.md#trace-math)) |
-| `trace_mode` | `clear_write` (the default only in a request that carries no `traces`), `average`, `max_hold`, `min_hold`: the pre-Q7m spelling of trace 1's mode; it sets trace 1's mode when the request carries it, after `traces`, and a request without `traces` takes trace 1 from it and `average_count` and leaves traces 2–6 blank |
-| `average_count` | 2–10000, default 10; used by `average`: trace 1's count in the pre-Q7m spelling; it sets trace 1's count when the request carries it, and an absent one leaves a `traces` entry's count |
+| `trace_mode` | `clear_write` (the default only in a request that carries no `traces`), `average`, `max_hold`, `min_hold`: the legacy spelling of trace 1's mode; it sets trace 1's mode when the request carries it, after `traces`, and a request without `traces` takes trace 1 from it and `average_count` and leaves traces 2–6 blank |
+| `average_count` | 2–10000, default 10; used by `average`: trace 1's count in the legacy spelling; it sets trace 1's count when the request carries it, and an absent one leaves a `traces` entry's count |
 | `excursion` | dB, ≥ 0, default 6: the peak excursion of `next_peak`, `peak_left` and `peak_right` ([measurement](measurement.md#markers)) |
 | `markers` | array, default empty; each `{"id", "kind", "channel", "trace", "trace_no", "x", "of", "db", "reference", "track", "enabled"}` |
 | `measurement` | the one measurement layer 2 computes, or absent/`null` for none: `{"id": ..., ...}` with `id` one of `channel_power`, `aclr`, `obw`, `cnr`, `harmonics`, `toi`, `peak_table`, `burst`, `gate`, `am` or `cable_loss`, and that kind's fields — `start`, `stop` (the window's two edges in the frame's x unit, `channel_power`, `aclr`, `cnr` and `cable_loss`; a missing one reads as 0), `gate_start`, `gate_stop` (the gate's two edges in seconds for `gate`, a missing one reading as the whole window), `adjacent` (`aclr`: up to 4 `{"offset", "bandwidth"}` pairs, the offset the distance in the frame's x unit from the main channel's centre to the adjacent channel's centre, the bandwidth above 0), `mode` (`obw`: `percent` — the default — or `db_down`), `percent` (`obw`: within 0–100, default 99), `db_down` (`obw`: above 0, default 3), `noise_offset`, `noise_bandwidth` (`cnr`: the noise band's centre offset from the carrier's centre in the frame's x unit and its width in the same unit, above 0), `fundamental` (`harmonics`: the given fundamental in the frame's x unit; absent, the highest point), `count` (`harmonics`: within 2–10, default 5), `window` (`harmonics`, `toi`: the search half-width in the frame's x unit, at least 0, default 0: the point nearest the expected frequency), `tone1`, `tone2` (`toi`: the given tones in the frame's x unit; absent, the two highest peaks), `peaks` (`peak_table`: within 1–100, default 10), `threshold` (`peak_table`, `burst`: the level in the channel's unit; `peak_table`: absent, no threshold; `burst`: the absolute on/off threshold when present, else the level `db` below the peak), `db` (`burst`: the on/off threshold's drop below the peak in dB, a number of at least 0, default 3), `length` (`cable_loss`: the cable's length in m, above 0; absent, no per-metre result). A field that is no number, an `id` the server does not compute, or a value outside its kind's rule is refused with `bad_request` ([measurement](measurement.md#measurements)) |
@@ -253,19 +253,19 @@ the transform cannot carry — `low-pass needs start equal to the frequency step
 `the time stop is below its start`, `the gate's stop is not above its start`, `the gate is outside the time range` — is
 no refusal: it travels as the
 result's `reason` and the frame keeps its untransformed channels ([measurement](measurement.md#time-domain)). The legacy
-fields keep their pre-Q7m checks: a `trace_mode` outside the four
+fields keep their own checks: a `trace_mode` outside the four
 names is refused with `trace_mode is not clear_write, average, max_hold or min_hold` and an `average_count` outside
 2–10000 with `average_count is not within 2-10000`; a `traces` entry's `count` is checked whatever its mode. A change of
 a trace's mode, source or count restarts that trace's average or hold; a switch to `view` freezes its last result
 instead. Settings whose traces are all `clear_write` or `blank`, without markers, without limit lines, without ripple
 tables, without a measurement, without `memory_math`, with a smoothing of 0, a time domain of `off` and the default
 delay aperture, end the processing: the client receives the
-device's frames again. The kinds and fields are additive: a settings object saved before Q5 (kinds `x`, `peak`,
-`next_peak`, `ndb`) still loads, one saved before Q6 (no `trace`, no `memory_math`) still loads, one saved before
-Q7m (no `traces`, no `trace_no`) still loads — its `trace_mode` and `average_count` set trace 1 — one saved before
-Q9d (no `format`, no `ripple`, no `smoothing`, no `delay_aperture`) still loads — every line reads `logmag` and the
-delay aperture the default ±2 points, and one saved before Q9i (no `time_domain`, no `cable_loss`) still loads — the
-time domain reads `off` and the measurement list has no `cable_loss`.
+device's frames again. The kinds and fields are additive: a settings object saved with fewer fields still loads, each
+field it lacks reading as its default — one with only the marker kinds `x`, `peak`, `next_peak` and `ndb` loads, one
+without `trace` or `memory_math` loads, one without `traces` or `trace_no` takes trace 1 from its `trace_mode` and
+`average_count`, one without `format`, `ripple`, `smoothing` or `delay_aperture` reads every line as `logmag` and the
+delay aperture the default ±2 points, and one without `time_domain` or `cable_loss` reads the time domain as `off` and
+the measurement list has no `cable_loss`.
 
 ### Limit files
 

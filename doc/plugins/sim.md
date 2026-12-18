@@ -45,7 +45,7 @@ false; bool calibrated = false; };` holds the options above; `make_sim_vna` with
 | action `self_test` | long running, cancellable, 5 s, progress | | | | |
 | action `single_sweep` | | | | | `spectrum.single_sweep` |
 | `continuous` | boolean | default true | rw | no | `spectrum.continuous` |
-| `trace[2].enabled` | boolean | default false; adds channel `trace[2]` (detector `sample`) | rw | yes | `spectrum.trace_enabled` (Q7m; device model §5 Device traces) |
+| `trace[2].enabled` | boolean | default false; adds channel `trace[2]` (detector `sample`) | rw | yes | `spectrum.trace_enabled` (device model §5 Device traces) |
 | stream `spectrum` | trace, channels `trace[1]` and, when enabled, `trace[2]`; in the level unit vs Hz | analyzer mode only | | | |
 | `iq.center` | real, Hz | 0–6 GHz | rw | yes | |
 | `iq.sample_rate` | real, Hz | allowed 1e6, 2e6, 4e6 | rw | yes | |
@@ -102,7 +102,7 @@ Behavior:
   the settings sequence. `generator.*` are the opposite: they carry the §5 tags, which fix the tagged generator parameters
   as `shapes_data` on every plugin (the generated signal is part of the measurement path, as on the RSA's tracking
   generator), so a write of one increments the settings sequence.
-- **Overload and the input warning (Q17).** `max_input_level` is +20 dBm, a plugin-side constant: the simulated device
+- **Overload and the input warning.** `max_input_level` is +20 dBm, a plugin-side constant: the simulated device
   has no data sheet, and the constant lets the server and e2e tests reach the input warning of
   [measurement.md#input-warning](../measurement.md#input-warning). A frame carries `overload` when the tone's level
   stands more than 10 dB above the reference level (converted to dBm in the selected unit) — the simulated ADC
@@ -150,7 +150,7 @@ Behavior:
 - Noise: complex Gaussian, its level 110 dB below full reflection at −40 dBm and 1 kHz, falling 1 dB per dB of stimulus
   and rising with √(IF bandwidth / 1 kHz).
 
-## Commands per frame and per write (P5e audit)
+## Commands per frame and per write
 
 The simulated devices have no device stream to talk to: there are no commands to audit. A frame is a timed wait on the
 clock (`busy_until` only past 2 s, see the behavior list above), a write is a copy plus the coercion rules, a read answers
@@ -160,7 +160,7 @@ from the device's state.
 | --- | --- | --- |
 | Commands | none — a timed wait on the clock | none — a copy plus the coercion rules |
 
-Test names (P2): `ASimAnalyzerCoercesRbwToTheNearestAllowedValue`, `ASimSweepOfTenMinutesIsBusyUntilItsEnd`,
+Test names: `ASimAnalyzerCoercesRbwToTheNearestAllowedValue`, `ASimSweepOfTenMinutesIsBusyUntilItsEnd`,
 `ASimBusyEndsWhenTheSweepEnds`, `ASimModeChangeChangesTheSchema`, `ASimFrameCarriesProvenanceAndSequence`,
 `ASimWriteAbortsAPendingSweep`, `ASimWriteRejectsNonFiniteValues`, `ASimArmedSweepDoesNotSurviveAModeChange`,
 `ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag`, `ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes`,
@@ -171,25 +171,25 @@ Test names (P2): `ASimAnalyzerCoercesRbwToTheNearestAllowedValue`, `ASimSweepOfT
 `ASimSecondTraceIsASecondChannelOfTheSameFrame`, `ASimIqBlocksAreContiguousInTime`, `ASimIqOverflowSetsGap`,
 `ASimStoppedAnalyzerSweepsOnlyWhenArmed`, `ASimReadDuringASweepWaitsForItsEnd`,
 `ASimSweepPendingAfterPauseIsDeliveredByTheNextAcquire`, `ASimDisconnectAfterEndsAcquireWithDisconnected`,
-`TheSimModuleLoads`, `ASimCloseDuringASweepReturnsWithin200Ms`; P5f:
+`TheSimModuleLoads`, `ASimCloseDuringASweepReturnsWithin200Ms`;
 `ASimWindowWithStartAboveStopIsCoerced` (a `sweep.start` above `sweep.stop` and a `sweep.stop` below `sweep.start` are
 `coerced` onto the written edge with span 0; a zero-span window applies),
 `ASimRefLevelAndDisplayRangeArePluginSideValues` (defaults −20 dBm and 100 dB; writes apply and read back; a
-`display.range` outside 10–200 is coerced to the limit); P5u: `ASimCoercesNumbersOutsideTheirRanges` (a `sweep_time`,
+`display.range` outside 10–200 is coerced to the limit); `ASimCoercesNumbersOutsideTheirRanges` (a `sweep_time`,
 `sweep.points`, `sweep.start` and frequency outside the range is coerced to the nearest limit and carries the value
-applied); P5p1: `ASimUnitWriteChangesTheSchemaAndTheFrameUnit` (a write of `unit.power`
+applied); `ASimUnitWriteChangesTheSchemaAndTheFrameUnit` (a write of `unit.power`
 `dBµV` sets `schema_changed`, the schema's `ref_level` unit is `dBµV` and its value converts by +106.99, the frame's
-channel unit is `dBµV` and `provenance` carries `unit.power`; `DBM` converts back); P5t:
-`AWriteOfSweepTimeTurnsItsAutoSwitchOff` (a written `sweep_time` turns `sweep_time.auto` off); P5t-r1:
+channel unit is `dBµV` and `provenance` carries `unit.power`; `DBM` converts back);
+`AWriteOfSweepTimeTurnsItsAutoSwitchOff` (a written `sweep_time` turns `sweep_time.auto` off);
 `ASimNegativeSpanRejectsEveryWindowEntry` (a negative `sweep.span` rejects every window entry of the write, the window
-stands); P5x: `ASimWriteOfRbwReportsTheNoiseFloorItMoves` (an `rbw` write reports the noise floor it moves in `changed`,
-device model §4.2); Q3: `ASimZeroSpanFrameCarriesATimeAxis` (the zero-span frame's `x` is `Grid{0, sweep_time, points}` in
+stands); `ASimWriteOfRbwReportsTheNoiseFloorItMoves` (an `rbw` write reports the noise floor it moves in `changed`,
+device model §4.2); `ASimZeroSpanFrameCarriesATimeAxis` (the zero-span frame's `x` is `Grid{0, sweep_time, points}` in
 `s` and the provenance carries the sweep's settings), `ASimZeroSpanFrameShowsTheToneEnvelope` (the fixed AM envelope gives
-the tone's level an 8–12 dB spread over the sweep); P5vna: `SimVna.ASimVnaHasTheLibreVnaSchemaAndTags`,
+the tone's level an 8–12 dB spread over the sweep); `SimVna.ASimVnaHasTheLibreVnaSchemaAndTags`,
 `SimVna.ASimVnaFrameIsComplexLinearVsHzAndUncalibrated`, `SimVnaCalibrated.ASimVnaWithCalibrationDeliversCalibratedFrames`,
 `SimVna.ASimVnaMeasuresABandPassFilterThatIsPassive` (the band limits above and |S11|² + |S21|² ≤ 1 at every point),
 `SimVna.ASimVnaWindowWriteChangesTheNextFrame`, `SimVna.ASimVnaCoercesNumbersOutsideTheirRanges`,
-`SimVna.ASimVnaFullSelectionAddsS12AndS22AndChangesTheSchema`, `SimVna.ASimVnaStoppedSweepsOnlyWhenArmed`; Q17:
+`SimVna.ASimVnaFullSelectionAddsS12AndS22AndChangesTheSchema`, `SimVna.ASimVnaStoppedSweepsOnlyWhenArmed`;
 `ASimToneMoreThanTenDbAboveTheReferenceLevelOverloadsTheFrame` (the tone at 0 dBm with the −20 dBm reference level puts
 `overload` on the frames, the tone back at −40 dBm takes it off, and a reference level written up takes it off too),
 `ASimMaxInputLevelIsAReadOnlyConstant` (it reads back +20 dBm and a write to it is `rejected`).

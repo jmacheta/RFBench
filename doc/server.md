@@ -11,7 +11,7 @@ The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` 
 | plugin modules `rfbench_plugin_<name>.so` | `build/<preset>/<Config>/plugins/` | `<directory of rfb>/plugins/`, or every `--plugins <dir>` given |
 | web UI files | `build/<preset>/<Config>/webui/` | `<directory of rfb>/webui/`, or `--webui <dir>` |
 
-- `cmake/rfbench_plugin.cmake` (step P1a, included by the root `CMakeLists.txt`) defines
+- `cmake/rfbench_plugin.cmake` (included by the root `CMakeLists.txt`) defines
   `rfbench_add_plugin(<name> SOURCES ... [OUTPUT_DIRECTORY <dir>])`: a `MODULE` library named `rfbench_plugin_<name>`,
   linked to `rfbench_device` and `rfbench_transport`, hidden visibility, output directory
   `${CMAKE_BINARY_DIR}/$<CONFIG>/plugins` unless `OUTPUT_DIRECTORY` is given (test modules use
@@ -100,7 +100,7 @@ civetweb v1.16 needs
 ## Layout
 
 `server/` builds the static library `rfbench_server` — public headers under `server/src/include/rfbench/server/`
-(`device_manager.hpp` for the core API, `http_server.hpp` for P4b, `logging.hpp` for the log of P5d), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp`, the layer-2 requests and the processed frames in `server/src/measure_requests.cpp` over the library `rfbench_measure` (`measure/`, doc/measurement.md) — and the executable `rfb` (`server/src/main.cpp`, P4c). P4b adds:
+(`device_manager.hpp` for the core API, `http_server.hpp` for the HTTP and WebSocket layer, `logging.hpp` for the log), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp`, the layer-2 requests and the processed frames in `server/src/measure_requests.cpp` over the library `rfbench_measure` (`measure/`, doc/measurement.md) — and the executable `rfb` (`server/src/main.cpp`). `HttpServer`:
 
 ```cpp
 class HttpServer {        // civetweb in-process: /ws on the DeviceManager, static files from webui
@@ -115,9 +115,9 @@ public:
 `DeviceManager::disconnect` closes the client's queue; the sender thread belongs to `HttpServer`, which joins it in its
 close handler.
 
-## Core API (P4a2)
+## Core API
 
-The core is independent of civetweb: P4a2 tests it with in-memory clients, P4b connects it to WebSockets.
+The core is independent of civetweb: the tests exercise it with in-memory clients, and `HttpServer` connects it to WebSockets.
 
 ```cpp
 namespace rfbench::server {
@@ -150,7 +150,7 @@ public:
 }
 ```
 
-Text messages stay `nlohmann::json` in the queue until the sender dumps them. P4b's WebSocket handler calls `connect` on
+Text messages stay `nlohmann::json` in the queue until the sender dumps them. The WebSocket handler calls `connect` on
 open, `request` per text message, `disconnect` on close, and runs the client's sender thread over `queue(client)->pop`.
 
 ## Threads
@@ -170,8 +170,7 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
 - **Host.** One per open attempt, created before `Driver::open` with the device id the manager assigns at that moment.
   `log` is thread safe: it takes the manager mutex and queues `device.log` (levels `debug` and above; `trace` stays in the server log) to that device's watchers; during `open` it goes to
   the client that asked to open. `data_directory()` creates `$XDG_DATA_HOME/rfbench/<plugin>` on first call.
-- **Delivery modes.** P4a2 implements `latest` and `none`; `all` comes with step P8, and until then the server treats it as
-  `latest`.
+- **Delivery modes.** The server implements `latest` and `none` and treats `all` as `latest`.
 - **Discovery.** `devices.discover` runs one task per driver on the pool with one shared 5 s deadline; the answer is sorted by plugin (the address up to `:`), then label, then address, not in the order the tasks finished, and `devices.list` is sorted the same way.
 - **Device manager.** Clients are held by `std::shared_ptr`; a `done` callback captures a `std::weak_ptr` and drops the
   response when the client is gone. One mutex guards the table of open devices, the control holders, the watcher sets and the per-device
@@ -195,7 +194,7 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   unwatch or disconnect (doc/measurement.md#memory-traces). The entry also keeps the device's last frame per stream,
   the raw one, which the `measure.load` check reads the channel units and complex flags from.
 - **Send queue per client.** A text queue (never dropped) and, per (device, stream), one frame slot: a newer frame replaces
-  the unsent one; `all` is treated as `latest` until P8 (Delivery modes above). A new `device.values` is merged per id into the queued
+  the unsent one; `all` is treated as `latest` (Delivery modes above). A new `device.values` is merged per id into the queued
   one only when that is the last queued text message of the same device. The sender thread waits on a condition variable, sends text messages first in order, then the frame slots,
   with `mg_websocket_write`. A `device.values` caused by a write is queued before the write's response because the runner
   emits it before calling `done`.
@@ -234,19 +233,19 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
 
 ## Tests
 
-- P4a2: `DeviceManager` with the sim module (plugin directory `$<TARGET_FILE_DIR:rfbench_plugin_sim>`)
+- `DeviceManager` with the sim module (plugin directory `$<TARGET_FILE_DIR:rfbench_plugin_sim>`)
   on real time: tests open `sim:analyzer?speed=1000` so that sweeps take milliseconds (except
   `AWatchDuringALongSweepGetsTheBusyState`, which opens `sim:analyzer?speed=1`, writes `sweep_time` 600 and expects
   `device.busy` about 600 s ahead, and `CancelEndsARunningOperationAsCancelled`, which uses `speed=1` for a 5 s self test), call `connect` and `request`, and wait
   for messages with `queue(client)->pop` and a 5 s limit. Other modules in that directory may
   discover real devices on the bench, so tests assert only on `sim:` entries.
-- P4b: the server in-process on port 0 (civetweb picks a free port, read back with `mg_get_server_ports`), clients with
+- The server in-process on port 0 (civetweb picks a free port, read back with `mg_get_server_ports`), clients with
   civetweb's client API (`mg_connect_websocket_client`).
-- P6: `measure.set` gives the client processed frames with its readouts (the sim's tone found at 100 MHz, −40 dBm) and
+- `measure.set` gives the client processed frames with its readouts (the sim's tone found at 100 MHz, −40 dBm) and
   `measure.reset` restarts them; settings that break a rule are `bad_request`; three clients keep their own settings, a
   client without settings gets the device's frames, and an unwatch drops a client's settings. `measure/tests/` tests the
   library on synthetic frames.
-- Q6: `measure.store`, `measure.clear`, `measure.save` and `measure.load` over the manager with the sim module: the
+- `measure.store`, `measure.clear`, `measure.save` and `measure.load` over the manager with the sim module: the
   fan-out records the frame layer 2 processed for the client on that stream (before the trace math) in the client's
   memory, the store answers with the slot's file, the save →
   load round trip is byte-exact, and a malformed or mismatched file is refused with `bad_request`; the trace math
@@ -255,10 +254,10 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   `server/tests/hw_measure.cpp` over a `DeviceManager` with the librevna module) divides the LibreVNA's S21 of the thru
   by its stored memory and expects the medians within 1 dB / 15° of 0 dB / 0° — the two sweeps differ by the receiver
   noise at the test's IF bandwidth.
-- P5d: the command line through the `rfb` binary as a child process (`rfb devices`, and `rfb serve` with `--log-file` or on
+- The command line through the `rfb` binary as a child process (`rfb devices`, and `rfb serve` with `--log-file` or on
   a port the test holds for the exit code 1), the statistics with `logging::start` over a log file and a sim device watched
   for 11 s (label `slow`), and `traced` on a scripted stream.
-- Q18: the device id rule (doc/protocol.md) and the events the sim cannot raise — `device.opening`, `device.log`,
+- The device id rule (doc/protocol.md) and the events the sim cannot raise — `device.opening`, `device.log`,
   `device.unresponsive`, `device.progress`, `operation.done` with a non-cancel error and the `device.read`/`device.write`
   device errors — through the `evtest` module: built for the tests only (`server/tests/evtest_plugin.cpp`, output to the
   server's build directory, so `rfb` never loads it), its `EvTest` suite runs a `DeviceManager` over that module alone,
