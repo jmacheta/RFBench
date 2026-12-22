@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <complex>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -29,6 +30,7 @@
 #include "civetweb.h"
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/measure/spectrum.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
 
@@ -383,6 +385,44 @@ void run(Case const &one, Options const &options) {
   server_stage(one, options, 2, std::chrono::milliseconds(200));
 }
 
+// The spectrum of one IQ stream on one core: the computation the server runs per client setting, without its queue.
+void spectrum_stage(std::size_t block, double rate, Options const &options) {
+  device::Schema schema;
+  for (auto const *id : {"iq.center", "iq.sample_rate"}) {
+    device::Parameter parameter{};
+    parameter.id = id;
+    parameter.tag = id;
+    schema.parameters.push_back(parameter);
+  }
+  device::Frame frame{};
+  frame.stream = "rx";
+  frame.provenance = {{"iq.center", 1e9}, {"iq.sample_rate", rate}};
+  std::vector<std::complex<float>> samples(block);
+  for (std::size_t n = 0; n < block; ++n) {
+    samples[n] = std::complex<float>(std::polar(0.5, 0.1 * static_cast<double>(n)));
+  }
+  frame.channels.push_back(device::Channel{.id = "rx[1]", .unit = "", .data = std::move(samples)});
+  measure::IqSpectrum spectrum{measure::SpectrumSpec{}};
+  std::uint64_t blocks = 0;
+  std::uint64_t updates = 0;
+  double const cpu = cpu_seconds(CLOCK_THREAD_CPUTIME_ID);
+  auto const begin = Clock::now();
+  auto const end = begin + std::chrono::duration<double>(options.seconds);
+  auto const allocs = allocations.load();
+  auto const alloc_bytes = allocated_bytes.load();
+  while (Clock::now() < end) {
+    frame.sequence = ++blocks;
+    updates += spectrum.add(frame, schema).size();
+  }
+  double const seconds = std::chrono::duration<double>(Clock::now() - begin).count();
+  auto const count = static_cast<double>(blocks);
+  std::printf("case spectrum from IQ (4096 points, blocks of %zu samples, %.0f updates per second of stream time)\n", block,
+              static_cast<double>(updates) / (count * static_cast<double>(block) / rate));
+  line("fft", seconds, count, count * static_cast<double>(bytes_of(frame)), count * static_cast<double>(block),
+       cpu_seconds(CLOCK_THREAD_CPUTIME_ID) - cpu, static_cast<double>(allocations - allocs),
+       static_cast<double>(allocated_bytes - alloc_bytes), 0);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -438,5 +478,6 @@ int main(int argc, char **argv) {
   run({.name = "sim iq at 4 MS/s", .address = "sim:analyzer", .stream = "rx",
        .writes = {{"mode", Json("iq")}, {"iq.sample_rate", Json(4e6)}}, .plugins = server_plugins},
       options);
+  spectrum_stage(static_cast<std::size_t>(options.block), 61.44e6, options);
   return 0;
 }
