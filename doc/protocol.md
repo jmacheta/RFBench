@@ -215,7 +215,7 @@ safe input, [measurement](measurement.md#input-warning)). Each channel holds `x.
   - `all`: a queue of up to 1024 frames and 64 MiB of encoded frames per client and stream; when either is exceeded, the
     oldest frames are dropped (the newest one stays even when it alone is larger). The relay, recorders and layer 2
     outside the server use it; a jump in `sequence` shows what was dropped.
-  - `none` (default for `iq` streams): no frames.
+  - `none` (default for `iq` streams and for the spectra computed from them): no frames.
 - Text messages are never dropped and are sent before the frames that wait; the streams with waiting frames take
   turns. Queued `device.values` of one device are merged per id (the newest value wins).
 - Text messages of one device arrive in the order they happened; a frame may arrive after text messages that happened
@@ -231,6 +231,13 @@ without a `measure` header — unless the client has a transducer chain: then it
 of empty `traces` and `markers` and the `transducers` entry. An
 S-parameter stream is another exception: it is processed with the default settings, so its frames carry a `measure`
 header even for a client that set nothing ([measurement](measurement.md#group-delay)).
+
+A device with an `iq` stream `S` has the trace stream `S.spectrum` in the schema the server sends, marked by the
+field `source` (`S`) of the stream: the server computes it from `S`, per settings of the clients that watch it
+([measurement](measurement.md#spectrum-from-iq)). A client that wants only the spectrum leaves `S` at `none`. Its frames
+carry `x` in Hz around the center, `dBFS` (or `dBm` for an IQ in `V`) and, in `provenance`, `fft.rbw`,
+`fft.enbw_ratio`, `fft.detector`, `fft.window`, `fft.size` and `fft.averages`; `gap` says IQ blocks were lost or
+dropped. All `measure.*` methods apply to it as to a device's trace stream.
 
 `measure.set` replaces the client's settings of one stream:
 
@@ -251,6 +258,7 @@ header even for a client that set nothing ([measurement](measurement.md#group-de
 | `ripple` | array, default empty: the stream's [ripple tables](measurement.md#ripple-limits), up to 8; each `{"id", "name", "trace_no", "format", "bands"}`: `id` a non-empty string, unique in the list; `name` the display name (optional); `trace_no` (integer 1–6, default 1); `format` one of `logmag` (the default), `phase`, `delay`, `swr`, `mag`, `re`, `im` or `unwrap`; `bands` 1–64 `{"f1", "f2", "max"}` numbers, `f1 < f2` and all finite, the band's edges in the frame's x unit and `max` the ripple limit in the format's unit, at least 0 |
 | `stop_on_fail` | boolean, default false: a failing frame stops the device's continuous run — the server writes the parameter tagged `spectrum.continuous` to `false`, the way the Stop button does, when the schema carries it, it is writable and its value is true ([measurement](measurement.md#limit-lines)) |
 | `transducers` | array, default empty: the stream's [transducer chain](measurement.md#transducers), up to 8; each `{"name", "enabled", "kind", "points"}`: `name` a non-empty string, unique in the list; `enabled` a boolean, default true; `kind` `loss`, `gain` or `antenna` (at most one enabled); `points` 2–1024 `[Hz, dB]` pairs, the frequencies ascending above 0. Refused on an S-parameter stream |
+| `spectrum` | object, only for a computed spectrum stream, absent or `null`: the defaults; `{"rbw", "window", "detector"}`, every field optional: `rbw` a number of at least 0, the noise bandwidth of a bin in Hz, 0 (default) automatic (4096 points over the sample rate), met as closely as an FFT size of 64–65536 points allows; `window` `rectangle`, `hann`, `blackman_harris` (default) or `flat_top`; `detector` `average` (default) or `peak`. Refused: `spectrum is not an object`, `spectrum.rbw is not a number of at least 0`, `spectrum.window is not rectangle, hann, blackman_harris or flat_top`, `spectrum.detector is not average or peak`, `spectrum applies only to a computed spectrum stream` |
 | `memory_math` | a slot name `MEM1`–`MEM4`, or absent/`null` for none — any other value is refused with `bad_request`: the trace math ([measurement](measurement.md#trace-math)) — data − memory in dB on real channels, data / memory on complex ones — replacing the displayed live trace |
 
 While the chain applies to a frame, its `measure` header carries `transducers`:

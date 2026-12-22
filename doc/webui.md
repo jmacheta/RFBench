@@ -203,7 +203,10 @@ Nothing is device-specific: it works on every trace stream.
 - **Traces chip** of the card (`src/TracesControls.svelte`), for a schema with a trace stream: the same stream select —
   shared per session — then a **Reset** button (`measure.reset`: restarts the average and the hold of every trace), then
   one collapsible section per trace, the device's own first and the server's after, in trace
-  order. A section's header shows the trace's colour dot, its number (`T1`), a badge `dev` or `srv` and a summary of
+  order. For a spectrum computed from IQ (a stream with `source`) a section **Spectrum from IQ** above the traces holds
+  **RBW** (empty: automatic), **Window** and **FFT detector**, sent as `measure.set` `spectrum`; the tile's provenance
+  line names the RBW. The session asks the server for such a stream only while a tile shows it (`device.watch` `latest`),
+  so a device with its own trace stream shows that by default. A section's header shows the trace's colour dot, its number (`T1`), a badge `dev` or `srv` and a summary of
   readable labels — `T1 · Clear/write · Auto peak`, never a raw id — with a master switch (which traces the tile draws,
   browser-side per session; every non-blank trace is shown by default) and, on a server trace only, a trash that removes
   it. The device's sections carry the device's TRACE menu parameters as device controls (writes, needing control): its
@@ -690,6 +693,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   over a stored memory shows its reason when the memory is cleared, a stored memory is shown and hidden with its
   switch, and the device's second trace joins as a device section whose enable switch writes; the split layout stacks
   the shown traces with the same x window;
+  `spectrum.spec.ts`, on its own server (port 18700, `sim:analyzer` in iq mode) — the computed spectrum in a tile, its
+  window and RBW from the Traces chip, and the waterfall;
   `memory.spec.ts`, on its own server (port 18750, `sim:analyzer`) — the memory sections of the Traces chip:
   a stored memory is drawn beside the
   live trace (the provenance line names it and the plot container carries `data-memory` with the shown slots), a memory

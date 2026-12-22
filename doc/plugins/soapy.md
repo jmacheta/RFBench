@@ -418,8 +418,8 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 | `sweep_time` | real, s | 0.01–600, default 0.1, coerced to the nearest limit outside the range (device model §4.2); shapes the zero-span frame only (§3b step 7) | rw | yes | `spectrum.sweep_time` | plugin copy / plugin copy | both |
 | `ref_level` | real, dBFS | no range; default 0 | rw | no | `spectrum.ref_level` | plugin copy / plugin copy | both |
 | `display.range` | real, dB | no range; default 100 | rw | no | `spectrum.display_range` | plugin copy / plugin copy | both |
-| `rf.frequency` | real, Hz | `getFrequencyRange(RX)` | r | yes | | `getFrequency` / — (the derived LO, §3b; the first step's LO when the window is stepped, §3b step 8) | both |
-| `rf.sample_rate` | real, Hz | `getSampleRateRange(RX)` | rw | yes | | `getSampleRate` / `setSampleRate` while `rf.sample_rate.auto` is off; the derived rate while it is on (§3b step 4) | both |
+| `rf.frequency` | real, Hz | `getFrequencyRange(RX)` | r | yes | `iq.center` | `getFrequency` / — (the derived LO, §3b; the first step's LO when the window is stepped, §3b step 8) | both |
+| `rf.sample_rate` | real, Hz | `getSampleRateRange(RX)` | rw | yes | `iq.sample_rate` | `getSampleRate` / `setSampleRate` while `rf.sample_rate.auto` is off; the derived rate while it is on (§3b step 4) | both |
 | `rf.sample_rate.auto` | boolean | | rw | no | | plugin copy / plugin copy; on (the default): the derivation picks the rate; a `rf.sample_rate` write turns it off (§3b step 4) | both |
 | `rf.bandwidth` | real, Hz | `getBandwidthRange(RX)` (the plutosdr's discrete list, one range per value) | rw | yes | | `getBandwidth` / `setBandwidth` while `rf.bandwidth.auto` is off; the rate-following value while it is on (§3b step 4) | both |
 | `rf.bandwidth.auto` | boolean | | rw | no | | plugin copy / plugin copy | both |
@@ -462,8 +462,9 @@ Rules of the rows:
   `Center`, `Span`, `RBW`, `Reference level`, `Display range` (`plugins/fsh/src/schema.cpp:267–344`,
   `plugins/tinysa/src/schema.cpp:120–199`) — so
   the web UI groups them onto Frequency, Bandwidth and Amplitude by tag with no device-specific code. `rf.*`, `gain*`,
-  `antenna`, `channel` stay untagged (the IQ/spectrum tags of layer 2 are not defined; device model §5 adds new tags with
-  the functions that need them); `trace.fft_size` carries no tag either: it is the FFT size, not the points per trace —
+  `antenna`, `channel` stay untagged, except `rf.frequency` (`iq.center`) and `rf.sample_rate` (`iq.sample_rate`), from
+  which layer 2 computes the spectrum of the `iq` stream (device model §5 adds new tags with the functions that need
+  them); `trace.fft_size` carries no tag either: it is the FFT size, not the points per trace —
   `sweep.points` carries §5's `spectrum.points`. No new tag is added to device_model.md for the window.
 - **Trace settings.** `sweep.points`, `detector`, `trace[1].mode` and `trace[1].average_count` carry the analyzers'
   tags and the labels the device model §5 table and the FSH use — `Points`, `Detector`, `Trace mode`, `Sweep count` — and

@@ -268,8 +268,8 @@ not be verified there, `later` and `not offered` that the row is not implemented
 | `enbw_ratio` | real | the sources give no ENBW per window | r | no | `spectrum.enbw_ratio` | — | later (not in the API) |
 | `rbw.auto` | | the API has no automatic RBW | | | | — | not offered |
 | `TRIG_SetTriggerTime`, `TRIG_GetTriggerTime`, `TRIG_ForceTrigger` | | not members of `Api` (§2b) | | | | the device model's trigger set names no shared id for a scheduled time trigger or a forced trigger; the time trigger belongs to the IQ/DPX acquisitions | not offered |
-| `iq.center` | real, Hz | the library's center range; only in mode `iq` | rw | yes | | `CONFIG_GetCenterFreq` / `CONFIG_SetCenterFreq` | |
-| `iq.sample_rate` | real, Hz | `allowed` 56 MS/s / 2^N, N 0 to 12 (13 values); a write is `coerced` to the nearest on a log scale and sets the widest bandwidth of that rate (5/7 of it); only in mode `iq` | rw | yes | | `IQSTREAM_GetAcqParameters` / `IQSTREAM_SetAcqBandwidth` | |
+| `iq.center` | real, Hz | the library's center range; only in mode `iq` | rw | yes | `iq.center` | `CONFIG_GetCenterFreq` / `CONFIG_SetCenterFreq` | |
+| `iq.sample_rate` | real, Hz | `allowed` 56 MS/s / 2^N, N 0 to 12 (13 values); a write is `coerced` to the nearest on a log scale and sets the widest bandwidth of that rate (5/7 of it); only in mode `iq` | rw | yes | `iq.sample_rate` | `IQSTREAM_GetAcqParameters` / `IQSTREAM_SetAcqBandwidth` | |
 | `iq.bandwidth` | real, Hz | `IQSTREAM_GetMinAcqBandwidth` (9765.625 Hz) to `IQSTREAM_GetMaxAcqBandwidth` (40 MHz), `coerced` into it; the library picks the lowest rate that holds it; only in mode `iq` | rw | yes | | `IQSTREAM_GetAcqParameters` / `IQSTREAM_SetAcqBandwidth` | |
 | stream `rx` | iq | channel `rx[1]`, CF32 in V at the 50 Ω input; only in mode `iq` | | | | `IQSTREAM_GetIQData` | |
 | `dpx.*`, `time.*` (the reference time itself), audio, IF stream | | `DPX_*`, `REFTIME_*`, `AUDIO_*`, `IFSTREAM_*` | | | | | later |

@@ -166,6 +166,7 @@ put together before it is parsed; one above 32 MiB closes the connection.
 | one per device | `DeviceRunner` watchdog | unresponsive check |
 | one per client | server | sends that client's messages |
 | one per calibration | server | switches the module, sweeps the VNA, restores both (`server/src/calibration.cpp`) |
+| one per computed spectrum | server | the FFTs of one `iq` stream with one set of spectrum settings, then layer 2 of its clients (`server/src/spectrum.cpp`) |
 
 - **Request handling.** A civetweb data handler decodes the JSON and calls the device manager. `read`, `write`, `run` and
   `cancel` go to `DeviceRunner` methods, which only enqueue; their `done` callback builds the response and puts it in the
@@ -204,6 +205,13 @@ put together before it is parsed; one above 32 MiB closes the connection.
   (client, stream), whichever comes first, kept independently of the processor's settings and dropped with them on
   unwatch or disconnect (doc/measurement.md#memory-traces). The entry also keeps the device's last frame per stream,
   the raw one, which the `measure.load` check reads the channel units and complex flags from.
+- **Computed spectra.** `on_schema` adds the `S.spectrum` streams and keeps two further schemas: the one the spectrum
+  threads read IQ frames with, and the one layer 2 reads their results with (it tags the RBW, ENBW ratio and detector).
+  The frame fan-out, on the runner thread, only queues the shared IQ frame for each (stream, settings) some watcher wants,
+  starting and ending threads as needed. The queue holds at most 4 Mi samples; past that the waiting blocks are dropped and
+  the next spectrum has `gap`, so a slow computation never delays the device or other clients. A thread computes without a
+  lock and takes the manager mutex to deliver. Threads are joined outside the mutex: the unused ones after the fan-out
+  released it, the rest once the device's runner is closed.
 - **Send queue per client.** A text queue (never dropped) and, per (device, stream) with waiting frames, a frame queue:
   `latest` holds one frame, which a newer one replaces; `all` holds up to `SendQueue::all_max_frames` (1024) frames and
   `all_max_bytes` (64 MiB) and drops the oldest. `pop` takes one frame of the stream at the front and moves the stream to
