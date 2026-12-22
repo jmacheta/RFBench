@@ -12,9 +12,12 @@ network analyzer`, serial `sim-vna-1`), each `in_use` when its locator is in `Di
 | --- | --- | --- |
 | `speed` | time runs this many times faster than the clock: a 60 s sweep takes 60 / speed s | 1 |
 | `seed` | seed of the random source | 1 |
-| `disconnect_after` | after this many sweeps or blocks `acquire` returns `Error{Code::disconnected}`; 0 never | 0 |
-| `fail_open` | 1: the first `read` returns `Error{Code::io_error}` | 0 |
+| `disconnect_after` | `sim:analyzer` only: after this many sweeps or blocks `acquire` returns `Error{Code::disconnected}`; 0 never | 0 |
+| `fail_open` | `sim:analyzer` only, 1: the first `read` returns `Error{Code::io_error}` | 0 |
 | `calibrated` | `sim:vna` only, 1: `calibration.active` is `SOLT` instead of `None` | 0 |
+
+An option that is not in the table, a `speed` that is not above 0, a `seed` or `disconnect_after` that is not a whole number and a `fail_open` or
+`calibrated` other than 0 or 1 make `open` fail with `Error{Code::invalid_argument}`.
 
 Unit tests construct the device with `std::unique_ptr<device::Device> make_sim_analyzer(device::Clock const &clock,
 SimOptions const &options)` from `plugins/sim/src/include/rfbench/plugins/sim/sim_device.hpp`, where
@@ -119,8 +122,8 @@ Behavior:
 
 ## Device `sim:vna`
 
-The network analyzer mode of the LibreVNA (librevna.md §4) with the same ids, tags and stream, for the S-parameter views
-of the web UI. Its device label is `Simulated network analyzer`; it has no mode parameter.
+The network analyzer mode of the LibreVNA (librevna.md §4), for the S-parameter views of the web UI: the stream and the ids
+below with the LibreVNA's tags, a subset of its parameters. Its device label is `Simulated network analyzer`; it has no mode parameter.
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag |
 | --- | --- | --- | --- | --- | --- |

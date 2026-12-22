@@ -38,7 +38,7 @@ namespace rfbench::plugins::tinysa {
 
 /**
  * Opens a tinySA over a stream the caller chose: the real device through Driver::open, a test through transport::replay.
- * Brings the device into a known state and reads all values.
+ * Reads all values; changes nothing on the device.
  *
  * @param stream the byte stream, already recorded when the address asked for it
  * @param host where to log
