@@ -116,6 +116,11 @@ test("a ripple band shows its bracket and result on the matching view", async ({
   // A second band on the full-window table starts over at the window's start, valid and inside it.
   await table.getByLabel("Add a band to R1").click();
   await expect(plot).toHaveAttribute("data-bands", "R1:1.5|3.5,1.5|2.5");
+  // The new band's limit is 0 dB, so it fails once the server has measured it; a limit of 100 dB passes it.
+  await expect(badge).toHaveAttribute("title", /^band 2 of R1 fails/);
+  const second = table.getByLabel("R1 band 2 max ripple");
+  await second.fill("100");
+  await second.press("Enter");
   await expect(badge).toHaveAttribute("data-passed", "true");
   // A table in another format draws no bracket on this view.
   await table.getByLabel("Format of R1").selectOption("phase");

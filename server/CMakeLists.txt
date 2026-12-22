@@ -64,9 +64,7 @@ if (RFBENCH_TESTS)
   )
   add_dependencies(rfbench_ut_server rfbench_plugin_sim rfbench_plugin_evtest rfb)
   # The frame statistics are logged every 10 s, so their test watches a device for 11 s and carries the slow label.
-  gtest_discover_tests(rfbench_ut_server TEST_FILTER "-ServerLogging.FrameStatisticsAreLoggedForAWatchedDevice:Rfb.*")
-  # The Rfb serve tests share port 18081, so CTest runs them one at a time.
-  gtest_discover_tests(rfbench_ut_server TEST_FILTER "Rfb.*" PROPERTIES RESOURCE_LOCK rfb_port)
+  gtest_discover_tests(rfbench_ut_server TEST_FILTER "-ServerLogging.FrameStatisticsAreLoggedForAWatchedDevice")
   gtest_discover_tests(rfbench_ut_server
     TEST_FILTER "ServerLogging.FrameStatisticsAreLoggedForAWatchedDevice"
     PROPERTIES LABELS slow TIMEOUT 60)

@@ -23,6 +23,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   CTest passes the path of `rfb` in `RFBENCH_RFB` (`$<TARGET_FILE:rfb>`) and the built web UI directory in
   `RFBENCH_WEBUI_DIR`; Playwright's `webServer`
   starts `$RFBENCH_RFB serve --port 18080 --webui $RFBENCH_WEBUI_DIR`, which loads the sim plugin from `rfb`'s `plugins/`.
+  Specs that need a server of their own start it on a fixed port between 18180 and 18980. `RFBENCH_PORT` replaces 18080
+  and moves those ports by the same amount, so runs at the same time set it at least 1000 apart; a spec whose port is
+  taken fails at once.
 
 ## Screens
 

@@ -174,11 +174,20 @@ test("a click places the active marker and a drag moves it, fixed and out of win
   // a drag that starts away from a marker.
   const beforeMin = (await plot(page).getAttribute("data-x-min")) ?? "";
   const beforeMax = (await plot(page).getAttribute("data-x-max")) ?? "";
+  // M1 sits on noise, so its point moves with every sweep; the sweeps stop for the pointer to find it.
+  await controlWrite(server, device, [["continuous", false]]);
+  await expect(async () => {
+    const before = await plot(page).getAttribute("data-marker-pos");
+    await page.waitForTimeout(500); // several sweeps of a running sim
+    expect(await plot(page).getAttribute("data-marker-pos")).toBe(before);
+  }).toPass();
   const point = await markerPixel(page, plot(page), "M1");
   await page.mouse.move(point.x, point.y);
   await page.mouse.down();
+  await expect(plot(page)).toHaveCSS("cursor", "grabbing");
   await page.mouse.move(point.x + 80, point.y, { steps: 5 });
   await page.mouse.up();
+  await controlWrite(server, device, [["continuous", true]]);
   await expect.poll(() => numberIn(page, "M1", ".x")).toBeGreaterThan(placed + 0.5e6);
   await showRail(page); // the drag hid the rail again
   await expect(plot(page)).toHaveAttribute("data-x-min", beforeMin);

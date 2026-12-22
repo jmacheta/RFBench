@@ -273,6 +273,7 @@ test("the cursor readout names the true level of a pixel clamped outside the sca
 });
 
 test("screenshots of the multi-channel waterfall, light and dark", async ({ page }) => {
+  test.setTimeout(30_000); // two schemes, each waiting for more than 100 sweeps to arrive
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await openSim(page);
