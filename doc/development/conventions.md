@@ -61,6 +61,6 @@
 
 ## Commits
 
-- One commit per verified step, made by the reviewer: message `P<n>: <what the step delivers>`, body with the verification
-  results.
+- One commit per verified step, made by the reviewer: message `<area>: <what changes>` (`fsh`, `measure`, `webui`, `docs`,
+  `plan`, ...).
 - No co-author or tool attribution lines.
