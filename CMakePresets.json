@@ -261,6 +261,24 @@
     ],
     "workflowPresets": [
         {
+            "name": "cross-windows",
+            "displayName": "Windows cross: configure, build [Debug], test under Wine",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "cross-windows"
+                },
+                {
+                    "type": "build",
+                    "name": "cross-windows-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "cross-windows"
+                }
+            ]
+        },
+        {
             "name": "native-windows",
             "displayName": "Windows: configure, build [Debug], test",
             "steps": [

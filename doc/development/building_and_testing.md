@@ -24,6 +24,24 @@ a package one project uses is declared in that project's `CMakeLists.txt`, one s
 
 Build trees are `build/<preset>/`. A step of the plan is verified on all three presets (`native-linux`, `-asan`, `-tsan`).
 
+## Windows
+
+Windows x64 with MSVC 14.5x (`/std:c++latest`), CMake ≥ 3.30 and Ninja, from a Visual Studio developer prompt:
+`cmake --workflow --preset native-windows`. The `librevna` plugin's libusb is built from source (CPM, libusb-cmake); the
+`soapy` plugin is built only where CMake finds SoapySDR, and the `rsa` plugin loads `RSA_API.dll` when a device is opened.
+
+The preset `cross-windows` builds the same on Linux with [msvc-wine](https://github.com/mstorsjo/msvc-wine) in
+`~/.local/opt/msvc` (or the directory the `MSVC_WINE` environment variable names) and runs the tests under Wine:
+
+```sh
+export WINEPREFIX=<a directory of its own>
+cmake --workflow --preset cross-windows
+```
+
+The browser tests run against that build through a script that runs `rfb.exe` under Wine, named in `RFBENCH_RFB`.
+The fuzz targets, the sanitizers and the benchmark are Linux only, and so are the tests of the serial port (on a
+pseudo-terminal) and of the USB lists (on a made-up sysfs).
+
 ## Where tests live
 
 Each component builds its own tests from its own directory: `sdk/transport/tests/`, `sdk/device/tests/`,
