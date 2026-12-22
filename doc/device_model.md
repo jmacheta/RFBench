@@ -319,6 +319,10 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `vna.if_bandwidth` | real, Hz | IF bandwidth of a network analyzer sweep |
 | `vna.parameters` | choice | the S-parameters a sweep measures, which also decide which ports transmit; `tag_value` the channel ids joined by `,` (`s11,s21`, `s11,s21,s12,s22`) |
 | `vna.calibration` | text | the active error correction of a network analyzer (the type the device or its software names), `None` without |
+| `ecal.port_standard` | choice | the standard an electronic calibration module switches to port `n`: ids `none`, `open`, `short`, `load`, `through<m>` (to its port `m`, which switches too) |
+| `ecal.stable` | boolean | the module's temperature is stable, so its stored coefficients are valid |
+| `ecal.coefficient_set` | choice | the set of stored coefficients the coefficient tables are read from |
+| `ecal.coefficients` | table | the stored S-parameters of one standard of the chosen set: columns `frequency` (Hz) and the real and imaginary parts `s11_re`, `s11_im`, for a through also `s21_…`, `s12_…`, `s22_…` |
 
 Detector `tag_value`s describe **what the trace data contains**, not the vendor's name: `peak`, `neg_peak`, `sample`, `rms`,
 `average_voltage`, `normal` (alternating max/min, Rosenfell), `auto_peak` (positive and negative peak delivered as two
@@ -374,6 +378,10 @@ plugin carries yet keeps its definition above only.
 | `vna.if_bandwidth` | `if_bandwidth` | IF bandwidth | Hz | yes |
 | `vna.parameters` | `s_parameters.select` | S-parameters | — | yes |
 | `vna.calibration` | `calibration.active` | Calibration | — | yes |
+| `ecal.port_standard` | `port[n].standard` | Port n | — | no |
+| `ecal.stable` | `temperature.stable` | Temperature stable | — | no |
+| `ecal.coefficient_set` | `coefficients.set` | Coefficient set | — | no |
+| `ecal.coefficients` | `coefficients.p<n>_open`, `_short`, `_load`; `coefficients.p<n><m>_through` (n < m) | Port n open, …; Through n-m | — | no |
 
 **Maximum input level.** A plugin carries `device.max_input_level` only when its device's damage level is documented
 in the repository, the source cited in the plugin's document; a device without a documented value carries no parameter,

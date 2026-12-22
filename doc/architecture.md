@@ -16,6 +16,7 @@ It has two layers:
                                 ├── plugin fsh     ── TCP SCPI   ── R&S FSH
                                 ├── plugin rsa     ── vendor lib ── Tektronix RSA
                                 ├── plugin librevna ── USB (libusb) ── LibreVNA
+                                ├── plugin librecal ── USB serial ── LibreCAL
                                 ├── plugin soapy   ── SoapySDR   ── SDRs
                                 └── plugin sim     (simulated devices, tests)
 ```
