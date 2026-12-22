@@ -25,6 +25,7 @@
 
 #include "civetweb.h"
 
+#include "remote_internal.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/plugins/remote/remote.hpp"
 #include "rfbench/server/device_manager.hpp"
@@ -750,6 +751,79 @@ TEST_F(Remote, AnIqFrameAfterOneTheServerDroppedCarriesAGap) {
   EXPECT_FALSE(progress.frames[0].gap);
   EXPECT_FALSE(progress.frames[1].gap);
   EXPECT_TRUE(progress.frames[2].gap);
+}
+
+// The connection by itself, over a script that sends what `flood` writes when it is asked to.
+std::unique_ptr<rfbench::plugins::remote::Link> linked(Script &script, rfbench::device::Progress const &progress,
+                                                       std::function<void(mg_connection *)> flood) {
+  script.instead = [flood = std::move(flood)](mg_connection *conn, std::string const &method, json const & /*id*/) {
+    if (method != "flood") {
+      return false;
+    }
+    flood(conn);
+    return true;
+  };
+  auto const server = rfbench::plugins::remote::parse_server(script.name);
+  auto link = rfbench::plugins::remote::Link::connect(server.value(), Clock::now() + 5s, progress);
+  EXPECT_TRUE(link.has_value());
+  return link.has_value() ? std::move(*link) : nullptr;
+}
+
+TEST_F(Remote, TextsNobodyTakesEndTheConnectionAtTheByteBound) {
+  Script script;
+  auto link = linked(script, progress, [](mg_connection *conn) {
+    // nine of 8 MiB: each within the message limit, together past what may wait
+    std::string const message = json{{"event", "device.log"}, {"note", std::string(8U << 20U, 'x')}}.dump();
+    for (int count = 0; count < 9; ++count) {
+      Script::text(conn, message);
+    }
+  });
+  ASSERT_NE(link, nullptr);
+  ASSERT_TRUE(link->send({{"method", "flood"}}));
+  auto const end = Clock::now() + 60s; // 72 MiB of JSON take long in an instrumented build
+  while (!link->failure().has_value() && Clock::now() < end) {
+    link->wait(20ms);
+  }
+  EXPECT_EQ(link->failure().value_or(""), "the server sent more messages than the limit");
+}
+
+TEST_F(Remote, TheStreamsTakeTurnsSoThatAFastOneStarvesNoOther) {
+  Script script;
+  auto link = linked(script, progress, [](mg_connection *conn) {
+    for (char const *stream : {"a", "a", "a", "b"}) {
+      Frame frame;
+      frame.stream = stream;
+      frame.x = {.points = rfbench::device::Grid{.start = 0, .stop = 1, .count = 1}, .unit = "s"};
+      std::string const message = rfbench::device::encode_frame(frame, "d");
+      mg_websocket_write(conn, MG_WEBSOCKET_OPCODE_BINARY, message.data(), message.size());
+    }
+    Script::text(conn, json{{"event", "device.log"}}.dump()); // after the frames
+  });
+  ASSERT_NE(link, nullptr);
+  link->set_queued_streams({"a", "b"});
+  ASSERT_TRUE(link->send({{"method", "flood"}}));
+  auto const end = Clock::now() + 5s;
+  while (!link->pop_text().has_value() && Clock::now() < end) {
+    link->wait(20ms);
+  }
+  std::string taken;
+  while (auto const frame = link->pop_frame()) {
+    taken += frame->frame.stream;
+  }
+  EXPECT_EQ(taken, "abaa");
+}
+
+TEST(RemoteMirror, AValueTheSchemaDoesNotHoldIsDropped) {
+  rfbench::plugins::remote::Mirror mirror;
+  mirror.device = "d";
+  auto const apply = [&mirror](std::string const &event, json params) {
+    params["device"] = "d";
+    EXPECT_TRUE(mirror.apply({{"event", event}, {"params", std::move(params)}}).has_value()) << event;
+  };
+  apply("device.schema", {{"schema", Script::schema("trace")}});
+  apply("device.values", {{"values", {{"level", 2.0}, {"made.up", 3.0}}}, {"settings_sequence", 1}});
+  EXPECT_EQ(mirror.values.size(), 1U);
+  EXPECT_TRUE(mirror.values.contains("level"));
 }
 
 // the bytes of fuzz/regressions/remote_message/busy-centuries-away

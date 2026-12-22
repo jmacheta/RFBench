@@ -3799,6 +3799,40 @@ TEST(Measure, ATaperedGateWithANegativeStartKeepsTheNegativeTimeRepresentative) 
   }
 }
 
+TEST(Measure, ALimitLineInMagReOrImComparesThatPartOfTheValue) {
+  // The points 0.5 + 0.25j against an upper line at 1: the margin is what each format leaves below it.
+  for (auto const &[format, margin] : {std::pair{rfbench::measure::SFormat::mag, 1.0 - std::sqrt(0.3125)},
+                                       std::pair{rfbench::measure::SFormat::re, 0.5},
+                                       std::pair{rfbench::measure::SFormat::im, 0.75}}) {
+    Settings settings = with_limits({limit_line("L1", {{0, 1}, {2, 1}}, "")});
+    settings.limits[0].format = format;
+    Processor processor{std::move(settings)};
+    auto const result = processor.process(complex_frame({{0.5F, 0.25F}, {0.5F, 0.25F}, {0.5F, 0.25F}}), schema(), 1);
+    ASSERT_TRUE(result.has_value());
+    auto const *const line = only_line(*result);
+    ASSERT_TRUE(line != nullptr && line->worst_margin.has_value());
+    EXPECT_NEAR(*line->worst_margin, margin, 1e-6) << static_cast<int>(format);
+  }
+}
+
+TEST(Measure, ARelativeLineFollowsAMarkerOnAComplexChannelByItsMagnitudeInDb) {
+  // The marker sits on the peak |Γ| = 0.5 (−6.02 dB); the line 3 dB above it passes by 3 dB.
+  Settings settings = with_limits({[](rfbench::measure::LimitSpec line) {
+    line.relative = true;
+    line.unit = "dB";
+    line.reference = "m1";
+    return line;
+  }(limit_line("L1", {{-1, 3}, {1, 3}}))});
+  settings.markers = {marker("m1", MarkerKind::peak)};
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(complex_frame({{0.1F, 0}, {0, 0.5F}, {0.1F, 0}}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const *const line = only_line(*result);
+  ASSERT_TRUE(line != nullptr && line->worst_margin.has_value()) << (line != nullptr ? line->reason : "");
+  EXPECT_NEAR(*line->worst_margin, 3.0, 1e-3);
+  EXPECT_DOUBLE_EQ(line->worst_x, 1.0);
+}
+
 TEST(Measure, APhaseLimitLineFailsWhereThePhaseIsAboveIt) {
   // The phases 0°, 90° and 180° against the upper 45° line: the 90° and 180° points fail, the worst margin is
   // −135° at x 2, and the result's unit is the format's, °.

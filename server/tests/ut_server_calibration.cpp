@@ -399,6 +399,42 @@ TEST_F(CalibrationTest, ASavedCalibrationLoadsOnlyForItsVna) {
   EXPECT_EQ(values(vna)["calibration.active"], "None") << "a refused file changes nothing";
 }
 
+TEST_F(CalibrationTest, ACopyThatCannotBeKeptOrReadAndASharedModuleAreReported) {
+  configure("sim:vna?speed=20&ecal=12");
+  bench();
+  std::string const second = open("sim:vna?speed=20&seed=2");
+  bool checked = false;
+  json const done = operate("calibration.run", request(), [&](std::string const &note, std::string const &) {
+    if (note == "measuring open") {
+      checked = true;
+      json const busy = call("calibration.run", request({{"device", second}}));
+      EXPECT_EQ(busy["error"].value("message", std::string{}), ecal + " is in use by a calibration") << busy.dump();
+    }
+  });
+  ASSERT_TRUE(checked);
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  EXPECT_EQ(code_of(call("calibration.load", {{"device", vna}, {"file", 5}})), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.run", request({{"device", "nothing"}}))), "no_such_device");
+
+  // The server's copy grown past any calibration is refused; one that cannot be written is an io_error.
+  ok("calibration.save", {{"device", vna}});
+  std::filesystem::path copy;
+  for (auto const &item : std::filesystem::recursive_directory_iterator{data}) {
+    if (item.path().extension() == ".json") {
+      copy = item.path();
+    }
+  }
+  ASSERT_FALSE(copy.empty());
+  std::filesystem::resize_file(copy, std::uintmax_t{17} << 20U);
+  json const large = call("calibration.load", {{"device", vna}});
+  EXPECT_EQ(large["error"].value("message", std::string{}), "the calibration file is too large") << large.dump();
+  std::filesystem::remove(copy);
+  std::filesystem::create_directory(copy);
+  json const unwritten = call("calibration.save", {{"device", vna}});
+  EXPECT_EQ(code_of(unwritten), "io_error") << unwritten.dump();
+  EXPECT_NE(values(vna)["calibration.active"], "None") << "the calibration stays";
+}
+
 // A set recorded on the bench, a LibreVNA and a LibreCAL (every fifth sweep point, the coefficients around them).
 TEST_F(CalibrationTest, ARecordedBenchCalibrationLoadsForItsOwnVnaOnly) {
   bench();
@@ -537,6 +573,12 @@ TEST_F(CalibrationTest, WrongAssignmentsAreReported) {
   // VNA port 1 is on box port 1, not 3: the standards never reach it.
   json const wrong = operate("calibration.run", request({{"ports", {{"1", 3}, {"2", "unused"}}}}));
   EXPECT_NE(error_of(wrong).find("does not see"), std::string::npos) << wrong.dump();
+  expect_ports_none();
+  // A setting the device does not take as asked ends the run, and both devices are restored.
+  json const before = values(vna);
+  json const loud = operate("calibration.run", request({{"stimulus_dbm", 100}}));
+  EXPECT_NE(error_of(loud).find("did not take"), std::string::npos) << loud.dump();
+  EXPECT_EQ(values(vna), before);
   expect_ports_none();
 }
 

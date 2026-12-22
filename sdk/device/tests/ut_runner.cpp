@@ -476,6 +476,26 @@ TEST(DeviceRunner, CancelOfAQueuedActionCompletesItAsCancelled) {
   harness.runner->cancel(first); // already finished: does nothing
 }
 
+// A write still queued when the runner closes is answered, so its caller is not left waiting.
+TEST(DeviceRunner, AWriteQueuedAtCloseCompletesAsCancelled) {
+  Harness harness;
+  harness.dev->run_fn = [](Id const &, Values const &, Progress &progress) -> Result<Values> {
+    while (progress.stop_requested() == StopReason::none) {
+      std::this_thread::sleep_for(1ms);
+    }
+    return Values{};
+  };
+  harness.start();
+  harness.runner->run(Id{"a"}, Values{}, [](Result<Values>) {});
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("run") >= 1; }));
+  harness.runner->write(Values{{Id{"x"}, Value{1.0}}}, [rec = harness.rec](Result<WriteReport> result) {
+    rec->add(Entry{.kind = "done_write", .text = result ? "ok" : code_name(result.error().code)});
+  });
+  harness.runner->close();
+  ASSERT_EQ(harness.rec->count("done_write"), 1U);
+  EXPECT_EQ(harness.rec->last("done_write")->text, "cancelled");
+}
+
 TEST(DeviceRunner, AnUnwatchDuringAPauseStillRequestsIdle) {
   Harness harness;
   std::atomic<int> calls{0};

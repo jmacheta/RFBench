@@ -7,9 +7,13 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
+#include <complex>
 #include <cstdint>
 #include <memory>
+#include <numbers>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -23,12 +27,16 @@ namespace {
 
 using rfbench::device::Access;
 using rfbench::device::Action;
+using rfbench::device::Axis;
+using rfbench::device::Channel;
 using rfbench::device::Code;
 using rfbench::device::Device;
 using rfbench::device::DiscoveryContext;
 using rfbench::device::Driver;
 using rfbench::device::Error;
 using rfbench::device::Found;
+using rfbench::device::Frame;
+using rfbench::device::Grid;
 using rfbench::device::Host;
 using rfbench::device::Id;
 using rfbench::device::Level;
@@ -39,7 +47,10 @@ using rfbench::device::Result;
 using rfbench::device::Schema;
 using rfbench::device::Sink;
 using rfbench::device::StopReason;
+using rfbench::device::Stream;
+using rfbench::device::StreamKind;
 using rfbench::device::Type;
+using rfbench::device::Value;
 using rfbench::device::Values;
 using rfbench::device::WriteReport;
 using rfbench::device::WriteResult;
@@ -71,7 +82,8 @@ public:
    * @param reports_sweep acquire reports sweep progress until it is stopped
    * @param disconnects acquire fails with `disconnected`
    */
-  TestDevice(bool reports_sweep, bool disconnects) : reports_sweep(reports_sweep), disconnects(disconnects) {}
+  TestDevice(bool reports_sweep, bool disconnects, bool signals)
+      : reports_sweep(reports_sweep), disconnects(disconnects), signals(signals) {}
 
   /**
    * The schema: a `broken` parameter whose read and write fail, a long `slow` action and a failing `fail` action.
@@ -100,6 +112,19 @@ public:
     fail.label = "Fail";
     fail.description = "Fails with a device error.";
     schema.actions.push_back(std::move(fail));
+    if (signals) {
+      Parameter rbw;
+      rbw.id = "rbw";
+      rbw.label = "RBW";
+      rbw.type = Type::real;
+      rbw.tag = "spectrum.rbw";
+      rbw.shapes_data = true;
+      schema.parameters.push_back(std::move(rbw));
+      for (char const *id : {"tones", "burst", "am", "reflection"}) {
+        Id const channel = std::string_view{id} == "reflection" ? "s11" : "c"; // S11 is what reads as a reflection
+        schema.streams.push_back(Stream{.id = id, .label = id, .kind = StreamKind::trace, .channels = {channel}, .group = ""});
+      }
+    }
     return schema;
   }
 
@@ -172,6 +197,11 @@ public:
    * @return nothing, or the error
    */
   Result<void> acquire(Sink &sink) override {
+    if (signals) {
+      emit_signals(sink, sequence);
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      return {};
+    }
     if (disconnects) {
       return std::unexpected(Error{.code = Code::disconnected, .message = "the device went away", .id = ""});
     }
@@ -186,8 +216,48 @@ public:
   }
 
 private:
+  /**
+   * One frame per stream, each a signal whose measurement results are known: two tones with their IM3 products,
+   * two bursts in a zero span, a 50 % amplitude modulation at 5 Hz and a reflection of magnitude 0.5.
+   *
+   * @param sink takes the frames
+   * @param sequence the device's settings sequence
+   */
+  static void emit_signals(Sink &sink, std::uint64_t sequence) {
+    constexpr std::size_t count = 101;
+    auto const emit = [&sink, sequence](char const *stream, std::string const &unit, double stop, std::string const &x_unit,
+                              auto data) {
+      Frame frame;
+      frame.stream = stream;
+      frame.settings_sequence = sequence;
+      frame.x = Axis{.points = Grid{.start = 0, .stop = stop, .count = count}, .unit = x_unit};
+      frame.channels.push_back(Channel{.id = std::string_view{stream} == "reflection" ? "s11" : "c", .unit = unit, .data = std::move(data)});
+      frame.provenance = {{"rbw", Value{10.0}}};
+      sink.frame(std::move(frame));
+    };
+    std::vector<float> tones(count, -100.0F);
+    tones[20] = -50.0F;
+    tones[30] = -10.0F;
+    tones[40] = -20.0F;
+    tones[50] = -60.0F;
+    std::vector<float> burst(count, -80.0F);
+    std::vector<float> modulated(count);
+    for (std::size_t index = 0; index < count; ++index) {
+      if ((index >= 10 && index < 20) || (index >= 50 && index < 60)) {
+        burst[index] = -10.0F;
+      }
+      double const time = static_cast<double>(index) / 100.0;
+      modulated[index] = static_cast<float>(20.0 * std::log10(1.0 + (0.5 * std::sin(2.0 * std::numbers::pi * 5.0 * time))));
+    }
+    emit("tones", "dBm", 1000.0, "Hz", std::move(tones));
+    emit("burst", "dBm", 1.0, "s", std::move(burst));
+    emit("am", "dBm", 1.0, "s", std::move(modulated));
+    emit("reflection", "", 1000.0, "Hz", std::vector<std::complex<float>>(count, {0.5F, 0.0F}));
+  }
+
   bool reports_sweep;
   bool disconnects; // acquire reports the device gone
+  bool signals;     // acquire delivers the measurement signals
   std::uint64_t sequence = 1;
 };
 
@@ -236,7 +306,7 @@ public:
   }
 
   /**
-   * Opens a test device; the address options `opening`, `log` and `progress` (0 or 1) switch the events it raises, and
+   * Opens a test device; the address options `opening`, `log` and `progress` (0 or 1) switch the events it raises, `throw` makes the open throw, and
    * the locator `drop` makes acquire report the device gone.
    *
    * @param address the address
@@ -254,6 +324,12 @@ public:
     bool logging = false;
     bool reports_sweep = false;
     for (auto const &[key, value] : parsed->options) {
+      if (key == "throw") { // 1: an exception with a text, 2: one without
+        if (value == "1") {
+          throw std::runtime_error("the plugin lost its library");
+        }
+        throw 2; // NOLINT(hicpp-exception-baseclass): what a plugin may do
+      }
       bool *target = nullptr;
       if (key == "opening") {
         target = &opening;
@@ -281,7 +357,7 @@ public:
       host.log(Level::trace, "the traffic stays in the server log");
       host.log(Level::warning, "the device warns while it opens");
     }
-    return std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop");
+    return std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop", parsed->locator == "signals");
   }
 };
 
