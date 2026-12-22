@@ -38,6 +38,9 @@ export WINEPREFIX=<a directory of its own>
 cmake --workflow --preset cross-windows
 ```
 
+Wine maps its COM names, from COM33 on, to the serial ports of this PC: a program that opens a COM name opens a real instrument.
+No test does.
+
 The browser tests run against that build through a script that runs `rfb.exe` under Wine, named in `RFBENCH_RFB`.
 libFuzzer, the sanitizers and the benchmark are Linux only, and so are the tests of the serial port (on a
 pseudo-terminal) and of the USB lists (on a made-up sysfs).
