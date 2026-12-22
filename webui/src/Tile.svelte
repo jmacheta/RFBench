@@ -142,7 +142,7 @@
   /** The CSV of the frame on screen: the columns the tile draws under a comment block naming device, stream and time. */
   function exportCsv(): void {
     if (frame === null) {
-      return untrack(() => session.showSpectrum(computed));
+      return;
     }
     downloadBlob(new Blob([tileCsvText(csvInput(frame))], { type: "text/csv" }), exportFileName(session.deviceName, tile.stream, frame.header.time, "csv"));
   }
@@ -150,7 +150,7 @@
   /** The Touchstone of the frame on screen: the raw complex data as layer 2 delivered it, .s1p or .s2p as the frame's channels allow, with the active processing named in its `!` header. */
   function exportTouchstone(): void {
     if (frame === null || touchstone.kind === null) {
-      return untrack(() => session.showSpectrum(computed));
+      return;
     }
     const text = touchstoneText(frame, touchstone, session.deviceName, processingLines(measureOf(session).of(tile.stream)));
     downloadBlob(new Blob([text], { type: "text/plain" }), exportFileName(session.deviceName, tile.stream, frame.header.time, touchstone.kind));
@@ -159,7 +159,7 @@
   /** The tile's screenshot: its plot canvases with a header line and the readout corner's text, as a PNG. */
   async function exportPng(): Promise<void> {
     if (tileEl === null) {
-      return untrack(() => session.showSpectrum(computed));
+      return;
     }
     const time = frame?.header.time ?? new Date().toISOString();
     const blob = await tilePngBlob(tileEl, { device: session.deviceName, stream: tile.stream, time });
