@@ -45,7 +45,7 @@ if (RFBENCH_TESTS)
     tests/ut_pure.cpp tests/ut_compute.cpp tests/ut_open.cpp tests/ut_write.cpp tests/ut_acquire.cpp tests/ut_replay.cpp
   )
   target_include_directories(rfbench_ut_librevna PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
-  target_link_libraries(rfbench_ut_librevna PRIVATE rfbench_librevna GTest::gtest_main)
+  target_link_libraries(rfbench_ut_librevna PRIVATE rfbench_librevna PkgConfig::LIBUSB GTest::gtest_main)
   target_compile_definitions(rfbench_ut_librevna PRIVATE
     RFBENCH_UT_LIBREVNA_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
     RFBENCH_UT_MODULE_LIBREVNA="$<TARGET_FILE:rfbench_plugin_librevna>")

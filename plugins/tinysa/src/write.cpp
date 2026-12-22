@@ -688,6 +688,9 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
 
 Result<Values> TinySaDevice::run(Id const &action, Values const &arguments, Progress &progress) {
   (void)arguments; // single_sweep takes none
+  if (action == "single_sweep" && in_generator_mode()) {
+    return std::unexpected(Error{.code = Code::unsupported, .message = "tinysa: the generator mode has no sweep", .id = action});
+  }
   auto const kept = finish_scan(progress);
   if (!kept.has_value()) {
     return std::unexpected(kept.error());

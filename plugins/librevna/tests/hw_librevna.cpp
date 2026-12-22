@@ -222,12 +222,17 @@ TEST_F(LibreVnaHardware, ALibreVnaIsDiscoveredAndOpens) {
     return std::get<std::string>(*found);
   };
   std::println("[M] firmware {} hardware {}", text_of(values.value(), "firmware"), text_of(values.value(), "hardware"));
-  Values const &first = values.value();
+  Values first = values.value();
+  auto const drop_temperatures = [](Values &held) {
+    std::erase_if(held, [](auto const &entry) { return entry.first.starts_with("temperature."); }); // they move on their own
+  };
+  drop_temperatures(first);
   device.reset(); // close sends nothing; the device goes on as it is
   ASSERT_TRUE(open());
   std::println("[M] re-open took {:.2f} s", seconds_since(began));
-  auto const again = device->read({}, sink);
+  auto again = device->read({}, sink);
   ASSERT_TRUE(again.has_value()) << again.error().message;
+  drop_temperatures(again.value());
   EXPECT_TRUE(same_values(again.value(), first)); // the same values after close and re-open
 }
 

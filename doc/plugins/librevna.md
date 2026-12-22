@@ -83,7 +83,7 @@ SweepSettings and `limits_maxDwellTime` in DeviceInfo — so the layouts in this
 libusb-1.0, added with `find_package(PkgConfig)` + `pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)` in `plugins/librevna/CMakeLists.txt`
 (a package one component uses is declared there; libusb has no CMake build of its own, so CPM does not fit); the CI installs `libusb-1.0-0-dev`
 (`.github/workflows/ci.yml`). The link opens the device by VID/PID and the serial of the address, claims interface 0 and talks to the bulk endpoints;
-a failing claim (another program holds the device) is `Error{Code::busy}`, a serial that is not on the bus and a device that is gone during a transfer is `Code::disconnected`, any other
+a failing claim (another program holds the device) is `Error{Code::busy}`, a missing permission is `Code::io_error` with a hint at the udev rule, a serial that is not on the bus and a device that is gone during a transfer is `Code::disconnected`, any other
 libusb failure `Code::io_error` with `libusb_strerror` in the message. Everything runs on the device thread (device model §4.1): sends are blocking
 bulk transfers on `0x01` (1 s timeout), every wait reads `0x81` in slices of at most 20 ms and checks `stop_requested()` in every slice, and `0x82`
 (the debug log) is read and dropped in the same slices — the firmware resets its transmit FIFO when neither IN endpoint has been read for 100 ms (FW
@@ -214,7 +214,7 @@ switches its outputs off in its teardown (§5), and the stimulus levels stay ins
   write the new mode's settings). A number outside its range is `coerced` to the limit the GUI's setter would clamp to (§2a: frequency edges, IF
   bandwidth, RBW, points 2..`maxPoints`, levels −40..0 dBm, `generator.offset` −`maxFreq`..`maxFreq`, `dwell_time` 0..`limits_maxDwellTime`,
   `acquisition.limit` 0..65535, `trace[1].average_count` 1..65535, `generator.frequency` and `sweep.stimulus_frequency` to the frequency edges); the read-back is the copy, so a clamped entry
-  reports `coerced` with the value the plugin now holds. A refused packet (`Nack`) makes its entries `rejected` with the `Nack`.
+  reports `coerced` with the value the plugin now holds. A refused packet (`Nack`) makes its entries `rejected` with the `Nack`, and the plugin keeps the values it held.
 - Order: (1) `mode`; (2) `s_parameters.select`, `trace[2].enabled`; (3) the window; (4) `sweep.points`, `dwell_time`, `sweep.spacing`, `sweep.type`,
   `sweep.stimulus_frequency`, `sweep.power_start`, `sweep.power_stop`, `sweep.fixed_power`, `sweep.suppress_peaks`; (5) `rbw`; (6) `if_bandwidth`;
   (7) `detector`, `dft_window`, `signal_id`, `dft_mode`, `apply_receiver_correction`, `apply_source_correction`;

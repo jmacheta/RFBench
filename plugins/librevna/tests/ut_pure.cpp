@@ -3,13 +3,18 @@
 
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <print>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <libusb-1.0/libusb.h>
+
+#include "link.hpp"
 
 #include "rfbench/device/plugin.hpp"
 #include "test_support.hpp"
@@ -468,6 +473,91 @@ TEST(LibreVna, TheLibreVnaModuleLoads) {
   EXPECT_EQ(library.value()->driver().name(), "librevna");
   DiscoveryContext const context;
   EXPECT_TRUE(library.value()->driver().discover(context).empty());
+}
+
+// The USB link's receive loop over scripted bulk reads: each step is one read's libusb code and the bytes it moved;
+// past the last step every read times out empty.
+struct BulkScript {
+  struct Step {
+    int code;
+    std::vector<std::uint8_t> bytes;
+  };
+  std::deque<Step> steps;
+  int reads = 0;
+  PacketDecoder decoder;
+  std::chrono::steady_clock::time_point last_byte = std::chrono::steady_clock::now();
+
+  [[nodiscard]] rfbench::device::Result<std::optional<Packet>> receive(std::chrono::milliseconds timeout) {
+    return receive_packet(
+        decoder, last_byte, timeout,
+        [this](std::span<std::uint8_t> buffer, int &transferred, unsigned int wait_ms) {
+          ++reads;
+          if (steps.empty()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{wait_ms});
+            return static_cast<int>(LIBUSB_ERROR_TIMEOUT);
+          }
+          Step const step = steps.front();
+          steps.pop_front();
+          std::ranges::copy(step.bytes, buffer.begin());
+          transferred = static_cast<int>(step.bytes.size());
+          return step.code;
+        },
+        [] {});
+  }
+};
+
+std::vector<std::uint8_t> ack_bytes() { return encode_packet(PacketType::Ack, {}).value(); }
+
+TEST(LibreVnaUsbReceive, ASecondPacketOfOneBulkReadComesBackWithoutAnotherRead) {
+  BulkScript script;
+  auto pair = ack_bytes();
+  auto const nack = encode_packet(PacketType::Nack, {}).value();
+  pair.insert(pair.end(), nack.begin(), nack.end());
+  script.steps = {{0, pair}};
+  auto const first = script.receive(100ms);
+  ASSERT_TRUE(first.has_value() && first->has_value());
+  EXPECT_EQ((*first)->type, PacketType::Ack);
+  auto const second = script.receive(0ms);
+  ASSERT_TRUE(second.has_value() && second->has_value()) << "the second packet stayed in the decoder";
+  EXPECT_EQ((*second)->type, PacketType::Nack);
+  EXPECT_EQ(script.reads, 1);
+}
+
+TEST(LibreVnaUsbReceive, TheBytesOfATimedOutReadAreKept) {
+  BulkScript script;
+  auto const bytes = ack_bytes();
+  script.steps = {{LIBUSB_ERROR_TIMEOUT, {bytes.begin(), bytes.begin() + 3}}, {0, {bytes.begin() + 3, bytes.end()}}};
+  auto const packet = script.receive(100ms);
+  ASSERT_TRUE(packet.has_value() && packet->has_value());
+  EXPECT_EQ((*packet)->type, PacketType::Ack);
+}
+
+TEST(LibreVnaUsbReceive, APartialPacketThatStoppedGrowingIsDropped) {
+  BulkScript script;
+  auto const bytes = ack_bytes();
+  script.steps = {{0, {bytes.front(), 0xF4, 0x01}}}; // the head of a 500 byte packet that the device never finishes
+  auto const nothing = script.receive(10ms);
+  ASSERT_TRUE(nothing.has_value());
+  EXPECT_FALSE(nothing->has_value());
+  script.last_byte -= 1s;
+  script.steps = {{0, bytes}};
+  auto const packet = script.receive(100ms);
+  ASSERT_TRUE(packet.has_value() && packet->has_value());
+  EXPECT_EQ((*packet)->type, PacketType::Ack);
+  EXPECT_TRUE(script.decoder.empty()) << "the stale head stayed in front of the next packet";
+}
+
+TEST(LibreVnaUsbReceive, AFailedReadMapsToItsDeviceError) {
+  for (auto const &[code, expected] : {std::pair{LIBUSB_ERROR_BUSY, rfbench::device::Code::busy},
+                                       std::pair{LIBUSB_ERROR_ACCESS, rfbench::device::Code::io_error},
+                                       std::pair{LIBUSB_ERROR_NO_DEVICE, rfbench::device::Code::disconnected},
+                                       std::pair{LIBUSB_ERROR_PIPE, rfbench::device::Code::io_error}}) {
+    BulkScript script;
+    script.steps = {{code, {}}};
+    auto const failed = script.receive(100ms);
+    ASSERT_FALSE(failed.has_value()) << code;
+    EXPECT_EQ(failed.error().code, expected) << code;
+  }
 }
 
 } // namespace
