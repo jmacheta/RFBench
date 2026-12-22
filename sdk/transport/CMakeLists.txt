@@ -13,6 +13,12 @@ if (UNIX)
     rfbench_transport
     PRIVATE src/posix_io.cpp src/process_linux.cpp src/serial_port_posix.cpp src/tcp_socket_posix.cpp src/usb_serial_linux.cpp
   )
+elseif (WIN32)
+  target_sources(
+    rfbench_transport
+    PRIVATE src/win32_io.cpp src/process_win32.cpp src/serial_port_win32.cpp src/tcp_socket_win32.cpp src/usb_serial_win32.cpp
+  )
+  target_link_libraries(rfbench_transport PRIVATE ws2_32 setupapi cfgmgr32 advapi32)
 endif ()
 target_include_directories(
   rfbench_transport
@@ -44,7 +50,7 @@ if (UNIX)
   rfbench_add_fuzzer(scpi LIBRARY rfbench_transport INCLUDE "${RFBench_SOURCE_DIR}/sdk/test_support/include")
 endif ()
 
-if (RFBENCH_TESTS AND UNIX)
+if (RFBENCH_TESTS)
   add_executable(rfbench_ut_transport tests/ut_transport.cpp)
   target_link_libraries(rfbench_ut_transport PRIVATE rfbench_transport GTest::gtest_main)
   gtest_discover_tests(rfbench_ut_transport)

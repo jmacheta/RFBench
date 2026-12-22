@@ -294,9 +294,9 @@ Result<DeviceStatus> parse_device_status(std::span<std::uint8_t const> payload) 
   if (payload.size() < 4) {
     return std::unexpected{device_error("the DeviceStatus payload has " + std::to_string(payload.size()) + " bytes, hardware 1 uses the first 4")};
   }
-  status.temp_source = payload.at(1);
-  status.temp_lo = payload.at(2);
-  status.temp_mcu = payload.at(3);
+  status.temp_source = payload[1];
+  status.temp_lo = payload[2];
+  status.temp_mcu = payload[3];
   if (payload.size() > device_status_len) {
     return std::unexpected{device_error("the DeviceStatus payload has " + std::to_string(payload.size()) + " bytes, the protocol sends " +
                                         std::to_string(device_status_len))};
@@ -333,7 +333,7 @@ Result<VnaDatapoint> parse_vna_datapoint(std::span<std::uint8_t const> payload) 
     }
     point.real.at(index) = real.value();
     point.imag.at(index) = imag.value();
-    point.descr.at(index) = payload.at(datapoint_head_len + (count * 8) + index);
+    point.descr.at(index) = payload[datapoint_head_len + (count * 8) + index];
   }
   return point;
 }

@@ -24,7 +24,9 @@ target_compile_features(rfbench_measure PUBLIC cxx_std_26)
 target_link_libraries(rfbench_measure PUBLIC rfbench_device PRIVATE pocketfft)
 # pocketfft's header-only implementation trips GCC's -Wnull-dereference in its blue transform; the warning is a false
 # positive in a header we do not control, so only this source file relaxes it.
-set_source_files_properties(src/time_domain.cpp PROPERTIES COMPILE_OPTIONS "-Wno-null-dereference")
+if (NOT MSVC)
+  set_source_files_properties(src/time_domain.cpp PROPERTIES COMPILE_OPTIONS "-Wno-null-dereference")
+endif ()
 
 if (RFBENCH_TESTS)
   add_executable(rfbench_ut_measure tests/ut_measure.cpp tests/ut_calibration.cpp)

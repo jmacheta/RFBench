@@ -11,7 +11,7 @@ namespace rfbench::transport {
 
 // A serial port that is a USB device, as the system describes it; no port is opened to find it.
 struct UsbSerialPort {
-  std::string path; // the device file, e.g. /dev/ttyACM1
+  std::string path; // the device file, e.g. /dev/ttyACM1 (Windows: COM3)
   std::uint16_t vendor_id;
   std::uint16_t product_id;
   std::string serial;
@@ -35,9 +35,9 @@ inline bool UsbSerialPort::matches(std::uint16_t wanted_vendor, std::uint16_t wa
 }
 
 /**
- * Lists the USB serial ports (ttyACM and ttyUSB) from sysfs.
+ * Lists the USB serial ports: ttyACM and ttyUSB from sysfs, on Windows the COM ports of USB devices from SetupAPI.
  *
- * @param tty_class the directory of the tty class
+ * @param tty_class the directory of the tty class (not used on Windows)
  *
  * @return the ports, ordered by path
  */
@@ -53,9 +53,9 @@ struct UsbDevice {
 };
 
 /**
- * Lists the USB devices from sysfs.
+ * Lists the USB devices from sysfs, on Windows from SetupAPI.
  *
- * @param devices the directory of the USB devices
+ * @param devices the directory of the USB devices (not used on Windows)
  *
  * @return the devices, ordered by their place on the bus
  */

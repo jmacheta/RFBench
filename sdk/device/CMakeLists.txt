@@ -38,7 +38,7 @@ set_target_properties(
   rfbench_device PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
 )
 
-if (RFBENCH_TESTS AND UNIX)
+if (RFBENCH_TESTS)
   add_subdirectory(tests)
 endif ()
 if (UNIX)

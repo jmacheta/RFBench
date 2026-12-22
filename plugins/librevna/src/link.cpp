@@ -217,7 +217,7 @@ public:
     Event const &event = events[next];
     if (event.data != to_hex(*wire)) {
       return std::unexpected{Error{.code = Code::io_error,
-                                   .message = "replay line " + std::to_string(event.line) + ": the plugin sent " + packet_name(packet.type) +
+                                   .message = "replay line " + std::to_string(event.line) + ": the plugin sent " + std::string{packet_name(packet.type)} +
                                               ", the recording has " + describe_next(),
                                    .id = ""}};
     }

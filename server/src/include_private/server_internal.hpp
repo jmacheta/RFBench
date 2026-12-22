@@ -69,16 +69,23 @@ inline std::string level_name(device::Level level) {
   return "info";
 }
 
-// $XDG_DATA_HOME/rfbench/<name> (~/.local/share/rfbench/<name>), created when missing.
+// $XDG_DATA_HOME/rfbench/<name> (~/.local/share/rfbench/<name>, on Windows %LOCALAPPDATA%\rfbench\<name>), created when
+// missing.
 inline std::filesystem::path user_data_directory(std::string_view name) {
   char const *const xdg = std::getenv("XDG_DATA_HOME");
-  char const *const home = std::getenv("HOME");
   std::filesystem::path base;
   if (xdg != nullptr && *xdg != '\0') {
     base = xdg;
-  } else if (home != nullptr) {
+  }
+#ifdef _WIN32
+  else if (wchar_t const *const local = _wgetenv(L"LOCALAPPDATA"); local != nullptr) {
+    base = local;
+  }
+#else
+  else if (char const *const home = std::getenv("HOME"); home != nullptr) {
     base = std::filesystem::path{home} / ".local" / "share";
   }
+#endif
   auto const directory = base / "rfbench" / name;
   std::error_code ignored;
   std::filesystem::create_directories(directory, ignored);

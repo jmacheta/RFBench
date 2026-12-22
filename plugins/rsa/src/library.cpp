@@ -11,14 +11,24 @@
 #include <utility>
 #include <vector>
 
-#include <dlfcn.h>
+#ifdef _WIN32
+#  include <windows.h>
+
+#  include <system_error>
+#else
+#  include <dlfcn.h>
+#endif
 
 namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
 
 std::vector<std::string> library_candidates() {
+#ifdef _WIN32
+  return {"RSA_API.dll", "C:\\Tektronix\\RSA_API\\lib\\x64\\RSA_API.dll"};
+#else
   return {"libRSA_API.so", "/usr/local/lib/libRSA_API.so"};
+#endif
 }
 
 namespace {
@@ -36,6 +46,26 @@ struct Resolver {
     }
   }
 };
+
+#ifdef _WIN32
+// Opens one candidate; its own directory holds the libraries it needs. The handle is never closed.
+std::expected<void *, std::string> open_candidate(std::string const &path) {
+  // the directory of a full path is searched too; a bare name goes through the default search order
+  DWORD const flags = path.find('\\') != std::string::npos ? LOAD_WITH_ALTERED_SEARCH_PATH : 0;
+  HMODULE const handle = LoadLibraryExA(path.c_str(), nullptr, flags);
+  if (handle == nullptr) {
+    return std::unexpected{path + ": " + std::system_category().message(static_cast<int>(GetLastError()))};
+  }
+  return static_cast<void *>(handle);
+}
+
+void *find_function(void *handle, char const *name) {
+  return reinterpret_cast<void *>(GetProcAddress(static_cast<HMODULE>(handle), name)); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): GetProcAddress returns FARPROC
+}
+#else
+void *find_function(void *handle, char const *name) {
+  return dlsym(handle, name); // NOLINT(concurrency-mt-unsafe): the handle belongs to this open, no other thread uses it yet
+}
 
 // Opens one candidate with the libraries it needs; the handle is never closed.
 std::expected<void *, std::string> open_candidate(std::string const &path) {
@@ -62,6 +92,7 @@ std::expected<void *, std::string> open_candidate(std::string const &path) {
   // NOLINTEND(concurrency-mt-unsafe)
   return handle;
 }
+#endif
 
 } // namespace
 
@@ -83,7 +114,7 @@ device::Result<Api> load_vendor_library(std::vector<std::string> const &candidat
   for (std::string const &candidate : candidates) {
     auto handle = open_candidate(candidate);
     if (handle.has_value()) {
-      auto api = resolve_api([&](char const *name) { return dlsym(*handle, name); }); // NOLINT(concurrency-mt-unsafe): the handle belongs to this open, no other thread uses it yet
+      auto api = resolve_api([&](char const *name) { return find_function(*handle, name); });
       if (api.has_value()) {
         return api.value();
       }
