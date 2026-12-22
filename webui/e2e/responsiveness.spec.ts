@@ -4,6 +4,9 @@ import { boxOf, openAndTakeControl, openGroup } from "./helpers";
 // The UI stays responsive while a fast stream runs. The sim's sweeps reach their 10 ms floor at sweep time 0.01, so the
 // spectrum stream runs at ~100 frames/s. Every wait stays within 10 s.
 
+// Each test holds fixed measurement windows of seconds on top of its setup, on a page that draws ~100 frames/s.
+test.describe.configure({ timeout: 30_000 });
+
 /** The page globals the tests read: the app's debug marks and the test's own rAF counter. */
 interface MarkedWindow {
   __rfb_perf?: Record<string, { count: number; total: number; max: number }>;
@@ -70,18 +73,28 @@ test("a Center write shows its value within 200 ms while a fast stream runs", as
     .poll(async () => boxOf(page, "Center"), { timeout: 10_000 })
     .toEqual({ value: "98", unit: "MHz" });
   await center.fill("101M");
-  const begin = Date.now();
+  // The page times itself, from the key to the frame that shows the read-back: the mantissa "101" in the box, "MHz" in
+  // the unit column. A clock in the test's process would add its own round trips to the figure.
+  await center.evaluate((input: HTMLInputElement) => {
+    const unit = input.closest(".prow")?.querySelector(".unitcol");
+    (window as unknown as { __shown: Promise<number> }).__shown = new Promise((resolve) => {
+      const pressed = (): void => {
+        const begin = performance.now();
+        const look = (): void => {
+          if (input.value === "101" && unit?.textContent === "MHz") {
+            resolve(performance.now() - begin);
+          } else {
+            requestAnimationFrame(look);
+          }
+        };
+        requestAnimationFrame(look);
+      };
+      input.addEventListener("keydown", pressed, { capture: true, once: true });
+    });
+  });
   await center.press("Enter");
-  let shownMs = -1;
-  while (Date.now() - begin < 5_000) {
-    // The read-back shows in the box: the mantissa "101", the unit column "MHz".
-    if ((await center.inputValue()) === "101" && (await boxOf(page, "Center")).unit === "MHz") {
-      shownMs = Date.now() - begin;
-      break;
-    }
-  }
-  expect(shownMs).toBeGreaterThanOrEqual(0); // the value showed at all
-  expect(shownMs).toBeLessThan(200); // ... and within the 200 ms target
+  const shownMs = await page.evaluate(() => (window as unknown as { __shown: Promise<number> }).__shown);
+  expect(shownMs).toBeLessThan(200); // the 200 ms target
   // The stream kept running at its fast rate while and after the write.
   await page.waitForTimeout(200);
   expect(frames).toBeGreaterThanOrEqual(5);

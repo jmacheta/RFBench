@@ -1,5 +1,6 @@
 // The rfb command line's tests: the built rfb binary as a child process — `devices` through popen, `serve` through
-// posix_spawn, a WebSocket client and plain HTTP against it, on port 18081.
+// posix_spawn, a WebSocket client and plain HTTP against it, each on a port the system picks, so that the tests run
+// next to each other and to anything else.
 
 #include <gtest/gtest.h>
 
@@ -31,9 +32,6 @@
 
 namespace {
 
-// The port the serve tests run rfb on; the tests run one after another and the teardown reaps the child.
-constexpr std::uint16_t port = 18081;
-
 // Every wait of a test ends here; rfb answers far inside it.
 constexpr auto connect_limit = std::chrono::seconds(5);
 constexpr auto exit_limit = std::chrono::seconds(2);
@@ -62,25 +60,16 @@ protected:
   }
 
   /**
-   * Starts rfb serve on a port with the fixture's web UI directory and keeps the child's pid.
+   * Starts rfb serve on a free port with the fixture's web UI directory, keeps the child's pid and waits for the line
+   * that names the port; the line and what follows go to log_file().
    *
-   * @param serve_port the port to listen on
    * @param extra the options that follow, e.g. {"--log-level", "debug"}
+   *
+   * @return the port it listens on, 0 when it never said so (the test has then failed)
    */
-  void spawn_serve(std::uint16_t serve_port = port, std::vector<std::string> const &extra = {}) {
-    std::string const rfb = RFBENCH_RFB;
-    std::string const port_text = std::to_string(serve_port);
-    std::string const webui_text = webui.string();
-    std::vector<std::string> arguments{rfb, "serve", "--port", port_text, "--webui", webui_text};
-    arguments.insert(arguments.end(), extra.begin(), extra.end());
-    std::vector<char *> argv;
-    argv.reserve(arguments.size() + 1);
-    for (std::string &argument : arguments) {
-      argv.push_back(argument.data());
-    }
-    argv.push_back(nullptr);
-    EXPECT_EQ(posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(), environ), 0);
-  }
+  std::uint16_t spawn_serve(std::vector<std::string> const &extra = {});
+
+  [[nodiscard]] std::filesystem::path log_file() const { return webui / "rfb.log"; }
 
   // Polls waitpid until the serve child ended or the exit limit passed; a shutdown regression fails the test instead of hanging it.
   bool child_ended(int &status) const {
@@ -147,6 +136,28 @@ std::string wait_for_line(std::filesystem::path const &file, std::string const &
   }
 }
 
+std::uint16_t Rfb::spawn_serve(std::vector<std::string> const &extra) {
+  std::vector<std::string> arguments{RFBENCH_RFB, "serve", "--port", "0", "--webui", webui.string(),
+                                     "--log-file", log_file().string()};
+  arguments.insert(arguments.end(), extra.begin(), extra.end());
+  std::vector<char *> argv;
+  argv.reserve(arguments.size() + 1);
+  for (std::string &argument : arguments) {
+    argv.push_back(argument.data());
+  }
+  argv.push_back(nullptr);
+  EXPECT_EQ(posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(), environ), 0);
+  std::string const listening = "listening on 127.0.0.1:";
+  // The comma ends the port: only a whole line has it, never one still being written.
+  std::string const held = wait_for_line(log_file(), ", web UI ", std::chrono::steady_clock::now() + connect_limit);
+  auto const found = held.find(listening);
+  if (found == std::string::npos) {
+    ADD_FAILURE() << "rfb serve did not say it listens:\n" << held;
+    return 0;
+  }
+  return static_cast<std::uint16_t>(std::stoul(held.substr(found + listening.size())));
+}
+
 TEST_F(Rfb, RfbDevicesListsTheSimDevice) {
   // Both paths are quoted so that a build tree with a space in it still runs.
   std::string const command =
@@ -174,8 +185,8 @@ TEST_F(Rfb, RfbDevicesListsTheSimDevice) {
 }
 
 TEST_F(Rfb, RfbServeAnswersHelloAndServesTheWebUi) {
-  spawn_serve();
-  ASSERT_GT(pid, 0);
+  std::uint16_t const port = spawn_serve();
+  ASSERT_NE(port, 0);
   WsClient client;
   ASSERT_TRUE(client.connect(port, std::chrono::steady_clock::now() + connect_limit));
 
@@ -256,11 +267,8 @@ TEST_F(Rfb, RfbVersionPrintsTheProjectVersion) {
 }
 
 TEST_F(Rfb, RfbServeWritesItsStartLineToTheLogFile) {
-  auto const log_file = webui / "rfb.log";
-  spawn_serve(18082, {"--log-level", "info", "--log-file", log_file.string()});
-  ASSERT_GT(pid, 0);
-  auto const held = wait_for_line(log_file, "listening on 127.0.0.1:18082",
-                                  std::chrono::steady_clock::now() + connect_limit);
+  ASSERT_NE(spawn_serve({"--log-level", "info"}), 0); // the port is read from the start line
+  auto const held = wait_for_line(log_file(), "plugins:", std::chrono::steady_clock::now() + connect_limit);
   EXPECT_NE(held.find("web UI " + webui.string()), std::string::npos) << held;
   EXPECT_NE(held.find("plugins:"), std::string::npos) << held;
 
@@ -276,11 +284,10 @@ TEST_F(Rfb, RfbServeWritesItsStartLineToTheLogFile) {
 }
 
 TEST_F(Rfb, RfbDebugLevelLogsARequest) {
-  auto const log_file = webui / "rfb-debug.log";
-  spawn_serve(18083, {"--log-level", "debug", "--log-file", log_file.string()});
-  ASSERT_GT(pid, 0);
+  std::uint16_t const port = spawn_serve({"--log-level", "debug"});
+  ASSERT_NE(port, 0);
   WsClient client;
-  ASSERT_TRUE(client.connect(18083, std::chrono::steady_clock::now() + connect_limit));
+  ASSERT_TRUE(client.connect(port, std::chrono::steady_clock::now() + connect_limit));
   client.send({{"id", 1}, {"method", "hello"}, {"params", {{"client", "test"}, {"protocol", 1}}}});
   ASSERT_TRUE(client.wait_answer(1).has_value());
 
@@ -293,7 +300,7 @@ TEST_F(Rfb, RfbDebugLevelLogsARequest) {
     EXPECT_TRUE(WIFEXITED(status));
   }
 
-  const std::ifstream input{log_file};
+  const std::ifstream input{log_file()};
   std::ostringstream held;
   held << input.rdbuf();
   // Every line is "<time> <level> [logger] <message>"; the message is what the test compares.
@@ -312,8 +319,8 @@ TEST_F(Rfb, RfbDebugLevelLogsARequest) {
 }
 
 TEST_F(Rfb, RfbServeEndsWithin2SecondsOnSigint) {
-  spawn_serve();
-  ASSERT_GT(pid, 0);
+  std::uint16_t const port = spawn_serve();
+  ASSERT_NE(port, 0);
   WsClient client;
   ASSERT_TRUE(client.connect(port, std::chrono::steady_clock::now() + connect_limit));
 
