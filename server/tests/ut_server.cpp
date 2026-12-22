@@ -702,6 +702,94 @@ TEST(SendQueue, ANoneStreamDropsTheFrameItAlreadyHolds) {
   EXPECT_FALSE(queue.pop(std::chrono::milliseconds(10)).has_value());
 }
 
+// Pops the queued frame and returns its bytes, "" when no frame waits.
+std::string pop_frame(SendQueue &queue) {
+  auto const out = queue.pop(std::chrono::milliseconds(0));
+  return out.has_value() ? *std::get<rfbench::server::EncodedFrame>(*out) : std::string{};
+}
+
+void push_numbered(SendQueue &queue, std::string const &stream, std::size_t count, std::size_t size = 0) { // NOLINT(bugprone-easily-swappable-parameters): a test helper
+  for (std::size_t i = 0; i < count; ++i) {
+    std::string bytes = std::to_string(i);
+    bytes.resize(std::max(size, bytes.size()), ' ');
+    queue.push_frame("d1", stream, std::make_shared<std::string const>(std::move(bytes)));
+  }
+}
+
+TEST(SendQueue, AnAllStreamKeepsItsFramesInOrderAndDropsTheOldestPast1024) {
+  // The client never pops while the frames come in: a blocked client.
+  SendQueue queue;
+  queue.set_streams("d1", {{"rx", "all"}});
+  push_numbered(queue, "rx", SendQueue::all_max_frames + 3);
+  for (std::size_t i = 3; i < SendQueue::all_max_frames + 3; ++i) {
+    ASSERT_EQ(pop_frame(queue), std::to_string(i));
+  }
+  EXPECT_EQ(pop_frame(queue), "");
+}
+
+TEST(SendQueue, AnAllStreamHoldsNoMoreThanItsByteBound) {
+  SendQueue queue;
+  queue.set_streams("d1", {{"rx", "all"}});
+  constexpr std::size_t size = std::size_t{1} << 20U;
+  constexpr std::size_t kept = SendQueue::all_max_bytes / size;
+  push_numbered(queue, "rx", kept + 5, size);
+  std::size_t count = 0;
+  std::size_t first = 0;
+  for (std::string frame = pop_frame(queue); !frame.empty(); frame = pop_frame(queue)) {
+    first = count == 0 ? std::stoul(frame) : first;
+    ++count;
+  }
+  EXPECT_EQ(count, kept);
+  EXPECT_EQ(first, 5U);
+
+  // A single frame over the bound is still delivered.
+  queue.push_frame("d1", "rx", std::make_shared<std::string const>(SendQueue::all_max_bytes + 1, 'x'));
+  EXPECT_EQ(pop_frame(queue).size(), SendQueue::all_max_bytes + 1);
+}
+
+TEST(SendQueue, TextGoesBeforeQueuedFramesAndAFullStreamStarvesNoOther) {
+  SendQueue queue;
+  queue.set_streams("d1", {{"rx", "all"}, {"spectrum", "latest"}});
+  push_numbered(queue, "rx", 3);
+  queue.push_frame("d1", "spectrum", std::make_shared<std::string const>("trace"));
+  queue.push_text({{"id", 1}, {"result", nlohmann::json::object()}});
+  auto const first = queue.pop(std::chrono::milliseconds(0));
+  ASSERT_TRUE(first.has_value());
+  EXPECT_TRUE(std::holds_alternative<nlohmann::json>(*first));
+  EXPECT_EQ(pop_frame(queue), "0");
+  EXPECT_EQ(pop_frame(queue), "trace");
+  EXPECT_EQ(pop_frame(queue), "1");
+  EXPECT_EQ(pop_frame(queue), "2");
+}
+
+TEST_F(Server, TwoClientsGetOneFrameAtTheSameAddress) {
+  ClientId const first = hello();
+  ClientId const second = hello();
+  std::string const device = open_device(first, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(first, device);
+  watch(second, device);
+  // Collect frames by sequence from both until one sequence came to both.
+  std::map<std::uint64_t, std::shared_ptr<std::string const>> seen;
+  auto const end = std::chrono::steady_clock::now() + limit;
+  while (std::chrono::steady_clock::now() < end) {
+    for (ClientId const &client : {first, second}) {
+      auto const message = next_message(*manager, client, std::chrono::milliseconds(50));
+      if (!message || message->frame == nullptr) {
+        continue;
+      }
+      auto const decoded = device::decode_frame(*message->frame);
+      ASSERT_TRUE(decoded.has_value());
+      auto const [held, fresh] = seen.try_emplace(decoded->second.sequence, message->frame);
+      if (!fresh) {
+        EXPECT_EQ(held->second.get(), message->frame.get());
+        return;
+      }
+    }
+  }
+  FAIL() << "no frame reached both clients";
+}
+
 TEST_F(Server, ASlowClientGetsOnlyTheNewestFrameAndEveryTextMessage) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");

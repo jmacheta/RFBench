@@ -154,11 +154,12 @@ safe input, [measurement](measurement.md#input-warning)). Each channel holds `x.
 
 - A client receives frames of the devices it watches, per stream as chosen in `device.watch`:
   - `latest` (default for `trace` streams): at most one frame waits to be sent; a newer frame replaces an unsent one.
-  - `all`: a queue of up to 1024 frames; when full, the oldest
-    is dropped. The relay, recorders and layer 2
-    outside the server use it; a jump in `sequence` shows what was dropped. The server treats `all` as `latest`.
+  - `all`: a queue of up to 1024 frames and 64 MiB of encoded frames per client and stream; when either is exceeded, the
+    oldest frames are dropped (the newest one stays even when it alone is larger). The relay, recorders and layer 2
+    outside the server use it; a jump in `sequence` shows what was dropped.
   - `none` (default for `iq` streams): no frames.
-- Text messages are never dropped. Queued `device.values` of one device are merged per id (the newest value wins).
+- Text messages are never dropped and are sent before the frames that wait; the streams with waiting frames take
+  turns. Queued `device.values` of one device are merged per id (the newest value wins).
 - Text messages of one device arrive in the order they happened; a frame may arrive after text messages that happened
   later (its `settings_sequence` tells); a `device.values` caused by a write arrives before the write's
   response.

@@ -119,6 +119,8 @@ struct Fake {
   long long time_lag_ns = 0;      // the blocks report a stream time this far behind the fake's own clock (stale samples)
   int read_count = 0;             // read_stream calls so far
   int setup_count = 0;            // setup_stream calls so far
+  int fail_setups = 0;            // the next n setup_stream calls fail
+  std::string refused_setting;    // a device setting value the write stores and then fails on, as the Lime module does
   int activate_count = 0;         // activate_stream calls so far
   std::string last_setup_format;  // the format of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16
   bool cs16_stream = false;       // set by the latest setup_stream, so read() fills the buffer the way the module does
@@ -197,6 +199,8 @@ struct Fake {
     time_lag_ns = 0;
     read_count = 0;
     setup_count = 0;
+    fail_setups = 0;
+    refused_setting.clear();
     activate_count = 0;
     last_setup_format.clear();
     cs16_stream = false;
@@ -335,35 +339,29 @@ struct Fake {
                                   : 1.0;
       return base * (burst_on ? envelope : 0.0);
     };
-    if (cs16_stream) {
-      // The module's CS16 read fills interleaved I/Q int16 pairs at the device's full scale (PlutoSDR_Streaming.cpp:401-404).
-      auto *out16 = static_cast<std::int16_t *>(buffs[0]);
-      double const dc = dc_amplitude * full_scale;
+    std::size_t const buffers = stream_channels.empty() ? 1 : stream_channels.size();
+    for (std::size_t const channel : std::views::iota(std::size_t{0}, buffers)) {
+      if (buffs[channel] == nullptr) {
+        continue; // the plugin passed no buffer for this channel
+      }
+      // Each channel carries its own tone: the first the script's, the second its own, so a test can tell them apart.
+      std::int64_t const bin = channel == 0 ? tone_bin : second_tone_bin;
+      double const base = channel == 0 ? tone_amplitude : second_tone_amplitude;
       for (std::size_t const sample : std::views::iota(std::size_t{0}, num_elems)) {
-        double const phase = two_pi * static_cast<double>(tone_bin) * static_cast<double>(sample) / static_cast<double>(num_elems);
+        double const phase = two_pi * static_cast<double>(bin) * static_cast<double>(sample) / static_cast<double>(num_elems);
         double const ni = noise_sigma > 0 ? noise(rng) : 0.0;
         double const nq = noise_sigma > 0 ? noise(rng) : 0.0;
-        double const amplitude = amplitude_at(sample, tone_amplitude);
-        out16[2 * sample] = static_cast<std::int16_t>(std::lround(amplitude * full_scale * std::cos(phase) + dc + ni * full_scale));
-        out16[(2 * sample) + 1] = static_cast<std::int16_t>(std::lround(amplitude * full_scale * std::sin(phase) + nq * full_scale));
-      }
-    } else {
-      std::size_t const buffers = stream_channels.empty() ? 1 : stream_channels.size();
-      for (std::size_t const channel : std::views::iota(std::size_t{0}, buffers)) {
-        if (buffs[channel] == nullptr) {
-          continue; // the plugin passed no buffer for this channel
-        }
-        auto *out = static_cast<std::complex<float> *>(buffs[channel]);
-        // Each channel carries its own tone: the first the script's, the second its own, so a test can tell them apart.
-        std::int64_t const bin = channel == 0 ? tone_bin : second_tone_bin;
-        double const base = channel == 0 ? tone_amplitude : second_tone_amplitude;
-        for (std::size_t const sample : std::views::iota(std::size_t{0}, num_elems)) {
-          double const phase = two_pi * static_cast<double>(bin) * static_cast<double>(sample) / static_cast<double>(num_elems);
-          double const ni = noise_sigma > 0 ? noise(rng) : 0.0;
-          double const nq = noise_sigma > 0 ? noise(rng) : 0.0;
-          double const amplitude = amplitude_at(sample, base);
-          out[sample] = std::complex<float>(static_cast<float>(amplitude * std::cos(phase) + dc_amplitude + ni),
-                                            static_cast<float>(amplitude * std::sin(phase) + nq));
+        double const amplitude = amplitude_at(sample, base);
+        double const re = amplitude * std::cos(phase) + dc_amplitude + ni;
+        double const im = amplitude * std::sin(phase) + nq;
+        if (cs16_stream) {
+          // The module's CS16 read fills interleaved I/Q int16 pairs at the device's full scale (PlutoSDR_Streaming.cpp:401-404).
+          auto *out16 = static_cast<std::int16_t *>(buffs[channel]);
+          out16[2 * sample] = static_cast<std::int16_t>(std::lround(re * full_scale));
+          out16[(2 * sample) + 1] = static_cast<std::int16_t>(std::lround(im * full_scale));
+        } else {
+          static_cast<std::complex<float> *>(buffs[channel])[sample] =
+              std::complex<float>(static_cast<float>(re), static_cast<float>(im));
         }
       }
     }
@@ -506,6 +504,10 @@ public:
     fake().log("setup_stream", direction);
     fake().record_setup(format, kwargs, channels);
     ++fake().setup_count;
+    if (fake().fail_setups > 0) {
+      --fake().fail_setups;
+      return std::unexpected{device::Error{.code = device::Code::device_error, .message = "setup refused", .id = ""}};
+    }
     return reinterpret_cast<void *>(&fake()); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): a non-null sentinel handle for the opaque stream pointer
   }
   device::Result<void> activate_stream(void *) override {
@@ -636,6 +638,9 @@ public:
     fake().log("write_device_setting", -1);
     fake().setting_writes.emplace_back(key, value);
     fake().device_settings[key] = value;
+    if (value == fake().refused_setting) {
+      return std::unexpected{device::Error{.code = device::Code::device_error, .message = "setting refused", .id = ""}};
+    }
     return {};
   }
   std::vector<std::string> list_sensors() override {

@@ -51,16 +51,12 @@ if (RFBENCH_TESTS)
   add_executable(rfbench_hw_soapy tests/hw_soapy.cpp)
   target_link_libraries(rfbench_hw_soapy PRIVATE rfbench_soapy rfbench_test_support GTest::gtest_main)
   gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "SoapyHardware.*:-SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate:SoapyHardware.ALimeSdrTraceFrameAcrossTheFmBand:SoapyHardware.ALimeSdrTracesAWindowWiderThanOneCapture:SoapyHardware.ALimeSdrZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak:SoapyHardware.ALimeSdrDcOffsetModeChangesTheCentreBin"
+    TEST_FILTER "SoapyHardware.*:-SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
     PROPERTIES LABELS hardware TIMEOUT 180)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 600)
-  # The advanced tier: the FM band measurements need the setup lime_fm_antenna and skip without it
-  gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "SoapyHardware.ALimeSdrTraceFrameAcrossTheFmBand:SoapyHardware.ALimeSdrTracesAWindowWiderThanOneCapture:SoapyHardware.ALimeSdrZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak:SoapyHardware.ALimeSdrDcOffsetModeChangesTheCentreBin"
-    PROPERTIES LABELS hardware_rf TIMEOUT 180)
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "Pluto/PlutoHardware.*:-Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*:Pluto/PlutoHardware.APlutoSdrTracesAWindowWiderThanOneCapture*:Pluto/PlutoHardware.APlutoSdrZeroSpanAtAnFmStationCarriesATimeAxis*:Pluto/PlutoHardware.APlutoSdrRssiAgainstTheFftLevel*"
     PROPERTIES LABELS hardware TIMEOUT 180)

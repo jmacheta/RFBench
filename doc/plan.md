@@ -34,37 +34,12 @@ died (2026-12-18) — and, if it returns it, the `trace.math` setting and the `t
 device's math; then the FSH hardware suite run after that change. The device's calibration is still never run or
 written. Needs the FSH.
 
-### LimeSDR MIMO
-
-Verify on the LimeSDR: the implementation — both receive channels at once as one stream with two channels — is built
-and unit-tested on the fake; run `ALimeSdrMimoDeliversBothChannels` when the device is attached again and drop the
-"not yet verified" marks in [soapy.md](plugins/soapy.md). Still open from this step: the full plain test run
-(`ctest -LE "hardware|hardware_rf|hw_long"`) was not re-run after the last clang-tidy fixes (the soapy suite is green),
-and the SoapyLMS7 chip behaviour the implementation assumes — whether the LMS7002M's RX channels share a synthesizer,
-so one LO write serves both — has no source on this machine and stays unverified until the device confirms it. Two
-open questions from the review: a failed stream rebuild while `rf.mimo` is toggled leaves the flag set without a
-rollback, and the CS16 wire format with MIMO reads only the first buffer.
-
 ### FSH remote port hangs
 
 The FSH's SCPI server stopped answering three times on 2026-12-18 (the connection accepted, no reply, then refused;
 ping still answers): once idle, once at the test fixture's reopen after a network analyzer test, once at an `INST NAN`
 mode switch. No cause was found in the plugin. Untested: a close with an unread reply in the socket (the destructor's
 `ABOR`), the fixture's fast close and reopen, and the firmware (V3.50). Needs the FSH.
-
-### P5g — Data path throughput
-
-A benchmark executable (`bench/`, not in CTest by default) drives the sim's `iq` stream, the LimeSDR's and a large trace
-stream through `DeviceRunner`, the server's frame encoder, `SendQueue` and one WebSocket client, and reports MB/s,
-frames/s, CPU time and allocations per frame at each stage. Targets: the path from `acquire` to the in-process consumer
-sustains ≥ 112 MS/s complex float32 (~900 MB/s, twice the RSA507A's 56 MS/s) on this PC without a dropped block; the
-WebSocket path sends `latest` frames without blocking the device thread, whatever the browser's speed. Means, decided
-from the measurements: frame data in shared, immutable buffers (no copy between runner, server and queues), the binary
-frame header and data written once per frame and shared by every client, no per-sample work in JSON, buffers reused
-across frames, `iq` blocks delivered in place. The step report lists each stage's numbers before and after;
-[architecture](architecture.md) and [server internals](server.md) state the buffer ownership rules. Verification: the
-benchmark numbers in the step report; unit tests that a frame's data is not copied between the runner and two clients
-(same buffer address); ASan/TSan.
 
 ### P5p5 — FSH front-panel remainder
 
@@ -149,9 +124,8 @@ analyzer (K15/K16: C/N, C/I, maps, geographic data), scan lists (list mode, SEM)
 ### P8 — Spectrum from IQ in layer 2
 
 The spectrum from IQ frames computed in layer 2; the soapy plugin delivers the IQ streams and computes its trace
-plugin-side. The step also delivers the `all` delivery mode (until then the server treats `all` as `latest`) and the IQ
-and sample-rate tags: the IQ stream's center frequency and sample rate, and the SDR receiver controls, carry no tags
-until then.
+plugin-side. The step also delivers the IQ and sample-rate tags: the IQ stream's center frequency and sample rate, and
+the SDR receiver controls, carry no tags until then.
 
 ### P10b — Process host
 
@@ -179,6 +153,5 @@ clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint jo
   schema change).
 - A close during the first acquire's stream setup takes up to ~2 s.
 - Workspace: a preset replaces a mixed tab's tiles; no tab rename; no way to clear a saved default.
-- The LimeSDR wide-window seam hardware test is flaky on the bench.
 - The FSH's `device.max_input_level` (it follows the attenuation) is not yet seen on the hardware.
 - The FSH power meter (`CALC:PMET:*`, `PMET:*`) needs a power sensor the bench does not have.
