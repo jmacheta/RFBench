@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { OwnServer, showWaterfall } from "./helpers";
@@ -15,8 +15,9 @@ test.use({ baseURL: relay.base });
 test.beforeEach(async () => {
   plugins = mkdtempSync(join(tmpdir(), "rfbench-plugins-"));
   for (const name of ["sim", "remote"]) {
-    const module = `rfbench_plugin_${name}.so`;
-    symlinkSync(join(dirname(process.env.RFBENCH_RFB as string), "plugins", module), join(plugins, module));
+    const found = join(dirname(process.env.RFBENCH_RFB as string), "plugins", `rfbench_plugin_${name}`);
+    const suffix = existsSync(`${found}.dll`) ? ".dll" : ".so";
+    symlinkSync(found + suffix, join(plugins, `rfbench_plugin_${name}${suffix}`));
   }
   await origin.start({}, ["--plugins", plugins]);
   await relay.start({ RFBENCH_REMOTES: `127.0.0.1:${origin.port}` }, ["--plugins", plugins]);

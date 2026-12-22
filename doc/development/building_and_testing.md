@@ -39,7 +39,7 @@ cmake --workflow --preset cross-windows
 ```
 
 The browser tests run against that build through a script that runs `rfb.exe` under Wine, named in `RFBENCH_RFB`.
-The fuzz targets, the sanitizers and the benchmark are Linux only, and so are the tests of the serial port (on a
+libFuzzer, the sanitizers and the benchmark are Linux only, and so are the tests of the serial port (on a
 pseudo-terminal) and of the USB lists (on a made-up sysfs).
 
 ## Where tests live
