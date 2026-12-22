@@ -112,6 +112,12 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   Values before;
   for (Parameter const &param : built_schema.parameters) {
     before.emplace_back(param.id, value_of(param.id));
+    // A fault may have switched the output off since the clients were told: this write reports it then.
+    if (param.id == "generator.output") {
+      before.back().second = Value{reported_output};
+    } else if (param.id == "generator.fault" && reported_output) {
+      before.back().second = Value{std::string{}};
+    }
   }
   // The window, RBW and sweep.points entries act on the plugin's state in request order; the derivation runs once after
   // the loop, and their results are filled in with what the plugin holds afterwards.
@@ -120,11 +126,19 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   state.span = span_hz;
   state.rbw_target = rbw_target_hz;
 
+  bool const held_sample_rate_auto = sample_rate_auto;
+  bool const held_bandwidth_auto = bandwidth_auto;
+  double const held_fixed_sample_rate = fixed_sample_rate;
+  double const held_fixed_bandwidth = fixed_bandwidth;
+
   std::vector<WriteResult> results(changes.size());
   for (auto const &[entry_index, entry] : enumerate(changes)) {
     auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
     auto applied = apply_change(index, entry.first, entry.second, state);
     if (!applied.has_value()) {
+      if (generator != nullptr) {
+        (void)generator->off(); // the write's own error is the one to report
+      }
       return std::unexpected(applied.error());
     }
     results[index] = std::move(*applied);
@@ -132,6 +146,13 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
 
   std::string derive_error;
   bool const derived_ok = run_derivation(state, derive_error);
+  if (!derived_ok && generator != nullptr && generator->is_on()) {
+    // A write refused because the output is on leaves the autos and the fixed values as they were.
+    sample_rate_auto = held_sample_rate_auto;
+    bandwidth_auto = held_bandwidth_auto;
+    fixed_sample_rate = held_fixed_sample_rate;
+    fixed_bandwidth = held_fixed_bandwidth;
+  }
   fill_window_results(state, results, derived_ok, derive_error);
   fill_rbw_results(state, results, derived_ok, derive_error);
   fill_points_results(state, results);
@@ -139,6 +160,7 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   fill_bandwidth_results(state, results, derived_ok, derive_error);
   fill_auto_results(state, results);
   apply_receive_chain(state, results); // the ratio and the LPF follow the rate, after the derivation
+  switch_output_on(state, results); // last: on the rate the whole write ends on
   report.results = std::move(results);
 
   // A trace parameter change re-sizes the buffers.
@@ -166,6 +188,14 @@ Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, V
     result.outcome = Outcome::rejected;
     result.message = "not a parameter";
     return result;
+  }
+  if (id == "generator.underruns" || id == "generator.fault") {
+    result.outcome = Outcome::rejected;
+    result.message = "read-only";
+    return result;
+  }
+  if (id.starts_with("generator.")) {
+    return write_generator(index, id, value, state);
   }
   if (id.starts_with("info.") || id.starts_with("status.") || id == "rf.frequency" || id == "trace.fft_size" ||
       id == "clock.master_rate" || id == "rf.rssi") {
@@ -257,6 +287,57 @@ Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, V
   result.outcome = Outcome::rejected;
   result.message = "not writable";
   return result;
+}
+
+WriteResult SoapyDevice::write_generator(std::size_t index, Id const &id, Value const &value, WriteState &state) {
+  WriteResult result;
+  result.id = id;
+  state.settings_moved = true; // a receiver looped back to the output sees the change: the buffered samples are stale
+  if (id != "generator.output") {
+    return generator->write(id, value);
+  }
+  auto const *const wanted = std::get_if<bool>(&value);
+  if (wanted == nullptr) {
+    result.outcome = Outcome::rejected;
+    result.message = "not a boolean";
+    return result;
+  }
+  if (*wanted) {
+    state.output_on_entry = index;
+    return result;
+  }
+  state.output_on_entry.reset();
+  if (auto const stopped = generator->off(); !stopped.has_value()) {
+    result.outcome = Outcome::rejected;
+    result.message = stopped.error().message;
+    return result;
+  }
+  result.outcome = Outcome::applied;
+  result.value = Value{false};
+  return result;
+}
+
+// Switches the output on at the receiver's rate. An idle receiver has not been given the window's rate yet, so it is
+// written first: the two share it.
+void SoapyDevice::switch_output_on(WriteState &state, std::vector<WriteResult> &results) {
+  if (!state.output_on_entry.has_value()) {
+    return;
+  }
+  WriteResult &result = results[*state.output_on_entry];
+  Result<void> done{};
+  if (!generator->is_on()) {
+    if (stream == nullptr || !stream_active) {
+      done = apply_stream_settings();
+    }
+    if (done.has_value()) {
+      done = generator->switch_on(sample_rate);
+    }
+  }
+  result.outcome = done.has_value() ? Outcome::applied : Outcome::rejected;
+  result.value = Value{generator->is_on()};
+  if (!done.has_value()) {
+    result.message = done.error().message;
+  }
 }
 
 // The write of one sweep.start/stop/center/span entry: the request is clamped into the device's frequency range and
@@ -1130,6 +1211,11 @@ void SoapyDevice::fill_auto_results(WriteState const &state, std::vector<WriteRe
 // The receive-chain writes that follow the derivation: the oversampling ratio and the GFIR LPF, each written and read
 // back; the read-back decides applied or coerced and stamps the stale samples.
 void SoapyDevice::apply_receive_chain(WriteState &state, std::vector<WriteResult> &results) {
+  // SoapyLMS7 re-applies both directions' rates on an oversampling write, restarting the streams under the generator.
+  bool const transmitting = !state.oversampling_entries.empty() && generator != nullptr && generator->is_on();
+  if (transmitting) {
+    generator->pause();
+  }
   for (auto const &[index, ratio] : state.oversampling_entries) {
     WriteResult &result = results[index];
     if (auto const written = sdr->write_device_setting("OVERSAMPLING", std::to_string(ratio)); !written.has_value()) {
@@ -1150,6 +1236,9 @@ void SoapyDevice::apply_receive_chain(WriteState &state, std::vector<WriteResult
     result.outcome = *read_back == ratio ? Outcome::applied : Outcome::coerced;
     result.value = Value{*read_back};
     state.settings_moved = true;
+  }
+  if (transmitting) {
+    (void)generator->resume(sample_rate); // NOLINT(bugprone-unused-return-value): a failure switches the output off and shows in generator.fault
   }
   for (auto const &[index, requested] : state.gfir_entries) {
     WriteResult &result = results[index];
@@ -1188,10 +1277,15 @@ void SoapyDevice::report_changes(WriteReport &report, Values const &before, bool
     provenance_valid = false; // the frames of the new run carry the new values
   }
   report.settings_sequence = settings_sequence;
+  reported_output = generator != nullptr && generator->is_on();
 }
 
 Result<Values> SoapyDevice::run(Id const &action, [[maybe_unused]] Values const &arguments,
                                 [[maybe_unused]] Progress &progress) {
+  if (action == "calibrate_rx" && generator != nullptr && generator->is_on()) {
+    // The LimeSDR's RX calibration drives the chip's own TX path.
+    return std::unexpected{Error{.code = Code::busy, .message = "soapy: switch the output off before calibrating", .id = action}};
+  }
   if (action != "calibrate_rx") {
     return std::unexpected{Error{.code = Code::unsupported, .message = "soapy: unknown action " + action, .id = action}};
   }

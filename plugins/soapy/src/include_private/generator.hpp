@@ -1,0 +1,154 @@
+#ifndef RFBENCH_PLUGIN_SOAPY_GENERATOR_HPP
+#define RFBENCH_PLUGIN_SOAPY_GENERATOR_HPP
+
+#include <atomic>
+#include <complex>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "rfbench/device/device.hpp"
+
+#include "rfbench/plugins/soapy/soapy_api.hpp"
+
+// The transmit side of the SDR: the generator's settings, its waveform and the thread that writes it to the TX stream.
+// The output is off unless switched on, and every way it can end switches it off.
+
+namespace rfbench::plugins::soapy {
+
+enum class Waveform { cw, am, fm, two_tone };
+
+// The modulation of one waveform: the carrier's offset from the TX LO, the modulating rate (the half spacing of two
+// tones), the AM depth 0..1, the FM deviation and the peak amplitude (full scale 1.0).
+struct Modulation {
+  Waveform waveform = Waveform::cw;
+  double offset_hz = 100e3;
+  double rate_hz = 1e3;
+  double depth = 0.5;
+  double deviation_hz = 5e3;
+  double spacing_hz = 10e3;
+  double amplitude = 0.5;
+
+  // The farthest the waveform reaches from the TX LO.
+  [[nodiscard]] double reach_hz() const;
+};
+
+// A phase-continuous baseband source: a carrier oscillator and a modulating one, both 32-bit phase accumulators over one
+// sine table, so the phase never drifts and a new block continues the last.
+class WaveformSource {
+public:
+  // Takes the modulation at a sample rate; the phases stay, so a change does not jump.
+  void set(Modulation const &modulation, double sample_rate);
+  void fill(std::span<std::complex<float>> block);
+
+private:
+  Modulation modulation;
+  std::uint32_t carrier = 0;
+  std::uint32_t modulator = 0;
+  std::uint32_t carrier_step = 0;
+  std::uint32_t modulator_step = 0;
+};
+
+// Device-name lists as unique parameter ids.
+[[nodiscard]] std::vector<std::string> unique_ids(std::vector<std::string> const &names);
+
+class Generator {
+public:
+  // The device outlives the generator.
+  explicit Generator(Soapy &sdr) : sdr(sdr) {}
+  ~Generator() { (void)off(); }
+  Generator(Generator const &) = delete;
+  Generator &operator=(Generator const &) = delete;
+  Generator(Generator &&) = delete;
+  Generator &operator=(Generator &&) = delete;
+
+  // Reads what the driver offers on TX channel 0; reads only. False when the device has no TX channel.
+  [[nodiscard]] bool read_capabilities();
+
+  void add_to_schema(device::Schema &schema) const;
+  // The value of a "generator." id; monostate for one the generator does not carry.
+  [[nodiscard]] device::Value value_of(device::Id const &id) const;
+  // One entry of a write, other than generator.output. While the output is on the change goes to the device at once.
+  [[nodiscard]] device::WriteResult write(device::Id const &id, device::Value const &value);
+
+  [[nodiscard]] bool is_on() const { return on && !faulted.load(); }
+
+  /**
+   * Switches the output on at a sample rate: the LO, the bandwidth and the gain are set and the gain read back while no
+   * stream runs, then the stream starts. Any failure leaves the output off.
+   *
+   * @param sample_rate the rate the receiver runs at, which the TX side takes too
+   */
+  [[nodiscard]] device::Result<void> switch_on(double sample_rate);
+
+  /**
+   * Switches the output off: the thread joined, the gain lowest, the stream deactivated and closed. Sends nothing when
+   * the output was never switched on since the last successful off.
+   */
+  [[nodiscard]] device::Result<void> off();
+
+  // Why the output cannot run at this sample rate; nothing when it can.
+  [[nodiscard]] std::optional<std::string> refusal(double sample_rate) const { return refusal(modulation, sample_rate); }
+
+  // Around a change of the receive rate or a TX setting: the thread stops writing, the stream stays.
+  void pause();
+  // Writes the sample rate to the TX side again and continues; switches off when that fails.
+  [[nodiscard]] device::Result<void> resume(double sample_rate);
+
+  [[nodiscard]] std::uint64_t underruns() const { return underrun_count.load(); }
+  // Why the output switched itself off; empty otherwise.
+  [[nodiscard]] std::string fault() const;
+
+private:
+  [[nodiscard]] std::optional<std::string> refusal(Modulation const &wanted, double sample_rate) const;
+  [[nodiscard]] device::Result<void> start(double sample_rate);
+  [[nodiscard]] device::Result<void> set_rate(double sample_rate);
+  [[nodiscard]] device::Result<void> set_gain(std::size_t element);
+  [[nodiscard]] device::Result<void> set_lo();
+  // The gain lowest, the stream deactivated and closed: every step runs, the first failure is returned.
+  [[nodiscard]] device::Result<void> shut_down();
+  void launch();
+  void run(std::stop_token const &stop);
+  void fail(std::string message);
+  [[nodiscard]] double lo_hz() const { return frequency_hz - modulation.offset_hz; }
+
+  Soapy &sdr;
+
+  // What the driver offers
+  std::vector<SoapyRange> frequency_range;
+  std::vector<SoapyRange> bandwidth_range;
+  std::vector<std::string> elements;
+  std::vector<std::string> element_ids;
+  std::vector<SoapyRange> element_ranges;
+  std::vector<std::string> antennas;
+  std::vector<std::string> antenna_ids;
+
+  // The settings, held here and written when the output is on
+  double frequency_hz = 0; // the carrier: the TX LO plus the offset
+  Modulation modulation;
+  double level_dbfs = -6;
+  std::vector<double> gains; // one per element, the lowest at open
+  std::string antenna;
+  double bandwidth = 0;
+
+  // The running output
+  bool on = false;
+  bool touched = false; // a TX setting or stream of ours may be on the device
+  void *stream = nullptr;
+  double rate = 0; // the TX sample rate the device reports
+  WaveformSource source;
+  std::atomic<bool> faulted{false};
+  std::atomic<std::uint64_t> underrun_count{0};
+  mutable std::mutex fault_mutex;
+  std::string fault_message;
+  std::jthread thread; // last: joined before what it uses goes away
+};
+
+} // namespace rfbench::plugins::soapy
+
+#endif

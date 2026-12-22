@@ -117,6 +117,10 @@ Result<void> SoapyDevice::apply_stream_settings() {
     return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.rejection, .id = ""}};
   }
   std::vector<std::size_t> const channels = stream_channels();
+  bool const transmitting = generator != nullptr && generator->is_on();
+  if (transmitting) {
+    generator->pause(); // the rate is shared with the output; a failure below switches it off
+  }
   for (std::size_t const channel_index : channels) {
     if (auto const set = sdr->set_sample_rate(soapysdr_rx, channel_index, derived.rate); !set.has_value()) {
       return std::unexpected(set.error());
@@ -129,7 +133,7 @@ Result<void> SoapyDevice::apply_stream_settings() {
   }
   sample_rate = sdr->get_sample_rate(soapysdr_rx, channels.front());
   bandwidth = sdr->get_bandwidth(soapysdr_rx, channels.front());
-  return {};
+  return transmitting ? generator->resume(sample_rate) : Result<void>{};
 }
 
 // Sets up the RX stream on the channels it runs on and activates it when asked; a rebuild while idle does not activate,
@@ -644,6 +648,14 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
 }
 
 Result<void> SoapyDevice::acquire(Sink &sink) {
+  auto run = acquire_run(sink);
+  if (!run.has_value() && run.error().code != Code::cancelled && generator != nullptr) {
+    (void)generator->off(); // a failed or lost receiver switches the output off too; the receiver's error is reported
+  }
+  return run;
+}
+
+Result<void> SoapyDevice::acquire_run(Sink &sink) {
   if (stream == nullptr || !stream_active) {
     // The rate and the bandwidth the window derives go with the stream's moment: SoapyLMS7 needs the rate configured
     // before activateStream, and the open wrote neither.

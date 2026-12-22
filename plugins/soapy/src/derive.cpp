@@ -188,19 +188,41 @@ void SoapyDevice::derive_fft_size(Derivation &derived, double enbw, double rbw) 
 // derivation feeds them all — and reads them back from its first; the FFT size and the buffers are committed by the
 // caller. False with the device's message when a Set fails.
 bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error_message) {
+  bool const transmitting = generator != nullptr && generator->is_on();
+  if (transmitting) {
+    if (auto const why = generator->refusal(derived.rate); why.has_value()) {
+      error_message = "the output is on: " + *why;
+      return false;
+    }
+    generator->pause(); // the rate is shared, and SoapyLMS7 restarts every stream on a rate write
+  }
+  // Resumes on whatever rate the receiver holds now, after a failed Set too.
+  auto const resume = [this, transmitting](std::string &message) {
+    if (!transmitting) {
+      return true;
+    }
+    auto const resumed = generator->resume(sdr->get_sample_rate(soapysdr_rx, stream_channels().front()));
+    if (!resumed.has_value()) {
+      message = "the output went off: " + resumed.error().message;
+    }
+    return resumed.has_value();
+  };
   std::vector<std::size_t> const channels = stream_channels();
   for (std::size_t const channel_index : channels) {
     if (auto const set = sdr->set_frequency(soapysdr_rx, channel_index, derived.lo); !set.has_value()) {
       error_message = set.error().message;
+      (void)resume(error_message); // NOLINT(bugprone-unused-return-value): the Set failed already
       return false;
     }
     if (auto const set = sdr->set_sample_rate(soapysdr_rx, channel_index, derived.rate); !set.has_value()) {
       error_message = set.error().message;
+      (void)resume(error_message); // NOLINT(bugprone-unused-return-value): the Set failed already
       return false;
     }
     if (!bandwidth_range.empty()) {
       if (auto const set = sdr->set_bandwidth(soapysdr_rx, channel_index, derived.bandwidth); !set.has_value()) {
         error_message = set.error().message;
+        (void)resume(error_message);
         return false;
       }
     }
@@ -208,7 +230,7 @@ bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error
   frequency = sdr->get_frequency(soapysdr_rx, channels.front());
   sample_rate = sdr->get_sample_rate(soapysdr_rx, channels.front());
   bandwidth = sdr->get_bandwidth(soapysdr_rx, channels.front());
-  return true;
+  return resume(error_message);
 }
 
 // The FFT bin indices of one crop: the indices whose centres lie inside [edge_start, edge_stop] for one LO, or the

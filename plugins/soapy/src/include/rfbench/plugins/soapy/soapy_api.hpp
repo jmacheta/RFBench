@@ -12,7 +12,7 @@
 
 // The thin interface over the few SoapySDR calls the plugin uses: one real implementation (SoapySdr, over
 // SoapySDR::Device) and one fake for the unit tests, so the tests need neither SoapySDR nor hardware. Every method
-// carries the SoapySDR direction and channel as the library does; the plugin only ever passes soapysdr_rx.
+// carries the SoapySDR direction and channel as the library does; soapysdr_tx goes out only for the generator.
 
 namespace rfbench::plugins::soapy {
 
@@ -75,7 +75,7 @@ public:
   virtual std::string get_antenna(int direction, std::size_t channel) = 0;
   virtual device::Result<void> set_antenna(int direction, std::size_t channel, std::string const &name) = 0;
 
-  // The stream handle is opaque (a SoapySDR::Stream* in the real implementation); the plugin only sets up soapysdr_rx.
+  // The stream handle is opaque (a SoapySDR::Stream* in the real implementation); a TX stream is set up only while the generator is on.
   virtual device::Result<void *> setup_stream(int direction, std::string const &format, std::vector<std::size_t> const &channels,
                                               std::map<std::string, std::string> const &kwargs) = 0;
   virtual device::Result<void> activate_stream(void *stream) = 0;
@@ -83,6 +83,8 @@ public:
   // The buffer list as SoapySDR's readStream takes it: one buffer per stream channel, each num_elems samples of its
   // channel.
   virtual StreamRead read_stream(void *stream, void *const *buffs, std::size_t num_elems, long timeout_us) = 0;
+  // One write of the single TX channel's samples: the samples taken, or a SOAPY_SDR_* error code (< 0).
+  virtual long write_stream(void *stream, void const *const *buffs, std::size_t num_elems, long timeout_us) = 0;
   // The stream's time now, in ns; 0 when the driver reports none.
   virtual long long stream_time_ns(void *stream) = 0;
   virtual void close_stream(void *stream) = 0;

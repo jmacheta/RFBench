@@ -1,14 +1,16 @@
-// The hardware tests of the LimeSDR-USB and the LibreSDR (plutosdr) on this bench, receive only. They skip unless
-// RFBENCH_HARDWARE=1, and a test whose instrument is not found skips with a message naming it. Nothing transmits: the
-// plugin never sets up TX. Every test has a time limit and closes its stream on every path, also on failure (the device
-// destructor deactivates and closes it). No LimeSDR test depends on a signal at an RF input: its inputs are terminated,
-// and the tests that need a tone switch on the chip's own test signal. The advanced tests (label hardware_rf, the
-// LibreSDR's only) skip unless RFBENCH_RF_SETUP names the setup they need: libresdr_antenna (an antenna on RX1A).
+// The hardware tests of the LimeSDR-USB and the LibreSDR (plutosdr) on this bench. They skip unless RFBENCH_HARDWARE=1,
+// and a test whose instrument is not found skips with a message naming it. The LimeSDR only receives: its TX ports have
+// nothing cabled. Every test has a time limit and closes its stream on every path, also on failure (the device
+// destructor). No test depends on a signal from the air: the LimeSDR's inputs are terminated and its tone tests use the
+// chip's own test signal. The LibreSDR's advanced tests (label hardware_rf) transmit from TX1A into RX1A and run only
+// when RFBENCH_RF_SETUP names libresdr_loopback_<dB>db, dB at least 20.
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <csignal>
+#include <cstdio>
 #include <condition_variable>
 #include <cstdlib>
 #include <limits>
@@ -22,6 +24,11 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#include <poll.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/runner.hpp"
@@ -421,7 +428,7 @@ protected:
     auto const serial_it = devices.front().find("serial");
     serial = serial_it != devices.front().end() ? serial_it->second : std::string{};
   }
-  // The device destructor deactivates and closes the stream; nothing transmits, so there is no output to switch off.
+  // The device destructor deactivates and closes the stream; these tests never switch the output on.
   void TearDown() override {
     device.reset();
     runner.reset();
@@ -1279,7 +1286,7 @@ protected:
     }
     device = std::move(*opened);
   }
-  // The device destructor deactivates and closes the stream; nothing transmits, so there is no output to switch off.
+  // The device destructor deactivates and closes the stream; these tests never switch the output on.
   void TearDown() override {
     device.reset();
     runner.reset();
@@ -1670,15 +1677,10 @@ TEST_P(PlutoHardware, APlutoSdrSteppedFrameAxisIsTheWindow) {
   std::println("[stepped axis {}] {} points, axis {}..{} Hz", GetParam(), static_cast<std::size_t>(grid->count), grid->start, grid->stop);
 }
 
-// Advanced tier: the seam check is an assertion over the known RF path (an antenna on RX1A), so the test runs only with
-// the setup libresdr_antenna.
+// A window wider than one capture is one stitched frame.
 TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
-  if (!test_support::rf_setup("libresdr_antenna")) {
-    GTEST_SKIP() << "RFBENCH_RF_SETUP=libresdr_antenna is not set (an antenna on RX1A)";
-  }
   // The window 400–500 MHz at RBW 100 kHz: wider than one capture at the step rate (8 MS/s), so the sweep runs 45 LO
-  // steps stitched into one trace frame. What the antenna on RX1A picks up is not asserted: the axis and the seams are
-  // all the test checks.
+  // steps stitched into one trace frame. No signal at RX1A is needed: the axis and the seams are all the test checks.
   auto const report = written({{Id{"sweep.start"}, Value{400e6}}, {Id{"sweep.stop"}, Value{500e6}}, {Id{"rbw"}, Value{100e3}},
                                {Id{"sweep.points"}, Value{std::int64_t{32768}}}}); // one bin per point (coerced to the bin count)
   for (WriteResult const &result : report.results) {
@@ -1723,129 +1725,6 @@ TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
                n_steps, static_cast<std::size_t>(grid->count), sweep_s, grid->start, grid->stop, median_dbfs, peak);
 }
 
-// Advanced tier: the zero-span frame at an FM station's frequency on RX1A. The bench's antenna on RX1A carries
-// intermittent signals — across seven runs on 2026-12-13 the spectrum's peak stood 12-25 dB above the zero-span's
-// median and the same frequency read 30-40 dB apart across window widths — so the level agreement the lime FM test
-// asserts cannot be checked here; the file's RX1A precedent (the wide-sweep test asserts no level) stands. The test
-// checks the frame's shape at the station's frequency, prints the level comparison as diagnostics, and skips when the
-// band shows no clear station.
-TEST_P(PlutoHardware, APlutoSdrZeroSpanAtAnFmStationCarriesATimeAxis) {
-  if (!test_support::rf_setup("libresdr_antenna")) {
-    GTEST_SKIP() << "RFBENCH_RF_SETUP=libresdr_antenna is not set (an antenna on RX1A)";
-  }
-  // The FM band at RBW 10 kHz: where the antenna on RX1A shows a station, the zero span follows it.
-  written({{Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
-  CountingSink spectrum_sink;
-  spectrum_sink.stop_after_trace();
-  spectrum_sink.deadline(std::chrono::steady_clock::now() + 60s);
-  auto const spectrum_run = dev().acquire(spectrum_sink);
-  EXPECT_TRUE(spectrum_run.has_value()) << (spectrum_run.has_value() ? "" : spectrum_run.error().message);
-  ASSERT_TRUE(spectrum_sink.first_trace().has_value()) << "no trace frame arrived";
-  Frame const &spectrum = *spectrum_sink.first_trace();
-  auto const *spectrum_levels = std::get_if<std::vector<float>>(&spectrum.channels[0].data);
-  auto const *spectrum_grid = std::get_if<Grid>(&spectrum.x.points);
-  ASSERT_NE(spectrum_levels, nullptr);
-  ASSERT_NE(spectrum_grid, nullptr);
-  auto const peak = std::ranges::max_element(*spectrum_levels);
-  auto const peak_index = static_cast<std::size_t>(peak - spectrum_levels->begin());
-  double const peak_hz = spectrum_grid->start +
-                         ((spectrum_grid->stop - spectrum_grid->start) * static_cast<double>(peak_index) /
-                          static_cast<double>(spectrum_grid->count - 1));
-  double const peak_dbfs = *peak;
-  std::println("[fm zero {}] the spectrum peaks at {:.3f} MHz with {:.1f} dBFS", GetParam(), peak_hz / 1e6, peak_dbfs);
-  if (peak_dbfs < -70.0) {
-    GTEST_SKIP() << "no clear station on the antenna on RX1A (the bench's antenna is not an FM antenna)";
-  }
-
-  // The zero span at the station's frequency: the same RBW, a 0.5 s sweep; the frame's shape is the check.
-  auto const zero_report = written({{Id{"sweep.center"}, Value{peak_hz}}, {Id{"sweep.span"}, Value{0.0}},
-                                    {Id{"sweep_time"}, Value{0.5}}});
-  for (WriteResult const &result : zero_report.results) {
-    EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
-  }
-  CountingSink zero_sink;
-  zero_sink.stop_after_trace();
-  zero_sink.deadline(std::chrono::steady_clock::now() + 30s);
-  auto const zero_run = dev().acquire(zero_sink);
-  EXPECT_TRUE(zero_run.has_value()) << (zero_run.has_value() ? "" : zero_run.error().message);
-  ASSERT_TRUE(zero_sink.first_trace().has_value()) << "no zero-span frame arrived";
-  Frame const &zero = *zero_sink.first_trace();
-  EXPECT_EQ(zero.x.unit, "s");
-  auto const *grid = std::get_if<Grid>(&zero.x.points);
-  ASSERT_NE(grid, nullptr);
-  EXPECT_DOUBLE_EQ(grid->start, 0.0);
-  EXPECT_DOUBLE_EQ(grid->stop, 0.5);
-  auto const *zero_levels = std::get_if<std::vector<float>>(&zero.channels[0].data);
-  ASSERT_NE(zero_levels, nullptr);
-  ASSERT_GT(zero_levels->size(), 10U);
-  EXPECT_TRUE(std::ranges::all_of(*zero_levels, [](float level) { return std::isfinite(level); })) << "a level is not finite";
-  std::vector<float> sorted(zero_levels->begin(), zero_levels->end());
-  std::ranges::sort(sorted);
-  double const offset_db = 10.0 * std::log10(real(spectrum.provenance, "rbw") / real(zero.provenance, "rbw"));
-  std::println("[fm zero {}] the zero-span median at the station is {:.1f} dBFS (max {:.1f}) over {} points, the spectrum "
-               "peak minus the RBW offset {:.1f} dB is {:.1f} dBFS — the agreement is not asserted on RX1A",
-               GetParam(), sorted[sorted.size() / 2], sorted.back(), sorted.size(), offset_db, peak_dbfs - offset_db);
-
-  // the settings go back to what the session found (bench rules: leave them as found)
-  written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}, {Id{"sweep.points"}, Value{std::int64_t{1001}}},
-           {Id{"sweep_time"}, Value{0.1}}});
-}
-
-// Advanced tier: the RSSI of the chip against the FFT level of the same signal — over ip: only, rf.rssi needs the
-// libiio context. With a clear station on RX1A the test compares rf.rssi with the frame's level at the station and at
-// the noise floor and prints the relation; the tolerance is what the bench answered with, and the test reports why none
-// holds when no relation does.
-TEST_P(PlutoHardware, APlutoSdrRssiAgainstTheFftLevel) {
-  if (!test_support::rf_setup("libresdr_antenna")) {
-    GTEST_SKIP() << "RFBENCH_RF_SETUP=libresdr_antenna is not set (an antenna on RX1A)";
-  }
-  if (GetParam() != "ip") {
-    GTEST_SKIP() << "rf.rssi needs the libiio context: the usb transport does not carry it";
-  }
-  StartState const guard{dev(), progress, {Id{"sweep.start"}, Id{"sweep.stop"}, Id{"rbw"}}};
-  // The FM band at RBW 10 kHz: where the antenna on RX1A shows a clear station, the RSSI is compared with it.
-  written({{Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{10e3}}});
-  CountingSink spectrum_sink;
-  spectrum_sink.stop_after_trace();
-  spectrum_sink.deadline(std::chrono::steady_clock::now() + 60s);
-  auto const spectrum_run = dev().acquire(spectrum_sink);
-  EXPECT_TRUE(spectrum_run.has_value()) << (spectrum_run.has_value() ? "" : spectrum_run.error().message);
-  ASSERT_TRUE(spectrum_sink.first_trace().has_value()) << "no trace frame arrived";
-  Frame const &spectrum = *spectrum_sink.first_trace();
-  auto const *levels = std::get_if<std::vector<float>>(&spectrum.channels[0].data);
-  auto const *grid = std::get_if<Grid>(&spectrum.x.points);
-  ASSERT_NE(levels, nullptr);
-  ASSERT_NE(grid, nullptr);
-  // the peak and median arithmetic below indexes the levels and divides by the grid's interval count, so an empty frame
-  // or a one-point grid would read out of bounds or divide by zero rather than fail cleanly.
-  ASSERT_FALSE(levels->empty()) << "the trace frame carries no bins";
-  ASSERT_GT(grid->count, 1U) << "the grid has no interval to place the peak on";
-  auto const peak = std::ranges::max_element(*levels);
-  auto const peak_index = static_cast<std::size_t>(peak - levels->begin());
-  double const peak_hz = grid->start +
-                         ((grid->stop - grid->start) * static_cast<double>(peak_index) / static_cast<double>(grid->count - 1));
-  double const peak_dbfs = *peak;
-  std::vector<double> sorted(levels->begin(), levels->end());
-  std::ranges::sort(sorted);
-  double const floor_dbfs = sorted[sorted.size() / 2];
-  std::println("[rssi {}] the spectrum peaks at {:.3f} MHz with {:.1f} dBFS, the floor median {:.1f} dBFS", GetParam(),
-               peak_hz / 1e6, peak_dbfs, floor_dbfs);
-  if (peak_dbfs < -70.0) {
-    GTEST_SKIP() << "no clear station on the antenna on RX1A (the bench's antenna is not an FM antenna)";
-  }
-  // The RSSI of the same signal: read and compared with the frame's level at the station and at the floor.
-  auto const rssi_read = dev().read(std::vector<Id>{"rf.rssi"}, progress);
-  ASSERT_TRUE(rssi_read.has_value());
-  auto const *rssi_value = find(*rssi_read, "rf.rssi");
-  ASSERT_NE(rssi_value, nullptr) << "the schema carries no rf.rssi";
-  ASSERT_TRUE(std::holds_alternative<double>(*rssi_value));
-  double const rssi_db = std::get<double>(*rssi_value);
-  EXPECT_TRUE(std::isfinite(rssi_db)) << "rf.rssi is not finite";
-  std::println("[rssi {}] rf.rssi {:.1f} (the device's own unit, unverified): {:.1f} from the station's level, {:.1f} "
-               "from the floor",
-               GetParam(), rssi_db, rssi_db - peak_dbfs, rssi_db - floor_dbfs);
-}
-
 TEST_P(PlutoHardware, APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms) {
   RunnerRecorder recorder;
   runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
@@ -1871,6 +1750,315 @@ TEST_P(PlutoHardware, APlutoSdrSecondOpenIsBusy) {
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().code, Code::busy) << "the second plutosdr open was not busy: " << result.error().message;
   std::println("[busy {}] {} refused while {} is open: {}", GetParam(), other_uri, uri, result.error().message);
+}
+
+// ---- the generator, from TX1A through the attenuator into RX1A ----
+
+// The strongest TX gain a test sets: 89 dB of range minus 40 dB of attenuation, so TX1A stays at or below -32 dBm.
+constexpr double tx_gain_limit_db = 49.0;
+constexpr double tx_gain_db = 39.0;
+constexpr double carrier_hz = 433.92e6;
+
+bool loopback_fitted() {
+  auto const attenuation = test_support::rf_setup_parameter("libresdr_loopback_", "db");
+  return attenuation.has_value() && *attenuation >= 20;
+}
+
+// The level of the strongest point within 2 kHz of a frequency.
+double level_at(Frame const &frame, double hz) {
+  double out = -300;
+  if (frame.channels.empty()) {
+    ADD_FAILURE() << "not a trace frame";
+    return out;
+  }
+  auto const *levels = std::get_if<std::vector<float>>(&frame.channels[0].data);
+  auto const *grid = std::get_if<Grid>(&frame.x.points);
+  if (levels == nullptr || grid == nullptr || levels->size() < 2) {
+    ADD_FAILURE() << "not a trace frame";
+    return out;
+  }
+  double const step = (grid->stop - grid->start) / static_cast<double>(levels->size() - 1);
+  for (std::size_t const index : iota(std::size_t{0}, levels->size())) {
+    if (std::abs(grid->start + (step * static_cast<double>(index)) - hz) <= 2e3) {
+      out = std::max(out, static_cast<double>((*levels)[index]));
+    }
+  }
+  return out;
+}
+
+class PlutoTransmit : public PlutoHardware {
+protected:
+  void SetUp() override {
+    if (!test_support::hardware_requested()) {
+      GTEST_SKIP() << "RFBENCH_HARDWARE=1 is not set";
+    }
+    if (!loopback_fitted()) {
+      GTEST_SKIP() << "RFBENCH_RF_SETUP does not name libresdr_loopback_<dB>db (TX1A through at least 20 dB into RX1A)";
+    }
+    PlutoHardware::SetUp(); // finds the unit on this transport
+    if (IsSkipped()) {
+      return;
+    }
+    reopen();
+  }
+  // The output is switched off and seen off, also after a failure.
+  void TearDown() override {
+    if (device != nullptr && chip != nullptr) {
+      (void)dev().write({{Id{"generator.output"}, Value{false}}}, progress);
+      EXPECT_FALSE(output_is_on());
+      // A test that never switched on leaves the gain as it found it.
+      if (switched_on) {
+        EXPECT_DOUBLE_EQ(chip_gain(), 0.0) << "the TX attenuation is not the highest after the test";
+      }
+    }
+    PlutoHardware::TearDown();
+    chip = nullptr;
+  }
+
+  // The device opened again, keeping hold of its Soapy to read the chip's TX state back.
+  void reopen() {
+    device.reset();
+    chip = nullptr;
+    auto sdr = make_soapy_sdr("plutosdr", std::nullopt, std::optional<std::string>{uri});
+    ASSERT_TRUE(sdr.has_value()) << sdr.error().message;
+    Soapy *const held = sdr->get();
+    auto opened = open_soapy(std::move(*sdr), host, progress, clock, "CF32", "plutosdr");
+    ASSERT_TRUE(opened.has_value()) << opened.error().message;
+    chip = held;
+    device = std::move(*opened);
+  }
+  double chip_gain() { return chip->get_gain(soapysdr_tx, 0, "PGA"); }
+  bool output_is_on() {
+    auto const back = dev().read(std::vector<Id>{"generator.output"}, progress);
+    return back.has_value() && std::get<bool>(*find(*back, "generator.output"));
+  }
+  // A narrow window around the carrier that leaves the TX LO, 100 kHz below it, outside.
+  void look_at_the_carrier() {
+    written({{Id{"sweep.center"}, Value{carrier_hz}}, {Id{"sweep.span"}, Value{150e3}}, {Id{"rbw"}, Value{1e3}},
+             {Id{"trace.window"}, Value{std::string{"blackman_harris"}}}, {Id{"gain"}, Value{40.0}}});
+  }
+  // The attenuation is written and read back while no stream runs; only then does the output go on.
+  void switch_on(double gain_db, Values more = {}) {
+    ASSERT_LE(gain_db, tx_gain_limit_db);
+    ASSERT_FALSE(output_is_on());
+    ASSERT_TRUE(chip->set_gain(soapysdr_tx, 0, "PGA", gain_db).has_value());
+    ASSERT_LE(chip_gain(), tx_gain_limit_db) << "the TX attenuation did not take";
+    switched_on = true;
+    more.emplace_back(Id{"generator.frequency"}, Value{carrier_hz});
+    more.emplace_back(Id{"generator.gain.pga"}, Value{gain_db});
+    more.emplace_back(Id{"generator.output"}, Value{true});
+    auto const report = written(more);
+    for (WriteResult const &result : report.results) {
+      ASSERT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+    }
+    ASSERT_LE(chip_gain(), tx_gain_limit_db);
+  }
+  // The eighth trace from here: the driver reports no stream time, so the blocks it still holds are read through.
+  Frame trace() {
+    CountingSink sink;
+    sink.stop_after_trace_frames(8);
+    sink.deadline(std::chrono::steady_clock::now() + 30s);
+    auto const result = dev().acquire(sink);
+    EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+    EXPECT_TRUE(sink.last_trace().has_value()) << "no trace frame arrived";
+    return sink.last_trace().value_or(Frame{});
+  }
+
+  Soapy *chip = nullptr; // owned by the device
+  bool switched_on = false;
+};
+
+INSTANTIATE_TEST_SUITE_P(Pluto, PlutoTransmit, testing::Values("usb", "ip"));
+
+TEST_P(PlutoTransmit, ATonePresentOnlyWhileTheOutputIsOnFollowsTheGain) {
+  look_at_the_carrier();
+  double const floor_db = level_at(trace(), carrier_hz);
+  switch_on(tx_gain_db);
+  Frame const on = trace();
+  double const level_db = level_at(on, carrier_hz);
+  EXPECT_FALSE(on.overload) << "the receiver clips";
+  ASSERT_GT(level_db, floor_db + 30) << "no tone at the set frequency";
+  EXPECT_NEAR(peak_of(on).hz, carrier_hz, 2e3);
+  auto const step = written({{Id{"generator.gain.pga"}, Value{tx_gain_db + 10}}});
+  ASSERT_EQ(step.results.front().outcome, Outcome::applied) << step.results.front().message;
+  EXPECT_DOUBLE_EQ(chip_gain(), tx_gain_db + 10);
+  Frame const louder = trace();
+  double const louder_db = level_at(louder, carrier_hz);
+  EXPECT_FALSE(louder.overload);
+  EXPECT_NEAR(louder_db - level_db, 10.0, 1.5);
+  written({{Id{"generator.output"}, Value{false}}});
+  EXPECT_DOUBLE_EQ(chip_gain(), 0.0);
+  double const after_db = level_at(trace(), carrier_hz);
+  std::println("[tx tone {}] off {:.1f} dBFS, on {:.1f} dBFS, +10 dB {:.1f} dBFS, off again {:.1f} dBFS", GetParam(),
+               floor_db, level_db, louder_db, after_db);
+  EXPECT_LT(after_db, floor_db + 10);
+}
+
+TEST_P(PlutoTransmit, AmSidebandsStandAtTheRateAndTheDepth) {
+  look_at_the_carrier();
+  switch_on(tx_gain_db, {{Id{"generator.waveform"}, Value{std::string{"am"}}},
+                         {Id{"generator.mod_rate"}, Value{10e3}},
+                         {Id{"generator.depth"}, Value{50.0}}});
+  Frame const frame = trace();
+  double const carrier = level_at(frame, carrier_hz);
+  double const lower = level_at(frame, carrier_hz - 10e3);
+  double const upper = level_at(frame, carrier_hz + 10e3);
+  std::println("[tx am {}] carrier {:.1f} dBFS, sidebands {:.1f} and {:.1f} dBFS", GetParam(), carrier, lower, upper);
+  double const expected_db = 20 * std::log10(0.5 / 2); // half the depth, against the carrier
+  EXPECT_NEAR(lower - carrier, expected_db, 1.5);
+  EXPECT_NEAR(upper - carrier, expected_db, 1.5);
+  EXPECT_LT(level_at(frame, carrier_hz + 5e3), lower - 20);
+}
+
+TEST_P(PlutoTransmit, TwoTonesStandAtTheSpacing) {
+  look_at_the_carrier();
+  switch_on(tx_gain_db,
+            {{Id{"generator.waveform"}, Value{std::string{"two_tone"}}}, {Id{"generator.spacing"}, Value{30e3}}});
+  Frame const frame = trace();
+  double const lower = level_at(frame, carrier_hz - 15e3);
+  double const upper = level_at(frame, carrier_hz + 15e3);
+  double const middle = level_at(frame, carrier_hz);
+  std::println("[tx two tones {}] {:.1f} and {:.1f} dBFS, between them {:.1f} dBFS", GetParam(), lower, upper, middle);
+  EXPECT_NEAR(lower, upper, 1.5);
+  EXPECT_LT(middle, lower - 20);
+}
+
+// Receive and transmit at once: the receiver keeps its rate and the transmitter does not run dry.
+TEST_P(PlutoTransmit, ReceivingKeepsItsRateWhileTransmitting) {
+  written({{Id{"sweep.center"}, Value{carrier_hz}}, {Id{"sweep.span"}, Value{span_for_rate(2e6)}}});
+  switch_on(0); // the weakest output: only the data path is measured
+  CountingSink sink;
+  sink.skip_first(1s);
+  sink.deadline(std::chrono::steady_clock::now() + 11s);
+  auto const result = dev().acquire(sink);
+  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  auto const back = dev().read(std::vector<Id>{"generator.underruns", "rf.sample_rate"}, progress);
+  ASSERT_TRUE(back.has_value());
+  double const rate = real(*back, "rf.sample_rate");
+  auto const underruns = std::get<std::int64_t>(*find(*back, "generator.underruns"));
+  double const received = static_cast<double>(sink.iq_samples()) / sink.counted_seconds();
+  std::println("[tx duplex {}] rate {:.0f}, received {:.0f} S/s, {} underruns", GetParam(), rate, received, underruns);
+  EXPECT_NEAR(received, rate, rate * 0.02);
+  EXPECT_EQ(underruns, 0);
+  EXPECT_TRUE(output_is_on());
+}
+
+TEST_P(PlutoTransmit, TheZeroSpanAtTheToneAgreesWithTheSpectrumPeak) {
+  look_at_the_carrier();
+  switch_on(tx_gain_db);
+  Frame const spectrum = trace();
+  double const peak_db = peak_of(spectrum).level;
+  written({{Id{"sweep.center"}, Value{peak_of(spectrum).hz}}, {Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{0.2}}});
+  Frame const zero = trace();
+  EXPECT_EQ(zero.x.unit, "s");
+  ASSERT_FALSE(zero.channels.empty());
+  auto const *levels = std::get_if<std::vector<float>>(&zero.channels[0].data);
+  ASSERT_NE(levels, nullptr);
+  ASSERT_FALSE(levels->empty());
+  std::vector<float> sorted = *levels;
+  std::ranges::sort(sorted);
+  double const median_db = sorted[sorted.size() / 2];
+  std::println("[tx zero span {}] median {:.1f} dBFS, spectrum peak {:.1f} dBFS", GetParam(), median_db, peak_db);
+  EXPECT_NEAR(median_db, peak_db, 3.0);
+}
+
+// The chip's RSSI counts down from full scale: a stronger signal reads a smaller number.
+TEST_P(PlutoTransmit, TheRssiMovesWithTheTone) {
+  if (GetParam() != "ip") {
+    GTEST_SKIP() << "rf.rssi needs the libiio context: the usb transport does not carry it";
+  }
+  auto const rssi = [this] {
+    (void)trace();
+    auto const back = dev().read(std::vector<Id>{"rf.rssi"}, progress);
+    return back.has_value() ? real(*back, "rf.rssi") : std::nan("");
+  };
+  look_at_the_carrier();
+  double const quiet = rssi();
+  switch_on(tx_gain_limit_db);
+  double const loud = rssi();
+  std::println("[tx rssi {}] {:.1f} without, {:.1f} with the tone", GetParam(), quiet, loud);
+  EXPECT_GT(quiet - loud, 10.0);
+}
+
+TEST_P(PlutoTransmit, TheOutputIsOffAfterClose) {
+  look_at_the_carrier();
+  double const floor_db = level_at(trace(), carrier_hz);
+  switch_on(tx_gain_db);
+  ASSERT_GT(level_at(trace(), carrier_hz), floor_db + 30);
+  reopen(); // the close switches off; the open writes nothing
+  EXPECT_DOUBLE_EQ(chip_gain(), 0.0);
+  look_at_the_carrier();
+  double const after_db = level_at(trace(), carrier_hz);
+  std::println("[tx close {}] floor {:.1f} dBFS, after close {:.1f} dBFS", GetParam(), floor_db, after_db);
+  EXPECT_LT(after_db, floor_db + 10);
+}
+
+// The child of the next test: switches the output on, says so and waits to be killed.
+TEST_P(PlutoTransmit, DISABLED_TransmitsUntilKilled) {
+  look_at_the_carrier();
+  switch_on(tx_gain_db);
+  (void)trace();
+  std::println("TRANSMITTING");
+  std::fflush(stdout);
+  std::this_thread::sleep_for(60s); // the parent kills this process long before
+}
+
+TEST_P(PlutoTransmit, AKilledProcessLeavesNoSignal) {
+  look_at_the_carrier();
+  double const floor_db = level_at(trace(), carrier_hz);
+  device.reset(); // the child is the only user of the unit
+  chip = nullptr;
+
+  std::array<int, 2> out{};
+  ASSERT_EQ(pipe(out.data()), 0);
+  posix_spawn_file_actions_t actions{};
+  posix_spawn_file_actions_init(&actions);
+  posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);
+  posix_spawn_file_actions_addclose(&actions, out[0]);
+  std::string program = "/proc/self/exe";
+  std::string const here = testing::UnitTest::GetInstance()->current_test_info()->name(); // ends in this transport's index
+  std::string filter = "--gtest_filter=Pluto/PlutoTransmit.DISABLED_TransmitsUntilKilled" + here.substr(here.find('/'));
+  std::string disabled = "--gtest_also_run_disabled_tests";
+  std::array<char *, 4> arguments{program.data(), filter.data(), disabled.data(), nullptr};
+  pid_t child = 0;
+  int const spawned = posix_spawn(&child, program.c_str(), &actions, nullptr, arguments.data(), environ);
+  posix_spawn_file_actions_destroy(&actions);
+  close(out[1]);
+  ASSERT_EQ(spawned, 0);
+  std::string said;
+  std::array<char, 512> chunk{};
+  bool transmitting = false;
+  auto const until = std::chrono::steady_clock::now() + 30s;
+  while (!transmitting && std::chrono::steady_clock::now() < until) {
+    pollfd waiting{.fd = out[0], .events = POLLIN, .revents = 0};
+    if (poll(&waiting, 1, 500) <= 0) {
+      continue;
+    }
+    auto const count = read(out[0], chunk.data(), chunk.size());
+    if (count <= 0) {
+      break;
+    }
+    said.append(chunk.data(), static_cast<std::size_t>(count));
+    transmitting = said.find("TRANSMITTING") != std::string::npos;
+  }
+  kill(child, SIGKILL);
+  int status = 0;
+  waitpid(child, &status, 0);
+  close(out[0]);
+
+  reopen();
+  ASSERT_NE(chip, nullptr);
+  double const left_gain = chip_gain();
+  look_at_the_carrier();
+  double const after_db = level_at(trace(), carrier_hz);
+  std::println("[tx kill {}] floor {:.1f} dBFS, after the kill {:.1f} dBFS; the chip holds TX gain {:.0f} dB", GetParam(),
+               floor_db, after_db, left_gain);
+  // A killed process switched nothing off: an on and off of this session does.
+  switch_on(0);
+  written({{Id{"generator.output"}, Value{false}}});
+  EXPECT_DOUBLE_EQ(chip_gain(), 0.0);
+  EXPECT_TRUE(transmitting) << "the child did not transmit: " << said;
+  EXPECT_LT(after_db, floor_db + 10) << "the signal stayed on after the process was killed";
 }
 
 } // namespace

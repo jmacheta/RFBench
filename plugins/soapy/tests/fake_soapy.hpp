@@ -13,6 +13,8 @@
 #include <optional>
 #include <random>
 #include <ranges>
+#include <set>
+#include <thread>
 #include <string>
 #include <utility>
 #include <vector>
@@ -105,6 +107,31 @@ struct Fake {
   // Every write_setting/write_device_setting call, so a test can check what reached the device
   std::vector<std::pair<std::string, std::string>> setting_writes;
 
+  // ---- the transmit side: what the TX channels report and hold ----
+  std::size_t tx_channels = 2;
+  std::vector<std::string> tx_gain_elements{"PAD", "IAMP"};
+  std::map<std::string, s::SoapyRange> tx_gain_ranges{{"PAD", {0, 52, 1}}, {"IAMP", {-12, 12, 1}}};
+  std::vector<std::string> tx_antennas{"NONE", "BAND1", "BAND2"};
+  s::SoapyRangeList tx_bandwidth_range{{5e6, 40e6, 0}};
+  double tx_frequency = 1.2e9;
+  double tx_sample_rate = 1e6;
+  double tx_bandwidth = 10e6;
+  std::string tx_antenna = "BAND1";
+  std::map<std::string, double> tx_gains{{"PAD", 30}, {"IAMP", 0}};
+  // Faults: the TX-direction calls named here fail; a gain reads back this much above what was written; write_stream
+  // returns this code while it is not 0; one write waits this long before it takes its samples.
+  std::set<std::string> fail_tx;
+  double tx_gain_surplus = 0;
+  long tx_write_result = 0;
+  std::chrono::microseconds tx_stall_once{0};
+  // What the TX stream did
+  bool tx_stream_open = false;
+  bool tx_stream_active = false;
+  std::size_t tx_written = 0;
+  std::vector<std::complex<float>> tx_samples; // the first samples of the last activation, up to 65536
+
+  std::map<std::string, std::string> tx_setup_kwargs;
+
   // ---- read script ----
   std::int64_t tone_bin = 0;      // the FFT bin the generated tone sits at
   double tone_amplitude = 1.0;    // its amplitude; 1.0 with a rectangular window reads 0 dBFS
@@ -114,6 +141,7 @@ struct Fake {
   double dc_amplitude = 0.0;      // a constant (DC) component at the LO, the spike the LO leakage makes
   double noise_sigma = 0;         // the per-component sigma of the Gaussian noise added to every sample; 0 adds none
   int overflow_nth = 0;           // the nth read_stream call returns SOAPY_SDR_OVERFLOW; 0 never
+  long read_error = 0;            // read_stream returns this code while it is not 0, as a lost device does
   bool block_reads = false;       // read_stream waits out its timeout instead of returning data
   long long time_jump_ns = 0;     // one read's timestamp jumps this far ahead (a drop the readStream status never reports)
   long long time_lag_ns = 0;      // the blocks report a stream time this far behind the fake's own clock (stale samples)
@@ -185,6 +213,24 @@ struct Fake {
     iio_present = false;
     iio_attrs.clear();
     setting_writes.clear();
+    tx_channels = 2;
+    tx_gain_elements = {"PAD", "IAMP"};
+    tx_gain_ranges = {{"PAD", {0, 52, 1}}, {"IAMP", {-12, 12, 1}}};
+    tx_antennas = {"NONE", "BAND1", "BAND2"};
+    tx_bandwidth_range = {{5e6, 40e6, 0}};
+    tx_frequency = 1.2e9;
+    tx_sample_rate = 1e6;
+    tx_bandwidth = 10e6;
+    tx_antenna = "BAND1";
+    tx_gains = {{"PAD", 30}, {"IAMP", 0}};
+    fail_tx.clear();
+    tx_gain_surplus = 0;
+    tx_write_result = 0;
+    tx_stall_once = std::chrono::microseconds{0};
+    tx_stream_open = false;
+    tx_stream_active = false;
+    tx_written = 0;
+    tx_samples.clear();
     tone_bin = 0;
     tone_amplitude = 1.0;
     tone_amplitude_mod = 0;
@@ -194,6 +240,7 @@ struct Fake {
     noise_sigma = 0;
     rng.seed(20261212); // the noise generator restarts with the script, so a test's frames are reproducible
     overflow_nth = 0;
+    read_error = 0;
     block_reads = false;
     time_jump_ns = 0;
     time_lag_ns = 0;
@@ -229,6 +276,15 @@ struct Fake {
     gain_elements = {"PGA"};
     gain_element_ranges = {{"PGA", {0, 73, 1}}};
     antennas = {"A_BALANCED"};
+    tx_channels = 1;
+    tx_gain_elements = {"PGA"};
+    tx_gain_ranges = {{"PGA", {0, 89, 0}}};
+    tx_antennas = {"A"};
+    tx_bandwidth_range = bandwidth_range;
+    tx_antenna = "A";
+    tx_bandwidth = 2e6;
+    tx_frequency = 2.45e9;
+    tx_gains = {{"PGA", 79}};
     full_scale = 2048;
     frequency = 100e6;
     sample_rate = 2e6;
@@ -289,6 +345,58 @@ struct Fake {
     }
     return false;
   }
+  // The TX-direction calls that change or drive the device: everything but the queries.
+  [[nodiscard]] std::vector<std::string> tx_writes() const {
+    std::scoped_lock const lock{mutex};
+    std::vector<std::string> out;
+    for (Call const &call : call_log) {
+      bool const query = call.method.starts_with("get_") || call.method.starts_with("list_") ||
+                         call.method.ends_with("_range") || call.method == "gain_range_element" ||
+                         call.method == "num_channels";
+      if (call.direction == s::soapysdr_tx && !query) {
+        out.push_back(call.method);
+      }
+    }
+    return out;
+  }
+  // Names the one TX call that fails from now on; "" none.
+  void tx_fail(std::string const &method) {
+    std::scoped_lock const lock{mutex};
+    fail_tx = {method};
+  }
+  // Records a TX call that can fail; an error when the script names it.
+  [[nodiscard]] device::Result<void> tx_call(std::string const &method) {
+    log(method, s::soapysdr_tx, 0);
+    std::scoped_lock const lock{mutex};
+    if (fail_tx.contains(method)) {
+      return std::unexpected{device::Error{.code = device::Code::device_error, .message = method + " refused", .id = ""}};
+    }
+    return {};
+  }
+  // write_stream: takes the samples at the pace of the sample rate, as a blocking driver does.
+  long write(void const *const *buffs, std::size_t num_elems, long timeout_us) {
+    std::chrono::microseconds wait{0};
+    long result = 0;
+    {
+      std::scoped_lock const lock{mutex};
+      result = tx_write_result;
+      if (result == 0) {
+        auto const *samples = static_cast<std::complex<float> const *>(buffs[0]);
+        for (std::size_t index = 0; index < num_elems && tx_samples.size() < 65536; ++index) {
+          tx_samples.push_back(samples[index]);
+        }
+        tx_written += num_elems;
+        result = static_cast<long>(num_elems);
+        wait = std::chrono::microseconds(static_cast<long>(static_cast<double>(num_elems) * 1e6 / tx_sample_rate)) +
+               std::exchange(tx_stall_once, std::chrono::microseconds{0});
+      } else {
+        wait = std::chrono::microseconds(std::min(timeout_us, 1000L));
+      }
+    }
+    std::this_thread::sleep_for(wait);
+    return result;
+  }
+
   // True when every setup_stream the plugin made carried skipCal=true.
   [[nodiscard]] bool every_setup_skips_calibration() const {
     std::scoped_lock const lock{mutex};
@@ -320,6 +428,9 @@ struct Fake {
     if (block_reads) {
       condition.wait_for(lock, std::chrono::microseconds(timeout_us), [this] { return !block_reads; });
       return s::StreamRead{.result = -1}; // SOAPY_SDR_TIMEOUT
+    }
+    if (read_error != 0) {
+      return s::StreamRead{.result = read_error};
     }
     if (overflow_nth != 0 && count == overflow_nth) {
       return s::StreamRead{.result = -4}; // SOAPY_SDR_OVERFLOW
@@ -395,6 +506,8 @@ inline Fake &fake() {
 
 // The Soapy that routes every call to the global fake and logs it with its direction.
 class FakeSoapy final : public s::Soapy {
+  static inline char tx_handle = 0; // the address is the TX stream's handle
+
 public:
   std::string driver_key() override {
     fake().log("driver_key", -1);
@@ -410,7 +523,7 @@ public:
   }
   std::size_t num_channels(int direction) override {
     fake().log("num_channels", direction);
-    return fake().num_channels;
+    return direction == s::soapysdr_tx ? fake().tx_channels : fake().num_channels;
   }
   s::SoapyRangeList frequency_range(int direction, std::size_t channel) override {
     fake().log("frequency_range", direction, channel);
@@ -422,7 +535,7 @@ public:
   }
   s::SoapyRangeList bandwidth_range(int direction, std::size_t channel) override {
     fake().log("bandwidth_range", direction, channel);
-    return fake().bandwidth_range;
+    return direction == s::soapysdr_tx ? fake().tx_bandwidth_range : fake().bandwidth_range;
   }
   s::SoapyRange gain_range(int direction, std::size_t channel) override {
     fake().log("gain_range", direction, channel);
@@ -430,22 +543,36 @@ public:
   }
   s::SoapyRange gain_range(int direction, std::size_t channel, std::string const &element) override {
     fake().log("gain_range_element", direction, channel);
-    auto const found = fake().gain_element_ranges.find(element);
-    return found != fake().gain_element_ranges.end() ? found->second : s::SoapyRange{};
+    auto const &ranges = direction == s::soapysdr_tx ? fake().tx_gain_ranges : fake().gain_element_ranges;
+    auto const found = ranges.find(element);
+    return found != ranges.end() ? found->second : s::SoapyRange{};
   }
   std::vector<std::string> list_gains(int direction, std::size_t channel) override {
     fake().log("list_gains", direction, channel);
+    if (direction == s::soapysdr_tx) {
+      return fake().tx_gain_elements;
+    }
     return channel == 0 ? fake().gain_elements : fake().other_gain_elements;
   }
   std::vector<std::string> list_antennas(int direction, std::size_t channel) override {
     fake().log("list_antennas", direction, channel);
+    if (direction == s::soapysdr_tx) {
+      return fake().tx_antennas;
+    }
     return channel == 0 ? fake().antennas : fake().other_antennas;
   }
   double get_frequency(int direction, std::size_t channel) override {
     fake().log("get_frequency", direction, channel);
-    return fake().frequency;
+    return direction == s::soapysdr_tx ? fake().tx_frequency : fake().frequency;
   }
   device::Result<void> set_frequency(int direction, std::size_t channel, double frequency_hz) override {
+    if (direction == s::soapysdr_tx) {
+      auto const done = fake().tx_call("set_frequency");
+      if (done.has_value()) {
+        fake().tx_frequency = frequency_hz;
+      }
+      return done;
+    }
     fake().log("set_frequency", direction, channel);
     fake().frequency = frequency_hz;
     fake().frequency_writes.push_back(frequency_hz);
@@ -453,18 +580,32 @@ public:
   }
   double get_sample_rate(int direction, std::size_t channel) override {
     fake().log("get_sample_rate", direction, channel);
-    return fake().sample_rate;
+    return direction == s::soapysdr_tx ? fake().tx_sample_rate : fake().sample_rate;
   }
   device::Result<void> set_sample_rate(int direction, std::size_t channel, double rate_hz) override {
+    if (direction == s::soapysdr_tx) {
+      auto const done = fake().tx_call("set_sample_rate");
+      if (done.has_value()) {
+        fake().tx_sample_rate = rate_hz;
+      }
+      return done;
+    }
     fake().log("set_sample_rate", direction, channel);
     fake().sample_rate = rate_hz;
     return {};
   }
   double get_bandwidth(int direction, std::size_t channel) override {
     fake().log("get_bandwidth", direction, channel);
-    return fake().bandwidth;
+    return direction == s::soapysdr_tx ? fake().tx_bandwidth : fake().bandwidth;
   }
   device::Result<void> set_bandwidth(int direction, std::size_t channel, double bandwidth_hz) override {
+    if (direction == s::soapysdr_tx) {
+      auto const done = fake().tx_call("set_bandwidth");
+      if (done.has_value()) {
+        fake().tx_bandwidth = bandwidth_hz;
+      }
+      return done;
+    }
     fake().log("set_bandwidth", direction, channel);
     fake().bandwidth = bandwidth_hz;
     return {};
@@ -481,26 +622,54 @@ public:
   }
   double get_gain(int direction, std::size_t channel, std::string const &element) override {
     fake().log("get_gain_element", direction, channel);
+    if (direction == s::soapysdr_tx) {
+      return fake().tx_gains[element] + fake().tx_gain_surplus;
+    }
     auto const found = fake().element_gains.find(element);
     return found != fake().element_gains.end() ? found->second : 0;
   }
   device::Result<void> set_gain(int direction, std::size_t channel, std::string const &element, double gain_db) override {
+    if (direction == s::soapysdr_tx) {
+      auto const done = fake().tx_call("set_gain_element");
+      if (done.has_value()) {
+        fake().tx_gains[element] = gain_db;
+      }
+      return done;
+    }
     fake().log("set_gain_element", direction, channel);
     fake().element_gains[element] = gain_db;
     return {};
   }
   std::string get_antenna(int direction, std::size_t channel) override {
     fake().log("get_antenna", direction, channel);
+    if (direction == s::soapysdr_tx) {
+      return fake().tx_antenna;
+    }
     auto const answered = fake().antenna_answers.find(channel);
     return answered != fake().antenna_answers.end() ? answered->second : fake().antenna;
   }
   device::Result<void> set_antenna(int direction, std::size_t channel, std::string const &name) override {
+    if (direction == s::soapysdr_tx) {
+      auto const done = fake().tx_call("set_antenna");
+      if (done.has_value()) {
+        fake().tx_antenna = name;
+      }
+      return done;
+    }
     fake().log("set_antenna", direction, channel);
     fake().antenna = name;
     return {};
   }
   device::Result<void *> setup_stream(int direction, std::string const &format, std::vector<std::size_t> const &channels,
                                       std::map<std::string, std::string> const &kwargs) override {
+    if (direction == s::soapysdr_tx) {
+      if (auto const done = fake().tx_call("setup_stream"); !done.has_value()) {
+        return std::unexpected(done.error());
+      }
+      fake().tx_setup_kwargs = kwargs;
+      fake().tx_stream_open = true;
+      return static_cast<void *>(&tx_handle);
+    }
     fake().log("setup_stream", direction);
     fake().record_setup(format, kwargs, channels);
     ++fake().setup_count;
@@ -510,12 +679,27 @@ public:
     }
     return reinterpret_cast<void *>(&fake()); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): a non-null sentinel handle for the opaque stream pointer
   }
-  device::Result<void> activate_stream(void *) override {
+  device::Result<void> activate_stream(void *stream) override {
+    if (stream == &tx_handle) {
+      auto const done = fake().tx_call("activate_stream");
+      if (done.has_value()) {
+        fake().tx_stream_active = true;
+        fake().tx_samples.clear();
+      }
+      return done;
+    }
     fake().log("activate_stream", -1);
     ++fake().activate_count;
     return {};
   }
-  device::Result<void> deactivate_stream(void *) override {
+  device::Result<void> deactivate_stream(void *stream) override {
+    if (stream == &tx_handle) {
+      auto const done = fake().tx_call("deactivate_stream");
+      if (done.has_value()) {
+        fake().tx_stream_active = false;
+      }
+      return done;
+    }
     fake().log("deactivate_stream", -1);
     return {};
   }
@@ -527,7 +711,18 @@ public:
     std::scoped_lock const lock{fake().mutex};
     return fake().stream_time_ns;
   }
-  void close_stream(void *) override { fake().log("close_stream", -1); }
+  long write_stream(void *stream, void const *const *buffs, std::size_t num_elems, long timeout_us) override {
+    return stream == &tx_handle ? fake().write(buffs, num_elems, timeout_us) : -5;
+  }
+  void close_stream(void *stream) override {
+    if (stream == &tx_handle) {
+      fake().log("close_stream", s::soapysdr_tx, 0);
+      fake().tx_stream_open = false;
+      fake().tx_stream_active = false;
+      return;
+    }
+    fake().log("close_stream", -1);
+  }
 
   // The receive-control seam methods: each logs its call and answers the fake's scripted state.
   bool has_dc_offset_mode(int direction, std::size_t channel) override {

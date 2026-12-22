@@ -22,6 +22,7 @@
 #include "rfbench/device/device.hpp"
 
 #include "fft.hpp"
+#include "generator.hpp"
 #include "rfbench/plugins/soapy/soapy_api.hpp"
 #include "rfbench/plugins/soapy/soapy_device.hpp"
 
@@ -197,11 +198,12 @@ struct WriteState {
   bool channel_changed = false;
   bool mimo_changed = false; // the rf.mimo toggle rebuilt the stream on another channel set
   bool trace_changed = false;
+  std::optional<std::size_t> output_on_entry; // a generator.output true entry: applied last, on the final rate
   bool settings_moved = false; // a frequency, gain or antenna write: the buffered samples are stale
 };
 
-// The device: one SoapySDR RX stream delivered as an iq and a trace stream. Every method runs on the runner's one
-// thread; no locks inside.
+// The device: one SoapySDR RX stream delivered as an iq and a trace stream, and the generator. Every method runs on the
+// runner's one thread; only the generator has a thread of its own.
 class SoapyDevice final : public device::Device {
 public:
   SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, std::string driver_name, device::Clock const *clock);
@@ -231,6 +233,12 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
+  device::Result<void> acquire_run(device::Sink &sink);
+  // The generator's entries of a write; generator.output false switches off where it stands, true is applied last.
+  [[nodiscard]] device::WriteResult write_generator(std::size_t index, device::Id const &id, device::Value const &value,
+                                                    WriteState &state);
+  void switch_output_on(WriteState &state, std::vector<device::WriteResult> &results);
+
   // The derivation: the window, the LO outside it, the rate, the bandwidth and the FFT size the RBW sets.
   [[nodiscard]] Derivation derive_window(double center, double span, double rbw) const;
   [[nodiscard]] bool derive_rate(Derivation &derived, double guard, double rbw_rate) const;
@@ -355,6 +363,9 @@ private:
   [[nodiscard]] device::Frame make_stepped_trace_frame(double start, double stop, std::vector<std::vector<float>> bins);
 
   std::unique_ptr<Soapy> sdr;
+  std::unique_ptr<Generator> generator; // after sdr, so it goes first; null without a TX channel
+  bool reported_output = false;         // what the clients were last told, so a fault is reported once
+  std::uint64_t reported_underruns = 0;
 
   // The RX wire format this device sets up; the CS16 path converts the module's int16 blocks by cs16_full_scale.
   std::string stream_format;
