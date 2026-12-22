@@ -708,7 +708,7 @@ std::string pop_frame(SendQueue &queue) {
   return out.has_value() ? *std::get<rfbench::server::EncodedFrame>(*out) : std::string{};
 }
 
-void push_numbered(SendQueue &queue, std::string const &stream, std::size_t count, std::size_t size = 0) {
+void push_numbered(SendQueue &queue, std::string const &stream, std::size_t count, std::size_t size = 0) { // NOLINT(bugprone-easily-swappable-parameters): a test helper
   for (std::size_t i = 0; i < count; ++i) {
     std::string bytes = std::to_string(i);
     bytes.resize(std::max(size, bytes.size()), ' ');

@@ -134,13 +134,13 @@ std::optional<Outgoing> SendQueue::pop(std::chrono::milliseconds timeout) {
   }
   // One frame per stream in turn, so that a full "all" queue starves no other stream.
   for (std::size_t looked = 0; looked < waiting.size(); ++looked) {
-    std::size_t const at = (turn + looked) % waiting.size();
-    Waiting &one = waiting[at];
+    std::size_t const index = (turn + looked) % waiting.size();
+    Waiting &one = waiting[index];
     if (has_frame(one)) {
       EncodedFrame frame = std::move(one.frames.front());
       one.frames.pop_front();
       one.bytes -= frame->size();
-      turn = at + 1;
+      turn = index + 1;
       return Outgoing{std::move(frame)};
     }
   }
