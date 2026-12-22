@@ -183,6 +183,38 @@ double nearest_on_log_scale(double wanted, std::vector<double> const &allowed);
  */
 [[nodiscard]] std::array<std::complex<double>, 4> band_pass_s_parameters(double frequency_hz);
 
+// The number of ports of sim:ecal.
+constexpr std::size_t ecal_port_count = 4;
+
+// The switches of sim:ecal, `none`, `open`, `short`, `load` or `through<p>` per port: one state for the whole process.
+[[nodiscard]] std::array<std::string, ecal_port_count> ecal_switches();
+void set_ecal_switches(std::array<std::string, ecal_port_count> const &switches);
+
+/**
+ * What a two-port VNA cabled to sim:ecal sees at the end of its cables: the switched standards, or the filter when every
+ * cabled port is `none`; a port that is not cabled reflects.
+ *
+ * @param cabled the sim:ecal port of each VNA port from 1, 0: not cabled
+ * @param switches the module's switches
+ * @param frequency_hz the frequency
+ *
+ * @return S11, S21, S12, S22
+ */
+[[nodiscard]] std::array<std::complex<double>, 4> ecal_presents(std::array<std::size_t, 2> const &cabled,
+                                                               std::array<std::string, ecal_port_count> const &switches,
+                                                               double frequency_hz);
+
+/**
+ * The raw S-parameters a VNA with the simulated error box reads.
+ *
+ * @param actual S11, S21, S12, S22 at the end of the cables
+ * @param frequency_hz the frequency
+ *
+ * @return S11, S21, S12, S22
+ */
+[[nodiscard]] std::array<std::complex<double>, 4> through_error_box(std::array<std::complex<double>, 4> const &actual,
+                                                                   double frequency_hz);
+
 // One simulated device. Every method runs on the runner's one thread; no locks inside.
 class SimDevice final : public device::Device {
 public:

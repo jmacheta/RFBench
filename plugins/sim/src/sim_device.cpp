@@ -52,22 +52,36 @@ std::vector<Found> SimDriver::discover(DiscoveryContext const &context) {
       return parsed.has_value() && parsed->plugin == "sim" && parsed->locator == locator;
     });
   };
-  return {Found{.address = "sim:analyzer", .label = "Simulated analyzer", .serial = "sim-1", .in_use = in_use("analyzer")},
+  std::vector<Found> found{Found{.address = "sim:analyzer", .label = "Simulated analyzer", .serial = "sim-1", .in_use = in_use("analyzer")},
           Found{.address = "sim:vna", .label = "Simulated network analyzer", .serial = "sim-vna-1", .in_use = in_use("vna")}};
+  // The calibration module is listed only where it is asked for.
+  if (in_use("ecal") || std::ranges::any_of(context.configured,
+                                            [](auto const &address) { return address.starts_with("sim:ecal"); })) {
+    found.push_back(Found{.address = "sim:ecal", .label = "Simulated calibration module", .serial = "sim-ecal-1", .in_use = in_use("ecal")});
+  }
+  // A configured sim:vna behind the module is that VNA, so it has its serial.
+  for (auto const &address : context.configured) {
+    if (address.starts_with("sim:vna?") && address.contains("ecal=")) {
+      found.push_back(Found{.address = address, .label = "Simulated network analyzer", .serial = "sim-vna-1", .in_use = in_use("vna")});
+    }
+  }
+  return found;
 }
 
 Result<std::unique_ptr<Device>>
-SimDriver::open(std::string_view address, [[maybe_unused]] Host &host, [[maybe_unused]] Progress &progress) {
+SimDriver::open( // NOLINT(readability-function-cognitive-complexity): one check per address option
+    std::string_view address, [[maybe_unused]] Host &host, [[maybe_unused]] Progress &progress) {
   auto parsed = parse_address(address);
   if (!parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
-  if (parsed->locator != "analyzer" && parsed->locator != "vna") {
+  if (parsed->locator != "analyzer" && parsed->locator != "vna" && parsed->locator != "ecal") {
     return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown device " + parsed->locator, .id = ""});
   }
   SimOptions options{};
   for (auto const &[key, value] : parsed->options) { // an unknown option is a typo, not something to open a device with
-    if (key != "speed" && key != "seed" && key != "disconnect_after" && key != "fail_open" && key != "calibrated") {
+    if (key != "speed" && key != "seed" && key != "disconnect_after" && key != "fail_open" && key != "calibrated" &&
+        key != "ecal" && key != "incomplete" && key != "unstable" && key != "fail_write") {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown option " + key, .id = ""});
     }
     (void)value;
@@ -111,6 +125,24 @@ SimDriver::open(std::string_view address, [[maybe_unused]] Host &host, [[maybe_u
     } else if (*value != "0") {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: calibrated must be 0 or 1", .id = ""});
     }
+  }
+  if (auto const value = find("ecal"); value.has_value()) {
+    if (value->size() != 2 || !std::ranges::all_of(*value, [](char digit) { return digit >= '0' && digit <= '4'; })) {
+      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: ecal is two port digits", .id = ""});
+    }
+    options.ecal = *value;
+  }
+  options.incomplete = find("incomplete") == "1";
+  options.unstable = find("unstable") == "1";
+  if (auto const value = find("fail_write"); value.has_value()) {
+    auto parsed_value = parse_count(*value);
+    if (!parsed_value.has_value()) {
+      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: fail_write must be a number", .id = ""});
+    }
+    options.fail_write = *parsed_value;
+  }
+  if (parsed->locator == "ecal") {
+    return make_sim_ecal(options);
   }
   return parsed->locator == "vna" ? make_sim_vna(clock, options) : make_sim_analyzer(clock, options);
 }

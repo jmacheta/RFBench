@@ -98,12 +98,11 @@ persistence views — and the RSA when it can be attached. The export step deliv
 recording yet — IQ recording and playback are this step's. The RSA probe sources are in
 `~/Dokumenty/strata/rsa_probes/`, their logs in `~/Dokumenty/strata/agents`. Last but one.
 
-### Q8 — VNA calibration with the LibreCAL
+### Q8 — VNA calibration with the LibreCAL, web UI
 
-A LibreCAL plugin (USB serial: its stored coefficients, the standard switch), SOLT one- and two-port from raw data;
-LibreVNA first. Which LibreCAL port sits on which VNA port is detected automatically, the way the LibreVNA GUI does it.
-The FSH's factory correction is real and usable as a
-ratio, so the FSH's network-analyzer mode needs no server correction on the bench unit.
+A calibration dialog opened from the calibration chip of a VNA card, over the server's `calibration.*` methods
+([protocol.md](protocol.md#calibration)): the module, its coefficient set, one selector per VNA port (`Unused`, `Auto`,
+`Port 1..4`), the temperature state, start, abort, progress, the detected ports, clear, save and load.
 
 ### Q7b — tinySA generator
 

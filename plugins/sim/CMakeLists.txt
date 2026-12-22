@@ -11,6 +11,7 @@ add_library(rfbench_sim STATIC
   src/acquire.cpp
   src/vna_device.cpp
   src/vna_model.cpp
+  src/ecal_device.cpp
 )
 target_include_directories(
   rfbench_sim

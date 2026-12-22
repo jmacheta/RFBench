@@ -607,6 +607,8 @@ private:
         Command command = std::move(queue.front());
         queue.pop_front();
         running_op = command.operation; // a cancel arriving before the call starts must already find it running
+        // A write or an action may start the device or arm a sweep: acquire follows at once, not after its wait.
+        acquire_now = acquire_now || command.kind == Command::Kind::write || command.kind == Command::Kind::run;
         lock.unlock();
         execute(command);
         continue;

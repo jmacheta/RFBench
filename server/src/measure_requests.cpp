@@ -2231,6 +2231,9 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
 // The stop on fail of one stream: writes `false` to the parameter tagged `spectrum.continuous`, the way the Stop
 // button does, and does nothing when the device carries no writable boolean parameter of it or its value is false.
 void DeviceManager::Impl::stop_continuous_run(DeviceEntry &entry, std::string const &stream, std::string const &reason) {
+  if (entry.calibrating != nullptr) {
+    return; // the frames are the calibration's standards
+  }
   auto const parameter = std::ranges::find_if(entry.cache.schema.parameters, [](device::Parameter const &one) {
     return one.tag == "spectrum.continuous";
   });

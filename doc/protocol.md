@@ -42,6 +42,11 @@ call was not carried out; a write entry the device refused is not an error but a
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}`; controller only |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}`; controller only |
 | `operation.cancel` | `{"operation"}` | `{}` |
+| `calibration.detect` | `{"device", "ecal", "ports", "stimulus_dbm", "allow_unstable"}` (all but `device` and `ecal` optional; [Calibration](#calibration)) | `{"operation": "<id>"}` |
+| `calibration.run` | as `calibration.detect`, and `"set"` | `{"operation": "<id>"}` |
+| `calibration.clear` | `{"device"}` | `{}`; the VNA's frames are raw again |
+| `calibration.save` | `{"device"}` | `{"file": "<base64>"}`; also kept by the server for the VNA's serial |
+| `calibration.load` | `{"device", "file": "<base64>", "force": bool}` (`file` and `force` optional) | `{"calibration": "<label>"}` |
 | `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "measurement", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail"}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream, of every trace |
 | `measure.store` | `{"device", "stream", "slot", "trace"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
@@ -69,6 +74,8 @@ in `device.control` events.
   `disconnected` error, or server exit; a device without a controller may be closed by any client.
 - Any client may `read`, `watch` and `devices.*`. `write`, `run` and `operation.cancel` need control; `close` needs control
   when someone holds it.
+- `calibration.clear` and `calibration.load` need control of the VNA, `calibration.detect` and `calibration.run` of both
+  devices, `calibration.save` none.
 - `take_control` succeeds when nobody holds control; control is released by `release_control`, `close` or disconnect.
 - `operation.progress` and `operation.done` go to the client that started the operation.
 - Operation ids are strings assigned by the server (`o1`, `o2`, ...), unique per server.
@@ -90,6 +97,11 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `device.write` | `not_controller`; `bad_request` when `changes` is no array or an entry of it is no `[id, value]` pair; the write's own error when the write reaches the device |
 | `device.run` | `not_controller`; `bad_request` when `action` is missing or no string or `arguments` is no object; an argument that does not convert answers `invalid_argument` with the conversion's message and no `target` (the error's id is empty) |
 | `operation.cancel` | `bad_request` when `operation` is missing, no string or unknown; `no_such_device` when the operation's device is gone; `not_controller` when the caller does not hold control |
+| `calibration.*` | `unsupported` when `device` is no network analyzer in its current mode or `ecal` no calibration module; `not_controller`; `busy` when a calibration uses a device |
+| `calibration.detect`, `calibration.run` | `bad_request` when `ecal` is missing or a field is malformed |
+| `calibration.save` | `bad_request` when there is no calibration; `io_error` when the server cannot keep its copy |
+| `calibration.load` | `bad_request` when there is no saved calibration, the file is larger than 16 MiB, is no calibration, is damaged, has no solution, or belongs to another VNA without `force` |
+| `device.write`, `device.run`, `device.release_control`, `device.close` | `busy` while a calibration uses the device |
 | `measure.set`, `measure.reset` | `bad_request` when `stream` names no trace stream of the device; `measure.set` also refuses malformed layer-2 settings ([Layer 2](#layer-2)) |
 | `measure.store`, `measure.clear`, `measure.save`, `measure.load` | `bad_request` when `stream` names no trace stream of the device or `slot` is no `MEM1`–`MEM4`; the file and slot refusals ([Memory slots](#memory-slots)) |
 | `measure.limit.import`, `measure.limit.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and line refusals ([Limit files](#limit-files)); the export also refuses `id is not a string`, `the stream has no limit line <id>` and `format is not json or csv` |
@@ -110,6 +122,52 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `operation.progress` | `{"operation", "fraction" (null when unknown), "note"}` |
 | `device.progress` | `{"device", "fraction" (null when unknown), "note"}` — sweep progress reported by `acquire` |
 | `operation.done` | `{"operation", "result": {id: value}}` or `{"operation", "error": {...}}` |
+
+## Calibration
+
+VNA error correction with an electronic calibration module, computed by the server ([measurement](measurement.md#calibration)).
+The server finds both devices by their parameters' tags: a VNA by `vna.parameters` (with `spectrum.start`, `stop`,
+`points`, `continuous`, `single_sweep`, `vna.if_bandwidth`, `generator.level`), a module by `ecal.port_standard`,
+`ecal.coefficient_set`, `ecal.coefficients` and `ecal.stable`. `device` is always the VNA.
+
+**Request fields.**
+
+| Field | Meaning | Without it |
+| --- | --- | --- |
+| `ecal` | the module's device id | — |
+| `ports` | `{"<VNA port>": "auto" \| "unused" \| <module port>}` | every VNA port `auto` |
+| `set` | the module's coefficient set, a choice of its `coefficients.set` | the set it has selected |
+| `stimulus_dbm` | the stimulus of the port detection | the VNA's maximum |
+| `allow_unstable` | go on although the module's temperature is not stable | `false` |
+
+`calibration.detect` finds which module port each `auto` VNA port is on; with no `auto` port nothing is switched or
+swept. `calibration.run` detects the same way, then measures open, short and load on every assigned port and a through
+per port pair with the VNA's own sweep settings (one port gives SOL, more give SOLT), and activates the result. The
+previous calibration stays until then.
+
+**While an operation runs** the two devices take no write, action, release or close (`busy`), and only the client that
+started it cancels it (`operation.cancel`); its disconnect cancels it too. `operation.progress` carries the step as
+`note` (`detecting ports: …`, `reading coefficients`, `measuring open`, `measuring short`, `measuring load`,
+`measuring through 1-2`) and the part done as `fraction`. When it ends, however it ends, every module port is `none`
+and the VNA has its settings back (of a device that was lost, nothing), and then `operation.done` is sent:
+
+- `result` of both: `{"ports": [{"port": 1, "ecal_port": 1 | null}], "deviations": {"<VNA port>": [|ΔS| per module port]},
+  "problem": "<why this cannot be calibrated>" | null}`; `calibration.run` adds `"calibration": "<label>"` and
+  refuses with an `error` instead of reporting a `problem`.
+- `error`: `cancelled`; `disconnected`; `busy` (temperature not stable); `invalid_argument` (the assignment, or a VNA
+  not sweeping over frequency); `device_error` (an incomplete sweep, a missing coefficient, a port that does not see its
+  standards, no solution); or the error of a device call.
+
+**The active calibration** belongs to the VNA, for every client, until `calibration.clear`, a new run or load, or the
+device's close. The server corrects the S-parameter frames before layer 2, and the VNA's parameter tagged
+`vna.calibration` — in `device.values` and in each frame's provenance — reads the label: type, ports and calibrated span,
+`SOLT 1,2 · 100 kHz–6 GHz`, followed by ` · level differs from -20 dBm` when the stimulus is not the calibration's, and
+in provenance by ` · not applied` when the sweep lacks a parameter of the calibrated ports. Without a calibration it reads
+what the device says (`None`). Points outside the span stay raw and the frame is `uncalibrated`.
+
+**Files.** `calibration.save` answers with the file (the raw sweeps of the standards, their coefficients, the ports, the
+serials and the level; the terms are solved again on load) and keeps a copy for the VNA's serial in the server's data
+directory; a device without a serial has no copy. `calibration.load` without `file` loads that copy.
 
 ## JSON encoding of model types
 

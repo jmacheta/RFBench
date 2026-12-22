@@ -195,6 +195,8 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
     entry.cache.schema = std::move(schema);
     entry.cache.has_schema = true;
     merge_values(entry.cache, values, sequence);
+    device::Values reported = values;
+    label_calibration(entry, reported);
     if (entry.label.empty()) {
       entry.label = entry.cache.schema.device_label;
     }
@@ -224,7 +226,9 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
 void DeviceManager::Impl::on_values(DeviceEntry &entry, device::Values const &values, std::uint64_t sequence) {
   std::scoped_lock const lock{mutex};
   merge_values(entry.cache, values, sequence);
-  push_to_watchers(entry, values_event(entry, values, entry.cache.settings_sequence));
+  device::Values reported = values;
+  label_calibration(entry, reported);
+  push_to_watchers(entry, values_event(entry, reported, entry.cache.settings_sequence));
 }
 
 // An acquire call began: its frames are timed from here.
@@ -235,8 +239,9 @@ void DeviceManager::Impl::on_acquire_started(DeviceEntry &entry) {
 
 // One frame is encoded once and its bytes are shared by every client that receives the stream; a client with layer-2
 // settings on it gets its own processed frame instead.
-void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame) {
+void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   std::scoped_lock const lock{mutex};
+  auto const frame = calibrate_frame(entry, raw);
   if (entry.watchers.empty()) {
     return;
   }

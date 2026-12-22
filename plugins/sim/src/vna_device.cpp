@@ -172,7 +172,8 @@ public:
         pending = Pending{.settings = settings,
                           .sequence = settings_sequence,
                           .end = clock.now() + seconds_duration(std::max(sweep_s, min_sweep_s)),
-                          .wall_start = std::chrono::system_clock::now()};
+                          .wall_start = std::chrono::system_clock::now(),
+                          .switches = ecal_switches()};
       }
       if (clock.now() < pending->end) {
         std::this_thread::sleep_for(wait_slice);
@@ -180,6 +181,9 @@ public:
       }
       sink.frame(make_frame(*pending));
       pending.reset();
+      if (options.disconnect_after != 0 && ++sweeps_done >= options.disconnect_after) {
+        return std::unexpected(Error{.code = Code::disconnected, .message = "sim: the VNA is gone", .id = ""});
+      }
     }
   }
 
@@ -189,6 +193,7 @@ private:
     std::uint64_t sequence = 0;
     SteadyTime end;
     std::chrono::system_clock::time_point wall_start;
+    std::array<std::string, ecal_port_count> switches; // the module as the sweep started: a sweep sees what was there then
   };
 
   /**
@@ -360,6 +365,7 @@ private:
       frame.provenance.emplace_back(id, value_in(taken, id));
     }
     frame.uncalibrated = calibration == "None";
+    frame.complete = !options.incomplete;
     double const sigma =
         std::pow(10.0, (-noise_below_stimulus_db - (taken.level_dbm - min_level_dbm)) / 20.0) * std::sqrt(taken.if_bandwidth_hz / 1e3);
     std::normal_distribution<double> noise(0.0, sigma / std::numbers::sqrt2); // the power splits between re and im
@@ -369,7 +375,13 @@ private:
       double const frequency_hz =
           count == 1 ? taken.start_hz
                      : taken.start_hz + ((taken.stop_hz - taken.start_hz) * point / static_cast<double>(count - 1));
-      auto const truth = band_pass_s_parameters(frequency_hz);
+      auto const truth =
+          options.ecal.empty()
+              ? band_pass_s_parameters(frequency_hz)
+              : through_error_box(ecal_presents({static_cast<std::size_t>(options.ecal[0] - '0'),
+                                                 static_cast<std::size_t>(options.ecal[1] - '0')},
+                                                sweep.switches, frequency_hz),
+                                  frequency_hz);
       for (auto [channel, values] : enumerate(data)) {
         std::complex<double> const measured = truth.at(static_cast<std::size_t>(channel)) + std::complex<double>{noise(rng), noise(rng)};
         values[point] = std::complex<float>{measured};
@@ -390,6 +402,7 @@ private:
   bool armed = false;
   std::uint64_t settings_sequence = 1;
   std::optional<Pending> pending;
+  std::uint64_t sweeps_done = 0;
 };
 
 } // namespace

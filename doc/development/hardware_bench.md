@@ -78,12 +78,14 @@ name says which devices and cables it means:
 | `fsh_input_10db` | FSH port 2 (the tracking generator's output) through a 10 dB attenuator into port 1 | `AFshSweepsOnceSeesTheNoiseFloor` (the generator off), `AFshMeasuresTheThruOfTheTrackingGenerator` (the generator on at −20 dBm, rule 3) |
 | `rsa_loopback_<dB>db` (dB ≥ 20) | the RSA tracking generator through a <dB> dB attenuator into the RSA's own RF input | `ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor`, `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel` (the peak at the generator level minus the attenuation), `ARsaRunsInARunnerForSixtySeconds`, `ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack`, `ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached`, `ARsaUnitsTracesAndVbwMatchTheDevice`, `ARsaOverrangeShowsInTheStatus`, `ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEvent`, `ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel`, `ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc`, `ARsaMeasuresTheFrameRate` (all of these except the noise-floor test switch the generator on) |
 | `librevna_thru` | the LibreVNA's port 1 through a 3 dB attenuator to port 2 | `ALibreVnaMeasuresTheThruOfPortOneToPortTwo`, `ALibreVnaPowerSweepOfTheThruStaysFlat`, `ALibreVnaSignalIdMovesTheImageLines`, `ALibreVnaThruDividedByItsStoredMemoryReadsZero` (the server's layer 2, `server/tests/hw_measure.cpp`) |
+| `librevna_librecal` | the LibreVNA's port 1 on the LibreCAL's port 1 and port 2 on port 2 | `HwCalibration.TheCorrectedStandardsAgreeWithTheFactoryCoefficients` (the server's calibration at −20 dBm, `server/tests/hw_measure.cpp`; with `RFBENCH_CAL_FIXTURE=<path>` it also writes the calibration it made) |
 | `libresdr_antenna` | an antenna on the LibreSDR's RX1A | `APlutoSdrTracesAWindowWiderThanOneCapture` |
 | `lime_fm_antenna` | an FM antenna on the LimeSDR's `LNAW` | `ALimeSdrTraceFrameAcrossTheFmBand`, `ALimeSdrTracesAWindowWiderThanOneCapture` |
 
 On this bench the fitted cabling is the antennas on the tinySA, the LimeSDR's `LNAW` and the LibreSDR's RX1A, and the
 LibreVNA's ports 1 and 2 on the LibreCAL's ports 1 and 2:
-`RFBENCH_RF_SETUP=tinysa_antenna,lime_fm_antenna,libresdr_antenna`; `librevna_thru` is added when the thru is fitted. The FSH carries the thru on `fsh_input_10db`. An advanced test runs with its instrument's setup names added to the value — `rsa_loopback_30db` for the RSA's, `fsh_input_10db` for the FSH's.
+`RFBENCH_RF_SETUP=tinysa_antenna,lime_fm_antenna,libresdr_antenna,librevna_librecal`; `librevna_thru` is added when the thru is fitted
+instead of the LibreCAL. The FSH carries the thru on `fsh_input_10db`. An advanced test runs with its instrument's setup names added to the value — `rsa_loopback_30db` for the RSA's, `fsh_input_10db` for the FSH's.
 
 Addresses stay variables: `RFBENCH_FSH_HOST` (default none: the FSH tests skip; on this bench `192.168.11.117`). Devices
 on USB are found by discovery.

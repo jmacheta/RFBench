@@ -696,7 +696,7 @@ is not seen: the comparison reads the frame's points only.
 
 VNA error correction from the standards of an electronic calibration box (LibreCAL). The library holds the math only
 (`measure/src/calibration.cpp`, `rfbench/measure/calibration.hpp`): it takes raw sweeps and the standards' coefficients
-and does no I/O.
+and does no I/O. The server drives the devices and corrects the frames ([protocol](protocol.md#calibration)).
 
 **Coefficients.** A standard is a table of its actual S-parameters over an ascending frequency grid: one value per
 frequency for a reflection, S11, S21, S12, S22 for a through, whose port 1 is the lower of its two box ports. Between two
