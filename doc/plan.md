@@ -34,17 +34,6 @@ died (2026-12-18) — and, if it returns it, the `trace.math` setting and the `t
 device's math; then the FSH hardware suite run after that change. The device's calibration is still never run or
 written. Needs the FSH.
 
-### LimeSDR MIMO
-
-Verify on the LimeSDR: the implementation — both receive channels at once as one stream with two channels — is built
-and unit-tested on the fake; run `ALimeSdrMimoDeliversBothChannels` when the device is attached again and drop the
-"not yet verified" marks in [soapy.md](plugins/soapy.md). Still open from this step: the full plain test run
-(`ctest -LE "hardware|hardware_rf|hw_long"`) was not re-run after the last clang-tidy fixes (the soapy suite is green),
-and the SoapyLMS7 chip behaviour the implementation assumes — whether the LMS7002M's RX channels share a synthesizer,
-so one LO write serves both — has no source on this machine and stays unverified until the device confirms it. Two
-open questions from the review: a failed stream rebuild while `rf.mimo` is toggled leaves the flag set without a
-rollback, and the CS16 wire format with MIMO reads only the first buffer.
-
 ### Documentation against the code
 
 A check of the documents against the implementation (2026-12-18) found 76 defects — 26 wrong, 32 missing, 13 stale,
@@ -217,6 +206,5 @@ clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint jo
   schema change).
 - A close during the first acquire's stream setup takes up to ~2 s.
 - Workspace: a preset replaces a mixed tab's tiles; no tab rename; no way to clear a saved default.
-- The LimeSDR wide-window seam hardware test is flaky on the bench.
 - The FSH's `device.max_input_level` (it follows the attenuation) is not yet seen on the hardware.
 - The FSH power meter (`CALC:PMET:*`, `PMET:*`) needs a power sensor the bench does not have.

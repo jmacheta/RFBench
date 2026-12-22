@@ -12,6 +12,7 @@
 #include <ranges>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -638,7 +639,7 @@ TEST_F(Soapy, ASoapyDropsTheStaleSamplesAfterAWrite) {
   open();
   acquire_until(1); // the acquisition wrote the rate; one block: iq + trace
   auto const back0 = values();
-  // The first two blocks after the write carry the stream time before it, so they are dropped; the fake advances its
+  // The first two blocks after the write carry the stream time before it, so they are dropped with the settling time's; the fake advances its
   // clock by the truncated block time, so the lag uses the same integer
   auto const block_ns =
       static_cast<long long>(static_cast<double>(std::get<std::int64_t>(*find(back0, "trace.fft_size"))) * 1e9 / real(back0, "rf.sample_rate"));
@@ -650,7 +651,20 @@ TEST_F(Soapy, ASoapyDropsTheStaleSamplesAfterAWrite) {
   auto const result = dev().acquire(probe);
   ASSERT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
   EXPECT_EQ(probe.iq_frames(), iq_before + 1U);
-  EXPECT_EQ(fake::fake().read_count, reads_before + 3) << "the stale blocks were not dropped";
+  auto const settling = static_cast<int>((1'000'000 + block_ns - 1) / block_ns); // the blocks inside the settling time
+  EXPECT_EQ(fake::fake().read_count, reads_before + 2 + settling + 1) << "the stale blocks were not dropped";
+}
+
+// The samples right behind the stream time of a write still carry the retune, so 1 ms of them is dropped too.
+TEST_F(Soapy, ASoapyDropsTheSettlingTimeAfterAWrite) {
+  open();
+  acquire_until(1);
+  (void)written({{Id{"gain"}, Value{30.0}}});
+  int const reads_before = fake::fake().read_count;
+  probe.pause_after_frames(probe.frames().size() + 1);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  double const block_s = static_cast<double>(std::get<std::int64_t>(*find(values(), "trace.fft_size"))) / fake::fake().sample_rate;
+  EXPECT_GE((fake::fake().read_count - reads_before - 1) * block_s, 1e-3 - block_s);
 }
 
 TEST_F(Soapy, ASoapyFftOfAKnownToneFindsTheBinAndLevel) {
@@ -2135,6 +2149,75 @@ TEST_F(Soapy, ASoapyMimoToggleRebuildsTheStream) {
   EXPECT_EQ(fake::fake().stream_channels, (std::vector<std::size_t>{0}));
   acquire_until(6);
   EXPECT_EQ(probe.frames().back().channels.size(), 1U);
+}
+
+// When the stream cannot be set up on a new channel set, the previous set runs on and the values say so.
+TEST_F(Soapy, ASoapyAFailedStreamRebuildKeepsThePreviousChannelSet) {
+  open("lime");
+  for (auto const &[id, value] : {std::pair{Id{"rf.mimo"}, Value{true}}, std::pair{Id{"channel"}, Value{std::int64_t{1}}}}) {
+    fake::fake().fail_setups = 1;
+    auto const report = write({{id, value}});
+    ASSERT_FALSE(report.has_value()) << id;
+    EXPECT_FALSE(std::get<bool>(*find(values(), "rf.mimo"))) << id;
+    EXPECT_EQ(std::get<std::int64_t>(*find(values(), "channel")), 0) << id;
+    EXPECT_EQ(fake::fake().setup_calls().back().channels, std::vector<std::size_t>{0}) << id;
+    Probe probe;
+    probe.pause_after_frames(1);
+    ASSERT_TRUE(dev().acquire(probe).has_value());
+    EXPECT_EQ(probe.frames().front().channels.size(), 1U) << id;
+  }
+}
+
+TEST_F(Soapy, ASoapyAFailedRebuildAndRestoreRecoverAtTheNextAcquire) {
+  open("lime");
+  fake::fake().fail_setups = 2;
+  auto const report = write({{Id{"rf.mimo"}, Value{true}}});
+  ASSERT_FALSE(report.has_value());
+  EXPECT_NE(report.error().message.find("restoring"), std::string::npos) << report.error().message;
+  EXPECT_FALSE(std::get<bool>(*find(values(), "rf.mimo")));
+  Probe probe;
+  probe.pause_after_frames(1);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  EXPECT_EQ(fake::fake().setup_calls().back().channels, std::vector<std::size_t>{0});
+  EXPECT_EQ(probe.frames().front().channels.size(), 1U);
+}
+
+// The CS16 wire format fills one int16 buffer per channel; both are converted, in the iq run and in a stepped sweep.
+TEST_F(Soapy, ASoapyMimoConvertsBothChannelsOfACs16Stream) {
+  auto opened = open_soapy(fake::make(), host, probe, clock, "CS16", "lime");
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+  Device &device = **opened;
+  ASSERT_TRUE(device.write({{Id{"rf.mimo"}, Value{true}}}, probe).has_value());
+  fake::fake().full_scale = 2048;
+  Probe continuous;
+  continuous.pause_after_frames(1);
+  ASSERT_TRUE(device.acquire(continuous).has_value());
+  auto const frame = continuous.frames().front();
+  ASSERT_EQ(frame.channels.size(), 2U);
+  EXPECT_NEAR(std::abs(std::get<std::vector<std::complex<float>>>(frame.channels[0].data)[1]), 1.0F, 0.01F);
+  EXPECT_NEAR(std::abs(std::get<std::vector<std::complex<float>>>(frame.channels[1].data)[1]), 0.5F, 0.01F);
+  ASSERT_TRUE(device.write({{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.stop"}, Value{200e6}}}, probe).has_value());
+  // a tone inside every step's sub-window, on each channel: the tone at the LO is cropped out
+  auto const size = device.read(std::vector<Id>{"trace.fft_size"}, probe);
+  ASSERT_TRUE(size.has_value());
+  fake::fake().tone_bin = std::get<std::int64_t>(size->front().second) / 4;
+  fake::fake().second_tone_bin = fake::fake().tone_bin;
+  Probe wide;
+  wide.pause_after_trace_frames(1);
+  ASSERT_TRUE(device.acquire(wide).has_value());
+  auto const trace = wide.frames().back();
+  ASSERT_EQ(trace.channels.size(), 2U);
+  EXPECT_GT(std::ranges::max(std::get<std::vector<float>>(trace.channels[0].data)), -1.0F);
+  EXPECT_NEAR(std::ranges::max(std::get<std::vector<float>>(trace.channels[1].data)), -6.0F, 0.5F);
+}
+
+TEST_F(Soapy, ASoapyARefusedOversamplingRatioLeavesThePreviousOneSet) {
+  open();
+  (void)written({{Id{"rf.oversampling"}, Value{std::int64_t{8}}}});
+  fake::fake().refused_setting = "32";
+  auto const report = written({{Id{"rf.oversampling"}, Value{std::int64_t{32}}}});
+  EXPECT_EQ(report.results[0].outcome, Outcome::rejected);
+  EXPECT_EQ(fake::fake().device_settings["OVERSAMPLING"], "8");
 }
 
 // The wide window in MIMO: every step reads both channels and the sweep delivers one trace frame with two channels,

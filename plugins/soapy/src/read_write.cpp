@@ -147,9 +147,9 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     prepare_trace();
   }
   // The buffered samples of a frequency, gain or antenna write carry the old settings: drop what is older than the
-  // stream time now. A rate write needs none of this — the driver restarts its own stream (Settings.cpp setSampleRate).
+  // stream time now.
   if (state.settings_moved && stream != nullptr) {
-    stale_before_ns = sdr->stream_time_ns(stream);
+    mark_stale();
   }
 
   report_changes(report, before, state.channel_changed || state.mimo_changed);
@@ -480,9 +480,8 @@ Result<WriteResult> SoapyDevice::write_mimo(Value const &value, WriteState &stat
   if (*boolean == mimo) {
     return result;
   }
-  mimo = *boolean;
-  if (auto const rebuilt = rebuild_stream(); !rebuilt.has_value()) {
-    return std::unexpected(rebuilt.error());
+  if (auto const switched = switch_stream(channel, *boolean); !switched.has_value()) {
+    return std::unexpected(switched.error());
   }
   state.mimo_changed = true;
   return result;
@@ -510,7 +509,7 @@ Result<WriteResult> SoapyDevice::write_channel(Value const &value, WriteState &s
   result.outcome = clamped == *integer ? Outcome::applied : Outcome::coerced;
   result.value = Value{clamped};
   if (state.new_channel != channel) {
-    if (auto const switched = switch_channel(state.new_channel); !switched.has_value()) {
+    if (auto const switched = switch_stream(state.new_channel, false); !switched.has_value()) {
       return std::unexpected(switched.error());
     }
     state.channel_changed = true;
@@ -1134,6 +1133,8 @@ void SoapyDevice::apply_receive_chain(WriteState &state, std::vector<WriteResult
   for (auto const &[index, ratio] : state.oversampling_entries) {
     WriteResult &result = results[index];
     if (auto const written = sdr->write_device_setting("OVERSAMPLING", std::to_string(ratio)); !written.has_value()) {
+      // The Lime module keeps a ratio it could not apply, and then every rate write fails: the previous one goes back.
+      (void)sdr->write_device_setting("OVERSAMPLING", std::to_string(oversampling)); // NOLINT(bugprone-unused-return-value): the entry is rejected either way
       result.outcome = Outcome::rejected;
       result.message = written.error().message;
       continue;

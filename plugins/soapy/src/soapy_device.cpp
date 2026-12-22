@@ -387,11 +387,22 @@ void SoapyDevice::read_ranges() {
   }
 }
 
-// Rebuilds the stream on another channel and re-reads what that channel reports: the ranges, the gain elements, the
-// antennas and the settings, so the schema describes the new channel. An idle device stays idle across it.
-Result<void> SoapyDevice::switch_channel(std::size_t new_channel) {
+// The channel write's and the rf.mimo toggle's one path. When the rebuild on the new set fails, the previous set is
+// rebuilt, so the values and the schema describe what runs; if that fails too, the next acquire sets the stream up.
+Result<void> SoapyDevice::switch_stream(std::size_t new_channel, bool both_channels) {
+  std::size_t const previous_channel = channel;
+  bool const previous_mimo = mimo;
   channel = new_channel;
-  return rebuild_stream();
+  mimo = both_channels;
+  auto rebuilt = rebuild_stream();
+  if (!rebuilt.has_value()) {
+    channel = previous_channel;
+    mimo = previous_mimo;
+    if (auto const restored = rebuild_stream(); !restored.has_value()) {
+      rebuilt.error().message += "; restoring the previous stream failed: " + restored.error().message;
+    }
+  }
+  return rebuilt;
 }
 
 // The stream rebuild a channel write and the rf.mimo toggle run: the stream is deactivated and closed, set up again on
@@ -406,7 +417,6 @@ Result<void> SoapyDevice::rebuild_stream() {
   if (auto const opened = setup_and_activate(was_active); !opened.has_value()) {
     return std::unexpected(opened.error());
   }
-  stream_sequence = 0; // the iq run restarts on the new stream
   read_ranges();
   read_sensors(); // the channel's sensor list can differ
   read_settings();
@@ -426,7 +436,6 @@ Result<void> SoapyDevice::rebuild_stream() {
   read_block = static_cast<std::size_t>(fft_size);
   prepare_trace();
   build_schema();
-  stale_before_ns = 0; // the new stream has its own clock
   return {};
 }
 
