@@ -5,6 +5,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -24,6 +25,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/host/hosted.hpp"
 #include "rfbench/server/device_manager.hpp"
+#include "rfbench/transport/process.hpp"
 
 namespace {
 
@@ -38,11 +40,11 @@ std::filesystem::path const hostile_module{RFBENCH_UT_MODULE_HOSTILE};
 // A DeviceManager over the sim and the hostile module, both hosted, and one client of it.
 class Server {
 public:
-  explicit Server(std::vector<std::string> configured = {})
+  explicit Server(std::vector<std::string> configured = {}, std::map<std::string, bool> overrides = {{"sim", true}})
       : manager(std::make_unique<server::DeviceManager>(
             std::vector<std::filesystem::path>{RFBENCH_UT_HOST_PLUGINS}, std::move(configured),
             device::WatchdogTiming{.heartbeat_span = 200ms, .unresponsive_after = 100ms},
-            server::PluginHosting{.program = program, .overrides = {{"sim", true}, {"hostile", true}}})),
+            server::PluginHosting{.program = program, .overrides = std::move(overrides)})),
         client(manager->connect()), queue(manager->queue(client)) {
     std::ignore = call("hello", {{"client", "test"}, {"protocol", 1}});
   }
@@ -280,6 +282,19 @@ TEST(Host, TwoHostsRunAtOnceAndDiscoveryListsAsInProcess) {
   EXPECT_NO_CHILDREN();
 }
 
+#ifndef _WIN32
+TEST(Host, TheMarkerFileAndTheOverrideDecideWhereAPluginRuns) {
+  Server marked;
+  marked.open("hostile:x");
+  EXPECT_EQ(children().size(), 1U);
+  marked.manager.reset();
+  Server overridden{{}, {{"hostile", false}}};
+  overridden.open("hostile:x");
+  overridden.open("sim:analyzer");
+  EXPECT_NO_CHILDREN();
+}
+#endif
+
 // Closing ends a host that never returns, and so does shutting down.
 void expect_bounded_shutdown(Server &server) {
   auto const begin = steady_clock::now();
@@ -417,10 +432,17 @@ TEST(Host, AKilledServerTakesItsHostsWithIt) {
 // A host that sends what it should not is stopped.
 TEST(Host, AHostThatBreaksTheProtocolIsStopped) {
   auto const script = std::filesystem::temp_directory_path() / ("rfbench_badhost_" + std::to_string(::getpid()));
-  // a length beyond the limit, then an object nested too deep
-  std::vector<std::string> const answers{R"(\377\377\377\377J)", R"(\100\000\000\000J{"result":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]})"};
-  for (auto const &answer : answers) {
-    std::ofstream{script} << "#!/bin/sh\nprintf '" << answer << "' >&3\nexec sleep 30\n";
+  auto const answer = script.string() + ".answer";
+  auto const message = [](std::string const &payload) {
+    auto const length = static_cast<std::uint32_t>(payload.size());
+    return std::string{reinterpret_cast<char const *>(&length), sizeof(length)} + "J" + payload;
+  };
+  // an open answered with a length beyond the limit, with a result nested too deep, and with no JSON
+  std::vector<std::string> const answers{std::string("\xff\xff\xff\xff") + "J",
+                                         message(R"({"result":)" + std::string(40, '[') + std::string(40, ']') + "}"), message("no")};
+  for (auto const &bytes : answers) {
+    std::ofstream{answer} << bytes;
+    std::ofstream{script} << "#!/bin/sh\ncat '" << answer << "' >&3\nexec sleep 30\n";
     std::filesystem::permissions(script, std::filesystem::perms::owner_all);
     Listener listener;
     host::HostedDriver driver{"hostile", hostile_module, script};
@@ -432,6 +454,34 @@ TEST(Host, AHostThatBreaksTheProtocolIsStopped) {
     EXPECT_NO_CHILDREN();
   }
   std::filesystem::remove(script);
+  std::filesystem::remove(answer);
+}
+
+// The host gets the channel and the standard output, and none of the server's devices and sockets.
+TEST(Host, AChildInheritsNoOtherDescriptor) {
+  int const open_in_parent = ::dup(STDERR_FILENO); // no close-on-exec
+  ASSERT_GT(open_in_parent, 3);
+  auto const before = children();
+  // sleep takes the channel's number as one more time to sleep
+  auto spawned = transport::ChildProcess::start_with_channel("/bin/sleep", {"5"});
+  ASSERT_TRUE(spawned.has_value()) << spawned.error().message;
+  std::filesystem::path child;
+  for (pid_t const pid : children()) {
+    if (!before.contains(pid)) {
+      child = "/proc/" + std::to_string(pid);
+    }
+  }
+  std::string name;
+  for (auto const end = steady_clock::now() + 2s; name != "sleep" && steady_clock::now() < end; std::this_thread::sleep_for(10ms)) {
+    std::ifstream{child / "comm"} >> name;
+  }
+  std::this_thread::sleep_for(100ms); // the program's own start
+  std::set<std::string> held;
+  for (auto const &entry : std::filesystem::directory_iterator{child / "fd"}) {
+    held.insert(entry.path().filename().string());
+  }
+  ::close(open_in_parent);
+  EXPECT_EQ(held, (std::set<std::string>{"0", "1", "2", "3"}));
 }
 
 #endif

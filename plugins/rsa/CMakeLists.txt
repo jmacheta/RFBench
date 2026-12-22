@@ -43,6 +43,18 @@ if (RFBENCH_TESTS)
   add_dependencies(rfbench_conformance_rsa rfbench_plugin_rsa)
   gtest_discover_tests(rfbench_conformance_rsa PROPERTIES LABELS conformance)
 
+  # The offline device in a plugin host
+  rfbench_add_plugin(rsafake SOURCES tests/fake_plugin.cpp OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>)
+  target_link_libraries(rfbench_plugin_rsafake PRIVATE rfbench_rsa)
+  add_executable(rfbench_ut_rsa_hosted tests/ut_hosted.cpp)
+  target_link_libraries(rfbench_ut_rsa_hosted PRIVATE rfbench_host GTest::gtest_main)
+  target_compile_definitions(
+    rfbench_ut_rsa_hosted
+    PRIVATE RFBENCH_UT_MODULE_RSAFAKE="$<TARGET_FILE:rfbench_plugin_rsafake>" RFBENCH_UT_HOST_PROGRAM="$<TARGET_FILE:rfb-plugin-host>"
+  )
+  add_dependencies(rfbench_ut_rsa_hosted rfbench_plugin_rsafake rfb-plugin-host)
+  gtest_discover_tests(rfbench_ut_rsa_hosted)
+
   add_executable(rfbench_hw_rsa tests/hw_rsa.cpp)
   target_link_libraries(rfbench_hw_rsa PRIVATE rfbench_rsa rfbench_test_support GTest::gtest_main)
   # The hardware rules: the label, the time limit, and hw_long on the 60 s runner test; the advanced tier carries

@@ -1,6 +1,7 @@
 # The test-only modules of the host tests: a directory of their own, so that `rfb` never loads them.
 set(hosted "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/plugins")
-rfbench_add_plugin(hostile SOURCES hostile_plugin.cpp OUTPUT_DIRECTORY "${hosted}")
+# HOSTED: its marker file puts it in a host, the sim module goes there by the tests' override
+rfbench_add_plugin(hostile SOURCES hostile_plugin.cpp OUTPUT_DIRECTORY "${hosted}" HOSTED)
 add_custom_target(
   rfbench_host_test_plugins
   COMMAND ${CMAKE_COMMAND} -E make_directory "${hosted}"
@@ -10,7 +11,7 @@ add_custom_target(
 )
 
 add_executable(rfbench_ut_host ut_host.cpp)
-target_link_libraries(rfbench_ut_host PRIVATE rfbench_host rfbench_server GTest::gtest_main)
+target_link_libraries(rfbench_ut_host PRIVATE rfbench_host rfbench_transport rfbench_server GTest::gtest_main)
 target_compile_definitions(
   rfbench_ut_host
   PRIVATE RFBENCH_UT_HOST_PROGRAM="$<TARGET_FILE:rfb-plugin-host>"
