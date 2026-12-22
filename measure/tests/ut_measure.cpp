@@ -1326,7 +1326,7 @@ TEST(Measure, ATraceMathSubtractsAnotherTracesChannel) {
 }
 
 TEST(Measure, ATraceMathAddsInPower) {
-  // T1 + T1 of −10 dBm is 10·log10(2·10^(−1)) = −6.99 dBm; the result channel carries dB.
+  // T1 + T1 of −10 dBm is 10·log10(2·10^(−1)) = −6.99 dBm: a level, in the channel's unit.
   Settings settings = mode(TraceMode::clear_write);
   settings.traces[1].mode = TraceMode::clear_write;
   settings.traces[1].source = "trace[1]";
@@ -1338,6 +1338,25 @@ TEST(Measure, ATraceMathAddsInPower) {
   auto const &values = std::get<std::vector<float>>(result->frame->channels[1].data);
   EXPECT_NEAR(values[0], -6.9897, 1e-3);
   EXPECT_NEAR(values[1], -6.9897, 1e-3);
+  EXPECT_EQ(result->frame->channels[1].unit, result->frame->channels[0].unit);
+}
+
+TEST(Measure, ATraceMathSumOfVoltsAndWattsKeepsTheUnit) {
+  // 3 V and 3 V add in power to √18 V; 3 W and 3 W to 6 W.
+  for (auto const &[unit, expected] : {std::pair{"V", std::sqrt(18.0)}, std::pair{"W", 6.0}}) {
+    Settings settings = mode(TraceMode::clear_write);
+    settings.traces[1].mode = TraceMode::clear_write;
+    settings.traces[1].source = "trace[1]";
+    settings.traces[1].math = "+T1";
+    Processor processor{settings};
+    auto input = frame({3.0F, 3.0F});
+    auto linear = std::make_shared<Frame>(*input);
+    linear->channels[0].unit = unit;
+    auto const result = processor.process(linear, schema(), 1);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->frame->channels[1].unit, unit);
+    EXPECT_NEAR(std::get<std::vector<float>>(result->frame->channels[1].data)[0], expected, 1e-5);
+  }
 }
 
 TEST(Measure, ATraceMathSubtractsAMemory) {

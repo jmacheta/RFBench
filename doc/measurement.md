@@ -392,13 +392,13 @@ it:
   infinite or NaN value, carried as it is in the frame's float32 data.
 - **A plain unit**: the plain difference of the values, in the channel's unit (the marker Delta rule of
   [Markers](#markers)).
-- **A power sum** (a trace's `+T<n>` math): the result is `10·log10(to_power(data) + to_power(target))` in `dB` for a
-  dB, `W` or `V` scale and the plain sum of the values for a plain unit, in the channel's unit.
+- **A power sum** (a trace's `+T<n>` math): the two values are added as powers and the result is a level in the
+  channel's unit: −10 dBm + −10 dBm is −6.99 dBm, 1 W + 2 W is 3 W, 3 V + 4 V is 5 V. A plain unit gives the plain sum.
 
 The result frame keeps the live frame's x axis and provenance — the math is a display transform, not a new
 measurement; the memory's own provenance and time travel with the memory trace. The result frame's channels carry the
-unit `dB` (a real channel with a dB, `W` or `V` scale), `""` (a complex channel) or the channel's own unit (a plain
-one), and a marker readout's `unit` follows the trace it was evaluated on — the result frame for a marker on the live
+unit `dB` (a difference of real channels with a dB, `W` or `V` scale), `""` (a complex channel) or the channel's own
+unit (a power sum, a plain unit), and a marker readout's `unit` follows the trace it was evaluated on — the result frame for a marker on the live
 trace, the memory's channel for one on a memory — so the marker table and the plot's axis show the difference. Markers
 evaluate on the result like on any processed trace.
 
