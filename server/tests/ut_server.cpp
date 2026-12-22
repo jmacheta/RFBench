@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -26,6 +27,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/logging.hpp"
+#include "spectrum_job.hpp"
 
 namespace {
 
@@ -3835,6 +3837,164 @@ TEST(ProtocolDoc, EveryDispatchedMethodAndEventIsDocumented) {
   for (auto const &event : doc_events) {
     EXPECT_TRUE(events.contains(event)) << "event " << event << " is in doc/protocol.md but not emitted";
   }
+}
+
+// The levels of a computed spectrum frame: the floats after the header.
+std::vector<float> frame_levels(std::string const &frame) {
+  std::uint32_t length = 0;
+  std::memcpy(&length, frame.data(), sizeof(length));
+  std::size_t const data = (sizeof(length) + length + 3) / 4 * 4;
+  std::vector<float> levels((frame.size() - data) / sizeof(float));
+  std::memcpy(levels.data(), frame.data() + data, levels.size() * sizeof(float));
+  return levels;
+}
+
+// A client's computed spectrum of the sim's IQ stream: the tone at 100.1 MHz, 0 dBFS, over a center of 100 MHz.
+class IqServer : public Server {
+protected:
+  ClientId client;
+  std::string device;
+
+  void SetUp() override {
+    Server::SetUp();
+    client = hello();
+    device = open_device(client, "sim:analyzer?speed=1000");
+    take_control(client, device);
+    ASSERT_TRUE(ask(client, "device.write",
+                    {{"changes", nlohmann::json::array({nlohmann::json::array({"mode", "iq"}),
+                                                        nlohmann::json::array({"tone.frequency", 100.1e6})})}})
+                    .contains("result"));
+  }
+
+  nlohmann::json ask(ClientId const &who, std::string const &method, nlohmann::json params) {
+    params["device"] = device;
+    int const id = ++next_id;
+    manager->request(who, request(id, method, std::move(params)));
+    auto const answer = wait_answer(*manager, who, id);
+    return answer.value_or(nlohmann::json{});
+  }
+
+  void watch_spectrum(ClientId const &who) {
+    ASSERT_TRUE(ask(who, "device.watch", {{"streams", {{"rx.spectrum", "latest"}}}}).contains("result"));
+  }
+
+  // The next spectrum frame the test accepts.
+  std::shared_ptr<std::string const> spectrum(ClientId const &who,
+                                              std::function<bool(nlohmann::json const &)> const &wanted) {
+    auto const end = std::chrono::steady_clock::now() + limit;
+    while (std::chrono::steady_clock::now() < end) {
+      auto message = next_message(*manager, who, std::chrono::milliseconds(200));
+      if (message && message->frame != nullptr) {
+        auto const header = frame_header(message->frame);
+        EXPECT_EQ(header["stream"], "rx.spectrum") << "a client that wants the spectrum gets no IQ";
+        if (wanted(header)) {
+          return message->frame;
+        }
+      }
+    }
+    return nullptr;
+  }
+};
+
+TEST_F(IqServer, TheSpectrumOfTheSimsIqStreamReachesTheClientWithoutTheSamples) {
+  ASSERT_TRUE(ask(client, "measure.set",
+                  {{"stream", "rx.spectrum"}, {"spectrum", {{"window", "flat_top"}}}, {"markers", {{{"id", "M1"}, {"kind", "peak"}}}}})
+                  .contains("result"));
+  watch_spectrum(client);
+  auto const frame = spectrum(client, [](auto const &header) { return header["channels"][0]["unit"] == "dBFS"; });
+  ASSERT_NE(frame, nullptr);
+  auto const header = frame_header(frame);
+  EXPECT_EQ(header["x"]["unit"], "Hz");
+  EXPECT_DOUBLE_EQ(header["x"]["start"].get<double>(), 99.5e6);
+  EXPECT_EQ(header["x"]["count"], 4096);
+  EXPECT_EQ(header["provenance"]["fft.window"], "flat_top");
+  auto const marker = header["measure"]["markers"][0];
+  EXPECT_NEAR(marker["x"].get<double>(), 100.1e6, 250);
+  auto const levels = frame_levels(*frame);
+  ASSERT_EQ(levels.size(), 4096U);
+  EXPECT_NEAR(*std::ranges::max_element(levels), 0.0F, 0.02F); // flat top: the reading between two bins
+  EXPECT_LT(levels[2048 - 410], -50.0F); // the image of the tone stays empty
+}
+
+TEST_F(IqServer, AWatchWithoutStreamChoicesComputesNoSpectrum) {
+  watch(client, device);
+  EXPECT_EQ(wait_frame_header(*manager, client, [](auto const &) { return true; }), std::nullopt);
+}
+
+TEST_F(IqServer, ANoiseMarkerReadsTheSpectrumsRbwFromItsProvenance) {
+  ASSERT_TRUE(ask(client, "measure.set",
+                  {{"stream", "rx.spectrum"},
+                   {"markers", {{{"id", "M1"}, {"kind", "noise"}, {"x", 100.3e6}}}}})
+                  .contains("result"));
+  watch_spectrum(client);
+  auto const frame = spectrum(client, [](auto const &header) { return header.contains("measure"); });
+  ASSERT_NE(frame, nullptr);
+  auto const header = frame_header(frame);
+  auto const marker = header["measure"]["markers"][0];
+  // A power mean of FFTs and a noise bandwidth of fft.rbw: the density is the level less 10 log10(RBW), with no
+  // detector correction and no warning about a missing RBW or ENBW ratio.
+  ASSERT_TRUE(marker.contains("noise")) << marker.dump();
+  double const rbw = header["provenance"]["fft.rbw"];
+  EXPECT_NEAR(marker["noise"].get<double>(), marker["y"].get<double>() - 10 * std::log10(rbw), 0.001);
+  EXPECT_TRUE(marker["warnings"].empty()) << marker.dump();
+}
+
+TEST_F(IqServer, TwoClientsKeepTheirOwnSpectrumSettings) {
+  ClientId const second = hello();
+  ASSERT_TRUE(ask(second, "measure.set", {{"stream", "rx.spectrum"}, {"spectrum", {{"rbw", 1000}, {"window", "hann"}}}})
+                  .contains("result"));
+  watch_spectrum(client);
+  watch_spectrum(second);
+  auto const first_frame = spectrum(client, [](auto const &) { return true; });
+  auto const second_frame = spectrum(second, [](auto const &) { return true; });
+  ASSERT_NE(first_frame, nullptr);
+  ASSERT_NE(second_frame, nullptr);
+  EXPECT_EQ(frame_header(first_frame)["provenance"]["fft.size"], 4096);
+  EXPECT_NEAR(frame_header(second_frame)["provenance"]["fft.rbw"].get<double>(), 1000.0, 30.0);
+  EXPECT_EQ(frame_header(second_frame)["provenance"]["fft.window"], "hann");
+  // A change of the settings reaches the frames.
+  ASSERT_TRUE(ask(second, "measure.set", {{"stream", "rx.spectrum"}, {"spectrum", {{"detector", "peak"}}}}).contains("result"));
+  EXPECT_NE(spectrum(second, [](auto const &header) { return header["provenance"]["fft.detector"] == "peak"; }), nullptr);
+}
+
+TEST_F(IqServer, SpectrumSettingsThatBreakARuleAreRefusedWithAMessage) {
+  auto const refused = [&](nlohmann::json const &spectrum_settings, std::string const &stream) {
+    auto const answer = ask(client, "measure.set", {{"stream", stream}, {"spectrum", spectrum_settings}});
+    return answer.contains("error") ? answer["error"]["message"].get<std::string>() : answer.dump();
+  };
+  EXPECT_EQ(refused(3, "rx.spectrum"), "spectrum is not an object");
+  EXPECT_EQ(refused({{"rbw", -1}}, "rx.spectrum"), "spectrum.rbw is not a number of at least 0");
+  EXPECT_EQ(refused({{"rbw", "1k"}}, "rx.spectrum"), "spectrum.rbw is not a number of at least 0");
+  EXPECT_EQ(refused({{"window", "kaiser"}}, "rx.spectrum"),
+            "spectrum.window is not rectangle, hann, blackman_harris or flat_top");
+  EXPECT_EQ(refused({{"detector", "rms"}}, "rx.spectrum"), "spectrum.detector is not average or peak");
+  ASSERT_TRUE(ask(client, "device.write",
+                  {{"changes", nlohmann::json::array({nlohmann::json::array({"mode", "analyzer"})})}})
+                  .contains("result"));
+  EXPECT_EQ(refused(nlohmann::json::object(), "spectrum"), "spectrum applies only to a computed spectrum stream");
+}
+
+TEST(BlockQueue, PastItsBoundTheWaitingBlocksAreDroppedAndTheNextPopSaysSo) {
+  auto const block = [](std::uint64_t sequence) {
+    auto frame = std::make_shared<device::Frame>();
+    frame->sequence = sequence;
+    frame->channels.push_back(device::Channel{.id = "rx[1]", .unit = "", .data = std::vector<std::complex<float>>(100)});
+    return rfbench::server::IqBlock{.frame = std::move(frame), .schema = nullptr};
+  };
+  rfbench::server::BlockQueue queue{250};
+  std::stop_token const never;
+  queue.push(block(1));
+  queue.push(block(2));
+  auto first = queue.pop(never);
+  EXPECT_EQ(first->block.frame->sequence, 1U);
+  EXPECT_FALSE(first->lost);
+  queue.push(block(3));
+  queue.push(block(4)); // 2, 3 and 4 would be 300 samples
+  auto const next = queue.pop(never);
+  EXPECT_EQ(next->block.frame->sequence, 4U);
+  EXPECT_TRUE(next->lost);
+  queue.push(block(5));
+  EXPECT_FALSE(queue.pop(never)->lost);
 }
 
 } // namespace

@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <cstdlib>
 #include <functional>
 #include <memory>
@@ -719,6 +720,41 @@ TEST_F(Remote, ARelayedVnaIsCalibratedWithALocalModule) {
   }
   ASSERT_TRUE(done.contains("result")) << done.dump();
   EXPECT_EQ(done["result"]["calibration"], "SOLT 1,2 · 1.5 GHz–3.5 GHz");
+}
+
+// The IQ of a relayed device reaches this server, which computes the spectrum itself and offers it once.
+TEST_F(Remote, TheSpectrumOfARelayedIqStreamIsComputedHere) {
+  Server const origin;
+  Server local;
+  Observer client{local};
+  std::string const device = client.open(origin.address("sim:analyzer%3Fspeed%3D100"));
+  ASSERT_TRUE(client.call("device.take_control", {{"device", device}}).contains("result"));
+  json const changes = json::array({json::array({"mode", "iq"}), json::array({"tone.frequency", 100.1e6})});
+  ASSERT_TRUE(client.call("device.write", {{"device", device}, {"changes", changes}}).contains("result"));
+  ASSERT_TRUE(client.call("device.watch", {{"device", device}, {"streams", {{"rx.spectrum", "latest"}}}}).contains("result"));
+  json header;
+  std::size_t offered = 0; // computed streams of the schema the watch brought
+  for (auto const end = Clock::now() + 20s; header.is_null() && Clock::now() < end;) {
+    if (auto const message = client.take(); message.has_value() && message->value("event", "") == "device.schema") {
+      offered = 0;
+      for (auto const &stream : (*message)["params"]["schema"]["streams"]) {
+        offered += stream["id"] == "rx.spectrum" ? 1 : 0;
+      }
+    }
+    for (auto const &frame : client.frames) {
+      std::uint32_t length = 0;
+      std::memcpy(&length, frame.data(), sizeof(length));
+      json decoded = json::parse(std::string_view{frame.data() + sizeof(length), length});
+      EXPECT_EQ(decoded["stream"], "rx.spectrum");
+      if (decoded["channels"][0]["unit"] == "dBFS") {
+        header = std::move(decoded);
+      }
+    }
+    client.frames.clear();
+  }
+  ASSERT_FALSE(header.is_null());
+  EXPECT_EQ(header["x"]["count"], 4096);
+  EXPECT_EQ(offered, 1U);
 }
 
 TEST_F(Remote, AnIqFrameAfterOneTheServerDroppedCarriesAGap) {
