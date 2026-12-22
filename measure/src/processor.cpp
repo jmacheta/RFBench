@@ -642,7 +642,7 @@ bool active(Settings const &settings) {
   return processing || !settings.markers.empty() || !settings.memory_math.empty() || settings.measurement.has_value() ||
          !settings.limits.empty() || settings.smoothing > 0 || !settings.ripple.empty() ||
          settings.delay_aperture != DelayAperture{} || time_domain_on ||
-         !settings.transducers.empty();
+         !settings.transducers.empty() || settings.spectrum.has_value();
 }
 
 std::optional<std::size_t> Memory::slot_of(std::string const &name) {

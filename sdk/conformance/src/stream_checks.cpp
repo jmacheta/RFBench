@@ -129,6 +129,15 @@ void check_frame(Frame const &frame, Schema const &schema, Fixture const &fixtur
     std::size_t const size = std::visit([](auto const &data) { return data.size(); }, channel.data);
     EXPECT_EQ(size, per_channel) << frame.stream << " " << channel.id << " holds " << size << " values";
   }
+  if (stream->kind == device::StreamKind::iq) {
+    for (auto const *tag : {"iq.center", "iq.sample_rate"}) {
+      auto const parameter = std::ranges::find(schema.parameters, tag, &device::Parameter::tag);
+      EXPECT_TRUE(parameter != schema.parameters.end() &&
+                  std::ranges::find(frame.provenance, parameter->id, &std::pair<device::Id, device::Value>::first) !=
+                      frame.provenance.end())
+          << frame.stream << ": an iq frame's provenance has no value of " << tag;
+    }
+  }
   auto const unit = std::ranges::find(fixture.x_units, frame.stream, &StreamUnit::stream);
   if (unit == fixture.x_units.end()) {
     ADD_FAILURE() << "the fixture states no x unit for stream " << frame.stream;

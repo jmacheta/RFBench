@@ -1337,6 +1337,50 @@ std::optional<std::pair<double, double>> last_window(std::map<device::Id, std::s
   return std::pair{grid.start, grid.stop};
 }
 
+// The `spectrum` object of a measure.set on a computed spectrum stream; every field has a default.
+std::optional<measure::SpectrumSpec> parse_spectrum(nlohmann::json const &json, std::string &why) {
+  static constexpr std::array<std::pair<std::string_view, measure::SpectrumWindow>, 4> window_names{{
+      {"rectangle", measure::SpectrumWindow::rectangle},
+      {"hann", measure::SpectrumWindow::hann},
+      {"blackman_harris", measure::SpectrumWindow::blackman_harris},
+      {"flat_top", measure::SpectrumWindow::flat_top},
+  }};
+  static constexpr std::array<std::pair<std::string_view, measure::SpectrumDetector>, 2> detector_names{{
+      {"average", measure::SpectrumDetector::average},
+      {"peak", measure::SpectrumDetector::peak},
+  }};
+  if (!json.is_object()) {
+    why = "spectrum is not an object";
+    return std::nullopt;
+  }
+  measure::SpectrumSpec spec;
+  if (!read_number(json, "rbw", spec.rbw) || !(spec.rbw >= 0)) {
+    why = "spectrum.rbw is not a number of at least 0";
+    return std::nullopt;
+  }
+  std::string window = "blackman_harris";
+  std::string detector = "average";
+  std::optional<measure::SpectrumWindow> found_window;
+  if (read_string(json, "window", window)) {
+    found_window = lookup(window_names, window);
+  }
+  if (!found_window.has_value()) {
+    why = "spectrum.window is not rectangle, hann, blackman_harris or flat_top";
+    return std::nullopt;
+  }
+  std::optional<measure::SpectrumDetector> found_detector;
+  if (read_string(json, "detector", detector)) {
+    found_detector = lookup(detector_names, detector);
+  }
+  if (!found_detector.has_value()) {
+    why = "spectrum.detector is not average or peak";
+    return std::nullopt;
+  }
+  spec.window = *found_window;
+  spec.detector = *found_detector;
+  return spec;
+}
+
 /**
  * The time domain of a measure.set request: its mode, window, time grid, velocity factor, distance-to-fault threshold
  * and gate. This reads the fields and their types; check_time_domain refuses the values.
@@ -1548,6 +1592,12 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
         return std::nullopt;
       }
       settings.transducers.push_back(std::move(factor.value()));
+    }
+  }
+  if (auto const spectrum = params.find("spectrum"); spectrum != params.end() && !spectrum->is_null()) {
+    settings.spectrum = parse_spectrum(*spectrum, why);
+    if (!settings.spectrum.has_value()) {
+      return std::nullopt;
     }
   }
   if (!read_bool(params, "stop_on_fail", settings.stop_on_fail)) {
@@ -2398,7 +2448,9 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
         }
       } else if (auto settings = parse_settings(params, why); settings.has_value()) {
         measure::chain_markers(settings.value()); // the peak chain rule
-        if (!settings->transducers.empty() && s_parameter_stream(entry.cache.schema, stream->channels)) {
+        if (settings->spectrum.has_value() && stream->source.empty()) {
+          why = "spectrum applies only to a computed spectrum stream";
+        } else if (!settings->transducers.empty() && s_parameter_stream(entry.cache.schema, stream->channels)) {
           why = "transducers do not apply to an S-parameter stream";
         } else if (auto refused = measure::check(settings.value(), stream->channels, window); refused.has_value()) {
           why = std::move(refused.value());
@@ -2507,11 +2559,14 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
     }
     held = entry.measures.emplace(std::pair{client, frame->stream}, measure::Processor{measure::Settings{}}).first;
   }
-  auto const result =
-      held->second.process(frame, entry.cache.schema, entry.cache.settings_sequence, &memory);
+  // A computed spectrum's frames name their RBW by tags only layer 2 knows.
+  auto const stream = std::ranges::find(entry.cache.schema.streams, frame->stream, &device::Stream::id);
+  bool const computed = stream != entry.cache.schema.streams.end() && !stream->source.empty();
+  device::Schema const &schema = computed ? *entry.cache.spectrum_schema : entry.cache.schema;
+  auto const result = held->second.process(frame, schema, entry.cache.settings_sequence, &memory);
   if (!result.has_value()) {
     // A frame layer 2 does not process still goes out corrected: a partial sweep must not show the raw levels.
-    auto const corrected = held->second.correct(frame, entry.cache.schema);
+    auto const corrected = held->second.correct(frame, schema);
     auto const &chain = held->second.settings().transducers;
     memory.last = measure::Memory::Slot{.frame = corrected.frame};
     if (!corrected.applied) {

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/measure/spectrum.hpp"
 
 // Layer 2: trace processing and markers on the frames of one trace stream, for one client.
 
@@ -676,6 +677,7 @@ struct Settings {
   bool stop_on_fail = false;              // a failing frame stops the device's continuous run
   std::optional<TimeDomainSpec> time_domain = std::nullopt; // the time domain transform; nullopt: off
   std::vector<TransducerSpec> transducers = {}; // the transducer chain, up to 8 factors
+  std::optional<SpectrumSpec> spectrum = std::nullopt; // a computed spectrum stream's settings; nullopt: the defaults
 
   /**
    * Whether two settings are the same rule.

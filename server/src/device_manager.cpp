@@ -72,6 +72,7 @@ DeviceManager::Impl::~Impl() {
     if (entry->runner != nullptr) {
       entry->runner->close(); // the destructor took the entry out of the table, so it closes the runner
     }
+    entry->spectra.clear();
   }
   std::scoped_lock const lock{mutex};
   for (auto &[id, client] : clients) {

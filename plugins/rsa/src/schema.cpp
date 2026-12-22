@@ -386,11 +386,11 @@ Schema RsaDevice::build_iq_schema(Schema schema) const {
            id == "vbw.enabled" || id == "unit.power" || id == "display.range" || id == "detector" || id == "continuous";
   });
   std::vector<Parameter> stream_parameters;
-  auto center = make_parameter("iq.center", "Center", "the center frequency of the IQ stream.", Type::real, Access::read_write, "Hz", true, "");
+  auto center = make_parameter("iq.center", "Center", "the center frequency of the IQ stream.", Type::real, Access::read_write, "Hz", true, "iq.center");
   center.ranges = {Range{.min = min_center_hz, .max = max_center_hz, .step = 0}};
   stream_parameters.push_back(std::move(center));
   auto rate = make_parameter("iq.sample_rate", "Sample rate", "the sample rate, 56 MS/s / 2^N; a write sets the widest bandwidth of the rate.",
-                             Type::real, Access::read_write, "Hz", true, "");
+                             Type::real, Access::read_write, "Hz", true, "iq.sample_rate");
   for (int step = stream_rate_steps - 1; step >= 0; --step) { // ascending
     rate.allowed.push_back(stream_max_rate_hz / static_cast<double>(1U << static_cast<unsigned>(step)));
   }

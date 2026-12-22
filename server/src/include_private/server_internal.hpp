@@ -124,6 +124,11 @@ struct FrameStats {
   }
 };
 
+struct SpectrumJob;
+
+// The `input_warning` header field of one frame's warning (watch.cpp).
+[[nodiscard]] nlohmann::json input_warning_json(measure::InputWarning const &warning);
+
 class DeviceManager::Impl {
 public:
   // One connected client and its queue.
@@ -143,6 +148,9 @@ public:
     std::string busy_note;
     std::optional<steady_time> unresponsive_since;
     device::Value plugin_calibration; // what the plugin itself last reported as `vna.calibration`
+    // The schema the spectrum threads read IQ frames with, and the one layer 2 reads their results with.
+    std::shared_ptr<device::Schema const> schema_of_iq;
+    std::shared_ptr<device::Schema const> spectrum_schema;
   };
 
   // A request waiting for the result of a device.open.
@@ -253,6 +261,8 @@ public:
     std::vector<std::function<void()>> after_close;
     // Layer 2: the processor of each client and trace stream that has settings.
     std::map<std::pair<ClientId, device::Id>, measure::Processor> measures;
+    // The computed spectra of the IQ streams (spectrum.cpp); cleared without the mutex once the runner is closed.
+    std::vector<std::shared_ptr<SpectrumJob>> spectra;
     // Layer 2: the memory of each client and trace stream the fan-out has delivered a frame of.
     std::map<std::pair<ClientId, device::Id>, measure::Memory> memories;
     // The device's last frame per stream, the raw one, for the measure.load check's channel units.
@@ -434,6 +444,12 @@ public:
   void on_busy(DeviceEntry &entry, std::optional<steady_time> until, std::string note);
   void on_unresponsive(DeviceEntry &entry, std::optional<steady_time> since);
   void on_progress(DeviceEntry &entry, device::OperationId operation, double fraction, std::string note);
+
+  // The computed spectra of IQ streams (spectrum.cpp).
+  void feed_spectra(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame,
+                    std::vector<std::shared_ptr<SpectrumJob>> &retired);
+  void run_spectrum(std::stop_token const &stop, DeviceEntry &entry, SpectrumJob &job);
+  void deliver_spectrum(DeviceEntry &entry, SpectrumJob const &job, std::shared_ptr<device::Frame const> const &frame);
 
   // Layer 2: measure.set, measure.reset and the memory methods, and the processed frames (measure_requests.cpp).
   void do_measure(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,

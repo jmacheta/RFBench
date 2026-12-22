@@ -157,6 +157,7 @@ struct Stream {
   StreamKind kind = StreamKind::trace;
   std::vector<Id> channels; // the channels every frame of the stream carries, in this order
   std::string group;
+  Id source;                // a trace stream the server computes from the `iq` stream of this id; "" for the device's own
 };
 
 // A box of the panel; parent "" = top level; display order = schema order.

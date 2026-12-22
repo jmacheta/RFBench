@@ -17,6 +17,7 @@ add_library(rfbench_server STATIC
   src/write_action.cpp
   src/calibration.cpp
   src/measure_requests.cpp
+  src/spectrum.cpp
   src/request_log.cpp
   src/http_server.cpp
   src/logging.cpp
