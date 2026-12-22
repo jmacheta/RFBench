@@ -109,6 +109,7 @@ public:
     return schema;
   }
 
+  using Device::read;
   Result<Values> read(std::span<const Id> ids, [[maybe_unused]] Progress &progress) override {
     if (ids.empty()) {
       return snapshot();

@@ -103,6 +103,7 @@ public:
     return schema;
   }
 
+  using Device::read;
   Result<Values> read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) override {
     std::vector<Id> wanted{ids.begin(), ids.end()};
     if (wanted.empty()) { // the tables are read by id only

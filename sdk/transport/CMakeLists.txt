@@ -52,6 +52,6 @@ endif ()
 
 if (RFBENCH_TESTS)
   add_executable(rfbench_ut_transport tests/ut_transport.cpp)
-  target_link_libraries(rfbench_ut_transport PRIVATE rfbench_transport GTest::gtest_main)
+  target_link_libraries(rfbench_ut_transport PRIVATE rfbench_transport rfbench_test_support GTest::gtest_main)
   gtest_discover_tests(rfbench_ut_transport)
 endif ()

@@ -40,7 +40,7 @@ if (RFBENCH_TESTS)
     VERBATIM
   )
   add_executable(rfbench_ut_remote tests/ut_remote.cpp)
-  target_link_libraries(rfbench_ut_remote PRIVATE rfbench_remote rfbench_server civetweb-c-library GTest::gtest_main)
+  target_link_libraries(rfbench_ut_remote PRIVATE rfbench_remote rfbench_server rfbench_test_support civetweb-c-library GTest::gtest_main)
   target_compile_definitions(rfbench_ut_remote PRIVATE RFBENCH_UT_REMOTE_SERVER_PLUGINS="${server_plugins}")
   add_dependencies(rfbench_ut_remote rfbench_remote_server_plugins)
   gtest_discover_tests(rfbench_ut_remote)

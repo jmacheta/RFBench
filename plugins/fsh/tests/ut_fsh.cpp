@@ -25,17 +25,13 @@
 #include <thread>
 #include <vector>
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include <gtest/gtest.h>
 
 #include "spy.hpp"
 
 #include "rfbench/device/plugin.hpp"
+#include "rfbench/test_support/posix.hpp"
 
 #include "rfbench/plugins/fsh/fsh_device.hpp"
 
@@ -614,7 +610,7 @@ public:
     for (auto &handler : handlers) {
       handler.join();
     }
-    ::close(listener);
+    rfbench::test_support::close_socket(listener);
   }
   Loopback(Loopback const &) = delete;
   Loopback &operator=(Loopback const &) = delete;
@@ -632,8 +628,8 @@ private:
   void accept_loop() const {
     while (!stop_requested.load()) {
       pollfd wanted{.fd = listener, .events = POLLIN, .revents = 0};
-      if (::poll(&wanted, 1, 20) > 0) {
-        int const client_fd = ::accept(listener, nullptr, nullptr);
+      if (poll(&wanted, 1, 20) > 0) {
+        auto const client_fd = ::accept(listener, nullptr, nullptr);
         if (client_fd >= 0) {
           ++connection_count;
           handlers.emplace_back([this, client_fd] { serve(client_fd); });
@@ -641,15 +637,15 @@ private:
       }
     }
   }
-  void serve(int client_fd) const {
+  void serve(rfbench::test_support::socket_t client_fd) const {
     std::string pending;
     while (!stop_requested.load()) {
       pollfd wanted{.fd = client_fd, .events = POLLIN, .revents = 0};
-      if (::poll(&wanted, 1, 20) <= 0) {
+      if (poll(&wanted, 1, 20) <= 0) {
         continue;
       }
       std::array<char, 256> buffer{};
-      auto const got = ::read(client_fd, buffer.data(), buffer.size());
+      auto const got = ::recv(client_fd, buffer.data(), static_cast<int>(buffer.size()), 0);
       if (got <= 0) {
         break;
       }
@@ -663,15 +659,15 @@ private:
         }
         if (line == "*IDN?" && !reply.empty()) {
           std::string const answer = reply + "\n";
-          (void)::write(client_fd, answer.data(), answer.size());
+          (void)::send(client_fd, answer.data(), static_cast<int>(answer.size()), 0);
         }
       }
     }
-    ::close(client_fd);
+    rfbench::test_support::close_socket(client_fd);
   }
 
   std::string reply;
-  int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+  rfbench::test_support::socket_t listener = ::socket(AF_INET, SOCK_STREAM, 0);
   std::uint16_t bound_port = 0;
   std::atomic<bool> stop_requested{false};
   mutable std::atomic<int> connection_count{0};

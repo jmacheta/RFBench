@@ -31,10 +31,10 @@ void destroy(rfbench::device::Driver *driver) { delete driver; }
 
 } // namespace
 
-extern "C" __attribute__((visibility("default"))) rfbench::device::PluginRecord const *rfbench_plugin_entry() {
+extern "C" RFBENCH_PLUGIN_EXPORT rfbench::device::PluginRecord const *rfbench_plugin_entry() {
   static rfbench::device::PluginRecord const record{.abi_version = rfbench::device::abi_version + 1,
-                                                    .glibcxx_release = static_cast<std::uint32_t>(_GLIBCXX_RELEASE),
-                                                    .glibcxx_cxx11_abi = static_cast<std::uint32_t>(_GLIBCXX_USE_CXX11_ABI),
+                                                    .glibcxx_release = static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_RELEASE),
+                                                    .glibcxx_cxx11_abi = static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_CXX11_ABI),
                                                     .glibcxx_debug = RFBENCH_PLUGIN_GLIBCXX_DEBUG,
                                                     .cplusplus = static_cast<std::uint64_t>(__cplusplus),
                                                     .create = &create,

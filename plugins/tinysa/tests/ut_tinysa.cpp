@@ -433,6 +433,9 @@ TEST(TinySa, TheTinySaModuleLoads) {
 }
 
 TEST(TinySa, ATinySaIsDiscoveredByUsbIdAndProduct) {
+#ifdef _WIN32
+  GTEST_SKIP() << "the ports come from a made-up sysfs tree; Windows asks SetupAPI";
+#endif
   DiscoveryContext context;
   context.serial_ports =
       transport::list_usb_serial_ports(std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / "sysfs"); // the fake tree
@@ -448,6 +451,9 @@ TEST(TinySa, ATinySaIsDiscoveredByUsbIdAndProduct) {
 
 // Newer firmware enumerates under the tinysa.org ID with a unit serial, which discovery reports.
 TEST(TinySa, ATinySaWithTheTinysaOrgUsbIdIsDiscoveredWithItsSerial) {
+#ifdef _WIN32
+  GTEST_SKIP() << "the ports come from a made-up sysfs tree; Windows asks SetupAPI";
+#endif
   DiscoveryContext context;
   context.serial_ports = transport::list_usb_serial_ports(std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / "sysfs-tinysa-org");
   ASSERT_EQ(context.serial_ports.size(), 1U);
@@ -462,6 +468,9 @@ TEST(TinySa, ATinySaWithTheTinysaOrgUsbIdIsDiscoveredWithItsSerial) {
 // A configured tinysa: address is listed under that exact address when its resolved path is a matching port; other
 // ports and other plugins' addresses are not listed, and two configured addresses for one port list the first only.
 TEST(TinySa, ATinySaListsAConfiguredAddressByItsSysfsIdentity) {
+#ifdef _WIN32
+  GTEST_SKIP() << "the ports come from a made-up sysfs tree; Windows asks SetupAPI";
+#endif
   DiscoveryContext context;
   context.serial_ports = transport::list_usb_serial_ports(std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / "sysfs");
   ASSERT_EQ(context.serial_ports.size(), 3U);
@@ -1452,7 +1461,7 @@ struct ControlWrite {
   Id id;
   Value value;
 };
-constexpr std::array<ControlWrite, 15> control_writes = {{
+const std::array<ControlWrite, 15> control_writes = {{
     {.id = Id{"ext_gain"}, .value = Value{5.0}},
     {.id = Id{"ext_gain"}, .value = Value{150.0}},
     {.id = Id{"lna2"}, .value = Value{"3"}},

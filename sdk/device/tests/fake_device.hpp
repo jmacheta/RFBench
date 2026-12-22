@@ -211,6 +211,7 @@ public:
 
   Schema schema() override { return schema_fn ? schema_fn() : Schema{}; }
 
+  using Device::read;
   Result<Values> read(std::span<const Id> ids, Progress &progress) override {
     return read_fn ? read_fn(ids, progress) : Values{};
   }

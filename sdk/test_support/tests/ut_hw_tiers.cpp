@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include "rfbench/test_support/hw_tiers.hpp"
+#include "rfbench/test_support/posix.hpp"
 
 // NOLINTBEGIN(concurrency-mt-unsafe): the tests are single-threaded and own the two variables they set and unset
 namespace {

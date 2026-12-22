@@ -94,6 +94,7 @@ public:
     return session->mirror.schema;
   }
 
+  using device::Device::read;
   device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override {
     json params = target();
     params["ids"] = std::vector<device::Id>(ids.begin(), ids.end());

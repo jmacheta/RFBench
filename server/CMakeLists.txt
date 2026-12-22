@@ -40,7 +40,7 @@ if (RFBENCH_TESTS)
   rfbench_add_plugin(evtest SOURCES tests/evtest_plugin.cpp OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   add_executable(rfbench_ut_server tests/ut_server.cpp tests/ut_rfb.cpp tests/ut_server_calibration.cpp)
   # The calibration tests compare corrected frames with the simulated device under test, so they link its model.
-  target_link_libraries(rfbench_ut_server PRIVATE rfbench_server rfbench_sim GTest::gtest_main civetweb-c-library)
+  target_link_libraries(rfbench_ut_server PRIVATE rfbench_server rfbench_sim rfbench_test_support GTest::gtest_main civetweb-c-library)
   target_include_directories(rfbench_ut_server PRIVATE ${CMAKE_SOURCE_DIR}/plugins/sim/src/include_private)
   # The tests reach the sim plugin the way the server does: a module in a plugin directory, never a linked device. The
   # Rfb suite runs the rfb binary as a child process.
@@ -65,7 +65,7 @@ if (RFBENCH_TESTS)
 
   add_executable(rfbench_ut_http tests/ut_http.cpp)
   # The tests speak civetweb's client API, so they include and link civetweb themselves.
-  target_link_libraries(rfbench_ut_http PRIVATE rfbench_server GTest::gtest_main civetweb-c-library)
+  target_link_libraries(rfbench_ut_http PRIVATE rfbench_server rfbench_test_support GTest::gtest_main civetweb-c-library)
   target_compile_definitions(rfbench_ut_http PRIVATE RFBENCH_UT_HTTP_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_sim>")
   add_dependencies(rfbench_ut_http rfbench_plugin_sim)
   gtest_discover_tests(rfbench_ut_http)

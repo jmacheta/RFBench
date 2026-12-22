@@ -27,6 +27,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
 
+#include "rfbench/test_support/posix.hpp"
 #include "sim_internal.hpp"
 
 namespace {
@@ -41,10 +42,10 @@ constexpr auto limit = std::chrono::seconds(10);
 class CalibrationTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    data = std::filesystem::temp_directory_path() / ("rfbench_cal_" + std::to_string(::getpid()) + "_" +
+    data = std::filesystem::temp_directory_path() / ("rfbench_cal_" + std::to_string(getpid()) + "_" +
                                                      ::testing::UnitTest::GetInstance()->current_test_info()->name());
     std::filesystem::remove_all(data);
-    ::setenv("XDG_DATA_HOME", data.c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
+    setenv("XDG_DATA_HOME", data.string().c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
     manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS},
                                               std::vector<std::string>{"sim:ecal"});
     client = hello();

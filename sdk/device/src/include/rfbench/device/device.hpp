@@ -8,6 +8,7 @@
 #include <expected>
 #include <filesystem>
 #include <map>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <span>
@@ -307,6 +308,12 @@ public:
    * @return the values, or why the read failed
    */
   virtual Result<Values> read(std::span<const Id> ids, Progress &progress) = 0;
+
+  // read with the ids written in braces, which a std::span takes only with a C++26 library; a derived class names it with
+  // `using Device::read;`.
+  Result<Values> read(std::initializer_list<Id> ids, Progress &progress) {
+    return read(std::span<const Id>{ids.begin(), ids.size()}, progress);
+  }
 
   /**
    * Applies the changes in order and reads back what they can affect; a rejected entry does not undo the applied ones.
