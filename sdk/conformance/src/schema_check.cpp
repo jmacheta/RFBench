@@ -80,6 +80,16 @@ std::vector<TagRow> const &tag_table() {
       {"vna.if_bandwidth", {{"if_bandwidth", "Hz"}}, 1},
       {"vna.parameters", {{"s_parameters.select", ""}}, 1},
       {"vna.calibration", {{"calibration.active", ""}}, 1},
+      {"ecal.port_standard", {{"port[n].standard", ""}}, 0},
+      {"ecal.stable", {{"temperature.stable", ""}}, 0},
+      {"ecal.coefficient_set", {{"coefficients.set", ""}}, 0},
+      {"ecal.coefficients",
+       {{"coefficients.p1_open", ""}, {"coefficients.p1_short", ""}, {"coefficients.p1_load", ""}, {"coefficients.p2_open", ""},
+        {"coefficients.p2_short", ""}, {"coefficients.p2_load", ""}, {"coefficients.p3_open", ""}, {"coefficients.p3_short", ""},
+        {"coefficients.p3_load", ""}, {"coefficients.p4_open", ""}, {"coefficients.p4_short", ""}, {"coefficients.p4_load", ""},
+        {"coefficients.p12_through", ""}, {"coefficients.p13_through", ""}, {"coefficients.p14_through", ""}, {"coefficients.p23_through", ""},
+        {"coefficients.p24_through", ""}, {"coefficients.p34_through", ""}},
+       0},
   };
   return table;
 }

@@ -322,6 +322,10 @@ Result<void> LibreVnaDevice::send_setting_packet(Packet const &packet, WriteStat
 Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
   std::vector<std::size_t> generator_indices; // the entries the Generator packet sets; a Nack refuses them
   std::vector<std::size_t> reference_indices; // the entries the Reference packet sets
+  // The copies of the two packets' entries: a refused packet leaves the device as it was, and the copies with it.
+  ModeSettings const held = active();
+  std::string const held_clock = clock_source;
+  std::string const held_output = reference_output;
   for (std::string_view const id : entry_order) {
     auto const found = state.find(id);
     if (!found.has_value()) {
@@ -347,10 +351,17 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
     if (auto const done = send_setting_packet(generator_packet(), state, generator_indices); !done.has_value()) {
       return done;
     }
+    if (state.results.at(generator_indices.front()).outcome == Outcome::rejected) {
+      active() = held;
+    }
   }
   if (!reference_indices.empty()) {
     if (auto const done = send_setting_packet(reference_packet(), state, reference_indices); !done.has_value()) {
       return done;
+    }
+    if (state.results.at(reference_indices.front()).outcome == Outcome::rejected) {
+      clock_source = held_clock;
+      reference_output = held_output;
     }
   }
   return {};

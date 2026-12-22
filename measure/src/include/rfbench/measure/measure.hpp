@@ -633,7 +633,7 @@ struct TransducerSpec {
 };
 
 // A frame with the transducer chain applied.
-struct Corrected {
+struct TransducedFrame {
   std::shared_ptr<device::Frame const> frame; // the input itself when the chain does not apply
   bool applied = false;                       // whether the chain applies to the frame
   std::vector<std::string> warnings;          // why points have no value
@@ -658,7 +658,7 @@ struct TransducerSum {
  *
  * @return the corrected frame, or the input itself when no factor is enabled or the frame has no frequency
  */
-[[nodiscard]] Corrected apply_transducers(std::shared_ptr<device::Frame const> const &frame,
+[[nodiscard]] TransducedFrame apply_transducers(std::shared_ptr<device::Frame const> const &frame,
                                           device::Schema const &schema, std::vector<TransducerSpec> const &chain,
                                           TransducerSum *sum = nullptr);
 
@@ -989,7 +989,7 @@ public:
    *
    * @return the corrected frame
    */
-  [[nodiscard]] Corrected correct(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema) {
+  [[nodiscard]] TransducedFrame correct(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema) {
     return apply_transducers(raw, schema, current.transducers, &transducer_sum);
   }
 

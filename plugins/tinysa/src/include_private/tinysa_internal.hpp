@@ -213,7 +213,9 @@ private:
   device::Result<std::string> read_prompt(device::Progress &progress, std::chrono::milliseconds timeout);
   device::Result<void> drain_stale_input(device::Progress &progress);
 
-  device::Result<bool> read_scan(device::Progress &progress); // true: the prompt arrived; false: pause or idle ended the wait
+  // true: the prompt arrived; false: pause or idle ended the wait, or for a command the scan waits for its trigger
+  device::Result<bool> read_scan(device::Progress &progress, bool for_command = false);
+  void extend_overdue_scan(SteadyTime now, device::Progress &progress);
   device::Result<std::optional<device::Frame>> finish_scan(device::Progress &progress); // the pending scan's frame, none when no scan
   device::Result<void> start_scan(device::Progress &progress);
   void record_duration(Scan const &finished);

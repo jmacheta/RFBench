@@ -742,7 +742,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
     return std::nullopt;
   }
   // The transducer chain corrects the device's trace before anything else reads it.
-  Corrected const corrected = correct(raw, schema);
+  TransducedFrame const corrected = correct(raw, schema);
   std::shared_ptr<device::Frame const> const &frame = corrected.frame;
   Result result;
   result.transducer_warnings = corrected.warnings;
