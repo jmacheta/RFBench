@@ -86,14 +86,13 @@ Drag panels to rearrange, tab groups in the tile workspace. Only when asked for.
 
 ### Q9b — Transducer chain in layer 2
 
-Tables (antenna, cable, LISN, preamp) summed on a common grid, unit change dBµV to dBµV/m, applied to a raw trace,
-checked against the FSH's own transducer. Research: [EMI](research/emi.md) and [measurements](research/measurements.md).
+Compare with the FSH's own transducer on the bench. Needs the FSH.
 
 ### Q9e — EMI scan on peak
 
 Scan table (ranges, step, RBW, preview detector), standard limit lines (CISPR 32 A/B, CISPR 11, FCC 15), peak search
-with margin, suspect list, report (JSON, CSV, HTML) on traces the devices already deliver. Depends on Q9b; uses the
-tile export. Open question: the limit and report file formats — our own JSON/CSV or an import of vendor files (R&S `.abslim`,
+with margin, suspect list, report (JSON, CSV, HTML) on traces the devices already deliver, corrected by the
+[transducer chain](measurement.md#transducers); uses the tile export. Open question: the limit and report file formats — our own JSON/CSV or an import of vendor files (R&S `.abslim`,
 `.rellim`, Keysight `.lim`/CSV) — is undecided. Open question: which standard sets come first (CISPR 32 class B and FCC
 15 conducted and radiated, or CISPR 11/25 too); the limit tables would be encoded from the standard text, which the
 owner must have or accept from memory (unverified in the research).

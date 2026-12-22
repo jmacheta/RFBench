@@ -527,8 +527,8 @@ std::optional<std::string> check_time_domain(TimeDomainSpec const &spec) {
 }
 
 /**
- * The checks of the VNA settings: the smoothing share, the delay aperture with its span rule, the ripple tables and the
- * time domain.
+ * The checks of the VNA settings: the smoothing share, the delay aperture with its span rule, the transducer chain, the
+ * ripple tables and the time domain.
  *
  * @param settings the settings to check
  * @param window the device's last frame window, nullopt when none is known
@@ -554,6 +554,9 @@ std::optional<std::string> check_vna(Settings const &settings, std::optional<std
     if (auto const why = check_time_domain(settings.time_domain.value()); why.has_value()) {
       return why;
     }
+  }
+  if (auto why = check_transducers(settings.transducers); why.has_value()) {
+    return why;
   }
   return check_ripple(settings.ripple, window);
 }
@@ -638,7 +641,8 @@ bool active(Settings const &settings) {
       settings.time_domain.has_value() && settings.time_domain->mode != "off";
   return processing || !settings.markers.empty() || !settings.memory_math.empty() || settings.measurement.has_value() ||
          !settings.limits.empty() || settings.smoothing > 0 || !settings.ripple.empty() ||
-         settings.delay_aperture != DelayAperture{} || time_domain_on;
+         settings.delay_aperture != DelayAperture{} || time_domain_on ||
+         !settings.transducers.empty();
 }
 
 std::optional<std::size_t> Memory::slot_of(std::string const &name) {
@@ -673,6 +677,24 @@ void Processor::configure(Settings settings) {
       state.held_provenance.clear();
     } else if (old.mode != spec.mode || old.source != spec.source || old.count != spec.count) {
       state = TraceState{};
+    }
+  }
+  // A changed chain restarts the averages and holds like a changed device setting; a view stays frozen.
+  auto const enabled = [](std::vector<TransducerSpec> const &chain) {
+    std::vector<std::pair<TransducerKind, std::vector<TransducerPoint>>> out;
+    for (auto const &factor : chain) {
+      if (factor.enabled) {
+        out.emplace_back(factor.kind, factor.points);
+      }
+    }
+    return out;
+  };
+  if (enabled(current.transducers) != enabled(settings.transducers)) {
+    transducer_sum = {};
+    for (auto [index, spec] : enumerate(settings.traces)) {
+      if (spec.mode != TraceMode::view) {
+        states[static_cast<std::size_t>(index)] = TraceState{};
+      }
     }
   }
   std::vector<std::optional<double>> kept(settings.markers.size());
@@ -713,15 +735,20 @@ void Processor::advance(TraceState &state, device::Frame const &frame, device::C
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): one pass delivers the traces, assembles the frame, applies the math and places the markers; the steps keep their order
-std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> const &frame,
+std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> const &raw,
                                          device::Schema const &schema, std::uint64_t settings_sequence,
                                          Memory const *memory) {
-  if (frame == nullptr || !frame->complete || frame->y.has_value() || frame->settings_sequence < settings_sequence) {
+  if (raw == nullptr || !raw->complete || raw->y.has_value() || raw->settings_sequence < settings_sequence) {
     return std::nullopt;
   }
+  // The transducer chain corrects the device's trace before anything else reads it.
+  Corrected const corrected = correct(raw, schema);
+  std::shared_ptr<device::Frame const> const &frame = corrected.frame;
   Result result;
+  result.transducer_warnings = corrected.warnings;
   result.frame = frame;
-  std::string const provenance = device::to_json(frame->provenance).dump();
+  // The device's own provenance restarts holds: the chain's entry carries factor names, and a rename changes no value.
+  std::string const provenance = device::to_json(raw->provenance).dump();
   // One channel per non-blank trace whose source the frame carries, in trace-number order, then the raw channels no
   // non-blank trace sources.
   std::vector<device::Channel> delivered;
@@ -893,6 +920,8 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
         entry.math_reason = std::move(reason);
       } else if (std::holds_alternative<std::vector<std::complex<float>>>(channel.data)) {
         entry.math_reason = "the trace math does not apply to a complex channel";
+      } else if (target->unit != channel.unit) {
+        entry.math_reason = "the units of the two traces differ";
       } else {
         math_channel(channel, *target, sum);
       }

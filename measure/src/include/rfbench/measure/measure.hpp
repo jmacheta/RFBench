@@ -596,6 +596,72 @@ struct LimitsReport {
   bool operator==(LimitsReport const &other) const = default;
 };
 
+// What a transducer factor is: a loss (cable, LISN, attenuator) is added, a gain (preamplifier) subtracted, an antenna
+// factor in dB(1/m) added, the level becoming dBµV/m.
+enum class TransducerKind : std::uint8_t { loss, gain, antenna };
+
+// One point of a transducer table.
+struct TransducerPoint {
+  double f = 0;  // Hz, above 0
+  double db = 0; // the factor at f, dB
+
+  /**
+   * Whether two points are the same.
+   *
+   * @param other the other point
+   *
+   * @return true when f and db are equal
+   */
+  bool operator==(TransducerPoint const &other) const = default;
+};
+
+// One transducer factor of a stream's chain.
+struct TransducerSpec {
+  std::string name;
+  bool enabled = true;
+  TransducerKind kind = TransducerKind::loss;
+  std::vector<TransducerPoint> points; // ascending in f
+
+  /**
+   * Whether two factors are the same.
+   *
+   * @param other the other factor
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(TransducerSpec const &other) const = default;
+};
+
+// A frame with the transducer chain applied.
+struct Corrected {
+  std::shared_ptr<device::Frame const> frame; // the input itself when the chain does not apply
+  bool applied = false;                       // whether the chain applies to the frame
+  std::vector<std::string> warnings;          // why points have no value
+};
+
+// The summed factors of a chain at each point of one axis, kept between frames; cleared when the chain changes.
+struct TransducerSum {
+  std::vector<double> coords; // the points' frequencies the sum holds for, Hz
+  std::vector<double> db;     // the sum at each, NaN where a table has no value
+};
+
+/**
+ * Applies the enabled factors of a transducer chain to the real channels of a 1-D frame: each factor is interpolated
+ * linearly in dB over log f, at each point of a Hz axis or, on a zero-span frame (x in s), at the provenance's center
+ * frequency. A point outside a factor's table has no value (NaN). With an antenna factor the level becomes dBµV (50 Ω)
+ * first and the unit dBµV/m. The corrected frame's provenance carries a `transducers` entry naming the factors.
+ *
+ * @param frame the device's frame
+ * @param schema the device's schema, for the tag of the center frequency
+ * @param chain the factors
+ * @param sum the chain's sum kept from the frame before, refreshed when the axis differs; nullptr: not kept
+ *
+ * @return the corrected frame, or the input itself when no factor is enabled or the frame has no frequency
+ */
+[[nodiscard]] Corrected apply_transducers(std::shared_ptr<device::Frame const> const &frame,
+                                          device::Schema const &schema, std::vector<TransducerSpec> const &chain,
+                                          TransducerSum *sum = nullptr);
+
 // What one client asked for on one stream.
 struct Settings {
   std::array<TraceSpec, 6> traces = default_traces(); // the layer-2 traces 1–6
@@ -609,6 +675,7 @@ struct Settings {
   std::vector<RippleTableSpec> ripple;    // the stream's ripple tables, up to 8
   bool stop_on_fail = false;              // a failing frame stops the device's continuous run
   std::optional<TimeDomainSpec> time_domain = std::nullopt; // the time domain transform; nullopt: off
+  std::vector<TransducerSpec> transducers = {}; // the transducer chain, up to 8 factors
 
   /**
    * Whether two settings are the same rule.
@@ -708,6 +775,7 @@ struct Result {
   std::map<device::Id, std::vector<double>> delay;  // the group delay of each complex channel id, in s
   std::map<device::Id, std::vector<double>> unwrap; // the unwrapped phase of each complex channel id, in °
   std::optional<TimeDomainResult> time_domain;      // the time domain's result, when the settings turn it on
+  std::vector<std::string> transducer_warnings;     // why points of the corrected trace have no value
 };
 
 // The state of an input level warning.
@@ -902,16 +970,28 @@ public:
   /**
    * Processes one frame of the stream.
    *
-   * @param frame the device's frame
+   * @param raw the device's frame
    * @param schema the device's schema, for the tags of the provenance
    * @param settings_sequence the device's current settings sequence; older frames are not used
    * @param memory the client's memory of the stream, for the trace math and the markers on a memory; nullptr: none
    *
    * @return the result, or nullopt when the frame is not used (incomplete, 2-D or older than the settings)
    */
-  [[nodiscard]] std::optional<Result> process(std::shared_ptr<device::Frame const> const &frame,
+  [[nodiscard]] std::optional<Result> process(std::shared_ptr<device::Frame const> const &raw,
                                               device::Schema const &schema, std::uint64_t settings_sequence,
                                               Memory const *memory = nullptr);
+
+  /**
+   * Applies the stream's transducer chain to a frame, as process() does before anything else.
+   *
+   * @param raw the device's frame
+   * @param schema the device's schema
+   *
+   * @return the corrected frame
+   */
+  [[nodiscard]] Corrected correct(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema) {
+    return apply_transducers(raw, schema, current.transducers, &transducer_sum);
+  }
 
   /**
    * The last frame layer 2 delivered for the client, before the trace math.
@@ -950,6 +1030,7 @@ private:
                       std::string const &provenance);
 
   Settings current;
+  TransducerSum transducer_sum;
   std::vector<std::optional<double>> pinned; // per marker: the x a marker that does not track stays at, once found
   std::array<TraceState, 6> states;
   std::shared_ptr<device::Frame const> processed; // the last frame delivered for the client, before the math

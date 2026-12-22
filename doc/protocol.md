@@ -42,7 +42,7 @@ call was not carried out; a write entry the device refused is not an error but a
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}`; controller only |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}`; controller only |
 | `operation.cancel` | `{"operation"}` | `{}` |
-| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail"}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
+| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail", "transducers": [...]}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream, of every trace |
 | `measure.store` | `{"device", "stream", "slot", "trace"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
 | `measure.clear` | `{"device", "stream", "slot"}` | `{}`; empties the slot |
@@ -52,6 +52,8 @@ call was not carried out; a write entry the device refused is not an error but a
 | `measure.limit.export` | `{"device", "stream", "id", "format"}` | `{"file": "<base64>"}`; the line `id` as JSON (its `measure.set` limit object) or CSV (`format`, `json` the default, or `csv`) ([Limit files](#limit-files)) |
 | `measure.ripple.import` | `{"device", "stream", "file": "<base64>"}` | `{"ripple": [...]}`; parses the file — JSON (one table object or an array of them) or CSV, sniffed by the first non-blank byte (`{` or `[` is JSON, any other CSV) — merges its tables into the client's settings of the stream (a table whose id is held replaces it, the rest append), checks them and answers with the effective list ([Ripple files](#ripple-files)) |
 | `measure.ripple.export` | `{"device", "stream", "id", "format"}` | `{"file": "<base64>"}`; the table `id` as JSON (its `measure.set` ripple object) or CSV (`format`, `json` the default, or `csv`) ([Ripple files](#ripple-files)) |
+| `measure.transducer.import` | `{"device", "stream", "file": "<base64>"}` | `{"transducers": [...]}`; parses the file (JSON or CSV), merges its factors into the client's chain of the stream by name, checks it and answers with the effective chain ([Transducer files](#transducer-files)) |
+| `measure.transducer.export` | `{"device", "stream", "name", "format"}` | `{"file": "<base64>"}`; the factor `name` as JSON (its `measure.set` object) or CSV (`format`, `json` the default, or `csv`) |
 
 A device id is `<plugin>_<serial>`: the plugin's name and the serial of the device's `devices.discover` entry, with
 every character of the serial outside `[A-Za-z0-9_-]` as `-`, so an id is safe in links and URLs (`fsh_55030`). A device
@@ -93,6 +95,7 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `measure.store`, `measure.clear`, `measure.save`, `measure.load` | `bad_request` when `stream` names no trace stream of the device or `slot` is no `MEM1`–`MEM4`; the file and slot refusals ([Memory slots](#memory-slots)) |
 | `measure.limit.import`, `measure.limit.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and line refusals ([Limit files](#limit-files)); the export also refuses `id is not a string`, `the stream has no limit line <id>` and `format is not json or csv` |
 | `measure.ripple.import`, `measure.ripple.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and table refusals ([Ripple files](#ripple-files)); the export also refuses `id is not a string`, `the stream has no ripple table <id>` and `format is not json or csv` |
+| `measure.transducer.import`, `measure.transducer.export` | `bad_request` when `stream` names no trace stream of the device; `transducers do not apply to an S-parameter stream`; the file, size and factor refusals ([Transducer files](#transducer-files)); the export also refuses `the stream has no transducer <name>` and `format is not json or csv` |
 
 ### Events
 
@@ -164,7 +167,8 @@ safe input, [measurement](measurement.md#input-warning)). Each channel holds `x.
 The server computes markers and trace processing per client ([measurement](measurement.md)). Any client that may watch
 a device may call these methods; the settings belong to the calling client and the device's trace stream, and are dropped
 when the client unwatches the device or disconnects. A frame layer 2 does not use is sent as the device's frame,
-without a `measure` header.
+without a `measure` header — unless the client has a transducer chain: then it is sent corrected, with a `measure` header
+of empty `traces` and `markers` and the `transducers` entry.
 
 `measure.set` replaces the client's settings of one stream:
 
@@ -184,7 +188,17 @@ without a `measure` header.
 | `delay_aperture_unit` | `pts` (the default) or `hz`: what `delay_aperture` counts |
 | `ripple` | array, default empty: the stream's [ripple tables](measurement.md#ripple-limits), up to 8; each `{"id", "name", "trace_no", "format", "bands"}`: `id` a non-empty string, unique in the list; `name` the display name (optional); `trace_no` (integer 1–6, default 1); `format` one of `logmag` (the default), `phase`, `delay`, `swr`, `mag`, `re`, `im` or `unwrap`; `bands` 1–64 `{"f1", "f2", "max"}` numbers, `f1 < f2` and all finite, the band's edges in the frame's x unit and `max` the ripple limit in the format's unit, at least 0 |
 | `stop_on_fail` | boolean, default false: a failing frame stops the device's continuous run — the server writes the parameter tagged `spectrum.continuous` to `false`, the way the Stop button does, when the schema carries it, it is writable and its value is true ([measurement](measurement.md#limit-lines)) |
+| `transducers` | array, default empty: the stream's [transducer chain](measurement.md#transducers), up to 8; each `{"name", "enabled", "kind", "points"}`: `name` a non-empty string, unique in the list; `enabled` a boolean, default true; `kind` `loss`, `gain` or `antenna` (at most one enabled); `points` 2–1024 `[Hz, dB]` pairs, the frequencies ascending above 0. Refused on an S-parameter stream |
 | `memory_math` | a slot name `MEM1`–`MEM4`, or absent/`null` for none — any other value is refused with `bad_request`: the trace math ([measurement](measurement.md#trace-math)) — data − memory in dB on real channels, data / memory on complex ones — replacing the displayed live trace |
+
+While the chain applies to a frame, its `measure` header carries `transducers`:
+`{"factors": [{"name", "kind"}, …], "revision": <integer>, "warnings": [...]}`: the enabled factors, a number that
+changes when their kinds or points do (a rename keeps it) and why points have no value. The chain's
+refusals read `transducers is not an array`, `a transducer must be an object with the transducer fields`,
+`transducer X: kind is not loss, gain or antenna`, `transducer X: points are not [Hz, dB] pairs`,
+`transducer X: a factor holds 2-1024 points`, `transducer X: the points are not ascending frequencies above 0 with a
+number each`, `a transducer name is empty or used twice`, `more than 8 transducer factors`, `more than one antenna factor
+is enabled` and `transducers do not apply to an S-parameter stream` (X the factor's name).
 
 A marker's `id` is a non-empty string, unique in the list; `kind` is `x`, `peak`, `min`, `next_peak`, `peak_left`,
 `peak_right`, `ndb` or `noise`; `channel` (a channel of the stream; absent, the marker sits on trace `trace_no`'s
@@ -258,7 +272,7 @@ names is refused with `trace_mode is not clear_write, average, max_hold or min_h
 2–10000 with `average_count is not within 2-10000`; a `traces` entry's `count` is checked whatever its mode. A change of
 a trace's mode, source or count restarts that trace's average or hold; a switch to `view` freezes its last result
 instead. Settings whose traces are all `clear_write` or `blank`, without markers, without limit lines, without ripple
-tables, without a measurement, without `memory_math`, with a smoothing of 0, a time domain of `off` and the default
+tables, without a transducer factor, without a measurement, without `memory_math`, with a smoothing of 0, a time domain of `off` and the default
 delay aperture, end the processing: the client receives the
 device's frames again. The kinds and fields are additive: a settings object saved with fewer fields still loads, each
 field it lacks reading as its default — one with only the marker kinds `x`, `peak`, `next_peak` and `ndb` loads, one
@@ -306,6 +320,16 @@ no `trace`, with `the CSV needs a header row`; a `trace` outside 1-6 or no numbe
 within 1-6`; a row that is no `f1,f2,max` with `the CSV row is not f1,f2,max`; and malformed JSON with `the file is not
 JSON`. A table that breaks a rule carries that rule's refusal ([Layer 2](#layer-2)).
 
+### Transducer files
+
+`measure.transducer.import` and `measure.transducer.export` carry a factor as a file, base64-encoded in `file`, under the
+65536-byte cap of the limit files. JSON is one factor object of `measure.set`'s `transducers` or an array of them. CSV is
+one factor: a first row `# kind=<loss|gain|antenna> name=<name>` (the name takes the rest of the row), a second row
+`f,db`, then one `Hz,dB` row per point, numbers plain. A factor without a name takes the lowest free `T<n>`; one whose
+name the stream holds replaces it. The import refuses a malformed file with `the file is not JSON`,
+`the CSV needs a header row`, `the CSV header's kind is not loss, gain or antenna` or `the CSV row is not f,db`, and a
+chain that breaks a rule with that rule's refusal.
+
 ### Memory slots
 
 `measure.store`, `measure.clear`, `measure.save` and `measure.load` act on the memory slots MEM1–MEM4 of one client and
@@ -326,7 +350,8 @@ trace. `measure.load` parses the file — the mode, the trace number and the del
 decoder — and refuses a
 message that is not a frame (a `file` that is not valid base64 included), one whose `stream` is not the stream named in
 the request, one whose channels do not match the stream's — an id that is no channel of the stream, or a unit or
-complex-or-not that differs from the device's last frame on that stream for that id when it has one — or one whose frame
+complex-or-not that differs from the device's last frame on that stream for that id when it has one (the unit of a
+frame whose provenance has `transducers` is not compared: a corrected trace keeps its own) — or one whose frame
 is 2-D (carries a `y` axis), each with the reason; it does not check the x axis (the memory's axis is its own; a mismatch
 with the current
 frames surfaces as the math's refusal). It stores the frame, the mode, the trace number and the delay into the slot and answers
@@ -397,10 +422,10 @@ The header field `measure` of a processed frame:
   and `centre`, the edges and the centre in the frame's x unit, and `offset`, the centre's offset from the span's
   centre; `cnr` — `carrier` and `noise` (the channel's unit), `density` (the noise density, in the channel's unit per
   Hz) and `cn0` in dB; `harmonics` — `fundamental_x`, `harmonics` (one entry per harmonic with `n`, the `x` its level was read
-  at, `level` in dBc and `reason`, `outside span` when it was not searched) and `thd_percent`, `thd_db`; `toi` —
+  at, `level` in dBc and `reason`, `outside span` or `no value` when it was not searched) and `thd_percent`, `thd_db`; `toi` —
   `tone1_x`, `tone1_power`, `tone2_x`, `tone2_power`, `im3_lower` and `im3_upper` (each with `x`, `power` in the
-  channel's unit, `toi`, that side's third-order intercept in the channel's unit, and `reason`, `outside span` when it
-  was not searched); `peak_table` — `peaks`, one `{"x", "y"}` per peak, y in the channel's unit; `burst` — `threshold`
+  channel's unit, `toi`, that side's third-order intercept in the channel's unit, and `reason`, `outside span` or `no value` when
+  it was not searched); `peak_table` — `peaks`, one `{"x", "y"}` per peak, y in the channel's unit; `burst` — `threshold`
   (the on/off threshold level used, in the channel's unit), `off_level` (the off level, in the channel's unit),
   `rise_time` and `fall_time` (the first burst's rise and fall, in s), `width` (the first burst's width, in s),
   `period` and `frequency` (the burst period in s and the repetition frequency in Hz, needing two bursts) and

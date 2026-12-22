@@ -1,6 +1,6 @@
 # Layer 2: trace processing and markers on the frames of a trace stream, linked into the server. The sources are split
 # by concern: the processing with its settings check, the markers, the measurements, the limit lines, the ripple tables,
-# the VNA formats, the time domain and the input warning.
+# the VNA formats, the time domain, the input warning and the transducer chain.
 project(measure LANGUAGES CXX)
 
 add_library(rfbench_measure STATIC
@@ -12,6 +12,7 @@ add_library(rfbench_measure STATIC
   src/formats.cpp
   src/time_domain.cpp
   src/input_warning.cpp
+  src/transducers.cpp
 )
 target_include_directories(
   rfbench_measure

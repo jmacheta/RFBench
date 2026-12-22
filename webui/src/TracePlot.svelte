@@ -353,7 +353,8 @@
    * @return the aligned data
    */
   function uPlotData(current: PlotUnit): uPlot.AlignedData {
-    return [current.data.x, ...current.data.series.map((series) => series.values)];
+    // uPlot skips null only: a NaN at the start of a series would make its autoscaled range NaN.
+    return [current.data.x, ...current.data.series.map((series) => (series.values.includes(NaN) ? Array.from(series.values, (value) => (Number.isNaN(value) ? null : value)) : series.values))];
   }
 
   /** The frame's x value under a pointer event, in the frame's x unit, or null outside the plot area. */

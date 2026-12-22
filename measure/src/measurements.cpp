@@ -43,7 +43,7 @@ constexpr std::string_view zero_span_caveat =
     " rise and fall faster than about 1/RBW are not resolved";
 
 // One channel prepared for the measurements: the x of every point, its level in the unit's dB scale and its linear
-// power, with the frame's x extent.
+// power, with the frame's x extent. A point without a value has level -inf, which wins no search, and power NaN.
 struct Prepared {
   Scale scale = Scale::plain;
   std::vector<double> x;
@@ -105,6 +105,18 @@ bool in_span(Prepared const &prepared, double expected) {
 }
 
 /**
+ * Whether a point has no value.
+ *
+ * @param prepared the prepared channel
+ * @param point the point's index
+ *
+ * @return true for a point without a value
+ */
+bool gap_at(Prepared const &prepared, std::size_t point) {
+  return std::isnan(prepared.power[point]);
+}
+
+/**
  * The index of the highest point within ±window of an expected frequency, or the point nearest it when the window
  * holds none.
  *
@@ -112,13 +124,13 @@ bool in_span(Prepared const &prepared, double expected) {
  * @param expected the frequency, in the frame's x unit
  * @param window the search half-width, in the frame's x unit
  *
- * @return the point's index
+ * @return the point's index, or nullopt when no point there has a value
  */
-std::size_t search_at(Prepared const &prepared, double expected, double window) {
+std::optional<std::size_t> search_at(Prepared const &prepared, double expected, double window) {
   std::optional<std::size_t> best;
   for (auto [index, frequency] : enumerate(prepared.x)) {
     auto const point = static_cast<std::size_t>(index);
-    if (std::abs(frequency - expected) > window) {
+    if (std::abs(frequency - expected) > window || gap_at(prepared, point)) {
       continue;
     }
     if (!best.has_value() || prepared.level[point] > prepared.level[best.value()]) {
@@ -126,10 +138,11 @@ std::size_t search_at(Prepared const &prepared, double expected, double window) 
     }
   }
   if (best.has_value()) {
-    return best.value();
+    return best;
   }
   auto const nearest = std::ranges::min_element(prepared.x, {}, [expected](double value) { return std::abs(value - expected); });
-  return static_cast<std::size_t>(nearest - prepared.x.begin());
+  auto const point = static_cast<std::size_t>(nearest - prepared.x.begin());
+  return gap_at(prepared, point) ? std::nullopt : std::optional<std::size_t>{point};
 }
 
 /**
@@ -171,6 +184,44 @@ double power_crossing(Prepared const &prepared, std::size_t i_below, std::size_t
   }
   double const fraction = (target - below) / (above - below);
   return prepared.x[i_below] + (fraction * (prepared.x[i_above] - prepared.x[i_below]));
+}
+
+/**
+ * Whether a point without a value lies in a window the measurement reads. The searches of harmonics, TOI and the peak
+ * table read none: they pass over such points.
+ *
+ * @param prepared the prepared channel
+ * @param spec the measurement
+ *
+ * @return true when the measurement cannot be taken
+ */
+bool reads_gap(Prepared const &prepared, MeasurementSpec const &spec) {
+  if (spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table") {
+    return false;
+  }
+  auto const within = [&prepared](double low, double high) {
+    return std::ranges::any_of(iota(std::size_t{0}, prepared.x.size()), [&](std::size_t point) {
+      return prepared.x[point] >= low && prepared.x[point] <= high && gap_at(prepared, point);
+    });
+  };
+  // A window of a centre and a width.
+  auto const around = [&within](double centre, double width) { return within(centre - (width / 2), centre + (width / 2)); };
+  double const centre = (spec.start + spec.stop) / 2;
+  if (spec.id == "channel_power") {
+    return within(spec.start, spec.stop);
+  }
+  if (spec.id == "aclr") {
+    return within(spec.start, spec.stop) || std::ranges::any_of(spec.adjacent, [&](auto const &band) {
+             return around(centre - band.offset, band.bandwidth) || around(centre + band.offset, band.bandwidth);
+           });
+  }
+  if (spec.id == "cnr") {
+    return within(spec.start, spec.stop) || around(centre + spec.noise_offset, spec.noise_bandwidth);
+  }
+  if (spec.id == "gate") {
+    return within(spec.gate_start.value_or(prepared.x_min), spec.gate_stop.value_or(prepared.x_max));
+  }
+  return within(prepared.x_min, prepared.x_max); // OBW, burst and AM read the whole frame
 }
 
 /**
@@ -355,9 +406,19 @@ void run_harmonics(MeasurementResult &out, Prepared const &prepared, Measurement
       out.warnings.emplace_back("the fundamental is outside span");
       return;
     }
-    fundamental_at = search_at(prepared, fundamental, spec.window);
+    auto const found = search_at(prepared, fundamental, spec.window);
+    if (!found.has_value()) {
+      out.fundamental_x = fundamental;
+      out.warnings.emplace_back("the trace has no value at the fundamental");
+      return;
+    }
+    fundamental_at = found.value();
   } else {
     fundamental_at = highest_of(prepared);
+    if (gap_at(prepared, fundamental_at)) {
+      out.warnings.emplace_back("the trace has no value at the fundamental");
+      return;
+    }
     fundamental = prepared.x[fundamental_at];
   }
   out.fundamental_x = fundamental;
@@ -373,7 +434,13 @@ void run_harmonics(MeasurementResult &out, Prepared const &prepared, Measurement
       out.harmonics.push_back(std::move(entry));
       continue;
     }
-    std::size_t const point = search_at(prepared, expected, spec.window);
+    auto const found = search_at(prepared, expected, spec.window);
+    if (!found.has_value()) {
+      entry.reason = "no value";
+      out.harmonics.push_back(std::move(entry));
+      continue;
+    }
+    std::size_t const point = found.value();
     entry.x = prepared.x[point];
     entry.level = prepared.level[point] - fundamental_level;
     thd_power += std::pow(10.0, entry.level.value() / 10.0);
@@ -404,7 +471,12 @@ void run_toi_side(ToiSide &side, Prepared const &prepared, MeasurementSpec const
     side.reason = "outside span";
     return;
   }
-  std::size_t const point = search_at(prepared, expected, spec.window);
+  auto const found = search_at(prepared, expected, spec.window);
+  if (!found.has_value()) {
+    side.reason = "no value";
+    return;
+  }
+  std::size_t const point = found.value();
   side.x = prepared.x[point];
   side.power = from_db(prepared.level[point], prepared.scale);
   side.toi = from_db(tone_level + ((tone_level - prepared.level[point]) / 2), prepared.scale);
@@ -432,7 +504,12 @@ void run_toi(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
         out.warnings.emplace_back(std::format("the tone at {} is outside span", frequency));
         return;
       }
-      std::size_t const point = search_at(prepared, frequency, spec.window);
+      auto const at = search_at(prepared, frequency, spec.window);
+      if (!at.has_value()) {
+        out.warnings.emplace_back(std::format("the trace has no value at the tone at {}", frequency));
+        return;
+      }
+      std::size_t const point = at.value();
       tones[static_cast<std::size_t>(position)] = Tone{.x = prepared.x[point], .level = prepared.level[point]};
     }
   } else {
@@ -462,7 +539,8 @@ void run_toi(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
     }
   }
   if (sides.empty()) {
-    out.warnings.emplace_back("both IM3 products are outside span");
+    bool const outside = out.im3_lower.reason == "outside span" && out.im3_upper.reason == "outside span";
+    out.warnings.emplace_back(outside ? "both IM3 products are outside span" : "both IM3 products have no value");
     return;
   }
   out.value = std::ranges::fold_left(sides, 0.0, std::plus<>()) / static_cast<double>(sides.size());
@@ -1169,6 +1247,11 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
     out.warnings.emplace_back("not a real channel");
     return out;
   }
+  if (channel.unit == "dBµV/m" && (spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr" ||
+                                  spec.id == "toi" || spec.id == "gate")) {
+    out.warnings.emplace_back("a power in 50 ohm is not defined for a field strength in dBµV/m");
+    return out;
+  }
   Prepared prepared;
   prepared.scale = scale_of(channel.unit);
   if (prepared.scale == Scale::plain) {
@@ -1179,8 +1262,9 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
   prepared.level.reserve(values->size());
   prepared.power.reserve(values->size());
   for (float const value : *values) {
-    prepared.level.push_back(to_db(value, prepared.scale));
-    prepared.power.push_back(to_power(value, prepared.scale));
+    bool const gap = std::isnan(value);
+    prepared.level.push_back(gap ? -std::numeric_limits<double>::infinity() : to_db(value, prepared.scale));
+    prepared.power.push_back(gap ? std::numeric_limits<double>::quiet_NaN() : to_power(value, prepared.scale));
   }
   if (prepared.x.empty()) {
     out.warnings.emplace_back("the channel holds no points");
@@ -1189,6 +1273,10 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
   auto const [low, high] = std::ranges::minmax(prepared.x);
   prepared.x_min = low;
   prepared.x_max = high;
+  if (reads_gap(prepared, spec)) {
+    out.warnings.emplace_back("the trace has points without a value");
+    return out;
+  }
   Provenance prov = provenance_inputs(frame, schema);
   prov.detector = detector_of(frame, schema, channel.id);
   if (!prov.rbw.has_value()) {
@@ -1201,6 +1289,10 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
       out.warnings.emplace_back("not a zero span");
       return out;
     }
+  }
+  if ((spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table") &&
+      std::ranges::any_of(prepared.power, [](double power) { return std::isnan(power); })) {
+    out.warnings.emplace_back("points without a value are skipped");
   }
   if (spec.id == "channel_power") {
     run_channel_power(out, prepared, spec);
