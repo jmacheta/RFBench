@@ -144,6 +144,7 @@ TEST(LibreVna, ARecordedErrorLineCarriesItsMessageUnderData) {
       message_under_hex = line.find(R"("hex":"the link broke")") != std::string::npos;
     }
   }
+  file.close();
   std::filesystem::remove(path);
   EXPECT_TRUE(saw_error);
   EXPECT_TRUE(message_under_data);

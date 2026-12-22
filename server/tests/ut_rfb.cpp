@@ -129,6 +129,9 @@ private:
 class Rfb : public ::testing::Test {
 protected:
   void SetUp() override {
+#ifdef _WIN32
+    AllocConsole(); // console events reach a child only through a console; it fails harmlessly when there is one
+#endif
     webui = std::filesystem::temp_directory_path() / ("rfbench_ut_rfb_" + std::to_string(static_cast<long>(getpid())));
     std::filesystem::create_directories(webui);
     std::ofstream index{webui / "index.html"};
@@ -168,6 +171,13 @@ protected:
   std::filesystem::path webui;
 };
 
+// The rfb binary as the shell names it: cmd.exe reads a leading "/" as a switch.
+std::string native_rfb() {
+  std::filesystem::path binary{RFBENCH_RFB};
+  binary.make_preferred();
+  return binary.string();
+}
+
 /**
  * Runs the rfb binary with a command line and collects what it wrote, stdout and stderr together.
  *
@@ -176,9 +186,9 @@ protected:
  * @return the exit code and the output, in `output`
  */
 int run_rfb(std::string const &arguments, std::string &output) {
-  std::string command = "\"" + std::string{RFBENCH_RFB} + "\" " + arguments + " 2>&1";
+  std::string command = "\"" + native_rfb() + "\" " + arguments + " 2>&1";
 #ifdef _WIN32
-  command = "\"" + command + "\""; // cmd.exe strips the outer quotes of a line that starts with one
+  command = "call " + command; // cmd.exe strips the outer quotes of a line that starts with one
 #endif
   // NOLINTNEXTLINE(cert-env33-c): the test runs the built rfb binary on a fixed command line and collects its output
   FILE *const pipe = popen(command.c_str(), "r");
@@ -234,8 +244,10 @@ std::uint16_t Rfb::spawn_serve(std::vector<std::string> const &extra) {
 
 TEST_F(Rfb, RfbDevicesListsTheSimDevice) {
   // Both paths are quoted so that a build tree with a space in it still runs.
-  std::string const command =
-      "\"" + std::string{RFBENCH_RFB} + "\" devices --plugins \"" + RFBENCH_UT_SERVER_PLUGINS + "\"";
+  std::string command = "\"" + native_rfb() + "\" devices --plugins \"" + RFBENCH_UT_SERVER_PLUGINS + "\"";
+#ifdef _WIN32
+  command = "call " + command; // cmd.exe strips the outer quotes of a line that starts with one
+#endif
   // NOLINTNEXTLINE(cert-env33-c): the test runs the built rfb binary on a fixed command line and collects its output
   FILE *const pipe = popen(command.c_str(), "r");
   ASSERT_NE(pipe, nullptr);
