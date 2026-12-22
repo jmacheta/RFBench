@@ -22,11 +22,6 @@ set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 
-# the debug and release C++ runtimes are not part of a Wine prefix
-file(GLOB msvc_wine_runtime_dirs
-     "${msvc_wine}/VC/Redist/MSVC/*/debug_nonredist/x64/Microsoft.*.DebugCRT"
-     "${msvc_wine}/VC/Redist/MSVC/*/x64/Microsoft.*.CRT"
-     "${msvc_wine}/Windows Kits/10/bin/*/x64/ucrt")
-list(JOIN msvc_wine_runtime_dirs "\;" msvc_wine_path)
-set(CMAKE_CROSSCOMPILING_EMULATOR env "WINEPATH=${msvc_wine_path}" WINEDEBUG=-all wine)
+set(CMAKE_CROSSCOMPILING_EMULATOR "${CMAKE_CURRENT_LIST_DIR}/msvc-wine-run.sh" "${msvc_wine}")
+
 list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/msvc-wine-modules")
