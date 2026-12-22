@@ -202,8 +202,8 @@
         })),
       ],
       axes: [
-        { label: data.xUnit, grid: { stroke: grid }, ticks: { stroke: axis_color } },
-        { label: data.series[0]?.unit ?? "", size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color } },
+        { label: data.xUnit, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
+        { label: data.series[0]?.unit ?? "", size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
       ],
     };
   }
@@ -353,7 +353,8 @@
    * @return the aligned data
    */
   function uPlotData(current: PlotUnit): uPlot.AlignedData {
-    return [current.data.x, ...current.data.series.map((series) => series.values)];
+    // uPlot skips null only: a NaN at the start of a series would make its autoscaled range NaN.
+    return [current.data.x, ...current.data.series.map((series) => (series.values.includes(NaN) ? Array.from(series.values, (value) => (Number.isNaN(value) ? null : value)) : series.values))];
   }
 
   /** The frame's x value under a pointer event, in the frame's x unit, or null outside the plot area. */
@@ -367,8 +368,8 @@
   }
 
   /**
-   * The id of the drawn marker the pointer is on: within 8 px of its point in x, and from 16 px above to 8 px below
-   * in y — the triangle and its name sit above the point.
+   * The id of the drawn marker the pointer is on: within 8 px of it in x, at any height — on a noisy trace the point
+   * jumps with every sweep. Of markers at one x the one nearest in y wins.
    *
    * @param event the pointer event
    *
@@ -384,7 +385,8 @@
     const px = event.clientX - rect.left - plot.bbox.left;
     const py = event.clientY - rect.top - plot.bbox.top;
     let best = "";
-    let bestDistance = 8;
+    let bestDx = 8;
+    let bestDy = Infinity;
     for (const marker of unit.markers) {
       const mx = plot.valToPos(marker.x, "x", false);
       const my = plot.valToPos(marker.y, "y", false);
@@ -392,12 +394,10 @@
         continue;
       }
       const dx = Math.abs(mx - px);
-      const dy = py - my; // positive below the point
-      if (dx > 8 || dy < -16 || dy > 8) {
-        continue;
-      }
-      if (dx <= bestDistance) {
-        bestDistance = dx;
+      const dy = Math.abs(my - py);
+      if (dx < bestDx || (dx === bestDx && dy < bestDy)) {
+        bestDx = dx;
+        bestDy = dy;
         best = marker.id;
       }
     }

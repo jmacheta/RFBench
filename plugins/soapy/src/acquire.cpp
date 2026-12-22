@@ -117,6 +117,10 @@ Result<void> SoapyDevice::apply_stream_settings() {
     return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.rejection, .id = ""}};
   }
   std::vector<std::size_t> const channels = stream_channels();
+  bool const transmitting = generator != nullptr && generator->is_on();
+  if (transmitting) {
+    generator->pause(); // the rate is shared with the output; a failure below switches it off
+  }
   for (std::size_t const channel_index : channels) {
     if (auto const set = sdr->set_sample_rate(soapysdr_rx, channel_index, derived.rate); !set.has_value()) {
       return std::unexpected(set.error());
@@ -129,7 +133,7 @@ Result<void> SoapyDevice::apply_stream_settings() {
   }
   sample_rate = sdr->get_sample_rate(soapysdr_rx, channels.front());
   bandwidth = sdr->get_bandwidth(soapysdr_rx, channels.front());
-  return {};
+  return transmitting ? generator->resume(sample_rate) : Result<void>{};
 }
 
 // Sets up the RX stream on the channels it runs on and activates it when asked; a rebuild while idle does not activate,
@@ -165,6 +169,8 @@ Result<void> SoapyDevice::teardown_stream() {
   }
   sdr->close_stream(stream);
   stream = nullptr;
+  stream_sequence = 0; // the iq run restarts on the next stream
+  stale_before_ns = 0; // which has its own clock
   return {};
 }
 
@@ -172,8 +178,31 @@ Result<void> SoapyDevice::teardown_stream() {
 // channel's float buffer when rf.mimo is on, and no second entry otherwise.
 std::array<void *, 2> SoapyDevice::read_buffers() {
   void *const first = cs16 ? static_cast<void *>(cs16_buffer.data()) : static_cast<void *>(read_buffer.data());
-  void *const second = mimo ? static_cast<void *>(read_buffer2.data()) : nullptr;
+  void *second = nullptr;
+  if (mimo) {
+    second = cs16 ? static_cast<void *>(cs16_buffer2.data()) : static_cast<void *>(read_buffer2.data());
+  }
   return {first, second};
+}
+
+void SoapyDevice::mark_stale() {
+  long long const now_ns = sdr->stream_time_ns(stream);
+  stale_before_ns = now_ns > 0 ? now_ns + settle_ns : 0; // a driver without a stream time drops nothing
+}
+
+// The module's CS16 path memcpy's raw int16 I/Q pairs; they become full-scale complex floats, so the frames and the FFT
+// see the same buffers as on a CF32 stream.
+void SoapyDevice::convert_cs16(std::size_t count) {
+  auto const convert = [count](std::vector<std::int16_t> const &raw, std::vector<std::complex<float>> &out) {
+    for (std::size_t const sample : iota(std::size_t{0}, count)) {
+      out[sample] = std::complex<float>(static_cast<float>(raw[2 * sample]) / cs16_full_scale,
+                                        static_cast<float>(raw[(2 * sample) + 1]) / cs16_full_scale);
+    }
+  };
+  convert(cs16_buffer, read_buffer);
+  if (mimo) {
+    convert(cs16_buffer2, read_buffer2);
+  }
 }
 
 // Re-sizes the read and FFT buffers and recomputes the window table and its coherent gain: only when the FFT size or
@@ -183,6 +212,7 @@ void SoapyDevice::prepare_trace() {
   read_buffer2.assign(mimo ? read_block : 0, std::complex<float>{}); // the second channel's block, when the stream runs on both
   if (cs16) {
     cs16_buffer.assign(2 * read_block, 0); // the module's CS16 read fills interleaved I/Q int16 pairs
+    cs16_buffer2.assign(mimo ? 2 * read_block : 0, 0);
   }
   fft_buffer.assign(static_cast<std::size_t>(fft_size), std::complex<float>{});
   window_coefficients = window_table(window, static_cast<std::size_t>(fft_size));
@@ -412,11 +442,7 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
       continue;
     }
     if (cs16) {
-      // The module's CS16 path memcpy's raw int16 I/Q pairs; convert to full-scale complex floats.
-      for (std::size_t const sample : iota(std::size_t{0}, count)) {
-        read_buffer[sample] = std::complex<float>(static_cast<float>(cs16_buffer[2 * sample]) / cs16_full_scale,
-                                                  static_cast<float>(cs16_buffer[(2 * sample) + 1]) / cs16_full_scale);
-      }
+      convert_cs16(count);
     }
     block_clipped = block_clips({read_buffer.data(), count}); // the clipping check runs on the converted buffer
     if (mimo) {
@@ -486,7 +512,7 @@ Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Si
       return std::unexpected(set.error());
     }
   }
-  stale_before_ns = sdr->stream_time_ns(stream); // the blocks before this stream time carry the previous LO
+  mark_stale(); // the previous LO and the retune
   // The step's one block, dropping the stale samples and seeing the stop within the read.
   bool dropped_read = false;
   auto const block = read_step_block(sink, dropped_read);
@@ -577,12 +603,7 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
     return;
   }
   if (cs16) {
-    // The module's CS16 path memcpy's raw int16 I/Q pairs; convert to full-scale complex floats, so the frames and the
-    // FFT see the same buffer as on a CF32 stream.
-    for (std::size_t const sample : iota(std::size_t{0}, count)) {
-      read_buffer[sample] = std::complex<float>(static_cast<float>(cs16_buffer[2 * sample]) / cs16_full_scale,
-                                                static_cast<float>(cs16_buffer[(2 * sample) + 1]) / cs16_full_scale);
-    }
+    convert_cs16(count);
   }
   block_clipped = block_clips({read_buffer.data(), count}); // the clipping check runs on the converted buffer
   if (mimo) {
@@ -627,6 +648,14 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
 }
 
 Result<void> SoapyDevice::acquire(Sink &sink) {
+  auto run = acquire_run(sink);
+  if (!run.has_value() && run.error().code != Code::cancelled && generator != nullptr) {
+    (void)generator->off(); // NOLINT(bugprone-unused-return-value): a failed or lost receiver switches the output off too; the receiver's error is reported
+  }
+  return run;
+}
+
+Result<void> SoapyDevice::acquire_run(Sink &sink) {
   if (stream == nullptr || !stream_active) {
     // The rate and the bandwidth the window derives go with the stream's moment: SoapyLMS7 needs the rate configured
     // before activateStream, and the open wrote neither.

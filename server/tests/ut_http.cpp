@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -89,6 +90,16 @@ TEST_F(Http, ANonJsonMessageIsAnsweredWithBadRequest) {
   ASSERT_TRUE(answer.has_value());
   EXPECT_EQ((*answer)["error"]["code"], "bad_request") << answer->dump();
   EXPECT_EQ((*answer)["error"]["message"], "the message is not valid JSON") << answer->dump();
+}
+
+// A browser sends a large message, a calibration file, as several frames.
+TEST_F(Http, AMessageInTwoFramesIsOneRequest) {
+  WsClient client;
+  ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
+  client.send_in_two(R"({"id":1,"method":"hello","params":{"client":"spec","protocol":1}})");
+  auto const answer = client.wait_answer(1);
+  ASSERT_TRUE(answer.has_value());
+  EXPECT_TRUE((*answer)["result"].contains("server")) << answer->dump();
 }
 
 TEST_F(Http, AServerOnAPortInUseFailsToStart) {

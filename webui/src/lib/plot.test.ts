@@ -187,6 +187,11 @@ describe("stableLevelAxis", () => {
     expect(stableLevelAxis(data([0.5, -0.5]))).toEqual({ min: -10, max: 10 });
   });
 
+  it("leaves the points without a value out of the range", () => {
+    expect(stableLevelAxis(data([Number.NaN, -30, -25, Number.NaN]))).toEqual({ min: -30, max: -20 });
+    expect(stableLevelAxis(data([Number.NaN]))).toBeNull();
+  });
+
   it("takes every series into the range", () => {
     const two: PlotData = {
       x: Float64Array.from([96e6, 97e6]),

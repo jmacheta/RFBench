@@ -34,17 +34,6 @@ died (2026-12-18) — and, if it returns it, the `trace.math` setting and the `t
 device's math; then the FSH hardware suite run after that change. The device's calibration is still never run or
 written. Needs the FSH.
 
-### LimeSDR MIMO
-
-Verify on the LimeSDR: the implementation — both receive channels at once as one stream with two channels — is built
-and unit-tested on the fake; run `ALimeSdrMimoDeliversBothChannels` when the device is attached again and drop the
-"not yet verified" marks in [soapy.md](plugins/soapy.md). Still open from this step: the full plain test run
-(`ctest -LE "hardware|hardware_rf|hw_long"`) was not re-run after the last clang-tidy fixes (the soapy suite is green),
-and the SoapyLMS7 chip behaviour the implementation assumes — whether the LMS7002M's RX channels share a synthesizer,
-so one LO write serves both — has no source on this machine and stays unverified until the device confirms it. Two
-open questions from the review: a failed stream rebuild while `rf.mimo` is toggled leaves the flag set without a
-rollback, and the CS16 wire format with MIMO reads only the first buffer.
-
 ### FSH remote port hangs
 
 The FSH's SCPI server stopped answering three times on 2026-12-18 (the connection accepted, no reply, then refused;
@@ -64,12 +53,11 @@ Drag panels to rearrange, tab groups in the tile workspace. Only when asked for.
 
 ### Q9b — Transducer chain in layer 2
 
-Tables (antenna, cable, LISN, preamp) summed on a common grid, unit change dBµV to dBµV/m, applied to a raw trace,
-checked against the FSH's own transducer. Research: [EMI](research/emi.md) and [measurements](research/measurements.md).
+Compare with the FSH's own transducer on the bench. Needs the FSH.
 
 ### Q9j — Port extension and de-embedding
 
-Port extension, de-embedding/embedding with Touchstone, auto extension. Depends on Q8.
+Port extension, de-embedding/embedding with Touchstone, auto extension.
 
 ### Q9k — Phase noise, SEM and spurious
 
@@ -84,13 +72,6 @@ persistence views — and the RSA when it can be attached. The export step deliv
 recording yet — IQ recording and playback are this step's. The RSA probe sources are in
 `~/Dokumenty/strata/rsa_probes/`, their logs in `~/Dokumenty/strata/agents`. Last but one.
 
-### Q8 — VNA calibration with the LibreCAL
-
-A LibreCAL plugin (USB serial: its stored coefficients, the standard switch), SOLT one- and two-port from raw data;
-LibreVNA first. Which LibreCAL port sits on which VNA port is detected automatically, the way the LibreVNA GUI does it.
-The FSH's factory correction is real and usable as a
-ratio, so the FSH's network-analyzer mode needs no server correction on the bench unit.
-
 ### Q7b — tinySA generator
 
 `modulation` (AM, NFM, WFM, Ultra FM/burst), generator frequency sweep, `levelchange` (the level sweep delta), high
@@ -102,11 +83,6 @@ output, calibration output (`caloutput`, an owner decision); scripted tests only
 The `measure` family and `channel`: results as read-only values (harmonics, OIP3, phase noise, SNR, −3 dB width, OBW,
 AM/FM depth, THD, channel power, noise figure); an advanced test against layer 2. The tinySA `direct` mode (an Ultra
 spur/high-band mode) stays unimplemented, its purpose unverified.
-
-### Q7g — SDR transmit
-
-A CW and modulated generator with full control on the LimeSDR and the LibreSDR; tests transmit only under a cabled setup
-name of `RFBENCH_RF_SETUP`. Blocked by the receive-only bench rule until the owner decides.
 
 ### SDR absolute level
 
@@ -161,6 +137,5 @@ clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint jo
   schema change).
 - A close during the first acquire's stream setup takes up to ~2 s.
 - Workspace: a preset replaces a mixed tab's tiles; no tab rename; no way to clear a saved default.
-- The LimeSDR wide-window seam hardware test is flaky on the bench.
 - The FSH's `device.max_input_level` (it follows the attenuation) is not yet seen on the hardware.
 - The FSH power meter (`CALC:PMET:*`, `PMET:*`) needs a power sensor the bench does not have.

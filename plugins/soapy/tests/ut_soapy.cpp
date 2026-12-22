@@ -2,6 +2,7 @@
 // is logged with its direction. No test needs SoapySDR or hardware, except the module-load test, whose discover runs
 // the real enumeration of the drivers in the list and only checks it does not fail.
 
+#include <numbers>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -12,6 +13,7 @@
 #include <ranges>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -638,7 +640,7 @@ TEST_F(Soapy, ASoapyDropsTheStaleSamplesAfterAWrite) {
   open();
   acquire_until(1); // the acquisition wrote the rate; one block: iq + trace
   auto const back0 = values();
-  // The first two blocks after the write carry the stream time before it, so they are dropped; the fake advances its
+  // The first two blocks after the write carry the stream time before it, so they are dropped with the settling time's; the fake advances its
   // clock by the truncated block time, so the lag uses the same integer
   auto const block_ns =
       static_cast<long long>(static_cast<double>(std::get<std::int64_t>(*find(back0, "trace.fft_size"))) * 1e9 / real(back0, "rf.sample_rate"));
@@ -650,7 +652,20 @@ TEST_F(Soapy, ASoapyDropsTheStaleSamplesAfterAWrite) {
   auto const result = dev().acquire(probe);
   ASSERT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
   EXPECT_EQ(probe.iq_frames(), iq_before + 1U);
-  EXPECT_EQ(fake::fake().read_count, reads_before + 3) << "the stale blocks were not dropped";
+  auto const settling = static_cast<int>((1'000'000 + block_ns - 1) / block_ns); // the blocks inside the settling time
+  EXPECT_EQ(fake::fake().read_count, reads_before + 2 + settling + 1) << "the stale blocks were not dropped";
+}
+
+// The samples right behind the stream time of a write still carry the retune, so 1 ms of them is dropped too.
+TEST_F(Soapy, ASoapyDropsTheSettlingTimeAfterAWrite) {
+  open();
+  acquire_until(1);
+  (void)written({{Id{"gain"}, Value{30.0}}});
+  int const reads_before = fake::fake().read_count;
+  probe.pause_after_frames(probe.frames().size() + 1);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  double const block_s = static_cast<double>(std::get<std::int64_t>(*find(values(), "trace.fft_size"))) / fake::fake().sample_rate;
+  EXPECT_GE((fake::fake().read_count - reads_before - 1) * block_s, 1e-3 - block_s);
 }
 
 TEST_F(Soapy, ASoapyFftOfAKnownToneFindsTheBinAndLevel) {
@@ -1389,7 +1404,7 @@ TEST_F(Soapy, ASoapyMakesNoTransmitCall) {
                        {Id{"clock.reference_rate"}, Value{40e6}}};
   (void)written(changes);
   acquire_until(2);
-  EXPECT_FALSE(fake::fake().saw_tx()) << "the plugin made a call with SOAPY_SDR_TX";
+  EXPECT_EQ(fake::fake().tx_writes(), std::vector<std::string>{}) << "a transmit call without the output switched on";
   EXPECT_TRUE(fake::fake().every_setup_skips_calibration()) << "a stream was set up without skipCal";
 }
 
@@ -2138,6 +2153,75 @@ TEST_F(Soapy, ASoapyMimoToggleRebuildsTheStream) {
   EXPECT_EQ(probe.frames().back().channels.size(), 1U);
 }
 
+// When the stream cannot be set up on a new channel set, the previous set runs on and the values say so.
+TEST_F(Soapy, ASoapyAFailedStreamRebuildKeepsThePreviousChannelSet) {
+  open("lime");
+  for (auto const &[id, value] : {std::pair{Id{"rf.mimo"}, Value{true}}, std::pair{Id{"channel"}, Value{std::int64_t{1}}}}) {
+    fake::fake().fail_setups = 1;
+    auto const report = write({{id, value}});
+    ASSERT_FALSE(report.has_value()) << id;
+    EXPECT_FALSE(std::get<bool>(*find(values(), "rf.mimo"))) << id;
+    EXPECT_EQ(std::get<std::int64_t>(*find(values(), "channel")), 0) << id;
+    EXPECT_EQ(fake::fake().setup_calls().back().channels, std::vector<std::size_t>{0}) << id;
+    Probe probe;
+    probe.pause_after_frames(1);
+    ASSERT_TRUE(dev().acquire(probe).has_value());
+    EXPECT_EQ(probe.frames().front().channels.size(), 1U) << id;
+  }
+}
+
+TEST_F(Soapy, ASoapyAFailedRebuildAndRestoreRecoverAtTheNextAcquire) {
+  open("lime");
+  fake::fake().fail_setups = 2;
+  auto const report = write({{Id{"rf.mimo"}, Value{true}}});
+  ASSERT_FALSE(report.has_value());
+  EXPECT_NE(report.error().message.find("restoring"), std::string::npos) << report.error().message;
+  EXPECT_FALSE(std::get<bool>(*find(values(), "rf.mimo")));
+  Probe probe;
+  probe.pause_after_frames(1);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  EXPECT_EQ(fake::fake().setup_calls().back().channels, std::vector<std::size_t>{0});
+  EXPECT_EQ(probe.frames().front().channels.size(), 1U);
+}
+
+// The CS16 wire format fills one int16 buffer per channel; both are converted, in the iq run and in a stepped sweep.
+TEST_F(Soapy, ASoapyMimoConvertsBothChannelsOfACs16Stream) {
+  auto opened = open_soapy(fake::make(), host, probe, clock, "CS16", "lime");
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+  Device &device = **opened;
+  ASSERT_TRUE(device.write({{Id{"rf.mimo"}, Value{true}}}, probe).has_value());
+  fake::fake().full_scale = 2048;
+  Probe continuous;
+  continuous.pause_after_frames(1);
+  ASSERT_TRUE(device.acquire(continuous).has_value());
+  auto const frame = continuous.frames().front();
+  ASSERT_EQ(frame.channels.size(), 2U);
+  EXPECT_NEAR(std::abs(std::get<std::vector<std::complex<float>>>(frame.channels[0].data)[1]), 1.0F, 0.01F);
+  EXPECT_NEAR(std::abs(std::get<std::vector<std::complex<float>>>(frame.channels[1].data)[1]), 0.5F, 0.01F);
+  ASSERT_TRUE(device.write({{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.stop"}, Value{200e6}}}, probe).has_value());
+  // a tone inside every step's sub-window, on each channel: the tone at the LO is cropped out
+  auto const size = device.read(std::vector<Id>{"trace.fft_size"}, probe);
+  ASSERT_TRUE(size.has_value());
+  fake::fake().tone_bin = std::get<std::int64_t>(size->front().second) / 4;
+  fake::fake().second_tone_bin = fake::fake().tone_bin;
+  Probe wide;
+  wide.pause_after_trace_frames(1);
+  ASSERT_TRUE(device.acquire(wide).has_value());
+  auto const trace = wide.frames().back();
+  ASSERT_EQ(trace.channels.size(), 2U);
+  EXPECT_GT(std::ranges::max(std::get<std::vector<float>>(trace.channels[0].data)), -1.0F);
+  EXPECT_NEAR(std::ranges::max(std::get<std::vector<float>>(trace.channels[1].data)), -6.0F, 0.5F);
+}
+
+TEST_F(Soapy, ASoapyARefusedOversamplingRatioLeavesThePreviousOneSet) {
+  open();
+  (void)written({{Id{"rf.oversampling"}, Value{std::int64_t{8}}}});
+  fake::fake().refused_setting = "32";
+  auto const report = written({{Id{"rf.oversampling"}, Value{std::int64_t{32}}}});
+  EXPECT_EQ(report.results[0].outcome, Outcome::rejected);
+  EXPECT_EQ(fake::fake().device_settings["OVERSAMPLING"], "8");
+}
+
 // The wide window in MIMO: every step reads both channels and the sweep delivers one trace frame with two channels,
 // each stitched over the same sub-windows and carrying its own tone.
 TEST_F(Soapy, ASoapyMimoSteppedSweepDeliversBothChannels) {
@@ -2308,7 +2392,7 @@ TEST_F(Soapy, ASoapyPlutoBuildsTheSchemaFromItsRanges) {
   auto const *rate = find_param(schema, "rf.sample_rate");
   ASSERT_NE(rate, nullptr);
   ASSERT_EQ(rate->ranges.size(), 1U);
-  EXPECT_DOUBLE_EQ(rate->ranges[0].min, 25e6 / 384);
+  EXPECT_DOUBLE_EQ(rate->ranges[0].min, 521000); // not the module's 25e6 / 384: below it the FPGA would divide
   EXPECT_DOUBLE_EQ(rate->ranges[0].max, 61440000);
   auto const *bandwidth = find_param(schema, "rf.bandwidth");
   ASSERT_NE(bandwidth, nullptr);
@@ -2356,7 +2440,9 @@ TEST_F(Soapy, ASoapyPlutoMakesNoTransmitCall) {
                        {Id{"trace.window"}, Value{std::string{"hann"}}}};
   (void)written(changes);
   acquire_until(2);
-  EXPECT_FALSE(fake::fake().saw_tx()) << "the plugin made a call with SOAPY_SDR_TX";
+  // Only the open's switch-off of the transmitter.
+  EXPECT_EQ(fake::fake().tx_writes(), (std::vector<std::string>{"set_gain_element", "setup_stream", "close_stream"}))
+      << "a transmit call without the output switched on";
   EXPECT_TRUE(fake::fake().every_setup_skips_calibration()) << "a stream was set up without skipCal";
 }
 
@@ -2393,3 +2479,380 @@ TEST_F(Soapy, ACs16BlockAtTheModuleFullScaleCarriesOverload) {
 }
 
 } // namespace
+// ---- the generator ----
+
+namespace {
+
+class Generator : public Soapy {
+protected:
+  // The bench LibreSDR's script, opened; its TX gain holds a leftover high value on the device.
+  Device &open_pluto() {
+    fake::fake().set_pluto();
+    Device &opened = open("plutosdr");
+    fake::fake().clear_calls(); // the open's switch-off has its own test
+    return opened;
+  }
+  WriteResult output(bool wanted) {
+    auto const report = written({{Id{"generator.output"}, Value{wanted}}});
+    return report.results.empty() ? WriteResult{.id = "", .outcome = Outcome::rejected, .value = {}, .message = "no result"}
+                                  : report.results.front();
+  }
+  bool output_is_on() {
+    auto const back = values({Id{"generator.output"}});
+    auto const *flag = std::get_if<bool>(find(back, "generator.output"));
+    return flag != nullptr && *flag;
+  }
+  static double tx_gain() { return fake::fake().tx_gains.at("PGA"); }
+  // Off on the device: no stream left, the gain lowest.
+  static void expect_off_on_the_device() {
+    EXPECT_FALSE(fake::fake().tx_stream_open);
+    EXPECT_FALSE(fake::fake().tx_stream_active);
+    EXPECT_DOUBLE_EQ(tx_gain(), 0.0);
+  }
+  static bool wait_for(std::function<bool()> const &done) {
+    for (int step = 0; step < 4000 && !done(); ++step) {
+      std::this_thread::sleep_for(1ms);
+    }
+    return done();
+  }
+  // The samples the transmitter writes from now on.
+  static std::vector<std::complex<float>> next_samples(std::size_t count) {
+    {
+      std::scoped_lock const lock{fake::fake().mutex};
+      fake::fake().tx_samples.clear();
+    }
+    EXPECT_TRUE(wait_for([count] {
+      std::scoped_lock const lock{fake::fake().mutex};
+      return fake::fake().tx_samples.size() >= count;
+    }));
+    std::scoped_lock const lock{fake::fake().mutex};
+    return {fake::fake().tx_samples.begin(),
+            fake::fake().tx_samples.begin() + static_cast<long>(std::min(count, fake::fake().tx_samples.size()))};
+  }
+  // The amplitude of one frequency in the samples.
+  static double amplitude_at(std::vector<std::complex<float>> const &samples, double tone_hz, double rate) {
+    std::complex<double> sum{};
+    for (std::size_t index = 0; index < samples.size(); ++index) {
+      double const angle = -2 * std::numbers::pi * tone_hz * static_cast<double>(index) / rate;
+      sum += std::complex<double>(samples[index]) * std::complex<double>(std::cos(angle), std::sin(angle));
+    }
+    return std::abs(sum) / static_cast<double>(samples.size());
+  }
+  // The highest and the lowest frequency between neighbouring samples.
+  static std::pair<double, double> frequencies(std::vector<std::complex<float>> const &samples, double rate) {
+    double low = rate;
+    double high = -rate;
+    for (std::size_t index = 1; index < samples.size(); ++index) {
+      double const instant_hz = std::arg(samples[index] * std::conj(samples[index - 1])) * rate / (2 * std::numbers::pi);
+      low = std::min(low, instant_hz);
+      high = std::max(high, instant_hz);
+    }
+    return {low, high};
+  }
+};
+
+} // namespace
+
+TEST_F(Generator, ASoapyOpensWithTheOutputOffAndSettingsWriteNothingWhileItIsOff) {
+  open_pluto();
+  auto const schema = dev().schema();
+  ASSERT_NE(find_param(schema, "generator.output"), nullptr);
+  EXPECT_EQ(find_param(schema, "generator.output")->tag, "generator.output");
+  EXPECT_EQ(find_param(schema, "generator.frequency")->tag, "generator.frequency");
+  EXPECT_EQ(find_param(schema, "generator.level"), nullptr);
+  EXPECT_EQ(find_param(schema, "generator.antenna"), nullptr) << "one antenna is no choice";
+  auto const before = values();
+  EXPECT_FALSE(output_is_on());
+  EXPECT_DOUBLE_EQ(real(before, "generator.gain.pga"), 0.0) << "the lowest gain, not the device's leftover";
+  auto const report = written({{Id{"generator.frequency"}, Value{433e6}},
+                               {Id{"generator.gain.pga"}, Value{40.0}},
+                               {Id{"generator.waveform"}, Value{std::string{"am"}}},
+                               {Id{"generator.bandwidth"}, Value{2e6}},
+                               {Id{"generator.output"}, Value{false}}});
+  for (auto const &result : report.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << " " << result.message;
+  }
+  EXPECT_DOUBLE_EQ(real(values(), "generator.gain.pga"), 40.0);
+  acquire_until(2);
+  device.reset();
+  EXPECT_EQ(fake::fake().tx_writes(), std::vector<std::string>{});
+}
+
+// A killed process leaves the Pluto's TX LO and gain as they were; a LimeSDR is never written at open.
+TEST_F(Generator, ASoapyOpenSwitchesAPlutoTransmitterOffAndLeavesALimeAlone) {
+  fake::fake().set_pluto(); // the script holds a leftover gain of 79 dB
+  open("plutosdr");
+  EXPECT_EQ(fake::fake().tx_writes(), (std::vector<std::string>{"set_gain_element", "setup_stream", "close_stream"}));
+  EXPECT_DOUBLE_EQ(fake::fake().tx_gains.at("PGA"), 0.0);
+  device.reset();
+  fake::fake().reset();
+  fake::fake().tx_channels = 1;
+  open();
+  EXPECT_EQ(fake::fake().tx_writes(), std::vector<std::string>{});
+}
+
+// Below 25/48 MS/s the module hands a factor 8 to the FPGA, which the LibreSDR does not apply.
+TEST_F(Generator, ASoapyNeverRunsAPlutoBelowTheRateItsFpgaWouldHaveToDivide) {
+  open_pluto();
+  written({{Id{"sweep.span"}, Value{0.0}}, {Id{"rbw"}, Value{1e3}}, {Id{"generator.output"}, Value{true}}});
+  EXPECT_GE(fake::fake().sample_rate, 521000);
+}
+
+TEST_F(Generator, ASoapyWithoutATransmitChannelHasNoGenerator) {
+  fake::fake().tx_channels = 0;
+  open();
+  EXPECT_EQ(find_param(dev().schema(), "generator.output"), nullptr);
+  EXPECT_EQ(output(true).outcome, Outcome::rejected);
+  EXPECT_EQ(fake::fake().tx_writes(), std::vector<std::string>{});
+}
+
+TEST_F(Generator, ASoapySwitchesOnWithTheGainSetBeforeTheStreamAndTheReceiversRate) {
+  open_pluto();
+  auto const report = written({{Id{"generator.output"}, Value{true}}, // applied last, whatever its place
+                               {Id{"generator.frequency"}, Value{433e6}},
+                               {Id{"generator.gain.pga"}, Value{40.0}}});
+  ASSERT_EQ(report.results.front().outcome, Outcome::applied) << report.results.front().message;
+  auto const writes = fake::fake().tx_writes();
+  auto const gain_at = std::ranges::find(writes, std::string{"set_gain_element"});
+  auto const setup_at = std::ranges::find(writes, std::string{"setup_stream"});
+  ASSERT_NE(gain_at, writes.end());
+  ASSERT_NE(setup_at, writes.end());
+  EXPECT_LT(gain_at, setup_at);
+  EXPECT_EQ(std::ranges::count(writes, std::string{"set_gain_element"}), 1);
+  EXPECT_TRUE(fake::fake().tx_stream_active);
+  EXPECT_DOUBLE_EQ(tx_gain(), 40.0);
+  EXPECT_DOUBLE_EQ(fake::fake().tx_frequency, 433e6 - 100e3);
+  EXPECT_DOUBLE_EQ(fake::fake().tx_sample_rate, fake::fake().sample_rate);
+  EXPECT_EQ(fake::fake().tx_setup_kwargs.at("skipCal"), "true");
+  EXPECT_TRUE(output_is_on());
+}
+
+TEST_F(Generator, ASoapySwitchesOffWithTheGainLowestAndTheStreamClosed) {
+  open_pluto();
+  (void)written({{Id{"generator.gain.pga"}, Value{40.0}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  EXPECT_EQ(output(false).outcome, Outcome::applied);
+  expect_off_on_the_device();
+  EXPECT_FALSE(output_is_on());
+  EXPECT_DOUBLE_EQ(real(values(), "generator.gain.pga"), 40.0) << "the setting stays for the next time";
+  auto const writes = fake::fake().tx_writes().size();
+  EXPECT_EQ(output(false).outcome, Outcome::applied);
+  device.reset();
+  EXPECT_EQ(fake::fake().tx_writes().size(), writes) << "an output that is off takes no second off";
+}
+
+TEST_F(Generator, ASoapyCloseSwitchesTheOutputOff) {
+  open_pluto();
+  (void)written({{Id{"generator.gain.pga"}, Value{40.0}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  device.reset();
+  expect_off_on_the_device();
+}
+
+TEST_F(Generator, ASoapyAFailedSwitchOnLeavesTheOutputOff) {
+  for (char const *failing : {"set_sample_rate", "set_frequency", "set_bandwidth", "set_gain_element", "setup_stream", "activate_stream"}) {
+    SCOPED_TRACE(failing);
+    device.reset();
+    fake::fake().reset();
+    open_pluto();
+    (void)written({{Id{"generator.gain.pga"}, Value{40.0}}});
+    fake::fake().tx_fail(failing);
+    auto const result = output(true);
+    EXPECT_EQ(result.outcome, Outcome::rejected);
+    EXPECT_NE(result.message.find("refused"), std::string::npos) << result.message;
+    EXPECT_FALSE(output_is_on());
+    EXPECT_FALSE(fake::fake().tx_stream_open);
+    if (std::string{failing} != "set_gain_element") {
+      EXPECT_DOUBLE_EQ(tx_gain(), 0.0);
+    }
+  }
+}
+
+TEST_F(Generator, ASoapyDoesNotSwitchOnWhenTheGainReadsBackHigher) {
+  open_pluto();
+  fake::fake().tx_gain_surplus = 20;
+  (void)written({{Id{"generator.gain.pga"}, Value{40.0}}});
+  EXPECT_EQ(output(true).outcome, Outcome::rejected);
+  EXPECT_EQ(std::ranges::count(fake::fake().tx_writes(), std::string{"setup_stream"}), 0);
+  EXPECT_DOUBLE_EQ(tx_gain(), 0.0);
+}
+
+TEST_F(Generator, ASoapyAFailedStreamStopStillMutesAndClosesAndTheNextOffRetries) {
+  open_pluto();
+  (void)written({{Id{"generator.gain.pga"}, Value{40.0}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  fake::fake().tx_fail("deactivate_stream");
+  EXPECT_EQ(output(false).outcome, Outcome::rejected);
+  expect_off_on_the_device();
+  fake::fake().tx_fail("");
+  auto const gains = std::ranges::count(fake::fake().tx_writes(), std::string{"set_gain_element"});
+  EXPECT_EQ(output(false).outcome, Outcome::applied);
+  EXPECT_EQ(std::ranges::count(fake::fake().tx_writes(), std::string{"set_gain_element"}), gains + 1);
+}
+
+TEST_F(Generator, ASoapyADeadTransmitStreamSwitchesTheOutputOffByItself) {
+  for (long const code : {-2L, -1L}) { // a stream error at once, a stream that takes nothing after its time limit
+    SCOPED_TRACE(code);
+    device.reset();
+    fake::fake().reset();
+    probe.clear_stop();
+    open_pluto();
+    (void)written({{Id{"generator.gain.pga"}, Value{40.0}}});
+    ASSERT_EQ(output(true).outcome, Outcome::applied);
+    {
+      std::scoped_lock const lock{fake::fake().mutex};
+      fake::fake().tx_write_result = code;
+    }
+    // The output reads off once the thread is done with the device; only then is the fake looked at.
+    ASSERT_TRUE(wait_for([this] { return !output_is_on(); })) << "no call was made, the thread alone switches off";
+    expect_off_on_the_device();
+    acquire_until(probe.frames().size() + 2);
+    EXPECT_FALSE(output_is_on());
+    bool reported = false;
+    for (auto const &changed : probe.changed_reports()) {
+      reported = reported || find(changed, "generator.output") != nullptr;
+    }
+    EXPECT_TRUE(reported);
+    auto const back = values({Id{"generator.fault"}});
+    EXPECT_FALSE(std::get<std::string>(*find(back, "generator.fault")).empty());
+  }
+}
+
+TEST_F(Generator, ASoapyALostReceiverSwitchesTheOutputOff) {
+  open_pluto();
+  (void)written({{Id{"generator.gain.pga"}, Value{40.0}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  fake::fake().read_error = -2;
+  EXPECT_FALSE(dev().acquire(probe).has_value());
+  expect_off_on_the_device();
+}
+
+TEST_F(Generator, ASoapyAFailedWriteSwitchesTheOutputOff) {
+  open("lime");
+  (void)written({{Id{"generator.gain.pad"}, Value{10.0}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  fake::fake().fail_setups = 2; // the rebuild and the restore
+  EXPECT_FALSE(write({{Id{"rf.mimo"}, Value{true}}}).has_value());
+  EXPECT_FALSE(fake::fake().tx_stream_open);
+  EXPECT_DOUBLE_EQ(fake::fake().tx_gains.at("PAD"), 0.0);
+  EXPECT_DOUBLE_EQ(fake::fake().tx_gains.at("IAMP"), -12.0);
+}
+
+TEST_F(Generator, ASoapyKeepsTheCwAtItsFrequencyAcrossAReceiveRateChange) {
+  open_pluto();
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  double const first_rate = fake::fake().tx_sample_rate;
+  auto [low, high] = frequencies(next_samples(8192), first_rate);
+  EXPECT_NEAR(low, 100e3, 2e3);
+  EXPECT_NEAR(high, 100e3, 2e3);
+  (void)written({{Id{"sweep.span"}, Value{500e3}}});
+  double const rate = fake::fake().tx_sample_rate;
+  EXPECT_LT(rate, first_rate / 2);
+  EXPECT_DOUBLE_EQ(rate, fake::fake().sample_rate);
+  std::tie(low, high) = frequencies(next_samples(8192), rate);
+  EXPECT_NEAR(low, 100e3, 1e3);
+  EXPECT_NEAR(high, 100e3, 1e3);
+  EXPECT_TRUE(output_is_on());
+}
+
+TEST_F(Generator, ASoapyRefusesARateThatCannotHoldTheWaveform) {
+  open_pluto();
+  (void)written({{Id{"sweep.span"}, Value{500e3}}, {Id{"generator.offset"}, Value{1.2e6}}});
+  auto const refused = output(true);
+  EXPECT_EQ(refused.outcome, Outcome::rejected) << "the rate of a 500 kHz window holds no 1.2 MHz offset";
+  EXPECT_NE(refused.message.find("sample rate"), std::string::npos) << refused.message;
+  EXPECT_EQ(std::ranges::count(fake::fake().tx_writes(), std::string{"setup_stream"}), 0);
+
+  (void)written({{Id{"sweep.span"}, Value{4e6}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  double const rate = fake::fake().sample_rate;
+  auto const report = written({{Id{"rf.sample_rate"}, Value{1e6}}});
+  EXPECT_EQ(report.results.front().outcome, Outcome::rejected);
+  EXPECT_NE(report.results.front().message.find("output is on"), std::string::npos) << report.results.front().message;
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, rate);
+  EXPECT_TRUE(std::get<bool>(*find(values(), "rf.sample_rate.auto"))) << "a refused write leaves the auto on";
+  EXPECT_TRUE(output_is_on());
+  auto const offset = written({{Id{"generator.offset"}, Value{10e6}}});
+  EXPECT_EQ(offset.results.front().outcome, Outcome::rejected);
+  EXPECT_DOUBLE_EQ(real(values(), "generator.offset"), 1.2e6);
+}
+
+TEST_F(Generator, ASoapyWaveformsHaveTheirSidebandsAndLevel) {
+  open_pluto();
+  (void)written({{Id{"generator.digital_level"}, Value{-6.0206}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  double const rate = fake::fake().tx_sample_rate;
+  std::size_t const count = 65536;
+  EXPECT_NEAR(amplitude_at(next_samples(count), 100e3, rate), 0.5, 0.01);
+
+  (void)written({{Id{"generator.waveform"}, Value{std::string{"am"}}},
+                 {Id{"generator.mod_rate"}, Value{20e3}},
+                 {Id{"generator.depth"}, Value{50.0}}});
+  auto samples = next_samples(count);
+  double const carrier = 0.5 / 1.5; // the level is the envelope's peak
+  EXPECT_NEAR(amplitude_at(samples, 100e3, rate), carrier, 0.01);
+  EXPECT_NEAR(amplitude_at(samples, 120e3, rate), carrier / 4, 0.01);
+  EXPECT_NEAR(amplitude_at(samples, 80e3, rate), carrier / 4, 0.01);
+  EXPECT_NEAR(std::abs(*std::ranges::max_element(samples, {}, [](auto sample) { return std::abs(sample); })), 0.5, 0.01);
+
+  (void)written({{Id{"generator.waveform"}, Value{std::string{"fm"}}}, {Id{"generator.deviation"}, Value{40e3}}});
+  auto const [low, high] = frequencies(next_samples(count), rate);
+  EXPECT_NEAR(low, 60e3, 3e3);
+  EXPECT_NEAR(high, 140e3, 3e3);
+
+  (void)written({{Id{"generator.waveform"}, Value{std::string{"two_tone"}}}, {Id{"generator.spacing"}, Value{60e3}}});
+  samples = next_samples(count);
+  EXPECT_NEAR(amplitude_at(samples, 70e3, rate), 0.25, 0.01);
+  EXPECT_NEAR(amplitude_at(samples, 130e3, rate), 0.25, 0.01);
+  EXPECT_NEAR(amplitude_at(samples, 100e3, rate), 0.0, 0.01);
+}
+
+TEST_F(Generator, ASoapyChangesTheOutputWhileItIsOn) {
+  open_pluto();
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  auto const report = written({{Id{"generator.frequency"}, Value{915e6}}, {Id{"generator.gain.pga"}, Value{45.0}}});
+  for (auto const &result : report.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << " " << result.message;
+  }
+  EXPECT_DOUBLE_EQ(fake::fake().tx_frequency, 915e6 - 100e3);
+  EXPECT_DOUBLE_EQ(tx_gain(), 45.0);
+  EXPECT_FALSE(next_samples(100).empty()) << "the transmitter goes on writing";
+  EXPECT_EQ(written({{Id{"generator.gain.pga"}, Value{200.0}}}).results.front().outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(tx_gain(), 89.0);
+  fake::fake().tx_fail("set_frequency");
+  EXPECT_EQ(written({{Id{"generator.frequency"}, Value{433e6}}}).results.front().outcome, Outcome::rejected);
+  EXPECT_FALSE(output_is_on()) << "a setting the device refuses switches the output off";
+  expect_off_on_the_device();
+}
+
+TEST_F(Generator, ASoapyCountsUnderrunsAndReportsThem) {
+  open_pluto();
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  (void)next_samples(100);
+  {
+    std::scoped_lock const lock{fake::fake().mutex};
+    fake::fake().tx_stall_once = 100ms;
+  }
+  ASSERT_TRUE(wait_for([this] {
+    auto const back = values({Id{"generator.underruns"}});
+    return std::get<std::int64_t>(*find(back, "generator.underruns")) > 0;
+  }));
+  acquire_until(2);
+  bool reported = false;
+  for (auto const &changed : probe.changed_reports()) {
+    reported = reported || find(changed, "generator.underruns") != nullptr;
+  }
+  EXPECT_TRUE(reported);
+  EXPECT_TRUE(output_is_on()) << "an underrun is counted, not a fault";
+}
+
+TEST_F(Generator, ASoapyRefusesTheRxCalibrationWhileTheOutputIsOn) {
+  open("lime");
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  auto const result = dev().run("calibrate_rx", {}, probe);
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code, Code::busy);
+  auto const report = written({{Id{"rf.oversampling"}, Value{std::int64_t{4}}}});
+  EXPECT_EQ(report.results.front().outcome, Outcome::applied);
+  EXPECT_FALSE(next_samples(100).empty());
+}

@@ -290,6 +290,8 @@ void DeviceManager::Impl::do_close(std::weak_ptr<Client> const &who, nlohmann::j
       answered = refuse(who, id, "no_such_device", "there is no device " + device_id, log);
     } else if (entry->controller.has_value() && (caller == nullptr || *entry->controller != caller->id)) {
       answered = refuse(who, id, "not_controller", "the device is controlled by " + *entry->controller, log);
+    } else if (entry->calibrating != nullptr) {
+      answered = refuse(who, id, "busy", device_id + " is in use by a calibration", log);
     } else {
       closed = "closed " + entry->id + " " + entry->address + " " + entry->label;
       answered = caller != nullptr ? queue_answer(caller->queue, caller->id, id, nlohmann::json::object(), log)
@@ -377,6 +379,8 @@ void DeviceManager::Impl::do_release_control(ClientId const &client, std::weak_p
       DeviceEntry &entry = *found->second;
       if (entry.controller.has_value() && *entry.controller != client) {
         answered = refuse(who, id, "not_controller", "the device is controlled by " + *entry.controller, log);
+      } else if (entry.calibrating != nullptr) {
+        answered = refuse(who, id, "busy", device_id + " is in use by a calibration", log);
       } else {
         entry.controller.reset();
         answered = queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
@@ -405,6 +409,9 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
       held = found->second;
     }
     entry.dead = true;
+    if (entry.calibrating != nullptr) {
+      entry.calibrating->lose(entry.id);
+    }
     closing = entry.closing;
     // A close on request carries no error: the protocol sends `"reason": null` there, so the null is spelled out.
     push_to_watchers(entry, event("device.closed",

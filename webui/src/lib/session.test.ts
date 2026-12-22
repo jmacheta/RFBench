@@ -203,4 +203,19 @@ describe("SessionPool", () => {
     session.closeAllKeys();
     expect(session.openKey).toBeNull();
   });
+  it("keeps the calibration it started with its outcome, and ignores the operations of others", async () => {
+    const { client, requests, emit } = fakeClient();
+    const session = new SessionPool(client, "me").acquire("d1");
+    emit("operation.done", { operation: "o7", result: {} });
+    expect(session.operationStatus).toBeNull();
+    await session.startCalibration("e1", { set: "FACTORY" });
+    expect(requests.at(-1)).toEqual({ method: "calibration.run", params: { device: "d1", ecal: "e1", set: "FACTORY" } });
+    expect(session.calibrating).toBe(true);
+    emit("operation.progress", { operation: "o1", fraction: 0.5, note: "measuring open" });
+    expect(session.running.o1.note).toBe("measuring open");
+    emit("operation.done", { operation: "o1", error: { code: "cancelled", message: "" } });
+    expect(session.calibrating).toBe(false);
+    expect(session.calibration?.done?.error?.code).toBe("cancelled");
+    expect(session.operationStatus).toEqual({ label: "Calibration", text: "cancelled", error: true });
+  });
 });

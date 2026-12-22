@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { measureOfFrame } from "./lib/measure";
   import { frameToPlotData, isStale, levelAxis, stableLevelAxis, type PlotSeries } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
@@ -131,7 +132,8 @@
   $effect(() => {
     const current = frame;
     const shown = display;
-    const level = deviceLevel;
+    const chain = current === null ? null : (measureOfFrame(current)?.transducers ?? null);
+    const level = chain === null ? deviceLevel : null;
     const data = plot;
     const list = channels;
     if (current === null || data === null || data.series.length === 0 || list.length === 0) {
@@ -145,8 +147,9 @@
       xLeft = formatQuantity(data.x[0], data.xUnit);
       xRight = formatQuantity(data.x[data.x.length - 1], data.xUnit);
     }
-    if (level === null && key !== fallbackKey) {
-      fallbackKey = key;
+    const axisKey = `${key}:${chain?.revision}`;
+    if (level === null && axisKey !== fallbackKey) {
+      fallbackKey = axisKey;
       fallbackAxis = stableLevelAxis(data);
     }
     // One scale for every channel of the tile: the device's level axis, the stable fallback or the fixed range.

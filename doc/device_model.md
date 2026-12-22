@@ -681,7 +681,8 @@ Rules:
   `time_point::max()` is never reported. The runner does not kill threads. The two spans are the runner's
   `WatchdogTiming`: its defaults are the 30 s and 10 s above, and a test lowers both so that an unresponsive call
   reports within milliseconds of real time.
-- `acquire` returning without a stop: on success it is called again after 1 s (timed wait); on `disconnected` the runner closes the device and emits
+- `acquire` returning without a stop: on success it is called again after 1 s (timed wait), or at once after a write or an
+  action, which may have started the device; on `disconnected` the runner closes the device and emits
   `closed(error)`; on another error it logs it with `Host::log` (except an error returned after `close()` was requested) and calls again after
   1 s, doubling to at most 10 s while errors repeat.
 - `close()` requests `StopReason::close`, cancels queued commands with `Error{Code::cancelled}`, waits for the running call to

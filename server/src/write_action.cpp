@@ -115,6 +115,7 @@ void DeviceManager::Impl::do_read(std::weak_ptr<Client> const &who, nlohmann::js
                 }
               }
               merge_values(entry->cache, *result, entry->cache.settings_sequence);
+              label_calibration(*entry, *result);
               if (!differing.empty()) {
                 push_to_watchers(*entry, event("device.values",
                                                {{"device", entry->id}, {"values", std::move(differing)},
@@ -154,6 +155,8 @@ void DeviceManager::Impl::do_write(std::weak_ptr<Client> const &who, nlohmann::j
                           "the device is controlled by " +
                               (entry->controller.has_value() ? *entry->controller : std::string{"nobody"}),
                           log);
+      } else if (entry->calibrating != nullptr) {
+        answered = refuse(who, id, "busy", device_id + " is in use by a calibration", log);
       } else {
         auto const asked = params.find("changes");
         if (asked == params.end() || !asked->is_array()) {
@@ -273,6 +276,8 @@ void DeviceManager::Impl::do_run(ClientId const &client, std::weak_ptr<Client> c
                                                          (entry.controller.has_value() ? *entry.controller
                                                                                        : std::string{"nobody"}),
                           log);
+      } else if (entry.calibrating != nullptr) {
+        answered = refuse(who, id, "busy", device_id + " is in use by a calibration", log);
       } else {
         auto const action = params.find("action");
         if (action == params.end() || !action->is_string()) {
@@ -348,6 +353,14 @@ void DeviceManager::Impl::do_cancel(std::weak_ptr<Client> const &who, nlohmann::
       }
       if (operation == nullptr) {
         answered = refuse(who, id, "bad_request", "there is no operation " + wanted, log);
+      } else if (operation->calibration != nullptr) { // the server's own: only the client that started it
+        auto const caller = who.lock();
+        if (caller == nullptr || operation->client != caller->id) {
+          answered = refuse(who, id, "not_controller", "the calibration was started by " + operation->client, log);
+        } else {
+          operation->calibration->cancel();
+          answered = queue_answer(queue_of(who), caller->id, id, nlohmann::json::object(), log);
+        }
       } else {
         auto const found = devices.find(operation->device);
         if (found == devices.end() || found->second != operation->entry.lock() || !found->second->ready()) {

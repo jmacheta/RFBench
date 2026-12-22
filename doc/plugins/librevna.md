@@ -5,7 +5,7 @@ tests; the one address is `librevna:<serial>[?record=<file>]`. The schema keeps 
 change nothing; what the native protocol adds is the device status packets (§2) and the native zero span (§2d, §2e). Everything the GUI computes — the
 S-parameters from the receiver values, the dBm levels with the device's amplitude corrections, the detector, the averaging and the trace modes — the
 plugin computes itself, exactly as the GUI computes it (§2e, with the GUI source lines it follows). The plugin delivers uncalibrated data: the frame says
-`uncalibrated` and `calibration.active` reads `None` (§4); calibration error correction is a separate, future step computed in the server (§4).
+`uncalibrated` and `calibration.active` reads `None` (§4); calibration error correction is computed in the server ([protocol](../protocol.md#calibration)).
 
 The plugin offers the log and power sweep, the dwell time, the acquisition limit, the signal ID, the DFT mode, the source/receiver correction flags, the
 PORT2 analyzer trace, the reference in and out, the temperatures, the read-only frequency correction and the amplitude calibration tables, and the
@@ -322,7 +322,7 @@ transfer; the frame carries the points that arrived, at their `pointNum` positio
   both found by the firmware's own lookup (FW `Protocol.hpp:81`–`97`: the description byte's stage field equals `s_j` and its source bits contain the
   port bit and, for the reference, bit 4; first match in packet order wins). The reference value of hardware 1 carries all port bits (`0x13` in stage
   0, FW `VNA.cpp:377`), so the mask `(1 << port) | 0x10` matches it for both ports. `i` runs over the device's ports (2). No calibration is applied:
-  the GUI's `cal.correctMeasurement` (GUI `vna.cpp:1063`) is error correction, which a future server-side step computes; the plugin delivers the raw
+  the GUI's `cal.correctMeasurement` (GUI `vna.cpp:1063`) is error correction, which the server computes; the plugin delivers the raw
   ratio, and the frame says `uncalibrated`.
 - **SA levels** in dBm: the device's float is a voltage scaled so that 1.0 = 0 dBm (GUI `devicedriver.h:390`–`392`), and the GUI displays
   `20·log10` of it (`util.h:30`–`35`); the plugin does the same. The firmware scales the raw ADC magnitudes by `/253e6` (FW
@@ -477,7 +477,7 @@ The ids, kinds, units, tags and streams follow the device model §5 spellings; t
 | `trace[1].average_count` | integer | 1 and up; the plugin's passes per frame (§2e) | rw | yes | `spectrum.average_count` | copy only (the device does not average) |
 | `generator.level` | real, dBm | `MINPOW` to `MAXPOW`, coerced; the stimulus, on during a sweep; inert while `sweep.type` is `power` | rw | yes | `generator.level` | `SweepSettings.cdbm_excitation_start/stop` |
 | `s_parameters.select` | choice | `forward` (s11, s21), `full` (all four) — the device has fixed ports, so there is no third choice | rw | yes | `vna.parameters` | the excited ports and stages of `SweepSettings` |
-| `calibration.active` | text | `None` always: the plugin applies no error correction (a future step computes it in the server), and the network analyzer frame says `uncalibrated` | r | yes | `vna.calibration` | — |
+| `calibration.active` | text | `None` always: the plugin applies no error correction (the server does, and then sets the label), and the network analyzer frame says `uncalibrated` | r | yes | `vna.calibration` | — |
 | `continuous`; action `single_sweep` | boolean, default true | | rw | no | `spectrum.continuous`, `spectrum.single_sweep` | copy; `armed` (§2d) |
 | `acquisition.limit` | integer | 0 to 65535, coerced; 0 (the default) is unlimited: the number of frames the plugin delivers before it stops a continuous run (§2d) | rw | no | | copy only |
 | stream `s_parameters` | `s11`, `s21`, `s12`, `s22`: complex, linear, vs Hz (vs dBm in a power sweep, §2d) | the plugin's computation (§2e) | | | | settings packet, datapoints |
@@ -489,8 +489,8 @@ The ids, kinds, units, tags and streams follow the device model §5 spellings; t
 | `sweep.fixed_power` | boolean, default true | the attenuator and source power stay across the sweep; the device adapts them per point when it is off or the two excitation levels differ (§2e) | rw | yes | | the `SweepSettings` fixed power bit |
 | `sweep.suppress_peaks` | boolean, default true | the device shifts the PLL references and the 2.LO to keep integer spurs and LO shifts out of the sweep (§2e) | rw | yes | | the `SweepSettings` suppress peaks bit |
 | `trace[n].mode` | choice | `clear_write`, `max_hold`, `min_hold` | rw | yes | `spectrum.trace_mode` | not implemented; a later step |
-| `calibration.load` | action, argument file | | | | | the server computes it (a future step) |
-| calibration with standards, de-embedding | | | | | | the server computes it from the raw data (a future step) |
+| calibration with standards | | | | | | the server computes it from the raw data ([protocol](../protocol.md#calibration)) |
+| de-embedding | | | | | | the server computes it from the raw data (a future step) |
 | **analyzer** | | | | | | |
 | `sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span` | real, Hz | `MINF` to `MAXF`; span 0 to `MAXF − MINF`; span 0 is the native zero span (§2d) | rw | yes | `spectrum.start`…`span` | `SpectrumAnalyzerSettings.f_start/f_stop` |
 | `sweep.points` | integer | 2 to `MAXP`, coerced; the count the device bins its samples into (§3), the default the GUI asks for at spans of 1 kHz and above | rw | yes | `spectrum.points` | `SpectrumAnalyzerSettings.pointNum` |

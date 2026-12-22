@@ -5,6 +5,7 @@
 
 import type { OpenDevice } from "./devices";
 import type { Tile } from "./layout";
+import { calibrationChipText } from "./calibration";
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
 
 /** One card of the rail: an open device by its session id, or a "not open" address a tile names. */
@@ -47,6 +48,8 @@ export interface StateChip {
   id: string;
   label: string;
   cal: boolean;
+  /** The tooltip, where the label is short of it. */
+  title?: string;
 }
 
 /**
@@ -56,10 +59,11 @@ export interface StateChip {
  *
  * @param schema the schema as `device.schema` carries it
  * @param values the current device values
+ * @param uncalibrated the flag of the last frame
  *
  * @return the chips in rail order, empty when the schema says nothing
  */
-export function stateChips(schema: SchemaJson | null, values: Record<string, JsonValue>): StateChip[] {
+export function stateChips(schema: SchemaJson | null, values: Record<string, JsonValue>, uncalibrated = false): StateChip[] {
   if (schema === null) {
     return [];
   }
@@ -69,8 +73,8 @@ export function stateChips(schema: SchemaJson | null, values: Record<string, Jso
   const transducerState = parameters.find((parameter: SchemaParameter) => parameter.tag === "correction.transducer" && parameter.id.endsWith(".state"));
   if (calibration !== undefined) {
     const value = values[calibration.id];
-    const text = typeof value === "string" ? value.trim() : "";
-    chips.push({ id: "correction", label: text === "" || text === "None" ? "no correction" : `cal ${text}`, cal: !(text === "" || text === "None") });
+    const { text, active } = calibrationChipText(value, uncalibrated);
+    chips.push({ id: "correction", label: text, cal: active, title: typeof value === "string" && value !== "None" ? value : "No calibration" });
   } else if (transducerState !== undefined) {
     const on = parameters.some((parameter: SchemaParameter) => parameter.tag === "correction.transducer" && parameter.id.endsWith(".state") && values[parameter.id] === true);
     chips.push({ id: "correction", label: on ? "correction on" : "no correction", cal: on });

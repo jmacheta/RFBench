@@ -42,7 +42,12 @@ call was not carried out; a write entry the device refused is not an error but a
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}`; controller only |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}`; controller only |
 | `operation.cancel` | `{"operation"}` | `{}` |
-| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "measurement", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail"}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
+| `calibration.detect` | `{"device", "ecal", "ports", "stimulus_dbm", "allow_unstable"}` (all but `device` and `ecal` optional; [Calibration](#calibration)) | `{"operation": "<id>"}` |
+| `calibration.run` | as `calibration.detect`, and `"set"` | `{"operation": "<id>"}` |
+| `calibration.clear` | `{"device"}` | `{}`; the VNA's frames are raw again |
+| `calibration.save` | `{"device"}` | `{"file": "<base64>"}`; also kept by the server for the VNA's serial |
+| `calibration.load` | `{"device", "file": "<base64>", "force": bool}` (`file` and `force` optional) | `{"calibration": "<label>"}` |
+| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "measurement", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail", "transducers": [...]}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream, of every trace |
 | `measure.store` | `{"device", "stream", "slot", "trace"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
 | `measure.clear` | `{"device", "stream", "slot"}` | `{}`; empties the slot |
@@ -52,6 +57,8 @@ call was not carried out; a write entry the device refused is not an error but a
 | `measure.limit.export` | `{"device", "stream", "id", "format"}` | `{"file": "<base64>"}`; the line `id` as JSON (its `measure.set` limit object) or CSV (`format`, `json` the default, or `csv`) ([Limit files](#limit-files)) |
 | `measure.ripple.import` | `{"device", "stream", "file": "<base64>"}` | `{"ripple": [...]}`; parses the file — JSON (one table object or an array of them) or CSV, sniffed by the first non-blank byte (`{` or `[` is JSON, any other CSV) — merges its tables into the client's settings of the stream (a table whose id is held replaces it, the rest append), checks them and answers with the effective list ([Ripple files](#ripple-files)) |
 | `measure.ripple.export` | `{"device", "stream", "id", "format"}` | `{"file": "<base64>"}`; the table `id` as JSON (its `measure.set` ripple object) or CSV (`format`, `json` the default, or `csv`) ([Ripple files](#ripple-files)) |
+| `measure.transducer.import` | `{"device", "stream", "file": "<base64>"}` | `{"transducers": [...]}`; parses the file (JSON or CSV), merges its factors into the client's chain of the stream by name, checks it and answers with the effective chain ([Transducer files](#transducer-files)) |
+| `measure.transducer.export` | `{"device", "stream", "name", "format"}` | `{"file": "<base64>"}`; the factor `name` as JSON (its `measure.set` object) or CSV (`format`, `json` the default, or `csv`) |
 
 A device id is `<plugin>_<serial>`: the plugin's name and the serial of the device's `devices.discover` entry, with
 every character of the serial outside `[A-Za-z0-9_-]` as `-`, so an id is safe in links and URLs (`fsh_55030`). A device
@@ -69,6 +76,8 @@ in `device.control` events.
   `disconnected` error, or server exit; a device without a controller may be closed by any client.
 - Any client may `read`, `watch` and `devices.*`. `write`, `run` and `operation.cancel` need control; `close` needs control
   when someone holds it.
+- `calibration.clear` and `calibration.load` need control of the VNA, `calibration.detect` and `calibration.run` of both
+  devices, `calibration.save` none.
 - `take_control` succeeds when nobody holds control; control is released by `release_control`, `close` or disconnect.
 - `operation.progress` and `operation.done` go to the client that started the operation.
 - Operation ids are strings assigned by the server (`o1`, `o2`, ...), unique per server.
@@ -90,10 +99,16 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `device.write` | `not_controller`; `bad_request` when `changes` is no array or an entry of it is no `[id, value]` pair; the write's own error when the write reaches the device |
 | `device.run` | `not_controller`; `bad_request` when `action` is missing or no string or `arguments` is no object; an argument that does not convert answers `invalid_argument` with the conversion's message and no `target` (the error's id is empty) |
 | `operation.cancel` | `bad_request` when `operation` is missing, no string or unknown; `no_such_device` when the operation's device is gone; `not_controller` when the caller does not hold control |
+| `calibration.*` | `unsupported` when `device` is no network analyzer in its current mode or `ecal` no calibration module; `not_controller`; `busy` when a calibration uses a device |
+| `calibration.detect`, `calibration.run` | `bad_request` when `ecal` is missing or a field is malformed |
+| `calibration.save` | `bad_request` when there is no calibration; `io_error` when the server cannot keep its copy |
+| `calibration.load` | `bad_request` when there is no saved calibration, the file is larger than 16 MiB, is no calibration, is damaged, has no solution, or belongs to another VNA without `force` |
+| `device.write`, `device.run`, `device.release_control`, `device.close` | `busy` while a calibration uses the device |
 | `measure.set`, `measure.reset` | `bad_request` when `stream` names no trace stream of the device; `measure.set` also refuses malformed layer-2 settings ([Layer 2](#layer-2)) |
 | `measure.store`, `measure.clear`, `measure.save`, `measure.load` | `bad_request` when `stream` names no trace stream of the device or `slot` is no `MEM1`–`MEM4`; the file and slot refusals ([Memory slots](#memory-slots)) |
 | `measure.limit.import`, `measure.limit.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and line refusals ([Limit files](#limit-files)); the export also refuses `id is not a string`, `the stream has no limit line <id>` and `format is not json or csv` |
 | `measure.ripple.import`, `measure.ripple.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and table refusals ([Ripple files](#ripple-files)); the export also refuses `id is not a string`, `the stream has no ripple table <id>` and `format is not json or csv` |
+| `measure.transducer.import`, `measure.transducer.export` | `bad_request` when `stream` names no trace stream of the device; `transducers do not apply to an S-parameter stream`; the file, size and factor refusals ([Transducer files](#transducer-files)); the export also refuses `the stream has no transducer <name>` and `format is not json or csv` |
 
 ### Events
 
@@ -110,6 +125,52 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `operation.progress` | `{"operation", "fraction" (null when unknown), "note"}` |
 | `device.progress` | `{"device", "fraction" (null when unknown), "note"}` — sweep progress reported by `acquire` |
 | `operation.done` | `{"operation", "result": {id: value}}` or `{"operation", "error": {...}}` |
+
+## Calibration
+
+VNA error correction with an electronic calibration module, computed by the server ([measurement](measurement.md#calibration)).
+The server finds both devices by their parameters' tags: a VNA by `vna.parameters` (with `spectrum.start`, `stop`,
+`points`, `continuous`, `single_sweep`, `vna.if_bandwidth`, `generator.level`), a module by `ecal.port_standard`,
+`ecal.coefficient_set`, `ecal.coefficients` and `ecal.stable`. `device` is always the VNA.
+
+**Request fields.**
+
+| Field | Meaning | Without it |
+| --- | --- | --- |
+| `ecal` | the module's device id | — |
+| `ports` | `{"<VNA port>": "auto" \| "unused" \| <module port>}` | every VNA port `auto` |
+| `set` | the module's coefficient set, a choice of its `coefficients.set` | the set it has selected |
+| `stimulus_dbm` | the stimulus of the port detection | the VNA's maximum |
+| `allow_unstable` | go on although the module's temperature is not stable | `false` |
+
+`calibration.detect` finds which module port each `auto` VNA port is on; with no `auto` port nothing is switched or
+swept. `calibration.run` detects the same way, then measures open, short and load on every assigned port and a through
+per port pair with the VNA's own sweep settings (one port gives SOL, more give SOLT), and activates the result. The
+previous calibration stays until then.
+
+**While an operation runs** the two devices take no write, action, release or close (`busy`), and only the client that
+started it cancels it (`operation.cancel`); its disconnect cancels it too. `operation.progress` carries the step as
+`note` (`detecting ports: …`, `reading coefficients`, `measuring open`, `measuring short`, `measuring load`,
+`measuring through 1-2`) and the part done as `fraction`. When it ends, however it ends, every module port is `none`
+and the VNA has its settings back (of a device that was lost, nothing), and then `operation.done` is sent:
+
+- `result` of both: `{"ports": [{"port": 1, "ecal_port": 1 | null}], "deviations": {"<VNA port>": [|ΔS| per module port]},
+  "problem": "<why this cannot be calibrated>" | null}`; `calibration.run` adds `"calibration": "<label>"` and
+  refuses with an `error` instead of reporting a `problem`.
+- `error`: `cancelled`; `disconnected`; `busy` (temperature not stable); `invalid_argument` (the assignment, or a VNA
+  not sweeping over frequency); `device_error` (an incomplete sweep, a missing coefficient, a port that does not see its
+  standards, no solution); or the error of a device call.
+
+**The active calibration** belongs to the VNA, for every client, until `calibration.clear`, a new run or load, or the
+device's close. The server corrects the S-parameter frames before layer 2, and the VNA's parameter tagged
+`vna.calibration` — in `device.values` and in each frame's provenance — reads the label: type, ports and calibrated span,
+`SOLT 1,2 · 100 kHz–6 GHz`, followed by ` · level differs from -20 dBm` when the stimulus is not the calibration's, and
+in provenance by ` · not applied` when the sweep lacks a parameter of the calibrated ports. Without a calibration it reads
+what the device says (`None`). Points outside the span stay raw and the frame is `uncalibrated`.
+
+**Files.** `calibration.save` answers with the file (the raw sweeps of the standards, their coefficients, the ports, the
+serials and the level; the terms are solved again on load) and keeps a copy for the VNA's serial in the server's data
+directory; a device without a serial has no copy. `calibration.load` without `file` loads that copy.
 
 ## JSON encoding of model types
 
@@ -166,8 +227,10 @@ safe input, [measurement](measurement.md#input-warning)). Each channel holds `x.
 The server computes markers and trace processing per client ([measurement](measurement.md)). Any client that may watch
 a device may call these methods; the settings belong to the calling client and the device's trace stream, and are dropped
 when the client unwatches the device or disconnects. A frame layer 2 does not use is sent as the device's frame,
-without a `measure` header. An S-parameter stream is the exception: it is processed with the default settings, so its
-frames carry a `measure` header even for a client that set nothing ([measurement](measurement.md#group-delay)).
+without a `measure` header — unless the client has a transducer chain: then it is sent corrected, with a `measure` header
+of empty `traces` and `markers` and the `transducers` entry. An
+S-parameter stream is another exception: it is processed with the default settings, so its frames carry a `measure`
+header even for a client that set nothing ([measurement](measurement.md#group-delay)).
 
 `measure.set` replaces the client's settings of one stream:
 
@@ -187,7 +250,17 @@ frames carry a `measure` header even for a client that set nothing ([measurement
 | `delay_aperture_unit` | `pts` (the default) or `hz`: what `delay_aperture` counts |
 | `ripple` | array, default empty: the stream's [ripple tables](measurement.md#ripple-limits), up to 8; each `{"id", "name", "trace_no", "format", "bands"}`: `id` a non-empty string, unique in the list; `name` the display name (optional); `trace_no` (integer 1–6, default 1); `format` one of `logmag` (the default), `phase`, `delay`, `swr`, `mag`, `re`, `im` or `unwrap`; `bands` 1–64 `{"f1", "f2", "max"}` numbers, `f1 < f2` and all finite, the band's edges in the frame's x unit and `max` the ripple limit in the format's unit, at least 0 |
 | `stop_on_fail` | boolean, default false: a failing frame stops the device's continuous run — the server writes the parameter tagged `spectrum.continuous` to `false`, the way the Stop button does, when the schema carries it, it is writable and its value is true ([measurement](measurement.md#limit-lines)) |
+| `transducers` | array, default empty: the stream's [transducer chain](measurement.md#transducers), up to 8; each `{"name", "enabled", "kind", "points"}`: `name` a non-empty string, unique in the list; `enabled` a boolean, default true; `kind` `loss`, `gain` or `antenna` (at most one enabled); `points` 2–1024 `[Hz, dB]` pairs, the frequencies ascending above 0. Refused on an S-parameter stream |
 | `memory_math` | a slot name `MEM1`–`MEM4`, or absent/`null` for none — any other value is refused with `bad_request`: the trace math ([measurement](measurement.md#trace-math)) — data − memory in dB on real channels, data / memory on complex ones — replacing the displayed live trace |
+
+While the chain applies to a frame, its `measure` header carries `transducers`:
+`{"factors": [{"name", "kind"}, …], "revision": <integer>, "warnings": [...]}`: the enabled factors, a number that
+changes when their kinds or points do (a rename keeps it) and why points have no value. The chain's
+refusals read `transducers is not an array`, `a transducer must be an object with the transducer fields`,
+`transducer X: kind is not loss, gain or antenna`, `transducer X: points are not [Hz, dB] pairs`,
+`transducer X: a factor holds 2-1024 points`, `transducer X: the points are not ascending frequencies above 0 with a
+number each`, `a transducer name is empty or used twice`, `more than 8 transducer factors`, `more than one antenna factor
+is enabled` and `transducers do not apply to an S-parameter stream` (X the factor's name).
 
 A marker's `id` is a non-empty string, unique in the list; `kind` is `x`, `peak`, `min`, `next_peak`, `peak_left`,
 `peak_right`, `ndb` or `noise`; `channel` (a channel of the stream; absent, the marker sits on trace `trace_no`'s
@@ -265,7 +338,7 @@ names is refused with `trace_mode is not clear_write, average, max_hold or min_h
 2–10000 with `average_count is not within 2-10000`; a `traces` entry's `count` is checked whatever its mode. A change of
 a trace's mode, source or count restarts that trace's average or hold; a switch to `view` freezes its last result
 instead. Settings whose traces are all `clear_write` or `blank` and carry no math, without markers, without limit lines,
-without ripple tables, without a measurement, without `memory_math`, with a smoothing of 0, a time domain of `off` and the default
+without ripple tables, without a transducer factor, without a measurement, without `memory_math`, with a smoothing of 0, a time domain of `off` and the default
 delay aperture, end the processing: the client receives the
 device's frames again. The kinds and fields are additive: a settings object saved with fewer fields still loads, each
 field it lacks reading as its default — one with only the marker kinds `x`, `peak`, `next_peak` and `ndb` loads, one
@@ -313,6 +386,16 @@ no `trace`, with `the CSV needs a header row`; a `trace` outside 1-6 or no numbe
 within 1-6`; a row that is no `f1,f2,max` with `the CSV row is not f1,f2,max`; and malformed JSON with `the file is not
 JSON`. A table that breaks a rule carries that rule's refusal ([Layer 2](#layer-2)).
 
+### Transducer files
+
+`measure.transducer.import` and `measure.transducer.export` carry a factor as a file, base64-encoded in `file`, under the
+65536-byte cap of the limit files. JSON is one factor object of `measure.set`'s `transducers` or an array of them. CSV is
+one factor: a first row `# kind=<loss|gain|antenna> name=<name>` (the name takes the rest of the row), a second row
+`f,db`, then one `Hz,dB` row per point, numbers plain. A factor without a name takes the lowest free `T<n>`; one whose
+name the stream holds replaces it. The import refuses a malformed file with `the file is not JSON`,
+`the CSV needs a header row`, `the CSV header's kind is not loss, gain or antenna` or `the CSV row is not f,db`, and a
+chain that breaks a rule with that rule's refusal.
+
 ### Memory slots
 
 `measure.store`, `measure.clear`, `measure.save` and `measure.load` act on the memory slots MEM1–MEM4 of one client and
@@ -333,7 +416,8 @@ trace. `measure.load` parses the file — the mode, the trace number and the del
 decoder — and refuses a
 message that is not a frame (a `file` that is not valid base64 included), one whose `stream` is not the stream named in
 the request, one whose channels do not match the stream's — an id that is no channel of the stream, or a unit or
-complex-or-not that differs from the device's last frame on that stream for that id when it has one — or one whose frame
+complex-or-not that differs from the device's last frame on that stream for that id when it has one (the unit of a
+frame whose provenance has `transducers` is not compared: a corrected trace keeps its own) — or one whose frame
 is 2-D (carries a `y` axis), each with the reason; it does not check the x axis (the memory's axis is its own; a mismatch
 with the current
 frames surfaces as the math's refusal). It stores the frame, the mode, the trace number and the delay into the slot and answers
@@ -404,10 +488,10 @@ The header field `measure` of a processed frame:
   and `centre`, the edges and the centre in the frame's x unit, and `offset`, the centre's offset from the span's
   centre; `cnr` — `carrier` and `noise` (the channel's unit), `density` (the noise density, in the channel's unit per
   Hz) and `cn0` in dB; `harmonics` — `fundamental_x`, `harmonics` (one entry per harmonic with `n`, the `x` its level was read
-  at, `level` in dBc and `reason`, `outside span` when it was not searched) and `thd_percent`, `thd_db`; `toi` —
+  at, `level` in dBc and `reason`, `outside span` or `no value` when it was not searched) and `thd_percent`, `thd_db`; `toi` —
   `tone1_x`, `tone1_power`, `tone2_x`, `tone2_power`, `im3_lower` and `im3_upper` (each with `x`, `power` in the
-  channel's unit, `toi`, that side's third-order intercept in the channel's unit, and `reason`, `outside span` when it
-  was not searched); `peak_table` — `peaks`, one `{"x", "y"}` per peak, y in the channel's unit; `burst` — `threshold`
+  channel's unit, `toi`, that side's third-order intercept in the channel's unit, and `reason`, `outside span` or `no value` when
+  it was not searched); `peak_table` — `peaks`, one `{"x", "y"}` per peak, y in the channel's unit; `burst` — `threshold`
   (the on/off threshold level used, in the channel's unit), `off_level` (the off level, in the channel's unit),
   `rise_time` and `fall_time` (the first burst's rise and fall, in s), `width` (the first burst's width, in s),
   `period` and `frequency` (the burst period in s and the repetition frequency in Hz, needing two bursts) and

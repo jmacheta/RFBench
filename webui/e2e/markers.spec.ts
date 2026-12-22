@@ -174,9 +174,11 @@ test("a click places the active marker and a drag moves it, fixed and out of win
   // a drag that starts away from a marker.
   const beforeMin = (await plot(page).getAttribute("data-x-min")) ?? "";
   const beforeMax = (await plot(page).getAttribute("data-x-max")) ?? "";
+  // M1 sits on noise, so its point jumps with every sweep; its x stays, and the grab needs only that.
   const point = await markerPixel(page, plot(page), "M1");
   await page.mouse.move(point.x, point.y);
   await page.mouse.down();
+  await expect(plot(page)).toHaveCSS("cursor", "grabbing");
   await page.mouse.move(point.x + 80, point.y, { steps: 5 });
   await page.mouse.up();
   await expect.poll(() => numberIn(page, "M1", ".x")).toBeGreaterThan(placed + 0.5e6);
@@ -189,17 +191,17 @@ test("a click places the active marker and a drag moves it, fixed and out of win
   await expect(row(page, "M1").locator(".nf")).toContainText("not found — out of window");
 });
 
-test("a drag grabs a tracking marker within 8 px and turns its tracking off", async ({ page }) => {
+test("a drag grabs a tracking marker at any height and turns its tracking off", async ({ page }) => {
   await openMarkers(page);
   await markers(page).getByRole("button", { name: "Add marker" }).click(); // M1: the tracking peak on the tone
   await expect(row(page, "M1").locator(".x")).toBeVisible(); // found, with its readout rendered
-  // The pointer a few px above the marker's drawn point is still inside the hit area, and the cursor shows it.
+  // The pointer far below the marker's drawn point is still on the marker, and the cursor shows it.
   const point = await markerPixel(page, plot(page), "M1");
   const markerX = await numberIn(page, "M1", ".x");
-  await page.mouse.move(point.x, point.y - 6);
+  await page.mouse.move(point.x, point.y + 60);
   await expect(plot(page)).toHaveCSS("cursor", "grab");
   await page.mouse.down();
-  await page.mouse.move(point.x + 60, point.y - 6, { steps: 5 });
+  await page.mouse.move(point.x + 60, point.y + 60, { steps: 5 });
   await page.mouse.up();
   await showRail(page);
   await expect(sect(page, "M1").locator(".st")).toHaveText("Fixed · T1"); // the dragged tracking marker turned fixed

@@ -156,8 +156,11 @@ export async function rpc(page: Page, method: string, params: Record<string, unk
   );
 }
 
-/** The port of the specs' own servers: the shared server's port plus 100, clear of the ports of server/tests/ut_rfb.cpp. */
-export const own_port = Number(process.env.RFBENCH_PORT ?? 18080) + 100;
+/**
+ * How far this run's ports sit from the default ones: runs that set RFBENCH_PORT at least 1000 apart keep every server
+ * of their specs apart.
+ */
+const port_shift = Number(process.env.RFBENCH_PORT ?? 18080) - 18080;
 
 /** A server of the spec's own, started and stopped (killed by its PID) by the spec; its sim devices start closed. */
 export class OwnServer {
@@ -166,38 +169,48 @@ export class OwnServer {
   readonly base: string;
 
   /** @param port the spec's base port; each Playwright worker takes the next thousand of them, so workers of one spec keep separate ports */
-  constructor(port = own_port) {
-    this.port = port + 1000 * Number(process.env.TEST_PARALLEL_INDEX ?? 0);
+  constructor(port = 18180) {
+    this.port = port + port_shift + 1000 * Number(process.env.TEST_PARALLEL_INDEX ?? 0);
     this.base = `http://127.0.0.1:${this.port}`;
   }
 
   /**
-   * Starts `rfb serve` on its port and waits until it answers.
+   * Starts `rfb serve` on its port and waits until it says it listens; fails when it ends first, e.g. on a taken port.
    *
    * @param env variables added to the server's environment
    * @param options command line options added to `serve`
    */
   async start(env: Record<string, string> = {}, options: string[] = []): Promise<void> {
-    this.process = spawn(process.env.RFBENCH_RFB as string, ["serve", "--port", String(this.port), "--webui", process.env.RFBENCH_WEBUI_DIR as string, ...options], { stdio: "ignore", env: { ...process.env, ...env } });
-    for (let attempt = 0; attempt < 100; ++attempt) {
-      try {
-        if ((await fetch(this.base)).ok) {
-          return;
+    const child = spawn(process.env.RFBENCH_RFB as string, ["serve", "--port", String(this.port), "--webui", process.env.RFBENCH_WEBUI_DIR as string, ...options], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } });
+    this.process = child;
+    // Another server may answer on the port, so only this child's own line counts. The reading goes on after it: a
+    // full pipe would block the server.
+    let log = "";
+    await new Promise<void>((resolve, reject) => {
+      child.stderr!.on("data", (data) => {
+        if (log !== "listening") {
+          log += String(data);
+          if (log.includes("listening on ")) {
+            log = "listening";
+            resolve();
+          }
         }
-      } catch {
-        // not listening yet
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    throw new Error("the spec's own server did not start");
+      });
+      child.once("error", reject);
+      child.once("exit", (code) => reject(new Error(`the spec's own server ended with ${code} on port ${this.port}: ${log}`)));
+    });
   }
 
-  /** Stops the server and waits until its process has ended. */
+  /** Stops the server and waits until its process has ended; fails when it had ended on its own. */
   async stop(): Promise<void> {
     const running = this.process;
     this.process = null;
     if (running === null) {
       return;
+    }
+    // An `exit` that has passed never fires again.
+    if (running.exitCode !== null || running.signalCode !== null) {
+      throw new Error(`the spec's own server had already ended: ${running.exitCode ?? running.signalCode}`);
     }
     const ended = new Promise<void>((resolve) => running.once("exit", () => resolve()));
     running.kill("SIGTERM");

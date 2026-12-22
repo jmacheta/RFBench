@@ -314,6 +314,10 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
     list.push_back(std::move(param));
   }
 
+  if (generator != nullptr) {
+    generator->add_to_schema(schema);
+  }
+
   Stream iq_stream;
   iq_stream.id = "iq";
   iq_stream.label = "IQ";
@@ -392,6 +396,9 @@ Value SoapyDevice::value_of(Id const &id) const {
 // The value of the ids the device reports or the derivation shows: the rf.*, the gain and its elements, the antenna,
 // the channel, the FFT size and window, and the info values read at open.
 Value SoapyDevice::value_of_reported(Id const &id) const { // NOLINT(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
+  if (id.starts_with("generator.")) {
+    return generator != nullptr ? generator->value_of(id) : Value{};
+  }
   if (id == "rf.frequency") {
     return Value{frequency};
   }

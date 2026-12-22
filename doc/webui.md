@@ -23,6 +23,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   CTest passes the path of `rfb` in `RFBENCH_RFB` (`$<TARGET_FILE:rfb>`) and the built web UI directory in
   `RFBENCH_WEBUI_DIR`; Playwright's `webServer`
   starts `$RFBENCH_RFB serve --port 18080 --webui $RFBENCH_WEBUI_DIR`, which loads the sim plugin from `rfb`'s `plugins/`.
+  Specs that need a server of their own start it on a fixed port between 18180 and 18980. `RFBENCH_PORT` replaces 18080
+  and moves those ports by the same amount, so runs at the same time set it at least 1000 apart; a spec whose port is
+  taken fails at once.
 
 ## Screens
 
@@ -51,7 +54,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - The card of a device, from top to bottom: its display name — the `label` and short `serial` of its `devices.list`
     entry, the schema's `device_label` until that entry arrives, the session id as a tooltip — under its colour dot
     and colour edge, "Refresh" and its control button ("Take control", or an "In control" mark and "Release control");
-    the state chips — the correction or calibration state (`vna.calibration`, or the transducer states), the run
+    the state chips — the correction or calibration state (`vna.calibration`, for a VNA the key of the calibration
+    dialog below, or the transducer states), the run
     state (continuous or armed, streaming for a device with only iq streams) and the position chip when the schema
     carries a parameter tagged `device.position` (the label of the `position.fix` value with the satellite count —
     `Low · 8`; no chip while no fix is valid) — and Run/Stop and Single; then the schema's chips as keys that open
@@ -281,7 +285,13 @@ Nothing is device-specific: it works on every trace stream.
   the frame's x unit, the y, and a remove button; **+ Add point** adds a row), **Export JSON** and **Export CSV** buttons
   (`measure.limit.export`, the file downloads), and the section's **Stop on fail** switch (`stop_on_fail` of
   `measure.set`: a failing frame stops the device's run; the verdicts live on the plot's badge and the readout
-  corner). Below it the **Ripple** section (doc/measurement.md#ripple-limits): **+ Add table** (up to eight tables), an
+  corner). Below it, on streams that are no S-parameter stream, the **Transducers** section
+  (doc/measurement.md#transducers): **+ Add factor** (a 0 dB loss across the window), **Import…** (a JSON or CSV file,
+  `measure.transducer.import`), and one collapsible section per factor — its name, kind and point count, an apply
+  switch and a trash — and inside: the name, the kind, a point table (frequency in an SI text field, factor in dB),
+  **+ Add point**, **Export JSON** and **Export CSV** (`measure.transducer.export`). The chain's warnings show under the
+  list and in the provenance line, which also names the factors; while the chain applies, the plots and the waterfall fit
+  their level axis to the data and a line relative to the reference level is not drawn. Below it the **Ripple** section (doc/measurement.md#ripple-limits): **+ Add table** (up to eight tables), an
   **Import** button (`measure.ripple.import`), and one collapsible section per table — its name, a summary of readable
   labels (`T1 · Log mag · 2 bands`), a trash — and inside: the name, the trace (`T1`–`T6`), the format, one row per band
   (the edges in SI text fields of the frame's x unit, the max in the unit the report carries — the format's unit on a complex channel, the trace's channel unit on a real one — and a remove button; **+ Add band**
@@ -304,9 +314,8 @@ Nothing is device-specific: it works on every trace stream.
   places the active marker at the clicked x — an already-fixed marker (`x` or `noise`) keeps its kind and moves its x, a
   tracking marker (`peak`, `min`, `next_peak`, `peak_left`, `peak_right`) becomes a fixed `x` marker there (a placed
   marker stops tracking), or a new `x` marker is added when the stream has none; dragging a marker along the trace moves
-  it (its x follows the pointer, still fixed). A marker is easy to grab: the pointer within 8 px of its drawn point (and
-  from 16 px above to 8 px below it on the trace view, where the triangle and the name sit above the point; a VNA marker
-  is a vertical line and grabs within 8 px in x at any height) drags it, the cursor shows `grab` over it and `grabbing`
+  it (its x follows the pointer, still fixed). A marker is easy to grab: the pointer within 8 px of it in x, at any
+  height of the plot, drags it (of markers at one x the one nearest in y), the cursor shows `grab` over it and `grabbing`
   during the drag, and a drag that starts on a marker moves it instead of zooming. The click and drag work on every
   trace view, the VNA views included: a
   trace view's click keeps the marker's channel and trace number, and a new marker sits on the stream's default trace —
@@ -523,9 +532,23 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   and bands join the axis ranges, and a line or band whose format no view shows still gives its verdict on the badge —
   and, for a line, in the readout corner (doc/measurement.md#limit-lines, #ripple-limits).
 - The card's Bandwidth chip holds `vna.if_bandwidth` with the analyzers' RBW.
-- Calibration: the card's state chip shows `vna.calibration` (`no correction` for `None`, else `cal <type>`), and the
-  header of every tile whose last frame has `uncalibrated` set shows an `uncalibrated` chip.
-- Tests: `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
+- Calibration: the card's state chip shows the type and ports of `vna.calibration` (`SOLT 1,2`, `no calibration` without one,
+  `uncalibrated` while the last frame has that flag set) with the whole label as its tooltip, and `calibrating…`
+  during a run of this window; the header of every tile whose last frame has `uncalibrated` set shows an
+  `uncalibrated` chip.
+- Calibration dialog (`src/CalibrationDialog.svelte`, pure parts in `lib/calibration.ts`): the chip opens it for a
+  VNA the server can calibrate (the tags of [protocol.md](protocol.md#calibration)). Module (the open devices whose
+  schema is a calibration module's; with none it says how to open one), coefficient set, one selector per VNA port
+  (`Unused`, `Auto`, `Port n`), stimulus level (empty: the server's), the module's temperature with an override while it
+  is not stable, the VNA's sweep (shown only), the control of both devices, Start or Abort with the progress, the
+  detected ports, Save (downloads the file), Load file, Load saved copy (a file of another VNA loads only after
+  "Load anyway") and Clear. A port assigned twice and nothing assigned are refused in the dialog; every other refusal
+  is the server's text. The run belongs to the VNA's session: Escape or Close leaves it running, the card's status
+  strip shows it too, and reopening shows it. Another client's run does not report progress; the dialog says that
+  another client controls the device.
+- Tests: `lib/calibration.test.ts`; `e2e/calibration.spec.ts` on its own server (port 18600) with `sim:vna` and
+  `sim:ecal`: detect and run, the chip, save, clear and both loads, the forced load, abort and reopening, the refusals,
+  the unstable override, no module and another client's control. `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
   either way, the group delay of a linear phase, VSWR, return loss, Γ to Z and back, every point of constant R or X on its circle,
   the nearest point, the axis ranges, the time domain view's x grid from the server's time or distance grid and its
   response linear or in dB, and the time boxes' rule — metres from the view's Distance switch, the round trip or the
@@ -657,7 +680,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `markers.spec.ts`, on its own server (port 18650, `sim:analyzer` and `sim:vna`) — three added markers chain onto
   three different peaks (detector `sample`) and Clear all empties them, a marker section carries its kind, trace, delta
   reference, track and peak functions, a click places the active marker and
-  a drag moves it (fixed, out of window in a narrower window), a drag grabs a tracking marker within 8 px and turns its
+  a drag moves it (fixed, out of window in a narrower window), a drag grabs a tracking marker far below its point and turns its
   tracking off, the → Center write moves the sim's centre, the
   keyboard moves the marker one point and `p` places it at the peak, the readout corner lists every marker one aligned
   line each and shows nothing without one, the noise marker reads about
@@ -687,6 +710,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `limits.spec.ts`, on its own server (port 18970, `sim:analyzer`) — the Measure chip's Limit lines section: an upper
   line under the sim's tone shows the `FAIL` badge and draws the line, moved above the tone the badge shows `PASS`, an
   imported CSV file appears as a line of the list, and stop on fail stops the sweep and says which line failed;
+  `transducers.spec.ts`, on its own server (port 19130, `sim:analyzer`) — the Measure chip's Transducers section: an
+  added factor is named in the provenance line, a table covering part of the window warns, and an imported antenna factor
+  turns the axis into dBµV/m, with `transducers-light.png` and `transducers-dark.png` of the plot, and edited factors
+  move the axis while a leading gap leaves Autoscale a finite range;
   `vna-formats.spec.ts`, on its own server (port 18980, `sim:vna`) — smoothing flattens the drawn log magnitude, a phase
   limit line shows its `FAIL` and its `PASS` badge, a ripple band shows its bracket (`data-bands`) and the `ripple`
   badge's result and loses the bracket in another format, the marker reads its impedance in the Smith chart's corner,

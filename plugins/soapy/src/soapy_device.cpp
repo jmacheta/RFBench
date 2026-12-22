@@ -19,29 +19,7 @@ using namespace rfbench::device;
 
 namespace {
 
-// A device name as a parameter or choice id: lower case, characters outside [a-z0-9_] become '_'.
-std::string sanitize_id(std::string_view name) {
-  std::string out;
-  out.reserve(name.size());
-  for (char const character : name) {
-    out += std::isalnum(static_cast<unsigned char>(character)) != 0 ? static_cast<char>(std::tolower(static_cast<unsigned char>(character))) : '_';
-  }
-  return out;
-}
-
-// The sanitized ids of a list of device names, unique: two names that sanitize alike (e.g. "LNA-W" and "LNAP") get "_2",
-// "_3" suffixes, so the schema never holds a duplicate id.
-std::vector<std::string> unique_ids(std::vector<std::string> const &names) {
-  std::vector<std::string> ids;
-  ids.reserve(names.size());
-  std::map<std::string, int> counts; // base id -> how many names sanitized to it so far
-  for (std::string const &name : names) {
-    std::string const base = sanitize_id(name);
-    int const count = ++counts[base];
-    ids.push_back(count == 1 ? base : base + "_" + std::to_string(count));
-  }
-  return ids;
-}
+constexpr double plutosdr_min_rate_hz = 521000;
 
 bool in_range(double value, double low, double high) {
   return value >= low && value <= high; // false for NaN
@@ -61,7 +39,7 @@ std::string sensor_id_of(std::string const &name) {
   if (name == "lo_locked") {
     return "status.lo_locked";
   }
-  return "status." + sanitize_id(name);
+  return "status." + unique_ids({name}).front();
 }
 
 // The value of one sensor read: a lock flag as a boolean, the rest as a real; nothing when the read failed or the text
@@ -149,7 +127,8 @@ SoapyDevice::SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, 
   : sdr(std::move(sdr)), stream_format(format), cs16(format == "CS16"), driver(std::move(driver_name)), clock(host_clock) {}
 
 SoapyDevice::~SoapyDevice() {
-  // No blocking wait: deactivate and close the stream and let the Soapy interface release the device.
+  // No blocking wait: deactivate and close the stream and let the Soapy interface release the device. The generator's
+  // own destructor, run before sdr's, switches the output off.
   if (stream != nullptr) {
     (void)sdr->deactivate_stream(stream); // NOLINT(bugprone-unused-return-value): the destructor ends the session; a failed deactivate has no caller to report to
     sdr->close_stream(stream);
@@ -186,6 +165,16 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   }
   read_ranges();
   read_sensors(); // the lists and their info; the values come with the first read or poll
+  auto transmitter = std::make_unique<Generator>(*sdr);
+  if (transmitter->read_capabilities()) { // reads only
+    // A Pluto keeps its TX LO and gain when a process is killed. A LimeSDR is not written here.
+    if (driver_key == "PlutoSDR") {
+      if (auto const off = transmitter->power_down(); !off.has_value()) {
+        return std::unexpected(off.error());
+      }
+    }
+    generator = std::move(transmitter);
+  }
 
   // The open writes nothing: it reads the LO the device holds and places the default window so that the derivation's LO
   // is exactly it (lo = start − guard), so no setFrequency goes out and the LO stays where the device holds it across
@@ -354,6 +343,21 @@ void SoapyDevice::poll_sensors(device::Sink &sink) {
       changed.emplace_back(Id{sensor.id}, value);
     }
   }
+  if (generator != nullptr) {
+    bool const output = generator->is_on();
+    auto const count = generator->underruns();
+    if (count != reported_underruns) {
+      reported_underruns = count;
+      changed.emplace_back("generator.underruns", value_of("generator.underruns"));
+    }
+    if (output != reported_output) { // a fault switched it off: the data's settings moved
+      reported_output = output;
+      ++settings_sequence;
+      provenance_valid = false;
+      changed.emplace_back("generator.output", Value{output});
+      changed.emplace_back("generator.fault", Value{generator->fault()});
+    }
+  }
   if (!changed.empty()) {
     sink.changed(std::move(changed), settings_sequence);
   }
@@ -365,6 +369,14 @@ void SoapyDevice::read_ranges() {
   std::size_t const channel_index = stream_channels().front();
   frequency_range = sdr->frequency_range(soapysdr_rx, channel_index);
   sample_rate_range = sdr->sample_rate_range(soapysdr_rx, channel_index);
+  if (driver_key == "PlutoSDR") {
+    // Below 25/48 MS/s (read-back rounding included, hence the margin) SoapyPlutoSDR leaves the factor 8 to the FPGA's decimator and interpolator, which the LibreSDR
+    // does not apply: the samples run at another rate than the one that reads back.
+    for (SoapyRange &range : sample_rate_range) {
+      range.min = std::max(range.min, plutosdr_min_rate_hz);
+    }
+    std::erase_if(sample_rate_range, [](SoapyRange const &range) { return range.max < range.min; });
+  }
   bandwidth_range = sdr->bandwidth_range(soapysdr_rx, channel_index);
   gain_range = sdr->gain_range(soapysdr_rx, channel_index);
   gain_elements = sdr->list_gains(soapysdr_rx, channel_index);
@@ -387,11 +399,22 @@ void SoapyDevice::read_ranges() {
   }
 }
 
-// Rebuilds the stream on another channel and re-reads what that channel reports: the ranges, the gain elements, the
-// antennas and the settings, so the schema describes the new channel. An idle device stays idle across it.
-Result<void> SoapyDevice::switch_channel(std::size_t new_channel) {
+// The channel write's and the rf.mimo toggle's one path. When the rebuild on the new set fails, the previous set is
+// rebuilt, so the values and the schema describe what runs; if that fails too, the next acquire sets the stream up.
+Result<void> SoapyDevice::switch_stream(std::size_t new_channel, bool both_channels) {
+  std::size_t const previous_channel = channel;
+  bool const previous_mimo = mimo;
   channel = new_channel;
-  return rebuild_stream();
+  mimo = both_channels;
+  auto rebuilt = rebuild_stream();
+  if (!rebuilt.has_value()) {
+    channel = previous_channel;
+    mimo = previous_mimo;
+    if (auto const restored = rebuild_stream(); !restored.has_value()) {
+      rebuilt.error().message += "; restoring the previous stream failed: " + restored.error().message;
+    }
+  }
+  return rebuilt;
 }
 
 // The stream rebuild a channel write and the rf.mimo toggle run: the stream is deactivated and closed, set up again on
@@ -406,7 +429,6 @@ Result<void> SoapyDevice::rebuild_stream() {
   if (auto const opened = setup_and_activate(was_active); !opened.has_value()) {
     return std::unexpected(opened.error());
   }
-  stream_sequence = 0; // the iq run restarts on the new stream
   read_ranges();
   read_sensors(); // the channel's sensor list can differ
   read_settings();
@@ -426,7 +448,6 @@ Result<void> SoapyDevice::rebuild_stream() {
   read_block = static_cast<std::size_t>(fft_size);
   prepare_trace();
   build_schema();
-  stale_before_ns = 0; // the new stream has its own clock
   return {};
 }
 

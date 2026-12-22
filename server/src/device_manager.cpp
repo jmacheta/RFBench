@@ -56,6 +56,7 @@ DeviceManager::Impl::~Impl() {
     std::scoped_lock const lock{mutex};
     shutting_down = true;
   }
+  stop_calibrations(); // they restore their devices while the runners still run
   stop_stats();
   stop_workers();
   std::vector<std::shared_ptr<DeviceEntry>> entries;
@@ -247,8 +248,14 @@ void DeviceManager::Impl::dispatch(ClientId const &client, std::weak_ptr<Client>
   }
   if (method == "measure.set" || method == "measure.reset" || method == "measure.store" || method == "measure.clear" ||
       method == "measure.save" || method == "measure.load" || method == "measure.limit.import" ||
-      method == "measure.limit.export" || method == "measure.ripple.import" || method == "measure.ripple.export") {
+      method == "measure.limit.export" || method == "measure.ripple.import" || method == "measure.ripple.export" ||
+      method == "measure.transducer.import" || method == "measure.transducer.export") {
     do_measure(client, who, id, method, device_id, params, log);
+    return;
+  }
+  if (method == "calibration.detect" || method == "calibration.run" || method == "calibration.clear" ||
+      method == "calibration.save" || method == "calibration.load") {
+    do_calibration(client, who, id, method, device_id, params, log);
     return;
   }
   if (method == "device.run") {
@@ -302,6 +309,9 @@ void DeviceManager::Impl::disconnect(ClientId const &client) {
         entry->runner->unwatch();
       }
       drop_measures(*entry, client);
+      if (entry->calibrating != nullptr && entry->calibrating->client == client) {
+        entry->calibrating->cancel();
+      }
       if (entry->controller.has_value() && *entry->controller == client) {
         entry->controller.reset();
         push_to_watchers(*entry, event("device.control", {{"device", device_id}, {"controller", nullptr}}));

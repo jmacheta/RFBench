@@ -6,15 +6,21 @@ instruments in everything the server and the UI must handle: long sweeps, busy p
 ## Discovery and address
 
 `discover` always lists `sim:analyzer` (label `Simulated analyzer`, serial `sim-1`) and `sim:vna` (label `Simulated
-network analyzer`, serial `sim-vna-1`), each `in_use` when its locator is in `DiscoveryContext::open`. Address options:
+network analyzer`, serial `sim-vna-1`), each `in_use` when its locator is in `DiscoveryContext::open`. `sim:ecal` (serial
+`sim-ecal-1`) is listed only when it is open or among the configured addresses, and a configured `sim:vna?…` with
+the `ecal` option is listed with that VNA's serial. Address options:
 
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `speed` | time runs this many times faster than the clock: a 60 s sweep takes 60 / speed s | 1 |
 | `seed` | seed of the random source | 1 |
-| `disconnect_after` | `sim:analyzer` only: after this many sweeps or blocks `acquire` returns `Error{Code::disconnected}`; 0 never | 0 |
+| `disconnect_after` | `sim:analyzer` and `sim:vna`: after this many sweeps or blocks `acquire` returns `Error{Code::disconnected}`; 0 never | 0 |
 | `fail_open` | `sim:analyzer` only, 1: the first `read` returns `Error{Code::io_error}` | 0 |
 | `calibrated` | `sim:vna` only, 1: `calibration.active` is `SOLT` instead of `None` | 0 |
+| `ecal` | `sim:vna` only, two digits: the `sim:ecal` port each VNA port is cabled to through an error box, 0: none | the filter directly |
+| `incomplete` | `sim:vna` only, 1: every frame says `complete` false | 0 |
+| `unstable` | `sim:ecal` only, 1: `temperature.stable` is false | 0 |
+| `fail_write` | `sim:ecal` only: this write (from 1) answers `io_error` | 0 (never) |
 
 An option that is not in the table, a `speed` that is not above 0, a `seed` or `disconnect_after` that is not a whole number and a `fail_open` or
 `calibrated` other than 0 or 1 make `open` fail with `Error{Code::invalid_argument}`.
@@ -152,6 +158,15 @@ Behavior:
   in band S21 > −1.5 dB and S11 < −12 dB, at 1.5 and 3.5 GHz S21 < −60 dB and S11 > −0.5 dB.
 - Noise: complex Gaussian, its level 110 dB below full reflection at −40 dBm and 1 kHz, falling 1 dB per dB of stimulus
   and rising with √(IF bandwidth / 1 kHz).
+
+## Device `sim:ecal`
+
+A four-port electronic calibration module for the server's calibration tests: `port[1..4].standard` (`none`, `open`,
+`short`, `load`, `through<p>`), `temperature.stable`, `coefficients.set` (`FACTORY`) and the tables
+`coefficients.p<n>_{open,short,load}` and `coefficients.p<a><b>_through`, 601 points from 0 to 6 GHz, with the `ecal.*`
+tags of the LibreCAL. The standards are lossy delays, far from ideal. Its switches are one state per process, which a
+`sim:vna` with the `ecal` option measures through a two-port error box: with every cabled port `none` that VNA sees its
+filter, otherwise the standards. A sweep sees the switches as they were when it started.
 
 ## Commands per frame and per write
 

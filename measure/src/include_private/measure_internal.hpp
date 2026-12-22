@@ -5,6 +5,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -408,7 +409,8 @@ inline std::vector<Peak> peaks_of(std::vector<double> const &levels) {
     double const level = levels[first];
     bool const left_lower = first == 0 || levels[first - 1] < level;
     bool const right_lower = last + 1 == count || levels[last + 1] < level;
-    if (left_lower && right_lower) {
+    // A point without a value reads as -inf and is no peak.
+    if (left_lower && right_lower && level > -std::numeric_limits<double>::infinity()) {
       peaks.push_back(Peak{.first = first, .last = last, .level = level});
     }
     first = last + 1;
@@ -419,7 +421,8 @@ inline std::vector<Peak> peaks_of(std::vector<double> const &levels) {
 
 /**
  * Whether a peak stands out by the excursion: on each side the level falls at least `excursion` dB below it before it
- * rises above it again or the trace ends; a side without points does not count.
+ * rises above it again or the trace ends; a side without points does not count. A point without a value (-inf) ends its
+ * side like the end of the trace.
  *
  * @param levels the levels in the unit's dB scale, one per point
  * @param peak the peak
@@ -440,7 +443,9 @@ inline bool stands_out(std::vector<double> const &levels, Peak const &peak, doub
     }
     return std::ranges::empty(indices);
   };
-  return falls(iota(std::size_t{0}, peak.first) | std::views::reverse) && falls(iota(peak.last + 1, levels.size()));
+  auto const has_value = [&levels](std::size_t index) { return levels[index] > -std::numeric_limits<double>::infinity(); };
+  return falls(iota(std::size_t{0}, peak.first) | std::views::reverse | std::views::take_while(has_value)) &&
+         falls(iota(peak.last + 1, levels.size()) | std::views::take_while(has_value));
 }
 
 // The log-averaging correction: the mean of the logarithm of an exponentially distributed power sits 2.51 dB below the
@@ -488,6 +493,15 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
   }
   return correction;
 }
+
+/**
+ * Checks a transducer chain against the layer-2 rules.
+ *
+ * @param chain the factors
+ *
+ * @return why it is refused, or nullopt when it is valid
+ */
+[[nodiscard]] std::optional<std::string> check_transducers(std::vector<TransducerSpec> const &chain);
 
 /**
  * Checks the measurement against the measurement and layer-2 rules.

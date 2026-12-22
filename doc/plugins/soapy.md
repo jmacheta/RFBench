@@ -1,12 +1,12 @@
-# Plugin `soapy`: SDRs over SoapySDR (LimeSDR first), receive only
+# Plugin `soapy`: SDRs over SoapySDR (LimeSDR first): a receiver and a generator
 
-The plugin is a receive-only SDR over the SoapySDR C++ API, so the LimeSDR and later other SDRs share one
+The plugin is an SDR receiver with a generator on TX channel 0, over the SoapySDR C++ API, so the LimeSDR and later other SDRs share one
 plugin; its driver list carries the `plutosdr` driver too (§6), whose bench unit is the **LibreSDR** (AD9363,
 Pluto-compatible firmware).
 The LimeSDR bench unit is a **LimeSDR-USB** (USB 3.0, `1d50:6108`, LimeSuite 23.11, SoapySDR 0.8.1). Facts come from the
 installed headers (`/usr/include/SoapySDR`, 0.8.1), the SoapySDR/LimeSuite API model and the SoapyPlutoSDR sources (§6);
-a fact that only a measurement can settle is listed in the "Bench measurements" subsection of §5 and of §6. **Receive only:**
-nothing in this plugin transmits (§2 safety).
+a fact that only a measurement can settle is listed in the "Bench measurements" subsection of §5 and of §6. It transmits only while the user holds the generator's
+output on (§2b, §4a).
 
 ## 1. Identity and connection
 
@@ -34,11 +34,14 @@ nothing in this plugin transmits (§2 safety).
 
 ## 2. The SoapySDR seam and safety
 
-### Safety (receive only)
+### Safety
 
-Nothing transmits: the plugin never sets up a TX stream, never writes, and never sets a TX setting (§2b). The LimeSDR is
-attached receive only on this bench ([bench rules](../development/hardware_bench.md)), with an FM antenna on `LNAW`. Every hardware test has a time limit and closes its stream on every path, also on failure; the device
-destructor deactivates and closes it. No output exists to switch off, so no test switches one.
+The output is off unless switched on. Opening, reading, closing and every receive write leave it off; a driver gets no
+stream set up and nothing written in the transmit direction until then, with one exception: opening a plutosdr device
+switches off what a killed process left (§6c). The generator, its off paths and what stays unverified are in §2b and §4a.
+The LimeSDR's TX ports are not cabled on this bench ([bench rules](../development/hardware_bench.md)), so its transmit
+part is **tested on the fake only and not verified on the device**. Every hardware test has a time limit and closes its
+stream on every path, also on failure; a test that transmits switches the output off and reads it back in its teardown.
 
 ### 2a. The `Soapy` interface
 
@@ -81,16 +84,25 @@ The methods the plugin uses (all with `direction = SOAPY_SDR_RX`):
   absent.
 
 `SoapySdr` wraps one `SoapySDR::Device*` (from `Device::make(Kwargs{"driver":..., "serial":...})`). It never calls
-`Device::make` for TX, never `writeStream`, and never passes `SOAPY_SDR_TX` to any method. The libiio methods delegate
+`Device::make` for TX; `writeStream` and `SOAPY_SDR_TX` come only from the generator (§4a). The libiio methods delegate
 to an `IioAccess` (§6f) the wrapper holds for a plutosdr device on the Ethernet transport; for every other device they
 answer "no context".
 
-### 2b. Safety: receive only, and calibration
+### 2b. Safety: transmit, and calibration
 
-**Receive only.** The plugin never calls `setupStream` with `SOAPY_SDR_TX`, never `writeStream`, and never sets frequency,
-gain, antenna or bandwidth in the TX direction. The unit tests (`ASoapyMakesNoTransmitCall` for the lime fake,
-`ASoapyPlutoMakesNoTransmitCall` for the plutosdr fake, §6e) assert the fake saw no call with `SOAPY_SDR_TX` and that every
-stream it set up carried `skipCal=true`. The schema has no transmit parameter and no transmit action.
+**Off** means: the TX thread joined, every TX gain element at its lowest, the TX stream deactivated and closed (where the
+driver powers the TX LO down). It happens on a write of `generator.output` off, on `close` and the destructor, on a failed
+switch-on, when a gain reads back more than 1 dB above the one written, on a TX stream error or a stream that takes no
+sample for 2 s, on a failed or lost receiver, and on a `write` that fails. A fault switches the output off by itself and
+shows in `generator.fault`. The gain is written first, so the output is muted whatever the stream calls do afterwards; a
+step that fails is retried by the next off. A killed process runs none of this: what it leaves is in §6c.
+
+**Switch-on** order: the TX sample rate (the receiver's), the TX LO, antenna and bandwidth, every gain element written and
+read back, then `setupStream` with `skipCal=true` and `activateStream`. The gains are the lowest at every open.
+
+The unit tests (`ASoapyMakesNoTransmitCall` for the lime fake, `ASoapyPlutoMakesNoTransmitCall` for the plutosdr fake,
+§6e) assert that with the output never switched on the fake saw no transmit call (on the plutosdr, only the switch-off at
+open) and that every stream it set up carried `skipCal=true`.
 
 **Calibration.** SoapyLMS7 (LimeSuite 23.11, `SoapyLMS7/Settings.cpp` and `Streaming.cpp`) queues a calibration of the
 channel with component `RF` in four calls: `setupStream`, `setBandwidth`, `setAntenna` and `setFrequency`. It runs the queue
@@ -99,7 +111,7 @@ argument `skipCal=true`. The LMS7002M RX calibration uses the chip's internal TX
 stream it creates with `skipCal=true` and no calibration runs; the calls still queue, `skipCal` only stops them running. The
 cost is no automatic DC offset and IQ imbalance correction: a DC spike at the center of the trace is expected. `setSampleRate`
 and `setGain` queue no calibration. The `plutosdr` module carries no calibration code at all — no RX call of the plugin
-triggers one and none drives the TX path (§6c).
+triggers one (§6c).
 
 **The `calibrate_rx` action.** The streams keep `skipCal=true` — no calibration runs at open or at a stream
 activation — but the user can start one explicitly: the action `calibrate_rx` (Lime only, §4) writes the setting
@@ -111,16 +123,17 @@ Whether the calibration emits on a TX port: the SoapyLMS7 sources only show the 
 `Calibrate` is not in the module's source tree; the RX calibration of the LMS7002M runs over the chip's internal
 TX-to-RX loopback (§2b above), so nothing leaves the chip — **unverified on the bench**: the bench tests never run the
 action (the LimeSDR's TX ports are not cabled), and this document marks it so. The action is not cancellable (it
-finishes in well under a second) and returns no values. The LibreSDR's `calib_mode` is **not offered**: its name and
+finishes in well under a second) and returns no values. It is refused (`busy`) while the output is on. The LibreSDR's `calib_mode` is **not offered**: its name and
 trigger semantics come only from the AD wiki, which could not be fetched, so they are **unverified**, and the module
 carries no calibration code — whether the LibreSDR offers a calibration is an open question.
 
 ### 2c. Open and close
 
 `open_soapy(std::unique_ptr<Soapy> sdr, device::Host &host, device::Progress &progress, device::Clock const &clock,
-std::string const &stream_format = "CF32")` builds the device (the driver, serial and uri are already in the `Soapy`:
+std::string const &stream_format = "CF32", std::string const &driver = "")` builds the device (the driver, serial and uri are already in the `Soapy`:
 `make_soapy_sdr` passes them to `SoapySDR::Device::make`, and `open` matches the address keys there). `stream_format` is
-the wire format of the RX stream the driver uses (§6d); the default is the format every driver but plutosdr keeps.
+the wire format of the RX stream the driver uses (§6d); the default is the format both drivers keep.
+`driver` is the SoapySDR driver the device was made with; it selects `max_input_level` (§4).
 
 1. Read identity (`driver_key`, `hardware_key`, `hardware_info`); the serial and name from `hardware_info`.
 2. `num_channels(SOAPY_SDR_RX)`; the plugin receives on channel 0 (`channel` parameter, §4).
@@ -153,7 +166,7 @@ antenna are never set at open; the device's values are read.
 It makes no blocking wait, so `close` during a `readStream` returns within 200 ms (§3: the read is in slices with a short
 timeout and checks `stop_requested()`; the destructor's `close_stream` ends it); a `close` during the *first* `acquire`
 waits for the stream setup the acquisition runs before its first read (§2c), so the 200 ms guarantee is scoped to a
-running `readStream`. Close switches nothing off and writes nothing (device model §4): the LO, the rate, the bandwidth,
+running `readStream`. Close switches the output off when it was on and otherwise writes nothing (device model §4): the LO, the rate, the bandwidth,
 the gains and the antenna stay as the device holds them — open changed none of them.
 
 ## 3. Acquire: the `iq` and `trace` streams
@@ -181,8 +194,12 @@ channels and reads them back from the first. `gain`, `gain.<element>`, `antenna`
 `calibrate_rx` are written to both channels and read back from both; when the two read-backs differ, the result is
 `coerced` and carries the first channel's value. `channel` is ignored while it is on: a write is `rejected` with the
 reason. The wide window sweeps in steps as well: each step writes its LO to both channels and reads both (§3b step 8).
-Toggling it rebuilds the stream the way a `channel` write does (§2c step 4) and sets `schema_changed`. Not yet verified
-on the device.
+Toggling it rebuilds the stream the way a `channel` write does (§2c step 4) and sets `schema_changed`. The two RX channels
+share one LO synthesizer: a `setFrequency` on either channel moves both, and both read it back (LimeSDR-USB, 2026-12-22).
+
+**A failed stream rebuild** (a `channel` or `rf.mimo` write) fails the write and rebuilds the previous channel set, so the
+values and the schema describe what runs. When that fails too, the error says so, the previous values are reported and
+the next `acquire` sets the stream up.
 
 **Overload.** A block whose |I| or |Q| reaches 0.99 of full scale in the converted float buffer clips the ADC: the
 `iq` and `trace` frames made from that block, and — when any block of a zero-span sweep or of a stepped sweep clipped —
@@ -202,7 +219,7 @@ per block, and the provenance is built once per settings sequence.
 **Wide windows are swept in steps.** A window wider than one capture (§3b step 8) is swept in LO steps and stitched
 into one trace frame. The plugin walks the window low to high in sub-windows one capture holds at the step rate; for each
 step it writes the LO, drops the stale samples (§3), reads one block, FFTs and crops it to the sub-window and places the bins
-into the frame. One trace frame per full sweep carries the stitched bins on `Grid{start, stop, M}`. The `iq` stream delivers
+into the frame. One trace frame per full sweep carries the stitched bins on `Grid{start, stop, P}` (§3b step 7). The `iq` stream delivers
 **no frames** while the window needs more than one step: the LO jumps between steps, so the blocks stop forming one
 continuous run. After each step the plugin reports the sweep's progress (`report(fraction, "sweep")`, the fraction rising to
 1); the stop is checked between steps and within each step's read, so close, pause and idle are seen as in the continuous
@@ -227,6 +244,10 @@ detector → trace mode — and never touches the `iq` stream. All four settings
   settings sequence changes (a `shapes_data` write) or when the mode is written. The trace rate cap (30 frames/s of stream
   time) and the stepped sweep are unchanged.
 
+**Stale samples.** After a write that runs the derivation or moves the receive chain (gain, antenna, the corrections, the
+oversampling and GFIR rows), and after each step's `setFrequency`, the plugin reads the stream time and drops every block
+that starts before it plus `settle_ns` = 1 ms (§3b step 8). A driver that reports no stream time drops nothing.
+
 **Gaps.** Two signs, both setting `gap` on the **next** frame and moving the `iq` stream's `x` by the time actually lost:
 
 - `read_stream` returning `SOAPY_SDR_OVERFLOW` (−4), a driver that reports it (`readStreamStatus` does; SoapyLMS7's
@@ -250,7 +271,7 @@ rate the same way (Settings.cpp:942-949); SoapyPlutoSDR resizes its own buffer t
 **Stop.** `close` returns `Error{Code::cancelled}` at once. `pause` returns `{}` without aborting the stream (device model
 §4.5); the next `acquire` resumes it. `idle` (nobody watches any more) deactivates the stream and returns `{}` — the plugin
 stops what it started for acquisition (§4.5) — and the next `acquire` re-activates it. A write that rebuilds the stream while
-it is idle sets it up again but does not activate it: idle stays idle. The stream is only closed at close.
+it is idle sets it up again but does not activate it: idle stays idle. The stream is closed at close and by a rebuild (a `channel` or `rf.mimo` write).
 
 **Settings sequence.** A write that changes any `shapes_data` parameter (the `shapes_data` column of §4 — the window
 entries, `rbw`, the trace settings, `sweep_time`, the gain and its elements, `antenna`, `channel`, `trace.window`, the
@@ -262,7 +283,7 @@ restarts (§3, the trace settings).
 
 | | Per open | Per write | Per frame (`acquire`) | Per poll (`acquire`, §4.3) |
 | --- | --- | --- | --- | --- |
-| Calls | identity, channels, the ranges and lists (§2c steps 1–3); the sensor lists and their info; the libiio attribute probes of §6f; the corrections, the clocking and the settings the schema carries (`getDCOffsetMode`, `getDCOffset`, `getIQBalance`, `getClockSource`, `getReferenceClockRate`, `getMasterClockRate`, `readSetting(OVERSAMPLING)`, `readSetting(ENABLE_GFIR_LPF)`, `getGainMode` or the libiio `gain_control_mode`, the libiio `xo_correction` and `rssi`); the current frequency, replacing one outside its range with 100 MHz, and the host-side placement of the default window (§2c step 4); the read-back of every setting (§2c step 5: gain, the gain elements, the rate, the bandwidth, the antenna, and the values read above). Open writes nothing (§2c). | one Set per entry that needs a device call: a `sweep.*`, `rbw`, `rf.sample_rate`, `rf.bandwidth` or either `.auto` write runs the derivation of §3b once — `setFrequency`, `setSampleRate`, `setBandwidth` — and reads the three back (`getFrequency`, `getSampleRate`, `getBandwidth`); `rf.oversampling` and `rf.gfir` are applied after that derivation in the same write (the ratio and the LPF follow the rate): `write_device_setting(OVERSAMPLING)` — the module re-applies the rate with the new ratio — and `write_setting(RX, ch, ENABLE_GFIR_LPF, rf.bandwidth)` or `DISABLE_GFIR_LPF`, each read back; `gain`, `gain.<element>` and `antenna` write one Set and read it back each — with `rf.mimo` on, to both channels and read back from both, as the Lime's DC/IQ corrections are (§4); `rf.dc_offset_mode`, `rf.dc_offset.re/.im`, `rf.iq_balance.re/.im`, `rf.iq_tracking`, `agc.mode`, `rf.freq_correction` write their device call (SoapySDR or libiio, §4) and read the value back; `clock.source` and `clock.reference_rate` write one Set and read it back; one `readStreamStatus` when a derivation-triggering, gain, antenna or receive-chain write applied (the derivation moves the LO), to date the stale samples (§3) — a rate or oversampling write needs none, the module restarting its own stream; `channel`, `trace.window`, `sweep.points`, `detector`, `trace[1].mode` and `trace[1].average_count` are plugin-side (no device call); a stream rebuild (`deactivateStream`, `setupStream`, `activateStream`) only when the channel or `rf.mimo` changed and applied; the read-only results (`rf.frequency`, `trace.fft_size`, `clock.master_rate`, the sensors, `info.*`) are never written | the first `acquire` after open — and each re-activation after `idle` — also writes the rate and the bandwidth the window holds (the derived ones, or the fixed ones when an auto is off, §3b step 4); the first one also sets up and activates the stream (§2c); then one `readStream` (50 ms timeout, retried on `SOAPY_SDR_TIMEOUT`) per block; the window, FFT and the frames are computed in the plugin, no device call, and the trace frame only every 1/30 s of stream time; on `StopReason::idle` one `deactivateStream`. A wide window (§3b step 8) trades the per-frame reads for per-step ones: each step writes its LO to every channel of the stream (`setFrequency`), drops the stale samples and reads one block per channel, and the whole sweep delivers one trace frame | at most one read of every sensor per second of host clock (`sensor_poll_interval_s`, §4): `readSensor` per global and per channel sensor; the values that differ from the plugin's cache go to `Sink::changed` (device model §4.3) — no settings sequence rises (the sensors are not `shapes_data`) |
+| Calls | identity, channels, the ranges and lists (§2c steps 1–3); the sensor lists and their info; the libiio attribute probes of §6f; the corrections, the clocking and the settings the schema carries (`getDCOffsetMode`, `getDCOffset`, `getIQBalance`, `getClockSource`, `getReferenceClockRate`, `getMasterClockRate`, `readSetting(OVERSAMPLING)`, `readSetting(ENABLE_GFIR_LPF)`, `readSetting(CALIBRATE)` (decides the `calibrate_rx` action), `getGainMode` or the libiio `gain_control_mode`, the libiio `xo_correction` and `rssi`); the current frequency, replacing one outside its range with 100 MHz, and the host-side placement of the default window (§2c step 4); the read-back of every setting (§2c step 5: gain, the gain elements, the rate, the bandwidth, the antenna, and the values read above). Open writes nothing (§2c). | one Set per entry that needs a device call: a `sweep.*`, `rbw`, `rf.sample_rate`, `rf.bandwidth` or either `.auto` write runs the derivation of §3b once — `setFrequency`, `setSampleRate`, `setBandwidth` — and reads the three back (`getFrequency`, `getSampleRate`, `getBandwidth`); `rf.oversampling` and `rf.gfir` are applied after that derivation in the same write (the ratio and the LPF follow the rate): `write_device_setting(OVERSAMPLING)` — the module re-applies the rate with the new ratio — and `write_setting(RX, ch, ENABLE_GFIR_LPF, rf.bandwidth)` or `DISABLE_GFIR_LPF`, each read back; `gain`, `gain.<element>` and `antenna` write one Set and read it back each — with `rf.mimo` on, to both channels and read back from both, as the Lime's DC/IQ corrections are (§4); `rf.dc_offset_mode`, `rf.dc_offset.re/.im`, `rf.iq_balance.re/.im`, `rf.iq_tracking`, `agc.mode`, `rf.freq_correction` write their device call (SoapySDR or libiio, §4) and read the value back; `clock.source` and `clock.reference_rate` write one Set and read it back; one `readStreamStatus` when a derivation-triggering, gain, antenna or receive-chain write applied (the derivation moves the LO), to date the stale samples (§3); `channel`, `trace.window`, `sweep.points`, `detector`, `trace[1].mode` and `trace[1].average_count` are plugin-side (no device call); a stream rebuild (`deactivateStream`, `setupStream`, `activateStream`) only when the channel or `rf.mimo` changed and applied; the read-only results (`rf.frequency`, `trace.fft_size`, `clock.master_rate`, `rf.rssi`, `max_input_level`, the sensors, `info.*`) are never written | the first `acquire` after open — and each re-activation after `idle` — also writes the rate and the bandwidth the window holds (the derived ones, or the fixed ones when an auto is off, §3b step 4); the first one also sets up and activates the stream (§2c); then one `readStream` (50 ms timeout, retried on `SOAPY_SDR_TIMEOUT`) per block; the window, FFT and the frames are computed in the plugin, no device call, and the trace frame only every 1/30 s of stream time; on `StopReason::idle` one `deactivateStream`. A wide window (§3b step 8) trades the per-frame reads for per-step ones: each step writes its LO to every channel of the stream (`setFrequency`), drops the stale samples and reads one block per channel, and the whole sweep delivers one trace frame | at most one read of every sensor per second of host clock (`sensor_poll_interval_s`, §4): `readSensor` per global and per channel sensor; the values that differ from the plugin's cache go to `Sink::changed` (device model §4.3) — no settings sequence rises (the sensors are not `shapes_data`) |
 | Audit | Every read answers a value the schema carries and the device holds; the libiio probes decide which parameters exist (§6f), so no parameter is offered that the device cannot answer. | The read-back Gets confirm what the device applied (device model §4.2); the stream is not rebuilt on a sample-rate write because SoapyLMS7 restarts its own streams in `setSampleRate`. The libiio writes are the device's own attributes — the read-back is the attribute itself. | Every call is needed: one read per block is the stream's own pace, and the FFT is host-side; in a stepped sweep each `setFrequency` moves the LO to the next sub-window, so it is needed too. | The sensors are the device's live status; the poll is the rate §4.3 leaves to the plugin, one second — fast enough to see a lock flag drop, slow enough that the SPI reads of the LMS7002M do not load the runner thread. |
 
 ### 3b. The sweep window: LO placement and derivation
@@ -299,8 +320,8 @@ open places the default window around the LO it reads and writes nothing):
 4. **The sample rate and the bandwidth.** `f_min = max(2 · (span + guard) / 0.8, 256 · rbw / ENBW)`: the window fits the
    usable band and the smallest FFT (step 5) still resolves the RBW; on the plutosdr the RBW term stops at the 8 MS/s its
    link sustains (step 8), so a wider RBW is coerced there. The rate is the smallest achievable rate at or
-   above `f_min` — the smallest of `max(range.min, f_min)` over the device's `getSampleRateRange` entries with
-   `range.max ≥ f_min` (step 2 guarantees one exists), so a rate inside a range gap moves to the next range above it. The
+   above `f_target = min(f_min, rate_max)` (the RBW term can exceed the device's highest rate) — the smallest of
+   `max(range.min, f_target)` over the device's `getSampleRateRange` entries with `range.max ≥ f_target`, so a rate inside a range gap moves to the next range above it. The
    bandwidth follows the rate: the smallest achievable bandwidth at or above the rate — for a discrete `getBandwidthRange`
    list (the plutosdr module, §6b) the next list value above it, for a continuous range the rate clamped into it — and the
    list's or range's highest value when the rate is above all of it. A device that reports no bandwidth range gets no
@@ -338,7 +359,7 @@ open places the default window around the LO it reads and writes nothing):
    `Grid{start, stop, P}` — the axis is exactly the window the write asked for. The bin centres do not in general sit
    exactly on that grid — the bin width does not divide the span — so a grid position carries its bin to within one bin. A
    window that holds no bin centre — one narrower than a bin — delivers the single bin centre nearest `start` as
-   `Grid{start, stop, 1}`. **Zero span (`spectrum.span` 0)** is the level at the center against time (device model §6):
+   `Grid{start, stop, 1}`. **Zero span (`sweep.span` 0)** is the level at the center against time (device model §6):
    the derivation keeps its LO `guard` below the center, every full block contributes the level of the crop's single bin
    at the center, and after `sweep_time · rate / N` blocks (rounded, at least one) one trace frame goes out — the envelope
    decimated to `P = min(sweep.points, blocks)` points by the detector, `x` = `Grid{0, sweep_time, P}` in `s`. The `iq`
@@ -350,8 +371,10 @@ open places the default window around the LO it reads and writes nothing):
    sample rate (step 4) the window is one capture and is never stepped. The **step rate** is
    the device's highest sample rate; the `plutosdr` driver steps at `plutosdr_step_rate_hz` = 8 MS/s instead. The choice
    comes from the retune-settling measurement of 2026-12-12 (the first block after a `setFrequency` against the steady one,
-   their mean absolute difference, plus a 0–20 ms delay sweep): the LimeSDR shows no transient at its highest rate
-   61.44 MS/s (difference 0.003–0.014, flat across the delays), so it steps there and needs no settling time; the
+   their mean absolute difference, plus a 0–20 ms delay sweep): the LimeSDR's difference at its highest rate
+   61.44 MS/s is 0.003–0.014, flat across the delays, so it steps there; the samples captured up to 0.3 ms after the stream
+   time read behind `setFrequency` still carry the retune in about one step in 100 (a noise floor up to 10 dB high, terminated
+   input, 2026-12-22), so every write and every step drops `settle_ns` = 1 ms beyond that time; the
    LibreSDR's difference is ~0.36 at 61.44 MS/s and flat across the delays — not a transient but the driver buffer
    overflowing, because its data link sustains only 8 MS/s (§6) — against ~0.0012 at 8 MS/s, so it steps at the sustained
    rate. On the bench the lime's 70–1000 MHz sweep at RBW 100 kHz runs 51 steps and the LibreSDR's 400–500 MHz sweep runs
@@ -368,7 +391,7 @@ open places the default window around the LO it reads and writes nothing):
    floor land in its sub-window. The plutosdr's 8 MS/s step rate gives `0.8 · 8 MHz / 2 = 3.2 MHz < 6 MHz`, so it keeps the
    ordinary guard. Every step uses the same rate, bandwidth and FFT size, so every bin is equally wide.
    Per step the plugin writes `setFrequency(lo)` to every channel of the stream, drops the stale samples as §3 does after
-   a frequency write, reads one block per channel, windows, FFTs, crops each to the sub-window and places its bins into
+   a frequency write per channel, reads one block per channel, windows, FFTs, crops each to the sub-window and places its bins into
    the frame — with `rf.mimo` on the stitched frame carries both channels (§3). The frame is one trace frame per
    full sweep, `x` = `Grid{start, stop, P}` as in step 7, unit dBFS. Its total points are capped by `max_trace_points` =
    32768: an `rbw` that would give more is `coerced` up to the smallest RBW that fits, read back as a number. The `iq`
@@ -401,9 +424,9 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 | `rf.bandwidth` | real, Hz | `getBandwidthRange(RX)` (the plutosdr's discrete list, one range per value) | rw | yes | | `getBandwidth` / `setBandwidth` while `rf.bandwidth.auto` is off; the rate-following value while it is on (§3b step 4) | both |
 | `rf.bandwidth.auto` | boolean | | rw | no | | plugin copy / plugin copy | both |
 | `rf.mimo` | boolean | | rw | yes | | plugin copy / the toggle rebuilds the stream on both channels or back to the one (§3, the rule below) | Lime only |
-| `rf.oversampling` | integer | allowed 0 (auto), 1, 2, 4, 8, 16, 32 | rw | yes | | `read_device_setting(OVERSAMPLING)` / `write_device_setting(OVERSAMPLING)`; the module re-applies the rate with the new ratio on channel 0 only (SoapyLMS7/Settings.cpp:942-949), so on another channel the new ratio shows in the next derivation's read-back | Lime only |
+| `rf.oversampling` | integer | allowed 0 (auto), 1, 2, 4, 8, 16, 32 | rw | yes | | `read_device_setting(OVERSAMPLING)` / `write_device_setting(OVERSAMPLING)`; the module re-applies the rate with the new ratio on channel 0 only (SoapyLMS7/Settings.cpp:942-949), so on another channel the new ratio shows in the next derivation's read-back; a ratio the chip cannot run is `rejected` and the previous one written back (the module would keep it and fail every later rate write) | Lime only |
 | `rf.gfir` | boolean | | rw | yes | | `read_setting(RX, ch, ENABLE_GFIR_LPF)` (≥ 0 is on) / `write_setting(RX, ch, ENABLE_GFIR_LPF, rf.bandwidth)` or `DISABLE_GFIR_LPF` | Lime only |
-| `rf.dc_offset_mode` | boolean | | rw | yes | | Lime `getDCOffsetMode`/`setDCOffsetMode`; the LibreSDR would use the libiio `bb_dc_offset_tracking_en` + `rf_dc_offset_tracking_en`, but the bench (2026-12-14) found the firmware does not carry them, so the row is absent on it (§7) | Lime only |
+| `rf.dc_offset_mode` | boolean | | rw | yes | | Lime `getDCOffsetMode`/`setDCOffsetMode`; the LibreSDR would use the libiio `bb_dc_offset_tracking_en` + `rf_dc_offset_tracking_en`, but the bench (2026-12-14) found the firmware does not carry them, so the row is absent on it (§7) | both (absent on the bench LibreSDR) |
 | `rf.dc_offset.re`, `rf.dc_offset.im` | real | | rw | yes | | `getDCOffset`/`setDCOffset` — the complex I/Q of LimeSuite, the chip's correction units | Lime only |
 | `rf.iq_balance.re`, `rf.iq_balance.im` | real | | rw | yes | | `getIQBalance`/`setIQBalance` — the complex gain·polar(1, phase) of SoapyLMS7/Settings.cpp:237-258 | Lime only |
 | `rf.iq_tracking` | boolean | | rw | yes | | libiio `quadrature_tracking_en` (§6f); the bench (2026-12-14) found the LibreSDR's firmware does not carry it, so no bench device offers the row (§7) | absent on the bench |
@@ -462,7 +485,7 @@ Rules of the rows:
   (§2c step 4), the schema's stream rows follow, and `schema_changed` is set. `gain`, `gain.<element>`, `antenna`, the
   DC/IQ corrections and `calibrate_rx` are written to both channels and read back from both; when the two read-backs
   differ, the result is `coerced` and carries the first channel's value. The row is `shapes_data`: a toggle rises the
-  settings sequence and restarts the `iq` run. Not yet verified on the device.
+  settings sequence and restarts the `iq` run.
 - **Read-only.** A write to an `info.*` id, to a derived value (`rf.frequency`, `trace.fft_size`), to `clock.master_rate`,
   to `rf.rssi` or to any `status.*` sensor is `rejected` "read-only"; the schema marks them `access: read`.
 - **The autos (device model §5).** `rf.sample_rate.auto` and `rf.bandwidth.auto` are booleans with `auto_of` on
@@ -495,13 +518,50 @@ Rules of the rows:
 - **`info.serial` is empty on the LimeSDR-USB**, which does not report its serial through `getHardwareInfo`; the discovery
   finds the serial by enumeration (§1), so the address and the `Found` carry it even though `info.serial` does not.
 - **Settings sequence.** One increment per `write` that changed any `shapes_data` value, as read back.
-- **Consciously not offered.** LimeSDR: test signals (the SoapyLMS7 settings `RXTSP_CONST`, `TSP_CONST`, `RXTSG_NCO`,
-  `TXTSG_NCO` — factory/test tones, unverified), chip config save/load (`SAVE_CONFIG`, `LOAD_CONFIG` — files on the
+- **Consciously not offered.** LimeSDR: test signals (the SoapyLMS7 channel settings `TSG_NCO` and
+  `TSP_CONST`; the hardware tests write `TSG_NCO` through the `Soapy` seam, §5), chip config save/load (`SAVE_CONFIG`, `LOAD_CONFIG` — files on the
   host), register access (`writeRegister`, `readRegister` — debug), GPIO (board hardware-specific), hardware time
   (`hasHardwareTime`, `getHardwareTime` — stream timestamps for sync). LibreSDR: RX FIR decimation filters (set inside libad9361 by
   `setSampleRate`), antenna/port select (the module offers the single `A_BALANCED` choice; the AD9363's other inputs are
   unreachable through it), loopback/BIST (`loopback`, `bist_*`, unverified — self test; the TX is open, so a safe
   self-check), external clock (hardware only, not in the module), second RX channel (the module reports one channel).
+
+## 4a. Generator
+
+Present only when the driver reports a TX channel; it drives TX channel 0. Every setting is held by the plugin while the
+output is off and written at switch-on; while it is on, a change goes to the device at once. There is no level in dBm: the
+SDR has no absolute level calibration.
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `generator.output` | boolean, tag `generator.output` | the output; off at every open; in one `write` it is applied last, on the final rate |
+| `generator.frequency` | real, Hz, tag `generator.frequency` | the carrier: the TX LO plus the offset |
+| `generator.offset` | real, Hz | the carrier's baseband frequency, default 100 kHz: the TX LO's leakage then stands apart from the carrier |
+| `generator.digital_level` | real, dBFS, −90…0, default −6 | the waveform's peak against full scale |
+| `generator.waveform` | `cw`, `am`, `fm`, `two_tone` | |
+| `generator.mod_rate` | real, Hz | the modulating sine of AM and FM |
+| `generator.depth` | real, % | AM depth |
+| `generator.deviation` | real, Hz | FM peak deviation |
+| `generator.spacing` | real, Hz | the distance between the two tones, centred on the carrier |
+| `generator.gain.<element>` | real, dB | the TX gain elements as the driver gives them; more is stronger |
+| `generator.antenna` | choice | only when there is more than one TX antenna |
+| `generator.bandwidth` | real, Hz | only when the driver offers TX bandwidths |
+| `generator.underruns` | integer, read | times the transmitter ran out of samples |
+| `generator.fault` | text, read | why the output switched itself off |
+
+A thread of its own writes the stream; the runner's thread joins it around every change of the stream, the rate or a TX
+setting. The waveform is phase-continuous (two 32-bit phase accumulators over one sine table).
+
+**Shared rate.** The transmitter runs at the receiver's sample rate. A waveform that reaches farther from the TX LO than
+0.4 · rate is refused, at switch-on and for any later write — of a generator setting or of a receive setting that would
+lower the rate — and the message says what to change. A receive rate change that fits is applied with the output on: the
+thread pauses, the TX rate is written and the phase steps follow it. A rate that cannot be written switches the output off.
+
+**Underruns** are the stream's `SOAPY_SDR_UNDERFLOW` answers plus an estimate from the host clock (SoapyPlutoSDR reports
+none): a write that comes more than 10 ms after the written samples have run out counts one. Shorter gaps are not seen.
+
+**Unverified on the LimeSDR:** how SoapyLMS7 powers the TX LO with the stream, the meaning and range of its TX gain
+elements on the air, and whether receive and transmit keep their rate together.
 
 ## 5. Tests
 
@@ -511,12 +571,17 @@ Rules of the rows:
   enumerate the drivers in the list (it only checks that enumeration does not fail). The plutosdr unit tests run on the
   fake's Pluto-like script and the driver's fake enumeration (§6e).
 - Hardware tests (`rfbench_hw_soapy`, suite `SoapyHardware`, `TIMEOUT` per test; skipped unless
-  `RFBENCH_HARDWARE=1`; a test whose LimeSDR is not found skips with a message naming it). The basic tier carries the
-  label `hardware`, the advanced one `hardware_rf` (the table below). They open the real `SoapySdr` and
-  run receive-only; every test deactivates and closes the stream on every path, also on failure, and has a time limit.
-- The bench ([bench rules](../development/hardware_bench.md)): the LimeSDR is attached, receive only, with an FM antenna on `LNAW`. No signal is needed for these tests. Nothing transmits.
+  `RFBENCH_HARDWARE=1`; a test whose LimeSDR is not found skips with a message naming it). They carry the label
+  `hardware` (the table below). They open the real `SoapySdr` and
+  run receive-only on the LimeSDR; every test deactivates and closes the stream on every path, also on failure, and has a time limit.
+- The bench ([bench rules](../development/hardware_bench.md)): the LimeSDR is attached, receive only, with all its RX inputs terminated. No test needs a signal at an input. No LimeSDR test transmits.
 
 ### Unit tests
+
+The generator's tests (suite `Generator`, plutosdr fake) cover each off path of §2b, the switch-on order, the refusals,
+the rate change with the output on, the waveforms' sidebands and levels, the underrun count, the switch-off at open and
+the plutosdr's lowest rate.
+
 
 - `TheSoapyModuleLoads`.
 - `ASoapyBuildsTheSchemaFromTheFakeRanges` (the `rf.sample_rate`, `rf.bandwidth`, `rf.frequency`, `gain` ranges and the
@@ -585,6 +650,15 @@ Rules of the rows:
   the next `acquire` does).
 - `ASoapyRateWriteDoesNotRebuildTheStream` (a window write that moves the rate leaves the stream set up once: SoapyLMS7
   restarts its own streams in `setSampleRate`).
+- `ASoapyAFailedStreamRebuildKeepsThePreviousChannelSet` (a failed stream setup under an `rf.mimo` or `channel` write
+  fails the write; the previous values are reported and the stream runs on the previous channel).
+- `ASoapyAFailedRebuildAndRestoreRecoverAtTheNextAcquire` (the restore fails too: the error says so and the next
+  `acquire` sets the previous stream up).
+- `ASoapyARefusedOversamplingRatioLeavesThePreviousOneSet` (a ratio the device fails on is `rejected` and the previous one
+  written back).
+- `ASoapyDropsTheSettlingTimeAfterAWrite` (the blocks within 1 ms of the stream time of a write are not delivered).
+- `ASoapyReportsTheMaximumInputOfItsDriver` (`max_input_level` is 10 dBm for `lime`, 2.5 for `plutosdr`, absent for
+  another driver; read-only, not `shapes_data`).
 - `ASoapyChannelWriteRebuildsTheSchemaOfTheNewChannel` (the fake's second channel reports another gain element and antenna
   list: the write rebuilds the stream, the schema follows the new channel, and `schema_changed` is set).
 
@@ -712,13 +786,15 @@ MIMO (§3, the `rf.mimo` rule of §4), on the Lime fake:
 - `ASoapyMimoHoldsEachChannelSeparately` (with max hold on, each channel's frame keeps its own tone's peak and holds no
   peak of the other channel's).
 - `ASoapyMimoCalibrateRxWritesBothChannels` (`calibrate_rx` writes `CALIBRATE_RX` on both channels while it is on).
+- `ASoapyMimoConvertsBothChannelsOfACs16Stream` (a `CS16` stream fills one buffer per channel; both are converted, in the
+  continuous run and in a stepped sweep).
 
 ### Hardware tests
 
-The basic tier (label `hardware`) needs only the LimeSDR attached; a test whose LimeSDR is not found skips with a message
-naming it. The advanced tier (label `hardware_rf`) measures over a known RF path and skips unless
-`RFBENCH_RF_SETUP` names the setup it needs, here `lime_fm_antenna` (an FM antenna on `LNAW`); it carries the assertions
-on what the RF input sees. The rate tests (`...StreamsTenSecondsOfIq...` and `...FindsTheHighestSustainableSampleRate`) are
+The tests need only the LimeSDR attached; a test whose LimeSDR is not found skips with a message naming it. No test
+depends on a signal at an RF input: the inputs are terminated, and a test that needs a tone switches on the chip's RX test
+signal (the channel setting `TSG_NCO` = 8, written through the `Soapy` interface the test keeps: a tone near full scale an
+eighth of the sample rate above the LO, in place of the ADC's samples). The rate tests (`...StreamsTenSecondsOfIq...` and `...FindsTheHighestSustainableSampleRate`) are
 **measured in a Release build**: a Debug build's unoptimized FFT is host-bound, so there the no-gap and continuity
 assertions still hold but the measured throughput says nothing about the device.
 
@@ -731,17 +807,17 @@ assertions still hold but the measured throughput says nothing about the device.
 | `ALimeSdrFindsTheHighestSustainableSampleRate` | basic, `hw_long` | steps windows that derive 10, 15, 20, 25, 30, 40, 50, 61.44 MS/s (span `0.4 · rate − guard`), 10 s each, and stops at the first rate that is not sustained; asserts the window write was `applied` and prints the rate the chip reads back; a step is sustained when it has no `gap` and the measured rate is ≥ 0.98 × the read-back one, measured after the first 100 ms; prints every step and the highest sustained rate in MS/s and MB/s of CF32 |
 | `ALimeSdrTraceFrameAtOneHundredMHz` | basic | the test writes the whole 99–101 MHz window; a `trace` frame of it: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
 | `ALimeSdrZeroSpanFrameHasATimeAxis` | basic | the zero-span window at 100 MHz (span 0, `sweep_time` 0.5, 101 points): one `trace` frame whose `x` is `Grid{0, 0.5, 101}` in `s` and whose levels are finite dBFS, the LO below the center — no assertion on what the RF input sees |
-| `ALimeSdrZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak` | `hardware_rf`, `lime_fm_antenna` | the spectrum 96–104 MHz at RBW 300 kHz (240 kHz resolved) with the antenna on `LNAW`: its peak is an FM station above −80 dBFS; the zero span at that frequency (a 0.5 s sweep) gives a median within the resolved-RBW offset ± 4 dB of the peak — the RBW holds the station's deviation, so its envelope is flat; the offset is 10·log10(rbw_spectrum/rbw_zero) from the frames' provenance (§3b step 5) |
-| `ALimeSdrSteppedFrameAxisIsTheWindow` | basic | the window 70–1000 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 70–1000 MHz and whose levels are finite dBFS — no assertion on what the RF input sees, so no antenna and no setup; the seams and the FM band are `ALimeSdrTracesAWindowWiderThanOneCapture` |
-| `ALimeSdrTraceFrameAcrossTheFmBand` | `hardware_rf`, `lime_fm_antenna` | the window 96–104 MHz at RBW 10 kHz with the antenna on `LNAW` (the FM antenna): a `trace` frame whose x axis is exactly 96–104 MHz, whose maximum is an FM station inside the band, which holds no DC spike — the bin at the LO is outside the axis and the LO sits at least the guard (§3b step 2) below the window, so the spike's skirt stays outside the frame — and it prints the median and the two edges of the level axis as diagnostics (the bench carries its own signals at the window's lower edge, so they are not asserted) |
-| `ALimeSdrTracesAWindowWiderThanOneCapture` | `hardware_rf`, `lime_fm_antenna` | the window 70–1000 MHz at RBW 100 kHz with the antenna on `LNAW`: one stitched `trace` frame (§3b step 8) whose x axis is exactly 70–1000 MHz, whose maximum is an FM station in the 88–108 MHz band above the noise floor, and which holds no DC spike — every step's LO sits outside its sub-window at least the 6 MHz near-LO strip away (§3b step 8) and the noise floor at each seam is within 8 dB across it (the 25th-percentile level just below the seam against just above, over 16 averaged sweeps so the bench's intermittent stations do not decide it); prints the step count, the point count and the sweep time (recorded in §3b step 8) |
-| `ALimeSdrMaxHoldIsAtLeastClearWrite` | basic | the FM window 88–108 MHz at RBW 10 kHz with the antenna on `LNAW`: after a clear-write frame, max hold over 2 s — the held frame is ≥ the clear-write frame that started the hold at every point (a fresh hold starts empty, so its first frame is a clear-write frame and the hold never loses its peak). A strict per-point comparison against a frame taken before the hold is printed as a diagnostic, not asserted: one older frame sits below a 2 s maximum only where its own noise excursion beat the hold's maximum — about one point in sixty of the floor — so the assertion would fail on correct code |
+| `ALimeSdrZeroSpanAtTheTestToneAgreesWithTheSpectrumPeak` | basic | with the test signal on, RBW 100 kHz and fixed rates of 16 and 8 LO guards: the spectrum's peak and the median of the zero span at that frequency (a 0.1 s sweep) agree within 1.5 dB |
+| `ALimeSdrSteppedFrameAxisIsTheWindow` | basic | the window 70–1000 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 70–1000 MHz and whose levels are finite dBFS — no assertion on what the RF input sees, the seams are `ALimeSdrTracesAWindowWiderThanOneCapture` |
+| `ALimeSdrTraceFrameShowsTheTestToneAtItsFrequency` | basic | the window 96–104 MHz at RBW 10 kHz, `rf.dc_offset_mode` off: the axis is exactly the window, the LO at least the guard (§3b step 2) below it, and the first 100 kHz stay within 20 dB of the median (the LO's spike is outside); with the test signal on, the peak is above −3 dBFS at `rf.frequency + rf.sample_rate / 8` |
+| `ALimeSdrTracesAWindowWiderThanOneCapture` | basic | the window 70–1000 MHz at RBW 100 kHz on `LNAW`: a stitched `trace` frame (§3b step 8) whose x axis is exactly 70–1000 MHz; over 8 sweeps no step's noise floor (25th percentile) stands 4 dB above the same step's median over the sweeps (a block carrying the retune does), and over the mean power the floor at each seam is within 8 dB across it; then with the test signal on, every step shows a tone above −6 dBFS at `sub_start − 6 MHz + rate / 8`; prints the step count, the point count, the sweep time and the largest floor bump |
+| `ALimeSdrMaxHoldIsAtLeastClearWrite` | basic | the window 88–108 MHz at RBW 10 kHz: after a clear-write frame, max hold over 2 s — the held frame is ≥ the clear-write frame that started the hold at every point (a fresh hold starts empty, so its first frame is a clear-write frame and the hold never loses its peak). A strict per-point comparison against a frame taken before the hold is printed as a diagnostic, not asserted: one older frame sits below a 2 s maximum only where its own noise excursion beat the hold's maximum — about one point in sixty of the floor — so the assertion would fail on correct code |
 | `ALimeSdrAverageLowersTheFloorSpread` | basic | the same window: the average of 20 frames lowers the noise floor's point-to-point spread — the standard deviation of the differences of adjacent floor points, the floor being the points at or below the clear-write frame's median — by at least 2× against a clear-write frame; prints both spreads |
 | `ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms` | basic | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
-| `ALimeSdrReadsBackEveryReceiveControl` | basic | writes each writable receive-control setting — `rf.sample_rate.auto` off and a fixed `rf.sample_rate`, then a window wider than the fixed rate holds (the span coercion of §3b step 4, read back `coerced`), a fixed `rf.bandwidth`, the `rf.oversampling` ratios the chip accepts at the fixed rate (0–16; ratio 32 needs a 640 MHz master clock and is `rejected`, recorded and written back to 0 — §7), `rf.gfir` on and off, `rf.dc_offset_mode`, `rf.dc_offset.re/.im`, `rf.iq_balance.re/.im`, `clock.source`, `clock.reference_rate` — reads each back `applied` or `coerced`, never `rejected`, and restores the start state at the end and on failure (the fixture); after each change one `trace` frame arrives with the right shape (its x axis exactly the window, its levels finite dBFS); prints the coercions and the read-only `clock.master_rate` |
+| `ALimeSdrReadsBackEveryReceiveControl` | basic | writes each writable receive-control setting — `rf.sample_rate.auto` off and a fixed `rf.sample_rate`, then a window wider than the fixed rate holds (the span coercion of §3b step 4, read back `coerced`), a fixed `rf.bandwidth`, the `rf.oversampling` ratios the chip accepts at the fixed rate (0–16; ratio 32 needs a 640 MHz master clock and is `rejected`; ratio 16 stays and a rate write still applies — §7), `rf.gfir` on and off, `rf.dc_offset_mode`, `rf.dc_offset.re/.im`, `rf.iq_balance.re/.im`, `clock.source`, `clock.reference_rate` — reads each back `applied` or `coerced`, never `rejected`, and restores the start state at the end and on failure (the fixture); after each change one `trace` frame arrives with the right shape (its x axis exactly the window, its levels finite dBFS); prints the coercions and the read-only `clock.master_rate` |
 | `ALimeSdrStatusSensorsAreRead` | basic | reads `status.clock_locked`, `status.temperature` (the `lms7_temp` sensor) and `status.lo_locked` and prints the values and their units; read-only, nothing to restore |
-| `ALimeSdrDcOffsetModeChangesTheCentreBin` | `hardware_rf`, `lime_fm_antenna` | the DC component of the `iq` stream — the mean of the samples of LO-centred blocks, the centre bin of the LO — measured with `rf.dc_offset_mode` on and off over ~1 s each: the test asserts the mode-off bin is at least 5× the mode-on one, the tolerance below the 57× the bench measured (§7); the antenna on `LNAW` carries the bench's stations, the spike is the chip's own LO leakage |
-| `ALimeSdrMimoDeliversBothChannels` | basic | `rf.mimo` on (the same gain and antenna port written to both channels): every `iq` frame carries both channels, the stream delivers at the configured rate (≥ 0.9× the read-back one over 5 s), and the two channels' terminated-input noise floors agree within 6 dB — no external signal and no assertion on what the RF input sees; **not yet run on the device** |
+| `ALimeSdrDcOffsetModeChangesTheCentreBin` | basic | the DC component of the `iq` stream — the mean of the samples of LO-centred blocks, the centre bin of the LO — measured with `rf.dc_offset_mode` on and off over ~1 s each on `LNAW`: the mode-off bin is at least 5× the mode-on one (the bench measures about 57×, §7) |
+| `ALimeSdrMimoDeliversBothChannels` | basic | `rf.mimo` on, the same gain and `LNAW` on both channels: every `iq` frame carries both channels, the stream delivers at the configured rate (≥ 0.9× the read-back one over 5 s) and the two noise floors agree within 6 dB; with the test signal on the second channel only, `trace[2]` peaks above −3 dBFS and `trace[1]` stays below −40 dBFS |
 
 ### Bench measurements
 
@@ -771,7 +847,7 @@ with the window table, the in-place shift and the trace bound (§3) the host kee
 The `plutosdr` driver (SoapyPlutoSDR 0.2.2, libiio 0.26, SoapySDR 0.8.1) is in the plugin's driver list (§1). The bench
 unit is a **LibreSDR** (AD9363, Pluto-compatible firmware, USB `0456:b673`), attached over USB and over Ethernet
 (`libre.local` = 192.168.1.10, host side 192.168.1.20/24). Everything of §1–§5 holds: the same seam (§2a), the same
-receive-only rule (§2b), the same schema ids, labels, units and tags (§4, the consistency rule of device model §5), the
+transmit rules (§2b), the same generator (§4a), the same schema ids, labels, units and tags (§4, the consistency rule of device model §5), the
 same streams and acquire (§3). This section lists what differs. The module facts are cited from the installed module's
 sources; a fact that only a measurement can settle is in "Bench measurements" below.
 
@@ -832,7 +908,11 @@ both transports, except the `adm1177` pair the device does not have, which reads
 | `info.serial` | empty: the module reports no `serial` key (§6a) |
 | `info.name` | the hardware key `ADALM-PLUTO`: the module reports no `name` key, so the plugin falls back to the hardware key (§6a) |
 
-### 6c. Calibration and safety (receive only)
+**Lowest rate.** The sample rate range starts at 521 kS/s, not at the module's 25e6/384. Below 25/48 MS/s
+SoapyPlutoSDR asks the FPGA to decimate and interpolate by 8, which the LibreSDR does not do: the receiver delivers and
+the transmitter plays at 8 times the rate that reads back.
+
+### 6c. Calibration and safety
 
 **Calibration, from the module's source (not by experiment):** SoapyPlutoSDR 0.2.2 contains no calibration code — no libiio
 calibration call, no libad9361 calibration function, no write to any calibration attribute (a search of
@@ -842,26 +922,18 @@ RX call the plugin makes — `setFrequency`, `setSampleRate`, `setBandwidth`, `s
 path. (`setSampleRate` may load a decimation FIR through libad9361's `ad9361_set_bb_rate`, PlutoSDR_Settings.cpp:596-599:
 a filter load, not a calibration. What the device's own firmware does on its own is outside the module's source; the
 module neither triggers nor performs a calibration, and a calibration emits nothing over the air — the AD9363's RX
-calibration routes the TX path inside the chip.) No call drives the TX output, so there is nothing to avoid before a
-hardware run.
+calibration routes the TX path inside the chip.)
 
-**The only TX-direction write the module makes on its own during a receive-only session is the constructor's** (`make`):
-`setAntenna(SOAPY_SDR_TX, 0, "A")` writes the TX `rf_port_select` register (PlutoSDR_Settings.cpp:46) — a port-selection
-register write, not a transmission; no signal leaves the chip. The constructor also sets the RX antenna `A_BALANCED` and
-the RX gain mode manual (PlutoSDR_Settings.cpp:44-45). `make` runs once per open device (discovery never calls it, §6a),
-and the TX antenna write is the module's, not a transmission. The module carries TX-direction methods
-(`setFrequency`, `setSampleRate`, `setBandwidth`, `setGain`, `setupStream`, `closeStream`, `writeStream` with
-`SOAPY_SDR_TX`), but the plugin never calls one (§2b); an RX `setupStream` powers the RX LO up and `closeStream` powers it
-down, and only a TX `setupStream` powers the TX LO (PlutoSDR_Streaming.cpp:115-116, 127-128, 148-149, 160-161) — which
-never happens here. `setSampleRate` calls libad9361's `ad9361_set_bb_rate` outside the direction branch
-(PlutoSDR_Settings.cpp:596-599): a baseband filter and rate setup, register writes, not a transmission.
+**The module's own TX-direction write** is in the constructor (`make`): `setAntenna(SOAPY_SDR_TX, 0, "A")` writes the TX
+`rf_port_select` register (PlutoSDR_Settings.cpp:46), which emits nothing. An RX `setupStream` powers the RX LO up and
+`closeStream` powers it down; only a TX `setupStream` powers the TX LO (PlutoSDR_Streaming.cpp:115-116, 127-128, 148-149,
+160-161), and closing that stream powers it down again (read back on the LibreSDR).
 
-The plugin stays receive only exactly as for the LimeSDR (§2b): no TX `setupStream`, no `writeStream`, no TX-direction
-setter; `ASoapyPlutoMakesNoTransmitCall` asserts it on the Pluto-like fake. Bench facts
-([hardware_bench.md](../development/hardware_bench.md)): TX1/TX2 end in open attenuators with nothing behind them, so LO
-leakage there is harmless; RX1A receives the LibreVNA's port 1 through 3 dB; the hardware tests need
-no signal and do not touch the LibreVNA; no serial port is opened (the PlutoSDR console stays closed). One hardware run
-at a time, every test with a time limit, streams deactivated and closed on every path.
+**TX gain.** The module's `PGA` element runs 0…89 dB: 0 is the chip's largest attenuation, 89 dB, and 89 is none.
+
+**What a killed process leaves** on the LibreSDR: the TX LO powered, the TX gain as it was, and no samples once the
+buffer is gone, so only LO leakage at that gain leaves TX1A. This stays until the next open (or a power cycle): opening a
+plutosdr device writes the lowest TX gain and sets up and closes a TX stream, which powers the TX LO down.
 
 ### 6d. Streams, formats and gaps
 
@@ -895,8 +967,10 @@ ranges, CS16 full scale 2048 — and the driver's fake enumeration):
   no `make`.
 - `ASoapyPlutoBuildsTheSchemaFromItsRanges` — the schema's ranges, gain element and antenna choices come from the fake's
   Pluto-like ranges and lists.
-- `ASoapyPlutoMakesNoTransmitCall` — no call with `SOAPY_SDR_TX` over open, a write of every setting and an acquire, and
-  every stream carried `skipCal=true`.
+- `ASoapyPlutoKeepsAWideRbwWithinItsSustainedRate` — zero span at RBW 300 kHz reads `coerced` and the rate stays at or
+  below 8 MS/s.
+- `ASoapyPlutoMakesNoTransmitCall` — over open, a write of every receive setting and an acquire, the only transmit calls
+  are the switch-off at open, and every stream carried `skipCal=true`.
 - `ASoapyPlutoConvertsCs16BlocksToFullScaleComplexFloats` — a `CS16` open delivers iq blocks as complex floats at the
   fake's 2048 full scale, and `setup_stream` carried `CS16`.
 - `ACs16BlockAtTheModuleFullScaleCarriesOverload` — §3, §6d: the same blocks reach the 0.99 clip threshold after the
@@ -904,11 +978,11 @@ ranges, CS16 full scale 2048 — and the driver's fake enumeration):
 
 Hardware tests (`rfbench_hw_soapy`, suite `PlutoHardware`, `TIMEOUT` per test, skipped unless `RFBENCH_HARDWARE=1`),
 parameterized by transport (`usb`, `ip`). The basic tier carries the label `hardware`; the advanced test
-`APlutoSdrTracesAWindowWiderThanOneCapture` carries `hardware_rf` and skips unless `RFBENCH_RF_SETUP` names the setup
-`libresdr_antenna` (its seam check is an assertion over the known RF path, an antenna on RX1A). A variant skips — with a message naming the transport and
+`PlutoTransmit` carries `hardware_rf` and skips unless `RFBENCH_RF_SETUP` names `libresdr_loopback_<dB>db` (dB ≥ 20). A
+transmit test keeps the TX attenuation at 40 dB or more, set and read back before the output goes on. A variant skips — with a message naming the transport and
 the address — when its transport is not found, and also when its address is listed but the open fails: the module's cache
 can list a device that is no longer attached (§6a), and an open that fails then is the clean skip, not a failure. They open
-the real `SoapySdr` and run receive only; every test deactivates and closes the stream on every path, also on failure, and
+the real `SoapySdr`; every test deactivates and closes the stream on every path, also on failure, and
 has a time limit. The rate tests are measured in a Release build (§5's note holds).
 
 | Test | Tier | What it does and expects |
@@ -920,15 +994,24 @@ has a time limit. The rate tests are measured in a Release build (§5's note hol
 | `APlutoSdrFindsTheHighestSustainableSampleRate` | basic, `hw_long` | steps windows that derive 1, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30 MS/s (span `0.4 · rate − guard`) in `CF32` and in `CS16`, 10 s each per format, each stopped at the first rate that is not sustained (no `gap` and the measured rate ≥ 0.98 × the read-back one, after the first 100 ms); asserts the window write was `applied` (the module reads back the rate it was given, PlutoSDR_Settings.cpp:569, 611); prints every step in MS/s and MB/s (MB/s = MS/s × 8, the CF32 payload, as in §5) and the highest sustained rate per transport and format |
 | `APlutoSdrTraceFrameAtOneHundredMHz` | basic | the test writes the whole 99–101 MHz window; a `trace` frame of it: `N` bins, dBFS, finite, the axis exactly the window and the LO outside it |
 | `APlutoSdrZeroSpanFrameHasATimeAxis` | basic | the zero-span window at 100 MHz (span 0, `sweep_time` 0.5, 101 points): one `trace` frame whose `x` is `Grid{0, 0.5, 101}` in `s` and whose levels are finite dBFS, the LO below the center — no assertion on what the RF input sees |
-| `APlutoSdrZeroSpanAtAnFmStationCarriesATimeAxis` | `hardware_rf`, `libresdr_antenna` | the spectrum 88–108 MHz at RBW 10 kHz with the antenna on RX1A: where the band shows a clear station (above −70 dBFS, else the test skips — the antenna is not an FM antenna), the zero span at that frequency (a 0.5 s sweep) delivers a `trace` frame whose `x` is `Grid{0, 0.5, P}` in `s` with finite levels; the level agreement is not asserted — the bench's signals on RX1A are intermittent (the spectrum's peak stood 12–25 dB above the zero-span's median across runs, 2026-12-13) — and prints the comparison as diagnostics |
 | `APlutoSdrTraceFrameWithATwoMegahertzWindow` | basic | a 2 MHz window (99–101 MHz), well inside what the sustained 8 MS/s holds (`0.4 · 8 MHz − guard`): the frame's x axis is exactly the window, the read-back LO lies outside it and no DC spike sits in the window; what the antenna on RX1A picks up is not asserted — the axis and the missing spike are all the test checks |
 | `APlutoSdrSteppedFrameAxisIsTheWindow` | basic | the window 400–500 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 400–500 MHz and whose levels are finite dBFS — no assertion on what the RF input sees; the seams are `APlutoSdrTracesAWindowWiderThanOneCapture` |
-| `APlutoSdrTracesAWindowWiderThanOneCapture` | `hardware_rf`, `libresdr_antenna` | the window 400–500 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 400–500 MHz and whose noise floor at each seam is within a named tolerance of its neighbouring bins; RX1A has an antenna, so a station at a seam can move both sides; prints the step count, the point count and the sweep time (recorded in §3b step 8) |
+| `APlutoSdrTracesAWindowWiderThanOneCapture` | basic | the window 400–500 MHz at RBW 100 kHz: one stitched `trace` frame (§3b step 8) whose x axis is exactly 400–500 MHz and whose noise floor at each seam is within a named tolerance of its neighbouring bins; prints the step count, the point count and the sweep time (recorded in §3b step 8) |
 | `APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms` | basic | in a `DeviceRunner` with a `SteadyClock`, `close()` during acquisition returns within 200 ms; the stream is closed on every path |
 | `APlutoSdrSecondOpenIsBusy` | basic | with this transport's device open, a second `open` of any plutosdr address returns `Error{Code::busy}` naming the module's single context (§6a) and makes no second device; the guard sits before the real `SoapySDR::Device::make`, so the test runs on hardware, where it guards the module's actual single context |
 | `APlutoSdrReadsBackEveryReceiveControl` | basic | writes each writable receive-control setting the schema carries on this transport — on both: `rf.sample_rate.auto` off and a fixed `rf.sample_rate` (then a window wider than the fixed rate holds, the span coercion of §3b step 4, read back `coerced`), and a fixed `rf.bandwidth`; over `usb`: `agc.mode` (`manual`, `slow_attack`) through the module; over `ip:`: all four `agc.mode` choices through libiio, `rf.freq_correction` written and its refusal outside the narrow window the bench found recorded (§7), and `rf.dc_offset_mode`/`rf.iq_tracking` printed as absent because the firmware does not carry their attributes (§6f) — reads each back `applied` or `coerced`, never `rejected`, restores the start state at the end and on failure (the fixture), prints which libiio settings the transport does not carry, and reads `info.hw_serial` and `info.fw_version` from the libiio context info; after each change one `trace` frame arrives with the right shape (its x axis exactly the window, its levels finite dBFS) |
 | `APlutoSdrStatusSensorsAreRead` | basic | reads every `status.*` sensor the schema carries (the chip and board temperatures, the xadc supply sensors) and prints the values and their units; the `adm1177` pair the module's fixed list names but the device does not have prints as carrying no value (§7); read-only, nothing to restore; the same list over both transports — the sensors travel through the module, not libiio |
-| `APlutoSdrRssiAgainstTheFftLevel` | `hardware_rf`, `libresdr_antenna` | over `ip:` only — the `usb` variant skips naming §6f (`rf.rssi` needs the libiio context): with the antenna on RX1A and a clear station in the band (else the test skips, as `APlutoSdrZeroSpanAtAnFmStationCarriesATimeAxis` does), it compares `rf.rssi` against the `trace` frame's level at the station and at the noise floor and prints the offsets; the bench (2026-12-14) found no fixed relation holds and §7 records why — the RSSI's unit is the device's own (§6f) |
+
+| Test (`PlutoTransmit`) | What it expects on the loopback |
+| --- | --- |
+| `ATonePresentOnlyWhileTheOutputIsOnFollowsTheGain` | no tone while off; on, the peak at the set frequency without ADC overload; a 10 dB gain step moves it 10 dB |
+| `AmSidebandsStandAtTheRateAndTheDepth` | at 50 % depth, sidebands 12 dB below the carrier at ± the rate |
+| `TwoTonesStandAtTheSpacing` | two equal tones, nothing between them |
+| `ReceivingKeepsItsRateWhileTransmitting` | 10 s at 2.56 MS/s: the receive rate holds and no underrun is counted |
+| `TheZeroSpanAtTheToneAgreesWithTheSpectrumPeak` | the zero-span median within 3 dB of the spectrum's peak |
+| `TheRssiMovesWithTheTone` | `ip:` only: `rf.rssi` changes by more than 10 |
+| `TheOutputIsOffAfterClose` | reopened, the receiver sees no tone |
+| `AKilledProcessLeavesNoSignal` | a child transmits and is killed; after the next open the TX gain is the lowest and no tone is seen |
 
 Manual bench checks: `rfb devices` lists both plutosdr addresses; `rfb serve` shows the LibreSDR's trace in the web UI —
 Playwright script `webui/e2e/manual/libresdr-trace.ts`. The fixed-axis plots — the LimeSDR's FM band window (96–104 MHz
@@ -1013,7 +1096,7 @@ Measured on the bench unit (LibreSDR, SoapyPlutoSDR 0.2.2, libiio 0.26, SoapySDR
 ## 7. Bench answers (2026-12-14)
 
 What each bench unit answers for the receive-control, clocking and sensor rows of §4. The hardware tests of §5 print
-these answers and the run of 2026-12-14 fills the cells below — the advanced-tier assertions (the DC-offset mode against
+these answers and the run of 2026-12-14 fills the cells below — the measuring assertions (the DC-offset mode against
 the centre bin, the RSSI against the FFT level) state the measure and the tolerance this table records, so a cell stays
 `—` until its test has run. The LimeSDR-USB is 9070602503135 (LimeSuite 23.11, SoapySDR 0.8.1); the LibreSDR is the
 AD9363 unit on USB (`usb:…`) and on Ethernet (`ip:libre.local`).
@@ -1022,7 +1105,7 @@ AD9363 unit on USB (`usb:…`) and on Ethernet (`ip:libre.local`).
 | --- | --- | --- | --- |
 | Fixed sample rate: write, read-back, span coercion | 10 MHz fixed (auto off) reads back 9 999 999.96 Hz → `coerced`; a span twice the usable band coerced to 0.4·rate/2 − guard, read back `coerced` | 4 MHz fixed reads back `applied`; the too-wide span coerced to 0.4·rate/2 − guard | as usb |
 | Fixed bandwidth: write, read-back | 2 MHz `applied` | 2 MHz `applied` | 2 MHz `applied` |
-| Oversampling: the ratios the chip accepts | 0, 1, 2, 4, 8, 16 accepted at a 10 MHz fixed rate; 32 `rejected` — the master clock would need 640 MHz (rate × 2 × ratio), beyond the chip's CGEN range; the module keeps the ratio set when the re-application fails, so the test writes 0 back to recover | n/a (absent) | n/a (absent) |
+| Oversampling: the ratios the chip accepts | 0, 1, 2, 4, 8, 16 accepted at a 10 MHz fixed rate; 32 `rejected` — the master clock would need 640 MHz (rate × 2 × ratio), beyond the chip's CGEN range; the plugin writes the previous ratio back, because the module would keep 32 | n/a (absent) | n/a (absent) |
 | GFIR on/off: read-back | on and off both `applied` (ENABLE_GFIR_LPF / DISABLE_GFIR_LPF read back) | n/a (absent) | n/a (absent) |
 | DC offset mode: the call, the read-back | the SoapySDR call (`setDCOffsetMode`); true and false both `applied` | absent (§6f) | absent — the firmware does not carry `bb_dc_offset_tracking_en` (2026-12-14) |
 | Manual DC offset / IQ balance: round trip | `rf.dc_offset.re/.im` round trip `coerced` (the chip's register quantizes the value); `rf.iq_balance.re/.im` `applied` | n/a (absent) | n/a (absent) |
@@ -1032,7 +1115,7 @@ AD9363 unit on USB (`usb:…`) and on Ethernet (`ip:libre.local`).
 | DC/IQ tracking attributes: present | n/a | absent (§6f) | absent — the firmware does not carry `quadrature_tracking_en` (2026-12-14) |
 | RSSI attribute: present, the value | n/a (absent) | absent (§6f) | present as `rssi`, a channel attribute of `ad9361-phy` `voltage0` — not `in_voltage0_rssi` of `cf-ad9361-lpc`, which does not exist; reads 82.0–83.5 (the device's own unit) |
 | RSSI against the FFT level (§5 advanced) | n/a | skipped (§6f) | no fixed relation holds — `rf.rssi` 82.0–83.5 against a station at −27.5…−31.1 dBFS and a floor at −50.3…−50.5 dBFS across two runs: the offsets from the station (109.5–114.6) and from the floor (132.3–134.0) differ by ~20 dB, and the RSSI drifted up while the station's level drifted down; the RSSI's unit and scale are the device's own and uncalibrated against the frame |
-| DC offset mode against the centre bin (§5 advanced) | the mode-on centre bin \|0.000149\|, the mode-off \|0.008530\| — 57×; the test asserts the mode-off bin is at least 5× the mode-on one | n/a | n/a |
+| DC offset mode against the centre bin (§5) | the mode-on centre bin \|0.000149\|, the mode-off \|0.008530\| — 57×; the test asserts the mode-off bin is at least 5× the mode-on one | n/a | n/a |
 | Sensors: the list, the values, the units | `clock_locked` true, `temperature` 39.7 °C (`lms7_temp`), `lo_locked` false | `board_temperature` 51.4 °C, `xadc_voltage0`–`8` (V), `temperature` 68.4 °C (`ad9361-phy` `temp0`), `ad9361_phy_voltage2` 0.017 V; `adm1177_current0` and `adm1177_voltage0` carry no value — the module's fixed sensor list names them but the device has no adm1177 | the same list and values as usb |
 | `info.hw_serial`, `info.fw_version` | n/a (absent) | `hw_serial` empty, `fw_version` `v0.38-dirty` | as usb |
 | libiio context over `ip:` beside the module's stream | n/a | n/a | the plugin's own libiio context reads and writes attributes beside the module's stream (`gain_control_mode`, `xo_correction`, `rssi`); the USB transport carries no second context (§6f) |

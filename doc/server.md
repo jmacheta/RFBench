@@ -9,6 +9,7 @@ The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` 
 | --- | --- | --- |
 | `rfb` | `build/<preset>/<Config>/rfb` | — |
 | plugin modules `rfbench_plugin_<name>.so` | `build/<preset>/<Config>/plugins/` | `<directory of rfb>/plugins/`, or every `--plugins <dir>` given |
+| saved calibrations `<VNA serial>.json` | `$XDG_DATA_HOME/rfbench/calibration/` (`~/.local/share/...`) | `calibration.load` without a file |
 | web UI files | `build/<preset>/<Config>/webui/` | `<directory of rfb>/webui/`, or `--webui <dir>` |
 
 - `cmake/rfbench_plugin.cmake` (included by the root `CMakeLists.txt`) defines
@@ -152,6 +153,8 @@ public:
 
 Text messages stay `nlohmann::json` in the queue until the sender dumps them. The WebSocket handler calls `connect` on
 open, `request` per text message, `disconnect` on close, and runs the client's sender thread over `queue(client)->pop`.
+A client's message that comes in several WebSocket frames (a browser splits a large one, such as a calibration file) is
+put together before it is parsed; one above 32 MiB closes the connection.
 
 ## Threads
 
@@ -162,6 +165,7 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
 | one per device | `DeviceRunner` | every call into the plugin; `RunnerEvents` callbacks |
 | one per device | `DeviceRunner` watchdog | unresponsive check |
 | one per client | server | sends that client's messages |
+| one per calibration | server | switches the module, sweeps the VNA, restores both (`server/src/calibration.cpp`) |
 
 - **Request handling.** A civetweb data handler decodes the JSON and calls the device manager. `read`, `write`, `run` and
   `cancel` go to `DeviceRunner` methods, which only enqueue; their `done` callback builds the response and puts it in the
@@ -182,6 +186,12 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   the bytes are shared by all clients. Steady-clock times (`busy` until) are converted to UTC when encoded; `time_point::max()` is encoded as `until: null`.
   The `device.run` response is queued before the manager mutex is released, and the `device.watch` response before the
   cached schema and values.
+- **Calibration.** `calibration.detect` and `calibration.run` start a thread that calls the two runners and waits for
+  each result, so that the sequence reads top to bottom; a cancel or a lost device ends every wait. Both entries point to
+  the run, which makes writes, actions, release and close answer `busy`, and the VNA is watched for its duration. The
+  `frame` event hands the raw frame to a running calibration and replaces it with the corrected one when the VNA has an
+  active calibration, ahead of layer 2; a sweep counts for a standard when it started after the module confirmed the
+  switch. Shutdown cancels and joins these threads before the runners close.
 - **Layer 2.** Each `DeviceEntry` holds a `measure::Processor` per (client, stream) that has settings — the processor
   keeps the state of every layer-2 trace 1–6 of the stream (doc/measurement.md#traces) — under the
   manager mutex. `measure.set` and `measure.reset` change it under that mutex; `device.unwatch` and disconnect drop the

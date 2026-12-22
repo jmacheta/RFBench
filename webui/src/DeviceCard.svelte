@@ -1,9 +1,11 @@
 <script lang="ts">
   import { getContext, onDestroy } from "svelte";
+  import CalibrationDialog from "./CalibrationDialog.svelte";
   import MarkersControls from "./MarkersControls.svelte";
   import MeasureControls from "./MeasureControls.svelte";
   import Panel from "./Panel.svelte";
   import TracesControls from "./TracesControls.svelte";
+  import { vnaPorts } from "./lib/calibration";
   import { chip_order, chips, type Chip } from "./lib/groups";
   import type { Tile } from "./lib/layout";
   import { deviceColor } from "./lib/name";
@@ -51,7 +53,17 @@
     };
     return list.sort((a, b) => rank(a.id) - rank(b.id));
   });
-  const status = $derived(stateChips(session.schema, session.values));
+  // The last frame's flag, for the calibration chip.
+  let uncalibrated = $state(false);
+  $effect(() => {
+    const unsubscribe = (session.schema?.streams ?? [])
+      .filter((stream) => (stream.kind ?? "trace") === "trace")
+      .map((stream) => session.onFrame(stream.id, (frame) => (uncalibrated = frame.header.uncalibrated)));
+    return () => unsubscribe.forEach((stop) => stop());
+  });
+  const status = $derived(stateChips(session.schema, session.values, uncalibrated));
+  const calibratable = $derived(vnaPorts(session.schema) > 0);
+  let calibrationDialog = $state<CalibrationDialog | null>(null);
   // The colour of the device: its edge and its ring, the same colour as its tiles' dots.
   const color = $derived(deviceColor(session.deviceId));
 
@@ -67,7 +79,9 @@
    * runs it before the rail's window handler, so stopImmediatePropagation keeps the rail standing.
    */
   function onKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape" && session.openKey !== null) {
+    if (event.key === "Escape" && cardEl?.querySelector("dialog.calibration[open]")) {
+      event.stopImmediatePropagation(); // the dialog closes itself; the rail stays
+    } else if (event.key === "Escape" && session.openKey !== null) {
       session.closeAllKeys();
       event.stopImmediatePropagation();
     }
@@ -93,7 +107,13 @@
   </header>
   <div class="cardcontrols">
     {#each status as chip (chip.id)}
-      <span class="chip" class:cal={chip.cal}>{chip.label}</span>
+      {#if chip.id === "correction" && calibratable}
+        <button class="chip" class:cal={chip.cal} aria-haspopup="dialog" aria-label="Calibration: {session.calibrating ? 'in progress' : chip.label}" title={chip.title} onclick={() => calibrationDialog?.open()}>
+          {session.calibrating ? "calibrating…" : chip.label}
+        </button>
+      {:else}
+        <span class="chip" class:cal={chip.cal} title={chip.title}>{chip.label}</span>
+      {/if}
     {/each}
     <span class="spacer"></span>
     {#if session.runParameter !== null}
@@ -108,6 +128,9 @@
       </span>
     {/if}
   </div>
+  {#if calibratable}
+    <CalibrationDialog bind:this={calibrationDialog} {session} />
+  {/if}
   {#if session.error !== null}
     <p role="alert">{session.error}</p>
   {/if}
@@ -226,6 +249,13 @@
     background: var(--surface-2);
     color: var(--text-dim);
     white-space: nowrap;
+  }
+  button.chip {
+    border: var(--border-w) solid var(--border);
+    box-shadow: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
   }
   .chip.cal {
     background: var(--accent);

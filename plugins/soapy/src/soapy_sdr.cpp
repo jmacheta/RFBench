@@ -1,5 +1,5 @@
 // The real Soapy interface over SoapySDR::Device: the only file of the plugin that includes the SoapySDR headers.
-// Receive only — it never sets up a TX stream, never writes, and never passes soapysdr_tx.
+// It passes the direction through; only the generator asks for transmit.
 
 #include <SoapySDR/Constants.h>
 #include <SoapySDR/Device.hpp>
@@ -338,6 +338,14 @@ public:
     long long time_ns = 0;
     int const result = device->readStream(static_cast<SoapySDR::Stream *>(stream), buffs, num_elems, flags, time_ns, timeout_us);
     return StreamRead{.result = static_cast<long>(result), .flags = flags, .time_ns = time_ns};
+  }
+  long write_stream(void *stream, void const *const *buffs, std::size_t num_elems, long timeout_us) override {
+    try {
+      int flags = 0;
+      return device->writeStream(static_cast<SoapySDR::Stream *>(stream), buffs, num_elems, flags, 0, timeout_us);
+    } catch (std::exception const &) {
+      return SOAPY_SDR_STREAM_ERROR;
+    }
   }
   long long stream_time_ns(void *stream) override {
     size_t chan_mask = 0;

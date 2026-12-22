@@ -22,6 +22,7 @@
 #include "rfbench/device/device.hpp"
 
 #include "fft.hpp"
+#include "generator.hpp"
 #include "rfbench/plugins/soapy/soapy_api.hpp"
 #include "rfbench/plugins/soapy/soapy_device.hpp"
 
@@ -73,6 +74,9 @@ constexpr double trace_min_interval_s = 1.0 / 30.0;
 // The sensor poll interval: at most one read of every sensor per second of host clock; the values that differ go to
 // Sink::changed, and no settings sequence rises.
 constexpr double sensor_poll_interval_s = 1.0;
+// The samples the Lime captures in the first few hundred us after the stream time read behind a setFrequency still carry
+// the retune, a floor up to 10 dB high (measured 2026-12-22); 1 ms covers it.
+constexpr long long settle_ns = 1'000'000;
 // The sample-rate ratios the Lime's OVERSAMPLING setting takes; the value 0 is the chip's auto choice.
 constexpr std::array<std::int64_t, 7> oversampling_ratios = {0, 1, 2, 4, 8, 16, 32};
 // The CALIBRATE_RX bandwidth bounds: the setting's range (SoapyLMS7/Settings.cpp:976-979), the floor the one
@@ -194,11 +198,12 @@ struct WriteState {
   bool channel_changed = false;
   bool mimo_changed = false; // the rf.mimo toggle rebuilt the stream on another channel set
   bool trace_changed = false;
+  std::optional<std::size_t> output_on_entry; // a generator.output true entry: applied last, on the final rate
   bool settings_moved = false; // a frequency, gain or antenna write: the buffered samples are stale
 };
 
-// The device: one SoapySDR RX stream delivered as an iq and a trace stream. Every method runs on the runner's one
-// thread; no locks inside.
+// The device: one SoapySDR RX stream delivered as an iq and a trace stream, and the generator. Every method runs on the
+// runner's one thread; only the generator has a thread of its own.
 class SoapyDevice final : public device::Device {
 public:
   SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, std::string driver_name, device::Clock const *clock);
@@ -228,6 +233,12 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
+  device::Result<void> acquire_run(device::Sink &sink);
+  // The generator's entries of a write; generator.output false switches off where it stands, true is applied last.
+  [[nodiscard]] device::WriteResult write_generator(std::size_t index, device::Id const &id, device::Value const &value,
+                                                    WriteState &state);
+  void switch_output_on(WriteState &state, std::vector<device::WriteResult> &results);
+
   // The derivation: the window, the LO outside it, the rate, the bandwidth and the FFT size the RBW sets.
   [[nodiscard]] Derivation derive_window(double center, double span, double rbw) const;
   [[nodiscard]] bool derive_rate(Derivation &derived, double guard, double rbw_rate) const;
@@ -243,6 +254,10 @@ private:
   [[nodiscard]] device::Result<void> teardown_stream();
   // The read's buffer list: one entry per stream channel, the unused second entry null.
   [[nodiscard]] std::array<void *, 2> read_buffers();
+  // Dates the samples of the old settings: the blocks before this stream time are dropped.
+  void mark_stale();
+  // Converts the first `count` samples of the CS16 read buffers into the float buffers.
+  void convert_cs16(std::size_t count);
   void prepare_trace();
   // One block's delivery of the iq run: the cs16 conversion, the driver clock's jump, the stale drop, the frames.
   void deliver_block(device::Sink &sink, StreamRead const &read);
@@ -254,7 +269,8 @@ private:
   void read_receive_controls();
   void refresh_sensors();
   void poll_sensors(device::Sink &sink);
-  [[nodiscard]] device::Result<void> switch_channel(std::size_t new_channel);
+  // Moves the stream to another channel set; a failed rebuild restores the previous one.
+  [[nodiscard]] device::Result<void> switch_stream(std::size_t new_channel, bool both_channels);
   // The stream rebuild a channel write and the rf.mimo toggle run: the stream is set up again on the channels it now
   // runs on and everything the new channel set reports is re-read.
   [[nodiscard]] device::Result<void> rebuild_stream();
@@ -347,6 +363,9 @@ private:
   [[nodiscard]] device::Frame make_stepped_trace_frame(double start, double stop, std::vector<std::vector<float>> bins);
 
   std::unique_ptr<Soapy> sdr;
+  std::unique_ptr<Generator> generator; // after sdr, so it goes first; null without a TX channel
+  bool reported_output = false;         // what the clients were last told, so a fault is reported once
+  std::uint64_t reported_underruns = 0;
 
   // The RX wire format this device sets up; the CS16 path converts the module's int16 blocks by cs16_full_scale.
   std::string stream_format;
@@ -469,6 +488,7 @@ private:
   std::vector<std::complex<float>> read_buffer;  // the first stream channel's block
   std::vector<std::complex<float>> read_buffer2; // the second stream channel's block, when rf.mimo is on
   std::vector<std::int16_t> cs16_buffer; // the CS16 read buffer: 2 * read_block interleaved I/Q int16
+  std::vector<std::int16_t> cs16_buffer2; // the second stream channel's, when rf.mimo is on
   std::vector<std::complex<float>> fft_buffer;
   std::vector<float> window_coefficients; // the window's coefficients of the current size, computed once
   double window_gain = 1.0;               // the sum of window_coefficients, the trace's normalisation

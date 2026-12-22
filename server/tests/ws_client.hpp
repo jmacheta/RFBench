@@ -72,6 +72,24 @@ public:
   }
 
   /**
+   * Sends one text message of up to 125 bytes a frame as two frames, as a browser does with a large one; civetweb's own
+   * write always sends one, so the frames are written by hand.
+   *
+   * @param text the message bytes
+   */
+  void send_in_two(std::string const &text) {
+    auto const frame = [this](unsigned char first, std::string const &payload) {
+      // A client's frames are masked; a key of zeros leaves the payload as it is.
+      std::string out{static_cast<char>(first), static_cast<char>(0x80U | payload.size()), 0, 0, 0, 0};
+      out += payload;
+      mg_write(conn, out.data(), out.size());
+    };
+    std::size_t const half = text.size() / 2;
+    frame(0x01, text.substr(0, half)); // text, more to come
+    frame(0x80, text.substr(half));    // continuation, the last one
+  }
+
+  /**
    * Waits for the answer of one request, skipping the events that come with it.
    *
    * @param id the id of the request; null for the answer to a message that is not JSON

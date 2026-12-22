@@ -31,11 +31,12 @@
 #include "rfbench/transport/usb_serial.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/logging.hpp"
+#include "../calibration.hpp"
 
 // The server core's internal interface: the DeviceManager::Impl class, the structs and helpers more than one source
 // file shares, and the constants; everything else stays file-local. The sources are split by concern:
 // device_manager.cpp (the clients and the request dispatch), discovery.cpp, open_close.cpp, watch.cpp,
-// write_action.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
+// write_action.cpp, calibration.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
 
 namespace rfbench::server {
 
@@ -66,6 +67,22 @@ inline std::string level_name(device::Level level) {
     return "error";
   }
   return "info";
+}
+
+// $XDG_DATA_HOME/rfbench/<name> (~/.local/share/rfbench/<name>), created when missing.
+inline std::filesystem::path user_data_directory(std::string_view name) {
+  char const *const xdg = std::getenv("XDG_DATA_HOME");
+  char const *const home = std::getenv("HOME");
+  std::filesystem::path base;
+  if (xdg != nullptr && *xdg != '\0') {
+    base = xdg;
+  } else if (home != nullptr) {
+    base = std::filesystem::path{home} / ".local" / "share";
+  }
+  auto const directory = base / "rfbench" / name;
+  std::error_code ignored;
+  std::filesystem::create_directories(directory, ignored);
+  return directory;
 }
 
 // One event of the protocol: {"event": name, "params": ...}.
@@ -125,6 +142,7 @@ public:
     std::optional<steady_time> busy_until;
     std::string busy_note;
     std::optional<steady_time> unresponsive_since;
+    device::Value plugin_calibration; // what the plugin itself last reported as `vna.calibration`
   };
 
   // A request waiting for the result of a device.open.
@@ -144,6 +162,7 @@ public:
     std::string device;
     std::weak_ptr<DeviceEntry> entry;
     ClientId client;
+    std::shared_ptr<CalibrationRun> calibration; // set for an operation the server runs itself
   };
 
   // The RunnerEvents of one device; it refers to its entry by reference.
@@ -190,19 +209,7 @@ public:
     [[nodiscard]] device::Level log_level() const override { return logging::level(); }
 
     [[nodiscard]] std::filesystem::path data_directory() const override {
-      std::call_once(data_once, [this] {
-        char const *const xdg = std::getenv("XDG_DATA_HOME");
-        char const *const home = std::getenv("HOME");
-        std::filesystem::path base;
-        if (xdg != nullptr && *xdg != '\0') {
-          base = xdg;
-        } else if (home != nullptr) {
-          base = std::filesystem::path{home} / ".local" / "share";
-        }
-        directory = base / "rfbench" / plugin;
-        std::error_code ignored;
-        std::filesystem::create_directories(directory, ignored);
-      });
+      std::call_once(data_once, [this] { directory = user_data_directory(plugin); });
       return directory;
     }
 
@@ -240,6 +247,8 @@ public:
     std::shared_ptr<device::PluginLibrary> library;
     bool dead = false; // the device closed itself; no request joins it any more
     bool closing = false; // device.close took it; it keeps its id and address until the runner has closed
+    std::shared_ptr<CalibrationRun> calibrating; // the calibration that uses the device; nobody else writes to it
+    std::unique_ptr<ActiveCalibration> calibration; // the correction of a VNA's frames
     // Opens that arrived while it was closing; they run once it has left the table.
     std::vector<std::function<void()>> after_close;
     // Layer 2: the processor of each client and trace stream that has settings.
@@ -312,6 +321,9 @@ public:
   std::map<std::string, std::uint64_t> device_counters; // plugin name -> the last id number a serial-less device got
   std::uint64_t next_operation = 1;
   std::atomic<bool> shutting_down{false}; // read without the mutex by the Progress of a running open
+
+  // The threads of the calibrations; a finished one is dropped at the next calibration request.
+  std::vector<std::pair<std::shared_ptr<CalibrationRun>, std::jthread>> calibrations;
 
   // The worker pool: discovery, Driver::open and DeviceRunner::close.
   std::vector<std::jthread> workers;
@@ -418,7 +430,7 @@ public:
   void on_schema(DeviceEntry &entry, device::Schema schema, device::Values const &values, std::uint64_t sequence);
   void on_values(DeviceEntry &entry, device::Values const &values, std::uint64_t sequence);
   void on_acquire_started(DeviceEntry &entry);
-  void on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame);
+  void on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
   void on_busy(DeviceEntry &entry, std::optional<steady_time> until, std::string note);
   void on_unresponsive(DeviceEntry &entry, std::optional<steady_time> since);
   void on_progress(DeviceEntry &entry, device::OperationId operation, double fraction, std::string note);
@@ -443,6 +455,19 @@ public:
               std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
   void do_cancel(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params,
                  RequestLog const &log);
+
+  // Calibration with an electronic module and the correction of the frames (calibration.cpp). The mutex is held for
+  // label_calibration, publish_calibration and calibrate_frame.
+  void do_calibration(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
+                      std::string const &method, std::string const &device_id, nlohmann::json const &params,
+                      RequestLog const &log);
+  static void label_calibration(DeviceEntry &entry, device::Values &values, bool announce = false);
+  void publish_calibration(DeviceEntry &entry);
+  [[nodiscard]] static std::shared_ptr<device::Frame const>
+  calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
+  void stop_calibrations();
+
+  class Sequence; // the thread of one calibration or port detection
 
   // The worker pool: a task runs to completion; stop() lets the threads end once the queue is empty.
   void post(std::function<void()> task);

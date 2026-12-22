@@ -1,8 +1,8 @@
-# The soapy plugin: SDRs over SoapySDR, receive only. Built only where find_package(SoapySDR) found it
+# The soapy plugin: SDRs over SoapySDR, a receiver with a generator. Built only where find_package(SoapySDR) found it
 # (plugins/CMakeLists.txt); CI has no SoapySDR and builds the rest without it. The device is a static library so the
 # module and the tests share it; no source file is compiled into two targets. The sources are split by concern: the
 # device and discovery seam, the derivation, the schema and the values, the read and the write, the acquire loop and the
-# frames, the FFT, and the SoapySDR seam.
+# frames, the FFT, the generator, and the SoapySDR seam.
 project(soapy LANGUAGES CXX)
 
 add_library(rfbench_soapy STATIC
@@ -14,6 +14,7 @@ add_library(rfbench_soapy STATIC
   src/fft.cpp
   src/soapy_sdr.cpp
   src/iio_access.cpp
+  src/generator.cpp
 )
 target_include_directories(
   rfbench_soapy
@@ -51,24 +52,20 @@ if (RFBENCH_TESTS)
   add_executable(rfbench_hw_soapy tests/hw_soapy.cpp)
   target_link_libraries(rfbench_hw_soapy PRIVATE rfbench_soapy rfbench_test_support GTest::gtest_main)
   gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "SoapyHardware.*:-SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate:SoapyHardware.ALimeSdrTraceFrameAcrossTheFmBand:SoapyHardware.ALimeSdrTracesAWindowWiderThanOneCapture:SoapyHardware.ALimeSdrZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak:SoapyHardware.ALimeSdrDcOffsetModeChangesTheCentreBin"
+    TEST_FILTER "SoapyHardware.*:-SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
     PROPERTIES LABELS hardware TIMEOUT 180)
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 600)
-  # The advanced tier: the FM band measurements need the setup lime_fm_antenna and skip without it
   gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "SoapyHardware.ALimeSdrTraceFrameAcrossTheFmBand:SoapyHardware.ALimeSdrTracesAWindowWiderThanOneCapture:SoapyHardware.ALimeSdrZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak:SoapyHardware.ALimeSdrDcOffsetModeChangesTheCentreBin"
-    PROPERTIES LABELS hardware_rf TIMEOUT 180)
-  gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "Pluto/PlutoHardware.*:-Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*:Pluto/PlutoHardware.APlutoSdrTracesAWindowWiderThanOneCapture*:Pluto/PlutoHardware.APlutoSdrZeroSpanAtAnFmStationCarriesATimeAxis*:Pluto/PlutoHardware.APlutoSdrRssiAgainstTheFftLevel*"
+    TEST_FILTER "Pluto/PlutoHardware.*:-Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*"
     PROPERTIES LABELS hardware TIMEOUT 180)
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 900)
-  # The advanced tier: the seam and zero-span checks need the setup libresdr_antenna
+  # The advanced tier: the generator tests transmit over the setup libresdr_loopback_<dB>db
   gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "Pluto/PlutoHardware.APlutoSdrTracesAWindowWiderThanOneCapture*:Pluto/PlutoHardware.APlutoSdrZeroSpanAtAnFmStationCarriesATimeAxis*:Pluto/PlutoHardware.APlutoSdrRssiAgainstTheFftLevel*"
+    TEST_FILTER "Pluto/PlutoTransmit.*"
     PROPERTIES LABELS hardware_rf TIMEOUT 180)
 endif ()

@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -23,6 +24,12 @@ struct SimOptions {
   std::uint64_t disconnect_after = 0;  // after this many sweeps or blocks acquire returns disconnected; 0 never
   bool fail_open = false;              // the first read returns Error{Code::io_error}
   bool calibrated = false;             // sim:vna only: calibration.active is SOLT instead of None
+  // sim:vna only: the sim:ecal port each VNA port is cabled to through an error box, one digit per VNA port, 0: none.
+  // Without it the VNA sees the filter directly.
+  std::string ecal;
+  bool incomplete = false;             // sim:vna only: every frame says complete false
+  bool unstable = false;               // sim:ecal only: the temperature is not stable
+  std::uint64_t fail_write = 0;        // sim:ecal only: this write (from 1) returns Error{Code::io_error}; 0 never
 };
 
 /**
@@ -36,7 +43,18 @@ struct SimOptions {
 [[nodiscard]] std::unique_ptr<device::Device> make_sim_analyzer(device::Clock const &clock, SimOptions const &options);
 
 /**
- * Creates the simulated network analyzer sim:vna; only speed, seed and calibrated of the options apply.
+ * Creates the simulated electronic calibration module sim:ecal, four ports. Its switches are one state for the whole
+ * process, which a sim:vna with the `ecal` option measures through its error box; with every cabled port `none` that VNA
+ * measures the filter.
+ *
+ * @param options the address options of the simulated device
+ *
+ * @return the device
+ */
+[[nodiscard]] std::unique_ptr<device::Device> make_sim_ecal(SimOptions const &options);
+
+/**
+ * Creates the simulated network analyzer sim:vna; speed, seed, calibrated, ecal, incomplete and disconnect_after apply.
  *
  * @param clock the time source for sweeps; must outlive the device
  * @param options the address options of the simulated device

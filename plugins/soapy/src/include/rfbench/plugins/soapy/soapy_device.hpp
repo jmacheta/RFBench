@@ -13,7 +13,7 @@
 
 #include "rfbench/plugins/soapy/soapy_api.hpp"
 
-// The SDR plugin: a receive-only SoapySDR device. The device itself is private to the plugin's sources; tests reach it
+// The SDR plugin: a SoapySDR receiver with a generator. The device itself is private to the plugin's sources; tests reach it
 // through open_soapy with the fake Soapy, and the real driver builds a SoapySdr.
 
 namespace rfbench::plugins::soapy {

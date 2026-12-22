@@ -4,6 +4,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -54,7 +55,8 @@ Trace prepare(device::Frame const &frame, device::Channel const &channel) {
   if (auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
     trace.level.reserve(values->size());
     for (float const value : *values) {
-      trace.level.push_back(to_db(value, trace.scale));
+      // A point without a value never wins a search: it reads as -inf.
+      trace.level.push_back(std::isnan(value) ? -std::numeric_limits<double>::infinity() : to_db(value, trace.scale));
     }
   } else {
     auto const &complex = std::get<std::vector<std::complex<float>>>(channel.data);
@@ -128,7 +130,7 @@ Placed place_extremum(Trace const &trace, Peak const &peak, bool is_min) {
 Peak lowest_run(Trace const &trace) {
   std::size_t best = 0;
   for (auto [index, value] : enumerate(trace.level)) {
-    if (value < trace.level[best]) {
+    if (std::isfinite(value) && (!std::isfinite(trace.level[best]) || value < trace.level[best])) {
       best = static_cast<std::size_t>(index);
     }
   }
@@ -376,7 +378,9 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
     while (right + 1 < count && !(trace.level[right + 1] <= threshold)) {
       ++right;
     }
-    if (left == 0 || right + 1 == count) {
+    // Neither an end of the trace nor a gap is a crossing.
+    if (left == 0 || right + 1 == count || trace.level[left - 1] == -std::numeric_limits<double>::infinity() ||
+        trace.level[right + 1] == -std::numeric_limits<double>::infinity()) {
       return {};
     }
     double const left_x = crossing(trace, left, left - 1, threshold);
@@ -440,7 +444,14 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
     readout.unit = channel.unit;
     // The noise density reads the detector of the channel the marker reads.
     prov.detector = detector_of(frame, schema, channel.id);
-    Placed const where = place(spec, trace, placed_of(spec.of), excursion, readout);
+    Placed where = place(spec, trace, placed_of(spec.of), excursion, readout);
+    if (auto const *values = std::get_if<std::vector<float>>(&channel.data);
+        where.found && values != nullptr && spec.kind != MarkerKind::ndb && std::isnan((*values)[where.index])) {
+      where = {};
+      readout.found = false;
+      readout.y.reset();
+      readout.warnings.emplace_back("the trace has no value here");
+    }
     if (where.found && spec.kind != MarkerKind::x && spec.kind != MarkerKind::noise && hz_axis && prov.rbw.has_value() &&
         spacing_at(trace, where.index) > *prov.rbw / 2) {
       readout.warnings.emplace_back(spacing_warning);

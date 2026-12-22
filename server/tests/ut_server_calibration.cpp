@@ -1,0 +1,563 @@
+// The calibration over a DeviceManager with the sim module: the simulated network analyzer behind its error box, cabled
+// to the simulated calibration module, so that a corrected frame must equal the simulated device under test.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <complex>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "rfbench/device/json.hpp"
+#include "rfbench/server/device_manager.hpp"
+
+#include "sim_internal.hpp"
+
+namespace {
+
+using rfbench::server::ClientId;
+using rfbench::server::DeviceManager;
+namespace device = rfbench::device;
+using nlohmann::json;
+
+constexpr auto limit = std::chrono::seconds(10);
+
+class CalibrationTest : public ::testing::Test {
+protected:
+  void SetUp() override {
+    data = std::filesystem::temp_directory_path() / ("rfbench_cal_" + std::to_string(::getpid()) + "_" +
+                                                     ::testing::UnitTest::GetInstance()->current_test_info()->name());
+    std::filesystem::remove_all(data);
+    ::setenv("XDG_DATA_HOME", data.c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
+    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS},
+                                              std::vector<std::string>{"sim:ecal"});
+    client = hello();
+  }
+
+  void TearDown() override {
+    manager.reset();
+    std::filesystem::remove_all(data);
+  }
+
+  ClientId hello() {
+    ClientId const who = manager->connect();
+    call("hello", {{"client", "test"}, {"protocol", 1}}, who);
+    return who;
+  }
+
+  // Every message of a client goes through here, so that no event is lost between two waits.
+  std::optional<json> next(ClientId const &who, std::chrono::milliseconds timeout) {
+    auto const outgoing = manager->queue(who)->pop(timeout);
+    if (!outgoing) {
+      return std::nullopt;
+    }
+    if (auto const *text = std::get_if<json>(&*outgoing); text != nullptr) {
+      return std::optional<json>{std::in_place, *text};
+    }
+    auto decoded = device::decode_frame(*std::get<rfbench::server::EncodedFrame>(*outgoing));
+    if (decoded.has_value() && who == client) {
+      frame = std::move(decoded->second);
+    }
+    return std::optional<json>{std::in_place, json::object()};
+  }
+
+  std::optional<json> wait(std::function<bool(json const &)> const &wanted, ClientId const &who) {
+    auto const end = std::chrono::steady_clock::now() + limit;
+    while (std::chrono::steady_clock::now() < end) {
+      if (auto const message = next(who, std::chrono::milliseconds(50)); message && wanted(*message)) {
+        return std::optional<json>{std::in_place, *message};
+      }
+    }
+    return std::nullopt;
+  }
+
+  // The answer of one request: the whole message, with "result" or "error".
+  json call(std::string const &method, json params, ClientId const &who) {
+    int const id = ++next_id;
+    manager->request(who, {{"id", id}, {"method", method}, {"params", std::move(params)}});
+    auto const answer = wait([id](json const &message) { return message.value("id", 0) == id; }, who);
+    EXPECT_TRUE(answer.has_value()) << method;
+    return answer.value_or(json::object());
+  }
+
+  json call(std::string const &method, json params = json::object()) { return call(method, std::move(params), client); }
+
+  // The result of a request that must succeed.
+  json ok(std::string const &method, json params = json::object()) {
+    json const answer = call(method, std::move(params));
+    EXPECT_TRUE(answer.contains("result")) << method << " " << answer.dump();
+    return answer.value("result", json::object());
+  }
+
+  static std::string code_of(json const &answer) {
+    return answer.contains("error") ? answer["error"].value("code", std::string{}) : std::string{};
+  }
+
+  std::string open(std::string const &address) {
+    std::string const id = ok("device.open", {{"address", address}}).value("device", std::string{});
+    ok("device.take_control", {{"device", id}});
+    return id;
+  }
+
+  // A manager that is given the VNA's address knows its serial, which a saved calibration needs.
+  void configure(std::string const &address) {
+    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS},
+                                              std::vector<std::string>{"sim:ecal", address});
+    client = hello();
+  }
+
+  // The two devices, the VNA watched so that its frames arrive.
+  void bench(std::string const &vna_options = "speed=20&ecal=12", std::string const &ecal_options = "") {
+    ecal = open("sim:ecal" + (ecal_options.empty() ? "" : "?" + ecal_options));
+    vna = open("sim:vna?" + vna_options);
+    ok("device.watch", {{"device", vna}});
+  }
+
+  json values(std::string const &device_id) {
+    return ok("device.read", {{"device", device_id}, {"refresh", true}}).value("values", json::object());
+  }
+
+  void write(std::string const &device_id, std::string const &id, json value) {
+    ok("device.write", {{"device", device_id}, {"changes", json::array({json::array({id, std::move(value)})})}});
+  }
+
+  json request(json extra = json::object()) const {
+    json params{{"device", vna}, {"ecal", ecal}, {"stimulus_dbm", -20}};
+    params.update(extra);
+    return params;
+  }
+
+  // Starts an operation and returns what its operation.done carries; `at` runs on every progress note.
+  json operate(std::string const &method, json params,
+               std::function<void(std::string const &note, std::string const &operation)> const &at = {}) {
+    notes.clear();
+    json const started = call(method, std::move(params));
+    if (!started.contains("result")) {
+      return started;
+    }
+    std::string const operation = started["result"].value("operation", std::string{});
+    auto const done = wait(
+        [&](json const &message) {
+          if (message.value("event", std::string{}) == "operation.progress") {
+            notes.push_back(message["params"].value("note", std::string{}));
+            if (at) {
+              at(notes.back(), operation);
+            }
+          }
+          return message.value("event", std::string{}) == "operation.done" &&
+                 message["params"].value("operation", std::string{}) == operation;
+        },
+        client);
+    EXPECT_TRUE(done.has_value()) << method << " never ended";
+    return done ? (*done)["params"] : json::object();
+  }
+
+  static std::string error_of(json const &done) {
+    return done.contains("error") ? done["error"].value("message", std::string{}) : std::string{};
+  }
+
+  // A frame of a sweep that starts now.
+  std::optional<device::Frame> fresh_frame() {
+    auto const begin = std::chrono::system_clock::now();
+    frame.reset();
+    bool const came = wait(
+                          [&](json const &) { return frame.has_value() && frame->time_start >= begin; }, client)
+                          .has_value();
+    EXPECT_TRUE(came);
+    return came ? std::exchange(frame, std::nullopt) : std::nullopt;
+  }
+
+  static std::string provenance(device::Frame const &one, std::string const &id) {
+    for (auto const &[key, value] : one.provenance) {
+      if (key == id && std::holds_alternative<std::string>(value)) {
+        return std::get<std::string>(value);
+      }
+    }
+    return {};
+  }
+
+  // The largest distance of a frame's channel from the filter, over the points within [from, to].
+  static double distance(device::Frame const &one, std::string const &channel, double from = 0, double to = 6e9) {
+    static constexpr std::array<std::string_view, 4> names{"s11", "s21", "s12", "s22"};
+    auto const slot = static_cast<std::size_t>(std::ranges::find(names, channel) - names.begin());
+    auto const found = std::ranges::find(one.channels, channel, &device::Channel::id);
+    if (found == one.channels.end()) {
+      ADD_FAILURE() << "no channel " << channel;
+      return 1e9;
+    }
+    auto const &data = std::get<std::vector<std::complex<float>>>(found->data);
+    auto const &grid = std::get<device::Grid>(one.x.points);
+    double worst = 0;
+    for (std::size_t point = 0; point < data.size(); ++point) {
+      double const frequency = grid.start + ((grid.stop - grid.start) * static_cast<double>(point) / (grid.count - 1));
+      if (frequency >= from && frequency <= to) {
+        auto const truth = rfbench::plugins::sim::band_pass_s_parameters(frequency).at(slot);
+        worst = std::max(worst, std::abs(std::complex<double>{data[point]} - truth));
+      }
+    }
+    return worst;
+  }
+
+  void expect_ports_none() {
+    json const now = values(ecal);
+    for (int port = 1; port <= 4; ++port) {
+      EXPECT_EQ(now.value("port[" + std::to_string(port) + "].standard", std::string{}), "none") << "port " << port;
+    }
+  }
+
+  std::filesystem::path data;
+  std::unique_ptr<DeviceManager> manager;
+  ClientId client;
+  std::string vna;
+  std::string ecal;
+  std::optional<device::Frame> frame;
+  std::vector<std::string> notes;
+  int next_id = 0;
+};
+
+TEST_F(CalibrationTest, DetectionFindsSwappedPortsAndRestoresBothDevices) {
+  bench("speed=20&ecal=31");
+  json const before = values(vna);
+  json const done = operate("calibration.detect", request());
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  EXPECT_EQ(done["result"]["ports"], (json{{{"port", 1}, {"ecal_port", 3}}, {{"port", 2}, {"ecal_port", 1}}}));
+  EXPECT_TRUE(done["result"]["problem"].is_null());
+  EXPECT_EQ(done["result"]["deviations"]["1"].size(), 4U);
+  EXPECT_EQ(notes.size(), 5U);
+  EXPECT_EQ(values(vna), before);
+  expect_ports_none();
+}
+
+TEST_F(CalibrationTest, ItWatchesTheVnaItself) {
+  bench();
+  ok("device.unwatch", {{"device", vna}});
+  EXPECT_TRUE(operate("calibration.run", request()).contains("result"));
+}
+
+TEST_F(CalibrationTest, DetectionLeavesAHandSetPortAndAnUncabledOneAlone) {
+  bench("speed=20&ecal=30");
+  json done = operate("calibration.detect", request());
+  EXPECT_EQ(done["result"]["ports"][1]["ecal_port"], nullptr) << done.dump();
+  done = operate("calibration.detect", request({{"ports", {{"1", 2}, {"2", "unused"}}}}));
+  EXPECT_EQ(done["result"]["ports"][0]["ecal_port"], 2) << done.dump();
+  EXPECT_TRUE(notes.empty()) << "nothing is left to detect, so nothing is switched";
+}
+
+TEST_F(CalibrationTest, ACalibratedFrameEqualsTheDeviceUnderTest) {
+  bench();
+  auto const raw = fresh_frame();
+  ASSERT_TRUE(raw.has_value());
+  EXPECT_GT(distance(*raw, "s11"), 0.05) << "the error box is in the way";
+  EXPECT_EQ(provenance(*raw, "calibration.active"), "None");
+
+  json const done = operate("calibration.run", request());
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  EXPECT_EQ(done["result"]["calibration"], "SOLT 1,2 · 1.5 GHz–3.5 GHz");
+  EXPECT_EQ(notes.size(), 10U) << "5 detection steps, the coefficients and 4 standards";
+  expect_ports_none();
+
+  write(vna, "s_parameters.select", "full");
+  auto const corrected = fresh_frame();
+  ASSERT_TRUE(corrected.has_value());
+  EXPECT_FALSE(corrected->uncalibrated);
+  EXPECT_EQ(provenance(*corrected, "calibration.active"), "SOLT 1,2 · 1.5 GHz–3.5 GHz");
+  for (std::string const channel : {"s11", "s21", "s12", "s22"}) {
+    EXPECT_LT(distance(*corrected, channel), 1e-3) << channel;
+  }
+  EXPECT_EQ(values(vna)["calibration.active"], "SOLT 1,2 · 1.5 GHz–3.5 GHz");
+  // A client that comes later gets it from the cache.
+  ClientId const other = hello();
+  call("device.watch", {{"device", vna}}, other);
+  auto const seen = wait([](json const &message) { return message.value("event", std::string{}) == "device.values"; }, other);
+  ASSERT_TRUE(seen.has_value());
+  EXPECT_EQ((*seen)["params"]["values"]["calibration.active"], "SOLT 1,2 · 1.5 GHz–3.5 GHz");
+
+  // Another stimulus level is noted, and so is a parameter the sweep does not measure.
+  write(vna, "generator.level", -10);
+  auto const louder = fresh_frame();
+  ASSERT_TRUE(louder.has_value());
+  EXPECT_EQ(provenance(*louder, "calibration.active"), "SOLT 1,2 · 1.5 GHz–3.5 GHz · level differs from -40 dBm");
+  EXPECT_EQ(values(vna)["calibration.active"], "SOLT 1,2 · 1.5 GHz–3.5 GHz · level differs from -40 dBm");
+
+  // Outside the calibrated span the points stay raw and the frame says so.
+  write(vna, "generator.level", -40);
+  write(vna, "sweep.start", 1e9);
+  auto const wider = fresh_frame();
+  ASSERT_TRUE(wider.has_value());
+  EXPECT_TRUE(wider->uncalibrated);
+  EXPECT_LT(distance(*wider, "s11", 1.6e9, 3.4e9), 1e-2);
+  EXPECT_GT(distance(*wider, "s11", 1e9, 1.45e9), 0.05);
+
+  write(vna, "s_parameters.select", "forward");
+  auto const forward = fresh_frame();
+  ASSERT_TRUE(forward.has_value());
+  EXPECT_TRUE(forward->uncalibrated);
+  EXPECT_NE(provenance(*forward, "calibration.active").find("not applied"), std::string::npos);
+
+  ok("calibration.clear", {{"device", vna}});
+  EXPECT_EQ(values(vna)["calibration.active"], "None");
+  auto const cleared = fresh_frame();
+  ASSERT_TRUE(cleared.has_value());
+  EXPECT_TRUE(cleared->uncalibrated);
+  EXPECT_EQ(provenance(*cleared, "calibration.active"), "None");
+}
+
+TEST_F(CalibrationTest, OnePortCalibratesThatPortAlone) {
+  bench();
+  json const done = operate("calibration.run", request({{"ports", {{"2", "unused"}}}}));
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  EXPECT_EQ(done["result"]["calibration"], "SOL 1 · 1.5 GHz–3.5 GHz");
+  auto const corrected = fresh_frame();
+  ASSERT_TRUE(corrected.has_value());
+  // One port cannot undo the load match of port 2 behind the filter, but the raw error is far larger.
+  EXPECT_LT(distance(*corrected, "s11"), 0.2);
+  EXPECT_TRUE(corrected->uncalibrated) << "s21 beside it is raw";
+}
+
+TEST_F(CalibrationTest, ASweepThatStartedBeforeItsStandardIsNotTaken) {
+  bench("speed=1&ecal=12");
+  write(vna, "s_parameters.select", "full");
+  write(vna, "sweep.points", 401); // 0.4 s: a sweep is under way when the run begins, and no write below drops it
+  ASSERT_TRUE(fresh_frame().has_value());
+  json const done = operate("calibration.run", request({{"ports", {{"1", 1}, {"2", 2}}}}));
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  auto const corrected = fresh_frame();
+  ASSERT_TRUE(corrected.has_value());
+  EXPECT_LT(distance(*corrected, "s11"), 1e-3);
+  EXPECT_LT(distance(*corrected, "s21"), 1e-3);
+}
+
+TEST_F(CalibrationTest, ASavedCalibrationLoadsOnlyForItsVna) {
+  configure("sim:vna?speed=20&ecal=12");
+  bench();
+  EXPECT_EQ(code_of(call("calibration.save", {{"device", vna}})), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.load", {{"device", vna}})), "bad_request") << "nothing is saved yet";
+  ASSERT_TRUE(operate("calibration.run", request()).contains("result"));
+  json const file = ok("calibration.save", {{"device", vna}}).value("file", json::object());
+  ok("calibration.clear", {{"device", vna}});
+
+  // From the server's copy, and from the bytes the client kept.
+  EXPECT_EQ(ok("calibration.load", {{"device", vna}})["calibration"], "SOLT 1,2 · 1.5 GHz–3.5 GHz");
+  ok("calibration.clear", {{"device", vna}});
+  EXPECT_EQ(ok("calibration.load", {{"device", vna}, {"file", file}})["calibration"], "SOLT 1,2 · 1.5 GHz–3.5 GHz");
+  write(vna, "s_parameters.select", "full");
+  auto const corrected = fresh_frame();
+  ASSERT_TRUE(corrected.has_value());
+  EXPECT_LT(distance(*corrected, "s21"), 1e-3);
+
+  auto const bytes = std::get<device::Bytes>(*device::value_from_json(file, device::Type::bytes));
+  std::string const text{reinterpret_cast<char const *>(bytes.data()), bytes.size()}; // NOLINT
+  auto const load = [&](std::string const &changed, bool force = false) {
+    device::Bytes out;
+    for (char const byte : changed) {
+      out.push_back(static_cast<std::byte>(byte));
+    }
+    return call("calibration.load", {{"device", vna}, {"file", device::to_json(device::Value{out})}, {"force", force}});
+  };
+  json other = json::parse(text);
+  other["vna_serial"] = "another";
+  json const refused = load(other.dump());
+  EXPECT_EQ(code_of(refused), "bad_request");
+  EXPECT_NE(refused["error"].value("message", std::string{}).find("another"), std::string::npos);
+  EXPECT_TRUE(load(other.dump(), true).contains("result"));
+
+  ok("calibration.clear", {{"device", vna}});
+  std::vector<std::pair<std::string, std::function<void(json &)>>> const damages{
+      {"format", [](json &j) { j["format"] = "x"; }},
+      {"level", [](json &j) { j["level_dbm"] = "0"; }},
+      {"no ports", [](json &j) { j["ports"] = json::array(); }},
+      {"port number", [](json &j) { j["ports"][0]["vna_port"] = 9; }},
+      {"short sweep", [](json &j) { j["ports"][0]["raw_open"].erase(0); }},
+      {"not a number", [](json &j) { j["ports"][0]["raw_load"][0] = "1"; }},
+      {"coefficient", [](json &j) { j["ports"][1]["open"]["values"] = json::array(); }},
+      {"through", [](json &j) { j["throughs"][0]["first"] = -1; }},
+      {"missing through", [](json &j) { j["throughs"] = json::array(); }},
+      {"order", [](json &j) { j["frequencies"][0] = 1e12; }}};
+  for (auto const &[name, damage] : damages) {
+    json damaged = json::parse(text);
+    damage(damaged);
+    EXPECT_EQ(code_of(load(damaged.dump())), "bad_request") << name;
+  }
+  EXPECT_EQ(code_of(load(text.substr(0, text.size() / 2))), "bad_request");
+  EXPECT_EQ(code_of(load(text + std::string(17U << 20U, ' '))), "bad_request") << "larger than any calibration";
+  EXPECT_EQ(values(vna)["calibration.active"], "None") << "a refused file changes nothing";
+}
+
+// A set recorded on the bench, a LibreVNA and a LibreCAL (every fifth sweep point, the coefficients around them).
+TEST_F(CalibrationTest, ARecordedBenchCalibrationLoadsForItsOwnVnaOnly) {
+  bench();
+  std::ifstream in{RFBENCH_UT_SERVER_DATA "/librevna_librecal_solt.json", std::ios::binary};
+  std::string const text{std::istreambuf_iterator<char>{in}, {}};
+  ASSERT_FALSE(text.empty());
+  device::Bytes bytes;
+  for (char const byte : text) {
+    bytes.push_back(static_cast<std::byte>(byte));
+  }
+  json const file = device::to_json(device::Value{bytes});
+  EXPECT_EQ(code_of(call("calibration.load", {{"device", vna}, {"file", file}})), "bad_request");
+  EXPECT_EQ(ok("calibration.load", {{"device", vna}, {"file", file}, {"force", true}})["calibration"],
+            "SOLT 1,2 · 1 MHz–6 GHz");
+}
+
+TEST_F(CalibrationTest, ACancelInAnyStepRestoresBothDevicesAndKeepsTheCalibration) {
+  bench("speed=1&ecal=12");
+  write(vna, "sweep.points", 101);
+  ASSERT_TRUE(operate("calibration.run", request()).contains("result"));
+  json const before = values(vna);
+  for (std::string const at : {"detecting ports: all open", "detecting ports: LibreCAL port 3 short", "reading coefficients",
+                               "measuring open", "measuring short", "measuring load", "measuring through 1-2"}) {
+    json const done = operate("calibration.run", request(), [&](std::string const &note, std::string const &operation) {
+      if (note == at) {
+        ok("operation.cancel", {{"operation", operation}});
+      }
+    });
+    EXPECT_EQ(done["error"].value("code", std::string{}), "cancelled") << at << " " << done.dump();
+    EXPECT_EQ(notes.back(), at);
+    expect_ports_none();
+    EXPECT_EQ(values(vna), before) << at;
+  }
+  EXPECT_EQ(before["calibration.active"], "SOLT 1,2 · 1.5 GHz–3.5 GHz");
+}
+
+TEST_F(CalibrationTest, NobodyElseWritesWhileItRuns) {
+  bench("speed=1&ecal=12");
+  ClientId const other = hello();
+  bool checked = false;
+  json const done = operate("calibration.run", request(), [&](std::string const &note, std::string const &operation) {
+    if (note != "measuring open") {
+      return;
+    }
+    checked = true;
+    EXPECT_EQ(code_of(call("device.write", {{"device", vna}, {"changes", json::array({json::array({"sweep.points", 11})})}})), "busy");
+    EXPECT_EQ(code_of(call("device.write", {{"device", ecal}, {"changes", json::array({json::array({"port[1].standard", "load"})})}})), "busy");
+    EXPECT_EQ(code_of(call("device.run", {{"device", vna}, {"action", "single_sweep"}})), "busy");
+    EXPECT_EQ(code_of(call("device.release_control", {{"device", vna}})), "busy");
+    EXPECT_EQ(code_of(call("device.close", {{"device", ecal}})), "busy");
+    EXPECT_EQ(code_of(call("calibration.clear", {{"device", vna}})), "busy");
+    EXPECT_EQ(code_of(call("calibration.run", request())), "busy");
+    EXPECT_EQ(code_of(call("operation.cancel", {{"operation", operation}}, other)), "not_controller");
+  });
+  EXPECT_TRUE(checked);
+  EXPECT_TRUE(done.contains("result")) << done.dump();
+  write(vna, "sweep.points", 11);
+}
+
+TEST_F(CalibrationTest, AClientThatLeavesEndsItsCalibration) {
+  bench("speed=1&ecal=12");
+  ClientId const watcher = hello();
+  call("device.watch", {{"device", ecal}}, watcher);
+  json const started = call("calibration.run", request());
+  ASSERT_TRUE(started.contains("result")) << started.dump();
+  ASSERT_TRUE(wait([](json const &m) { return m.value("event", std::string{}) == "operation.progress" &&
+                                              m["params"].value("note", std::string{}) == "measuring open"; },
+                   client));
+  manager->disconnect(client);
+  client = hello();
+  // The calibration is gone once the devices take a new controller's writes again.
+  auto const end = std::chrono::steady_clock::now() + limit;
+  ok("device.take_control", {{"device", ecal}});
+  json answer;
+  do {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    answer = call("device.write", {{"device", ecal}, {"changes", json::array()}});
+  } while (code_of(answer) == "busy" && std::chrono::steady_clock::now() < end);
+  EXPECT_TRUE(answer.contains("result")) << answer.dump();
+  expect_ports_none();
+  EXPECT_EQ(values(vna)["calibration.active"], "None");
+}
+
+TEST_F(CalibrationTest, ShuttingDownRestoresTheModule) {
+  bench("speed=1&ecal=12");
+  ASSERT_TRUE(call("calibration.run", request()).contains("result"));
+  ASSERT_TRUE(wait([](json const &m) { return m.value("event", std::string{}) == "operation.progress" &&
+                                              m["params"].value("note", std::string{}) == "measuring open"; },
+                   client));
+  manager.reset(); // joins the calibration's thread while the runners still take its writes; it must not hang
+}
+
+TEST_F(CalibrationTest, ALostVnaEndsTheRunAndFreesTheModule) {
+  for (std::string const sweeps : {"2", "7"}) { // in the detection, and among the standards
+    bench("speed=20&ecal=12&disconnect_after=" + sweeps);
+    write(vna, "continuous", false);
+    json const done = operate("calibration.run", request());
+    EXPECT_EQ(done["error"].value("code", std::string{}), "disconnected") << done.dump();
+    expect_ports_none();
+    write(ecal, "port[1].standard", "load");
+    write(ecal, "port[1].standard", "none");
+  }
+}
+
+TEST_F(CalibrationTest, AModuleThatStopsAnsweringEndsTheRunAndBothAreRestored) {
+  bench("speed=20&ecal=12", "fail_write=8");
+  json const before = values(vna);
+  json const done = operate("calibration.run", request());
+  EXPECT_NE(error_of(done).find("did not answer"), std::string::npos) << done.dump();
+  EXPECT_EQ(notes.back(), "measuring short");
+  expect_ports_none();
+  EXPECT_EQ(values(vna), before);
+}
+
+TEST_F(CalibrationTest, AnUnstableTemperatureIsRefusedUnlessAllowed) {
+  bench("speed=20&ecal=12", "unstable=1");
+  json const done = operate("calibration.run", request());
+  EXPECT_NE(error_of(done).find("temperature"), std::string::npos) << done.dump();
+  EXPECT_TRUE(notes.empty());
+  EXPECT_TRUE(operate("calibration.run", request({{"allow_unstable", true}})).contains("result"));
+}
+
+TEST_F(CalibrationTest, AnIncompleteSweepEndsTheRun) {
+  bench("speed=20&ecal=12&incomplete=1");
+  json const done = operate("calibration.run", request());
+  EXPECT_NE(error_of(done).find("incomplete"), std::string::npos) << done.dump();
+  expect_ports_none();
+}
+
+TEST_F(CalibrationTest, WrongAssignmentsAreReported) {
+  bench();
+  EXPECT_NE(error_of(operate("calibration.run", request({{"ports", {{"1", 2}, {"2", 2}}}}))).find("multiple"),
+            std::string::npos);
+  EXPECT_NE(error_of(operate("calibration.run", request({{"ports", {{"1", "unused"}, {"2", "unused"}}}}))).find("at least one"),
+            std::string::npos);
+  // VNA port 1 is on box port 1, not 3: the standards never reach it.
+  json const wrong = operate("calibration.run", request({{"ports", {{"1", 3}, {"2", "unused"}}}}));
+  EXPECT_NE(error_of(wrong).find("does not see"), std::string::npos) << wrong.dump();
+  expect_ports_none();
+}
+
+TEST_F(CalibrationTest, RefusesWhatIsNotAVnaOrAModuleAndMalformedRequests) {
+  bench();
+  std::string const analyzer = open("sim:analyzer");
+  EXPECT_EQ(code_of(call("calibration.run", request({{"device", analyzer}}))), "unsupported");
+  EXPECT_EQ(code_of(call("calibration.run", request({{"ecal", analyzer}}))), "unsupported");
+  EXPECT_EQ(code_of(call("calibration.run", request({{"ecal", "nothing"}}))), "no_such_device");
+  EXPECT_EQ(code_of(call("calibration.run", {{"device", vna}})), "bad_request");
+  for (json const &bad : {json{{"ports", 1}}, json{{"ports", {{"3", "auto"}}}}, json{{"ports", {{"1", 5}}}},
+                          json{{"ports", {{"1", "yes"}}}}, json{{"set", 1}}, json{{"stimulus_dbm", "0"}},
+                          json{{"allow_unstable", 1}}}) {
+    EXPECT_EQ(code_of(call("calibration.detect", request(bad))), "bad_request") << bad.dump();
+  }
+  EXPECT_NE(error_of(operate("calibration.run", request({{"set", "nothing"}}))).find("coefficients.set"), std::string::npos);
+  ClientId const other = hello();
+  EXPECT_EQ(code_of(call("calibration.run", request(), other)), "not_controller");
+  EXPECT_EQ(code_of(call("calibration.clear", {{"device", vna}}, other)), "not_controller");
+  ok("device.release_control", {{"device", ecal}});
+  EXPECT_EQ(code_of(call("calibration.run", request())), "not_controller");
+}
+
+} // namespace

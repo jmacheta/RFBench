@@ -111,6 +111,11 @@ export class DeviceSession {
   readonly markersOpen = $derived(this.openKey === "markers");
   running = $state<Record<string, Running>>({});
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
+  // The calibration this window started on this VNA: the module it uses, and its `operation.done` once it ended. It
+  // lives here so the dialog finds it again after it was closed.
+  calibration = $state<{ operation: string | null; ecal: string; done: DoneEvent | null } | null>(null);
+  // The `device.run` requests under way: only then is an unknown operation's done event this device's.
+  private starting = 0;
 
   // Assigned in the constructor, after the ids they read.
   readonly hasControl: boolean;
@@ -380,11 +385,19 @@ export class DeviceSession {
     const held = this.running[event.operation];
     const text = event.error !== undefined ? (event.error.message === "" ? event.error.code : event.error.message) : formatResult(event.result ?? {});
     if (held === undefined) {
+      if (this.starting === 0) {
+        return; // another device's operation: every session hears every done event
+      }
       // The done event outran the answer of an instant operation: name it by its id, the label never arrived.
       this.operationStatus = { label: event.operation, text, error: event.error !== undefined };
       return;
     }
     delete this.running[event.operation];
+    if (this.calibration !== null && this.calibration.operation === event.operation) {
+      this.calibration.done = event;
+      this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
+      return;
+    }
     this.operationStatus = { label: held.label, text, error: event.error !== undefined };
   }
 
@@ -395,6 +408,7 @@ export class DeviceSession {
    * @param arguments_ the action's arguments; empty when the action takes none
    */
   async runAction(action: ActionModel, arguments_: Record<string, JsonValue> = {}): Promise<void> {
+    this.starting += 1;
     try {
       const result = await this.client.request<RunResult>("device.run", { device: this.deviceId, action: action.id, arguments: arguments_ });
       if (this.finished.has(result.operation)) {
@@ -403,6 +417,33 @@ export class DeviceSession {
       this.running[result.operation] = { label: action.label, fraction: null, note: "", cancellable: action.cancellable };
     } catch (reason) {
       this.operationStatus = { label: action.label, text: errorMessage(reason), error: true };
+    } finally {
+      this.starting -= 1;
+    }
+  }
+
+  /** Whether a calibration this window started on the device is under way. */
+  get calibrating(): boolean {
+    return this.calibration !== null && this.calibration.done === null;
+  }
+
+  /**
+   * Sends `calibration.run` for this VNA; its progress shows in the status strip like an action's. A refusal rejects.
+   *
+   * @param ecal the module's device id
+   * @param params the request's fields beside `device` and `ecal`
+   */
+  async startCalibration(ecal: string, params: Record<string, unknown>): Promise<void> {
+    this.calibration = { operation: null, ecal, done: null };
+    this.operationStatus = null;
+    try {
+      // The server answers before the operation reports anything.
+      const { operation } = await this.client.request<RunResult>("calibration.run", { ...params, device: this.deviceId, ecal });
+      this.calibration.operation = operation;
+      this.running[operation] = { label: "Calibration", fraction: null, note: "", cancellable: true };
+    } catch (reason) {
+      this.calibration = null;
+      throw reason;
     }
   }
 
