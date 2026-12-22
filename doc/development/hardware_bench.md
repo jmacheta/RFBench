@@ -12,8 +12,8 @@ Hardware tests may use them freely within the rules below.
 | Tektronix RSA507A (tracking generator) | USB (vendor library `libRSA_API.so`) | USB `0699:a500` | **not attached now**; when attached: tracking generator → 30 dB attenuator → RF input, and its advanced tests run with `rsa_loopback_30db` |
 | LibreCAL | USB serial (the `librecal` plugin) | USB `1209:4122`, product `LibreCAL`, fw 0.3.0, 4 ports | LibreCAL port 1 and port 2 are cabled to the LibreVNA's port 1 and port 2. Tests send queries and switch standards only, and end with all ports `none` ([librecal.md](../plugins/librecal.md)) |
 | LibreVNA | USB (`1209:4121`, the plugin speaks the device protocol with libusb, no GUI) | | cabled to the LibreCAL (port 1 → port 1, port 2 → port 2); the `librevna_thru` tests need port 1 → 3 dB attenuator → port 2 instead |
-| LimeSDR-USB (LimeSuite 23.11, SoapySDR 0.8.1) | USB 3.0 (SoapySDR `driver=lime`) | USB `1d50:6108`, serial `0009070602503135` | **attached, receive only**; all RX inputs are terminated. Nothing transmits; the plugin never sets up TX |
-| LibreSDR (AD9363, Pluto-compatible firmware) | USB (libiio, SoapySDR `driver=plutosdr`) and Ethernet through a USB adapter (RTL8153, host side `192.168.1.20/24`) | USB `0456:b673`, shows as ADALM-PLUTO; Ethernet `libre.local` (192.168.1.10). The soapy plugin opens it as `soapy:driver=plutosdr,uri=usb:…` or `…,uri=ip:…` ([soapy.md §6a](../plugins/soapy.md)) | attached; TX1A → 25 dB attenuator → RX1A (`libresdr_loopback_25db`), so `libresdr_antenna` does not hold now; the other TX ports end in attenuators with nothing behind them (LO leakage there is harmless). It transmits only under rule 2 |
+| LimeSDR-USB (LimeSuite 23.11, SoapySDR 0.8.1) | USB 3.0 (SoapySDR `driver=lime`) | USB `1d50:6108`, serial `0009070602503135` | **attached, receive only**; all RX inputs are terminated and nothing is cabled to its TX ports: its generator is never switched on |
+| LibreSDR (AD9363, Pluto-compatible firmware) | USB (libiio, SoapySDR `driver=plutosdr`) and Ethernet through a USB adapter (RTL8153, host side `192.168.1.20/24`) | USB `0456:b673`, shows as ADALM-PLUTO; Ethernet `libre.local` (192.168.1.10). The soapy plugin opens it as `soapy:driver=plutosdr,uri=usb:…` or `…,uri=ip:…` ([soapy.md §6a](../plugins/soapy.md)) | attached; TX1A → 25 dB attenuator → RX1A (`libresdr_loopback_25db`); the other TX ports end in attenuators with nothing behind them (LO leakage there is harmless). It transmits only under rule 2 |
 
 Serial ports change names between boots. Identify a port only by its USB identity in
 `/sys/class/tty/ttyACM*/device/../{idVendor,idProduct,product}`. The LibreCAL (product `LibreCAL`) is a
@@ -24,8 +24,8 @@ coefficients stored in it. Ports that must **never be opened**: the PlutoSDR con
 
 1. **Inputs**: no receiver input gets more than −10 dBm.
 2. **No emission over the air**: the tinySA generator stays off (its port has an antenna); an SDR transmits only under a
-   setup name of `RFBENCH_RF_SETUP` that says a cable and attenuator are fitted (no SDR test transmits, the SDR plugins
-   never set up TX). The LibreVNA's generator and its port 2 sweep stimulus are allowed on the port 2 port; the level
+   setup name of `RFBENCH_RF_SETUP` that says a cable and attenuator are fitted (the LibreSDR's `libresdr_loopback_<dB>db`,
+   with the TX attenuation at 40 dB or more, set and read back before the output goes on; no LimeSDR test transmits). The LibreVNA's generator and its port 2 sweep stimulus are allowed on the port 2 port; the level
    follows rule 3.
 3. **Generators** used in a test stay at or below −20 dBm. FSH20 tracking generator: port 2 → 10 dB attenuator → port 1,
    at most 0 dBm allowed, tests use ≤ −20 dBm. RSA507A tracking generator: through 30 dB into its own input, at most
@@ -80,8 +80,7 @@ name says which devices and cables it means:
 | `rsa_loopback_<dB>db` (dB ≥ 20) | the RSA tracking generator through a <dB> dB attenuator into the RSA's own RF input | `ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor`, `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel` (the peak at the generator level minus the attenuation), `ARsaRunsInARunnerForSixtySeconds`, `ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack`, `ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached`, `ARsaUnitsTracesAndVbwMatchTheDevice`, `ARsaOverrangeShowsInTheStatus`, `ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEvent`, `ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel`, `ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc`, `ARsaMeasuresTheFrameRate` (all of these except the noise-floor test switch the generator on) |
 | `librevna_thru` | the LibreVNA's port 1 through a 3 dB attenuator to port 2 | `ALibreVnaMeasuresTheThruOfPortOneToPortTwo`, `ALibreVnaPowerSweepOfTheThruStaysFlat`, `ALibreVnaSignalIdMovesTheImageLines`, `ALibreVnaThruDividedByItsStoredMemoryReadsZero` (the server's layer 2, `server/tests/hw_measure.cpp`) |
 | `librevna_librecal` | the LibreVNA's port 1 on the LibreCAL's port 1 and port 2 on port 2 | `HwCalibration.TheCorrectedStandardsAgreeWithTheFactoryCoefficients` (the server's calibration at −20 dBm, `server/tests/hw_measure.cpp`; with `RFBENCH_CAL_FIXTURE=<path>` it also writes the calibration it made) |
-| `libresdr_antenna` | an antenna on the LibreSDR's RX1A | `APlutoSdrTracesAWindowWiderThanOneCapture` |
-| `libresdr_loopback_<dB>db` (dB ≥ 20) | the LibreSDR's TX1A through a <dB> dB attenuator into its own RX1A | none yet |
+| `libresdr_loopback_<dB>db` (dB ≥ 20) | the LibreSDR's TX1A through a <dB> dB attenuator into its own RX1A | `PlutoTransmit` (soapy) |
 
 On this bench the fitted cabling is the antenna on the tinySA, the LibreSDR's TX1A through 25 dB into its RX1A, and the
 LibreVNA's ports 1 and 2 on the LibreCAL's ports 1 and 2:

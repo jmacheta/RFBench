@@ -650,7 +650,7 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
 Result<void> SoapyDevice::acquire(Sink &sink) {
   auto run = acquire_run(sink);
   if (!run.has_value() && run.error().code != Code::cancelled && generator != nullptr) {
-    (void)generator->off(); // a failed or lost receiver switches the output off too; the receiver's error is reported
+    (void)generator->off(); // NOLINT(bugprone-unused-return-value): a failed or lost receiver switches the output off too; the receiver's error is reported
   }
   return run;
 }

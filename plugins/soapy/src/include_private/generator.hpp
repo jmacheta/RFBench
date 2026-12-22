@@ -43,7 +43,7 @@ struct Modulation {
 class WaveformSource {
 public:
   // Takes the modulation at a sample rate; the phases stay, so a change does not jump.
-  void set(Modulation const &modulation, double sample_rate);
+  void set(Modulation const &wanted, double sample_rate);
   void fill(std::span<std::complex<float>> block);
 
 private:
@@ -69,6 +69,12 @@ public:
 
   // Reads what the driver offers on TX channel 0; reads only. False when the device has no TX channel.
   [[nodiscard]] bool read_capabilities();
+
+  /**
+   * Switches off a transmitter a killed process left on: the gain lowest, then a TX stream set up and closed, which
+   * makes SoapyPlutoSDR power the TX LO down.
+   */
+  [[nodiscard]] device::Result<void> power_down();
 
   void add_to_schema(device::Schema &schema) const;
   // The value of a "generator." id; monostate for one the generator does not carry.
@@ -105,7 +111,7 @@ public:
   [[nodiscard]] std::string fault() const;
 
 private:
-  [[nodiscard]] std::optional<std::string> refusal(Modulation const &wanted, double sample_rate) const;
+  [[nodiscard]] static std::optional<std::string> refusal(Modulation const &wanted, double sample_rate);
   [[nodiscard]] device::Result<void> start(double sample_rate);
   [[nodiscard]] device::Result<void> set_rate(double sample_rate);
   [[nodiscard]] device::Result<void> set_gain(std::size_t element);

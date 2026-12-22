@@ -346,6 +346,10 @@ struct Fake {
     return false;
   }
   // The TX-direction calls that change or drive the device: everything but the queries.
+  void clear_calls() {
+    std::scoped_lock const lock{mutex};
+    call_log.clear();
+  }
   [[nodiscard]] std::vector<std::string> tx_writes() const {
     std::scoped_lock const lock{mutex};
     std::vector<std::string> out;

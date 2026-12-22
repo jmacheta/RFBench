@@ -90,11 +90,6 @@ The `measure` family and `channel`: results as read-only values (harmonics, OIP3
 AM/FM depth, THD, channel power, noise figure); an advanced test against layer 2. The tinySA `direct` mode (an Ultra
 spur/high-band mode) stays unimplemented, its purpose unverified.
 
-### Q7g — SDR transmit
-
-A CW and modulated generator with full control on the LimeSDR and the LibreSDR; tests transmit only under a cabled setup
-name of `RFBENCH_RF_SETUP`. Blocked by the receive-only bench rule until the owner decides.
-
 ### SDR absolute level
 
 A measured gain table per frequency and gain for the LimeSDR and the LibreSDR, so a front panel reads dBm; an owner

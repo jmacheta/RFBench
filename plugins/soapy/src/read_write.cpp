@@ -137,7 +137,7 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     auto applied = apply_change(index, entry.first, entry.second, state);
     if (!applied.has_value()) {
       if (generator != nullptr) {
-        (void)generator->off(); // the write's own error is the one to report
+        (void)generator->off(); // NOLINT(bugprone-unused-return-value): the write's own error is the one to report
       }
       return std::unexpected(applied.error());
     }

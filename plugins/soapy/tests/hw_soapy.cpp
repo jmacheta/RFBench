@@ -1249,7 +1249,7 @@ TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {
   device.reset();
 }
 
-// ---- the LibreSDR (plutosdr) on this bench, receive only ---- Parameterized by transport: "usb" and "ip". A variant
+// ---- the LibreSDR (plutosdr) on this bench ---- Parameterized by transport: "usb" and "ip". A variant
 // skips when its transport is not found, and also when the open of its address fails — the module caches enumeration
 // results process-wide, so a listed device may be gone.
 
@@ -1765,7 +1765,7 @@ bool loopback_fitted() {
 }
 
 // The level of the strongest point within 2 kHz of a frequency.
-double level_at(Frame const &frame, double hz) {
+double level_at(Frame const &frame, double wanted_hz) {
   double out = -300;
   if (frame.channels.empty()) {
     ADD_FAILURE() << "not a trace frame";
@@ -1779,7 +1779,7 @@ double level_at(Frame const &frame, double hz) {
   }
   double const step = (grid->stop - grid->start) / static_cast<double>(levels->size() - 1);
   for (std::size_t const index : iota(std::size_t{0}, levels->size())) {
-    if (std::abs(grid->start + (step * static_cast<double>(index)) - hz) <= 2e3) {
+    if (std::abs(grid->start + (step * static_cast<double>(index)) - wanted_hz) <= 2e3) {
       out = std::max(out, static_cast<double>((*levels)[index]));
     }
   }
@@ -1804,7 +1804,7 @@ protected:
   // The output is switched off and seen off, also after a failure.
   void TearDown() override {
     if (device != nullptr && chip != nullptr) {
-      (void)dev().write({{Id{"generator.output"}, Value{false}}}, progress);
+      (void)dev().write({{Id{"generator.output"}, Value{false}}}, progress); // NOLINT(bugprone-unused-return-value): nothing to report it to
       EXPECT_FALSE(output_is_on());
       // A test that never switched on leaves the gain as it found it.
       if (switched_on) {
@@ -1874,11 +1874,11 @@ TEST_P(PlutoTransmit, ATonePresentOnlyWhileTheOutputIsOnFollowsTheGain) {
   look_at_the_carrier();
   double const floor_db = level_at(trace(), carrier_hz);
   switch_on(tx_gain_db);
-  Frame const on = trace();
-  double const level_db = level_at(on, carrier_hz);
-  EXPECT_FALSE(on.overload) << "the receiver clips";
+  Frame const with_tone = trace();
+  double const level_db = level_at(with_tone, carrier_hz);
+  EXPECT_FALSE(with_tone.overload) << "the receiver clips";
   ASSERT_GT(level_db, floor_db + 30) << "no tone at the set frequency";
-  EXPECT_NEAR(peak_of(on).hz, carrier_hz, 2e3);
+  EXPECT_NEAR(peak_of(with_tone).hz, carrier_hz, 2e3);
   auto const step = written({{Id{"generator.gain.pga"}, Value{tx_gain_db + 10}}});
   ASSERT_EQ(step.results.front().outcome, Outcome::applied) << step.results.front().message;
   EXPECT_DOUBLE_EQ(chip_gain(), tx_gain_db + 10);
@@ -1999,7 +1999,7 @@ TEST_P(PlutoTransmit, DISABLED_TransmitsUntilKilled) {
   switch_on(tx_gain_db);
   (void)trace();
   std::println("TRANSMITTING");
-  std::fflush(stdout);
+  std::fflush(stdout); // NOLINT(cert-err33-c): nothing to report it to
   std::this_thread::sleep_for(60s); // the parent kills this process long before
 }
 
@@ -2051,12 +2051,9 @@ TEST_P(PlutoTransmit, AKilledProcessLeavesNoSignal) {
   double const left_gain = chip_gain();
   look_at_the_carrier();
   double const after_db = level_at(trace(), carrier_hz);
-  std::println("[tx kill {}] floor {:.1f} dBFS, after the kill {:.1f} dBFS; the chip holds TX gain {:.0f} dB", GetParam(),
+  std::println("[tx kill {}] floor {:.1f} dBFS, after the kill {:.1f} dBFS; after the open the chip holds TX gain {:.0f} dB", GetParam(),
                floor_db, after_db, left_gain);
-  // A killed process switched nothing off: an on and off of this session does.
-  switch_on(0);
-  written({{Id{"generator.output"}, Value{false}}});
-  EXPECT_DOUBLE_EQ(chip_gain(), 0.0);
+  EXPECT_DOUBLE_EQ(left_gain, 0.0) << "the open did not switch off what the killed process left";
   EXPECT_TRUE(transmitting) << "the child did not transmit: " << said;
   EXPECT_LT(after_db, floor_db + 10) << "the signal stayed on after the process was killed";
 }

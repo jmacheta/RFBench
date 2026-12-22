@@ -32,8 +32,15 @@ constexpr auto stall_limit = std::chrono::seconds(2);
 // The SoapySDR writeStream codes the thread interprets (SoapySDR/Errors.h).
 constexpr long soapysdr_timeout = -1;
 constexpr long soapysdr_underflow = -7;
+// ponytail: the underrun estimate from the host clock, for a driver that reports none: a shorter gap than this is within
+// the jitter of the writes and the samples the driver holds, so it is not counted.
+constexpr auto underrun_slack = std::chrono::milliseconds(10);
 // A gain read back this far above the request stops the switch-on: the device's own rounding stays below it.
 constexpr double gain_tolerance_db = 1.0;
+
+// The widest modulating rate, deviation and tone spacing a write takes, and the lowest digital level.
+constexpr double modulation_limit_hz = 1e7;
+constexpr double level_floor_dbfs = -90;
 
 constexpr unsigned table_bits = 14;
 constexpr double phase_turn = 4294967296.0; // one turn of the 32-bit phase
@@ -50,8 +57,8 @@ std::complex<float> phasor(std::uint32_t phase) {
   return table[phase >> (32U - table_bits)];
 }
 
-std::uint32_t phase_step(double hz, double sample_rate) {
-  return static_cast<std::uint32_t>(static_cast<std::int64_t>(std::llround(hz / sample_rate * phase_turn)));
+std::uint32_t phase_step(double offset_hz, double sample_rate) {
+  return static_cast<std::uint32_t>(static_cast<std::int64_t>(std::llround(offset_hz / sample_rate * phase_turn)));
 }
 
 std::optional<double> number_of(Value const &value) {
@@ -165,10 +172,24 @@ bool Generator::read_capabilities() {
   antenna_ids = unique_ids(antennas);
   antenna = sdr.get_antenna(soapysdr_tx, tx_channel);
   bandwidth = sdr.get_bandwidth(soapysdr_tx, tx_channel);
-  double const lo = clamp_to(sdr.get_frequency(soapysdr_tx, tx_channel), frequency_range);
-  frequency_hz = lo + modulation.offset_hz;
+  double const held_lo = clamp_to(sdr.get_frequency(soapysdr_tx, tx_channel), frequency_range);
+  frequency_hz = held_lo + modulation.offset_hz;
   modulation.amplitude = std::pow(10.0, level_dbfs / 20);
   return true;
+}
+
+device::Result<void> Generator::power_down() {
+  for (std::size_t index = 0; index < elements.size(); ++index) {
+    if (auto const set = sdr.set_gain(soapysdr_tx, tx_channel, elements[index], element_ranges[index].min); !set.has_value()) {
+      return set;
+    }
+  }
+  auto const handle = sdr.setup_stream(soapysdr_tx, "CF32", {tx_channel}, {{"skipCal", "true"}});
+  if (!handle.has_value()) {
+    return std::unexpected(handle.error());
+  }
+  sdr.close_stream(*handle);
+  return {};
 }
 
 void Generator::add_to_schema(Schema &schema) const {
@@ -201,13 +222,13 @@ void Generator::add_to_schema(Schema &schema) const {
   add("generator.offset", "LO offset", "the carrier's baseband frequency, which keeps the LO leakage off the carrier.",
       Type::real, "Hz", 0, 0);
   add("generator.digital_level", "Digital level", "the waveform's peak against the converter's full scale.", Type::real,
-      "dBFS", -90, 0);
+      "dBFS", level_floor_dbfs, 0);
   choices(add("generator.waveform", "Waveform", "what the carrier is modulated with.", Type::choice, "", 0, 0),
           {std::string{"cw"}, "am", "fm", "two_tone"}, {std::string{"CW"}, "AM", "FM", "Two tones"});
-  add("generator.mod_rate", "Modulation rate", "the modulating sine of AM and FM.", Type::real, "Hz", 1, 1e7);
+  add("generator.mod_rate", "Modulation rate", "the modulating sine of AM and FM.", Type::real, "Hz", 1, modulation_limit_hz);
   add("generator.depth", "AM depth", "the depth of the amplitude modulation.", Type::real, "%", 0, 100);
-  add("generator.deviation", "FM deviation", "the peak frequency deviation of FM.", Type::real, "Hz", 0, 1e7);
-  add("generator.spacing", "Tone spacing", "the distance between the two tones.", Type::real, "Hz", 1, 1e7);
+  add("generator.deviation", "FM deviation", "the peak frequency deviation of FM.", Type::real, "Hz", 0, modulation_limit_hz);
+  add("generator.spacing", "Tone spacing", "the distance between the two tones.", Type::real, "Hz", 1, modulation_limit_hz);
   for (std::size_t index = 0; index < elements.size(); ++index) {
     add("generator.gain." + element_ids[index], elements[index] + " gain", "the transmit gain; more is stronger.",
         Type::real, "dB", element_ranges[index].min, element_ranges[index].max);
@@ -294,7 +315,7 @@ WriteResult Generator::write(Id const &id, Value const &value) { // NOLINT(reada
   double next_gain = 0;
   double applied = number.value_or(0);
   if (id == "generator.waveform") {
-    auto const found = text == nullptr ? waveform_ids.end() : std::ranges::find(waveform_ids, *text);
+    auto const *const found = text == nullptr ? waveform_ids.end() : std::ranges::find(waveform_ids, *text);
     if (found == waveform_ids.end()) {
       result.message = "not one of the waveforms";
       return result;
@@ -316,17 +337,17 @@ WriteResult Generator::write(Id const &id, Value const &value) { // NOLINT(reada
     wanted.offset_hz = *number;
     carrier = clamp_to(carrier - *number, frequency_range) + *number;
   } else if (id == "generator.digital_level") {
-    applied = level = std::clamp(*number, -90.0, 0.0);
+    applied = level = std::clamp(*number, level_floor_dbfs, 0.0);
     wanted.amplitude = std::pow(10.0, level / 20);
   } else if (id == "generator.mod_rate") {
-    applied = wanted.rate_hz = std::clamp(*number, 1.0, 1e7);
+    applied = wanted.rate_hz = std::clamp(*number, 1.0, modulation_limit_hz);
   } else if (id == "generator.depth") {
     applied = std::clamp(*number, 0.0, 100.0);
     wanted.depth = applied / 100;
   } else if (id == "generator.deviation") {
-    applied = wanted.deviation_hz = std::clamp(*number, 0.0, 1e7);
+    applied = wanted.deviation_hz = std::clamp(*number, 0.0, modulation_limit_hz);
   } else if (id == "generator.spacing") {
-    applied = wanted.spacing_hz = std::clamp(*number, 1.0, 1e7);
+    applied = wanted.spacing_hz = std::clamp(*number, 1.0, modulation_limit_hz);
   } else if (id == "generator.bandwidth") {
     applied = next_bandwidth = clamp_to(*number, bandwidth_range);
   } else {
@@ -348,10 +369,10 @@ WriteResult Generator::write(Id const &id, Value const &value) { // NOLINT(reada
     }
   }
 
-  bool const live = is_on();
-  if (live) {
+  if (is_on()) {
     pause();
   }
+  bool const live = is_on(); // asked after the join: the thread may have switched off meanwhile
   modulation = wanted;
   level_dbfs = level;
   Result<void> sent{};
@@ -377,7 +398,7 @@ WriteResult Generator::write(Id const &id, Value const &value) { // NOLINT(reada
       launch();
     } else {
       fail(sent.error().message);
-      (void)off(); // the fault says why; a failure of the off itself is retried by the next off
+      (void)off(); // NOLINT(bugprone-unused-return-value): the fault says why; a failure of the off itself is retried by the next off
     }
   } else {
     frequency_hz = carrier;
@@ -397,7 +418,7 @@ WriteResult Generator::write(Id const &id, Value const &value) { // NOLINT(reada
   return result;
 }
 
-std::optional<std::string> Generator::refusal(Modulation const &wanted, double sample_rate) const {
+std::optional<std::string> Generator::refusal(Modulation const &wanted, double sample_rate) {
   if (wanted.reach_hz() > usable_half_band * sample_rate) {
     return "the waveform reaches " + std::to_string(std::llround(wanted.reach_hz())) +
            " Hz from the TX LO, more than the sample rate " + std::to_string(std::llround(sample_rate)) +
@@ -425,7 +446,7 @@ Result<void> Generator::switch_on(double sample_rate) {
   touched = true;
   auto started = start(sample_rate);
   if (!started.has_value()) {
-    (void)off(); // the start's error is the one to report
+    (void)off(); // NOLINT(bugprone-unused-return-value): the start's error is the one to report
   }
   return started;
 }
@@ -546,10 +567,13 @@ Result<void> Generator::resume(double sample_rate) {
     return {};
   }
   pause();
-  auto set = set_rate(sample_rate);
+  if (!is_on()) {
+    return {}; // the thread switched off before the join
+  }
+  auto set = set_rate(sample_rate); // NOLINT(bugprone-unused-return-value): nothing to report it to
   if (!set.has_value()) {
     fail(set.error().message);
-    (void)off(); // the rate's error is the one to report
+    (void)off(); // NOLINT(bugprone-unused-return-value): the rate's error is the one to report
     return set;
   }
   source.set(modulation, rate);
@@ -574,7 +598,7 @@ std::string Generator::fault() const {
 
 // The transmit thread: the only user of the stream while it runs. A dead stream switches the output off from here, as
 // nothing else may call the device for a long time.
-void Generator::run(std::stop_token const &stop) {
+void Generator::run(std::stop_token const &stop) { // NOLINT(readability-function-cognitive-complexity): one loop, its end cases in order
   std::vector<std::complex<float>> block(block_size);
   auto progressed = std::chrono::steady_clock::now();
   // The samples written since `origin` and the rate say until when the device has something to send.
@@ -585,9 +609,12 @@ void Generator::run(std::stop_token const &stop) {
     std::size_t sent = 0;
     while (sent < block.size() && !stop.stop_requested()) {
       auto const now = std::chrono::steady_clock::now();
-      if (written > 0 && now > origin + std::chrono::duration<double>(written / rate)) {
+      if (written > 0 && now > origin + std::chrono::duration<double>(written / rate) + underrun_slack) {
         ++underrun_count;
         written = 0;
+      }
+      if (written >= rate) {
+        written = 0; // a fresh origin every second: the two clocks drift apart
       }
       if (written == 0) {
         origin = now;
@@ -607,11 +634,12 @@ void Generator::run(std::stop_token const &stop) {
       if ((result == 0 || result == soapysdr_timeout) && std::chrono::steady_clock::now() - progressed < stall_limit) {
         continue;
       }
-      fail(result == 0 || result == soapysdr_timeout ? std::string{"soapy: the TX stream takes no samples"}
-                                                     : "soapy: writeStream failed with code " + std::to_string(result));
       if (shut_down().has_value()) {
         touched = false;
       }
+      // Last: the output reads off only once the device is, and whoever reads that sees what this thread wrote.
+      fail(result == 0 || result == soapysdr_timeout ? std::string{"soapy: the TX stream takes no samples"}
+                                                     : "soapy: writeStream failed with code " + std::to_string(result));
       return;
     }
   }

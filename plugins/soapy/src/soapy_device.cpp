@@ -19,6 +19,8 @@ using namespace rfbench::device;
 
 namespace {
 
+constexpr double plutosdr_min_rate_hz = 521000;
+
 bool in_range(double value, double low, double high) {
   return value >= low && value <= high; // false for NaN
 }
@@ -164,7 +166,13 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   read_ranges();
   read_sensors(); // the lists and their info; the values come with the first read or poll
   auto transmitter = std::make_unique<Generator>(*sdr);
-  if (transmitter->read_capabilities()) { // reads only; the output is off
+  if (transmitter->read_capabilities()) { // reads only
+    // A Pluto keeps its TX LO and gain when a process is killed. A LimeSDR is not written here.
+    if (driver_key == "PlutoSDR") {
+      if (auto const off = transmitter->power_down(); !off.has_value()) {
+        return std::unexpected(off.error());
+      }
+    }
     generator = std::move(transmitter);
   }
 
@@ -361,6 +369,14 @@ void SoapyDevice::read_ranges() {
   std::size_t const channel_index = stream_channels().front();
   frequency_range = sdr->frequency_range(soapysdr_rx, channel_index);
   sample_rate_range = sdr->sample_rate_range(soapysdr_rx, channel_index);
+  if (driver_key == "PlutoSDR") {
+    // Below 25/48 MS/s (read-back rounding included, hence the margin) SoapyPlutoSDR leaves the factor 8 to the FPGA's decimator and interpolator, which the LibreSDR
+    // does not apply: the samples run at another rate than the one that reads back.
+    for (SoapyRange &range : sample_rate_range) {
+      range.min = std::max(range.min, plutosdr_min_rate_hz);
+    }
+    std::erase_if(sample_rate_range, [](SoapyRange const &range) { return range.max < range.min; });
+  }
   bandwidth_range = sdr->bandwidth_range(soapysdr_rx, channel_index);
   gain_range = sdr->gain_range(soapysdr_rx, channel_index);
   gain_elements = sdr->list_gains(soapysdr_rx, channel_index);

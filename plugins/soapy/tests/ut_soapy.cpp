@@ -2,6 +2,7 @@
 // is logged with its direction. No test needs SoapySDR or hardware, except the module-load test, whose discover runs
 // the real enumeration of the drivers in the list and only checks it does not fail.
 
+#include <numbers>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -2391,7 +2392,7 @@ TEST_F(Soapy, ASoapyPlutoBuildsTheSchemaFromItsRanges) {
   auto const *rate = find_param(schema, "rf.sample_rate");
   ASSERT_NE(rate, nullptr);
   ASSERT_EQ(rate->ranges.size(), 1U);
-  EXPECT_DOUBLE_EQ(rate->ranges[0].min, 25e6 / 384);
+  EXPECT_DOUBLE_EQ(rate->ranges[0].min, 521000); // not the module's 25e6 / 384: below it the FPGA would divide
   EXPECT_DOUBLE_EQ(rate->ranges[0].max, 61440000);
   auto const *bandwidth = find_param(schema, "rf.bandwidth");
   ASSERT_NE(bandwidth, nullptr);
@@ -2439,7 +2440,9 @@ TEST_F(Soapy, ASoapyPlutoMakesNoTransmitCall) {
                        {Id{"trace.window"}, Value{std::string{"hann"}}}};
   (void)written(changes);
   acquire_until(2);
-  EXPECT_EQ(fake::fake().tx_writes(), std::vector<std::string>{}) << "a transmit call without the output switched on";
+  // Only the open's switch-off of the transmitter.
+  EXPECT_EQ(fake::fake().tx_writes(), (std::vector<std::string>{"set_gain_element", "setup_stream", "close_stream"}))
+      << "a transmit call without the output switched on";
   EXPECT_TRUE(fake::fake().every_setup_skips_calibration()) << "a stream was set up without skipCal";
 }
 
@@ -2485,10 +2488,12 @@ protected:
   // The bench LibreSDR's script, opened; its TX gain holds a leftover high value on the device.
   Device &open_pluto() {
     fake::fake().set_pluto();
-    return open("plutosdr");
+    Device &opened = open("plutosdr");
+    fake::fake().clear_calls(); // the open's switch-off has its own test
+    return opened;
   }
-  WriteResult output(bool on) {
-    auto const report = written({{Id{"generator.output"}, Value{on}}});
+  WriteResult output(bool wanted) {
+    auto const report = written({{Id{"generator.output"}, Value{wanted}}});
     return report.results.empty() ? WriteResult{.id = "", .outcome = Outcome::rejected, .value = {}, .message = "no result"}
                                   : report.results.front();
   }
@@ -2525,10 +2530,10 @@ protected:
             fake::fake().tx_samples.begin() + static_cast<long>(std::min(count, fake::fake().tx_samples.size()))};
   }
   // The amplitude of one frequency in the samples.
-  static double amplitude_at(std::vector<std::complex<float>> const &samples, double hz, double rate) {
+  static double amplitude_at(std::vector<std::complex<float>> const &samples, double tone_hz, double rate) {
     std::complex<double> sum{};
     for (std::size_t index = 0; index < samples.size(); ++index) {
-      double const angle = -2 * 3.14159265358979323846 * hz * static_cast<double>(index) / rate;
+      double const angle = -2 * std::numbers::pi * tone_hz * static_cast<double>(index) / rate;
       sum += std::complex<double>(samples[index]) * std::complex<double>(std::cos(angle), std::sin(angle));
     }
     return std::abs(sum) / static_cast<double>(samples.size());
@@ -2538,9 +2543,9 @@ protected:
     double low = rate;
     double high = -rate;
     for (std::size_t index = 1; index < samples.size(); ++index) {
-      double const hz = std::arg(samples[index] * std::conj(samples[index - 1])) * rate / (2 * 3.14159265358979323846);
-      low = std::min(low, hz);
-      high = std::max(high, hz);
+      double const instant_hz = std::arg(samples[index] * std::conj(samples[index - 1])) * rate / (2 * std::numbers::pi);
+      low = std::min(low, instant_hz);
+      high = std::max(high, instant_hz);
     }
     return {low, high};
   }
@@ -2571,6 +2576,26 @@ TEST_F(Generator, ASoapyOpensWithTheOutputOffAndSettingsWriteNothingWhileItIsOff
   acquire_until(2);
   device.reset();
   EXPECT_EQ(fake::fake().tx_writes(), std::vector<std::string>{});
+}
+
+// A killed process leaves the Pluto's TX LO and gain as they were; a LimeSDR is never written at open.
+TEST_F(Generator, ASoapyOpenSwitchesAPlutoTransmitterOffAndLeavesALimeAlone) {
+  fake::fake().set_pluto(); // the script holds a leftover gain of 79 dB
+  open("plutosdr");
+  EXPECT_EQ(fake::fake().tx_writes(), (std::vector<std::string>{"set_gain_element", "setup_stream", "close_stream"}));
+  EXPECT_DOUBLE_EQ(fake::fake().tx_gains.at("PGA"), 0.0);
+  device.reset();
+  fake::fake().reset();
+  fake::fake().tx_channels = 1;
+  open();
+  EXPECT_EQ(fake::fake().tx_writes(), std::vector<std::string>{});
+}
+
+// Below 25/48 MS/s the module hands a factor 8 to the FPGA, which the LibreSDR does not apply.
+TEST_F(Generator, ASoapyNeverRunsAPlutoBelowTheRateItsFpgaWouldHaveToDivide) {
+  open_pluto();
+  written({{Id{"sweep.span"}, Value{0.0}}, {Id{"rbw"}, Value{1e3}}, {Id{"generator.output"}, Value{true}}});
+  EXPECT_GE(fake::fake().sample_rate, 521000);
 }
 
 TEST_F(Generator, ASoapyWithoutATransmitChannelHasNoGenerator) {
@@ -2678,8 +2703,8 @@ TEST_F(Generator, ASoapyADeadTransmitStreamSwitchesTheOutputOffByItself) {
       std::scoped_lock const lock{fake::fake().mutex};
       fake::fake().tx_write_result = code;
     }
-    ASSERT_TRUE(wait_for([] { return !fake::fake().tx_stream_open; })) << "no call was made, the thread alone closes";
-    std::this_thread::sleep_for(20ms);
+    // The output reads off once the thread is done with the device; only then is the fake looked at.
+    ASSERT_TRUE(wait_for([this] { return !output_is_on(); })) << "no call was made, the thread alone switches off";
     expect_off_on_the_device();
     acquire_until(probe.frames().size() + 2);
     EXPECT_FALSE(output_is_on());
@@ -2768,7 +2793,7 @@ TEST_F(Generator, ASoapyWaveformsHaveTheirSidebandsAndLevel) {
   EXPECT_NEAR(amplitude_at(samples, 100e3, rate), carrier, 0.01);
   EXPECT_NEAR(amplitude_at(samples, 120e3, rate), carrier / 4, 0.01);
   EXPECT_NEAR(amplitude_at(samples, 80e3, rate), carrier / 4, 0.01);
-  EXPECT_NEAR(std::abs(*std::ranges::max_element(samples, {}, [](auto s) { return std::abs(s); })), 0.5, 0.01);
+  EXPECT_NEAR(std::abs(*std::ranges::max_element(samples, {}, [](auto sample) { return std::abs(sample); })), 0.5, 0.01);
 
   (void)written({{Id{"generator.waveform"}, Value{std::string{"fm"}}}, {Id{"generator.deviation"}, Value{40e3}}});
   auto const [low, high] = frequencies(next_samples(count), rate);
