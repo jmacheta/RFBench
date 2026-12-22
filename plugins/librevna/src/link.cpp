@@ -70,12 +70,13 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
 // disconnected, any other failure an io_error with libusb_strerror in the message.
 [[nodiscard]] Error usb_error(int code, std::string_view what) {
   Code device_code = Code::io_error;
-  if (code == LIBUSB_ERROR_ACCESS) {
+  if (code == LIBUSB_ERROR_BUSY) {
     device_code = Code::busy;
   } else if (code == LIBUSB_ERROR_NO_DEVICE) {
     device_code = Code::disconnected;
   }
-  return Error{.code = device_code, .message = "librevna: " + std::string{what} + ": " + libusb_strerror(static_cast<libusb_error>(code)), .id = ""};
+  std::string_view const hint = code == LIBUSB_ERROR_ACCESS ? " (this user may not open the USB device: a udev rule is missing)" : "";
+  return Error{.code = device_code, .message = "librevna: " + std::string{what} + ": " + libusb_strerror(static_cast<libusb_error>(code)) + std::string{hint}, .id = ""};
 }
 
 // The LibreVNA on USB: interface 0 claimed, the bulk endpoints talked to. The destructor sends nothing; it releases the
@@ -108,37 +109,10 @@ public:
   }
 
   [[nodiscard]] Result<std::optional<Packet>> receive(std::chrono::milliseconds timeout) override {
-    auto const deadline = steady_now() + timeout;
-    while (true) {
-      auto const now = steady_now();
-      if (now >= deadline) {
-        return std::nullopt;
-      }
-      // A partial packet that has not grown for a while is dropped: the FIFO reset can cut the stream mid-packet.
-      if (!decoder_.empty() && now - last_byte_ >= stale_partial) {
-        decoder_.discard();
-      }
-      auto const left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
-      auto const wait_ms = static_cast<unsigned int>(std::min<std::int64_t>(read_slice_ms, std::max<std::int64_t>(1, left)));
-      std::array<std::uint8_t, read_buffer_size> buffer{};
-      int transferred = 0;
-      auto const done = libusb_bulk_transfer(handle, endpoint_data_in, buffer.data(), static_cast<int>(buffer.size()), &transferred, wait_ms);
-      if (done == LIBUSB_ERROR_TIMEOUT) {
-        drain_log();
-        continue;
-      }
-      if (done != 0) {
-        return std::unexpected{usb_error(done, "receiving")};
-      }
-      if (transferred > 0) {
-        last_byte_ = steady_now();
-        decoder_.feed({buffer.data(), static_cast<std::size_t>(transferred)});
-        if (auto packet = decoder_.next_packet()) {
-          return packet;
-        }
-      }
-      drain_log();
-    }
+    auto const read = [this](std::span<std::uint8_t> buffer, int &transferred, unsigned int wait_ms) {
+      return libusb_bulk_transfer(handle, endpoint_data_in, buffer.data(), static_cast<int>(buffer.size()), &transferred, wait_ms);
+    };
+    return receive_packet(decoder_, last_byte_, timeout, read, [this] { drain_log(); });
   }
 
   void discard_input() override { decoder_.discard(); }
@@ -370,6 +344,41 @@ private:
 }
 
 } // namespace
+
+Result<std::optional<Packet>> receive_packet(PacketDecoder &decoder, SteadyTime &last_byte, std::chrono::milliseconds timeout,
+                                             BulkRead const &read, std::function<void()> const &after_read) {
+  if (auto packet = decoder.next_packet()) {
+    return packet; // the last bulk read held more than one packet
+  }
+  auto const deadline = steady_now() + timeout;
+  while (true) {
+    auto const now = steady_now();
+    if (now >= deadline) {
+      return std::nullopt;
+    }
+    // A partial packet that has not grown for a while is dropped: the FIFO reset can cut the stream mid-packet.
+    if (!decoder.empty() && now - last_byte >= stale_partial) {
+      decoder.discard();
+    }
+    auto const left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+    auto const wait_ms = static_cast<unsigned int>(std::min<std::int64_t>(read_slice_ms, std::max<std::int64_t>(1, left)));
+    std::array<std::uint8_t, read_buffer_size> buffer{};
+    int transferred = 0;
+    auto const done = read(buffer, transferred, wait_ms);
+    if (done != 0 && done != LIBUSB_ERROR_TIMEOUT) {
+      return std::unexpected{usb_error(done, "receiving")};
+    }
+    // A timed out bulk transfer can still have moved bytes.
+    if (transferred > 0) {
+      last_byte = steady_now();
+      decoder.feed({buffer.data(), static_cast<std::size_t>(transferred)});
+      if (auto packet = decoder.next_packet()) {
+        return packet;
+      }
+    }
+    after_read();
+  }
+}
 
 Result<std::unique_ptr<PacketLink>> open_usb_link(std::string const &serial) {
   libusb_context *context = nullptr;

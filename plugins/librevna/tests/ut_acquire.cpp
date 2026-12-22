@@ -273,6 +273,56 @@ TEST(LibreVna, ALibreVnaProgressReportsWhileSweeping) {
   EXPECT_TRUE(std::ranges::all_of(reports, [](double fraction) { return fraction >= 0.0 && fraction <= 1.0; }));
 }
 
+TEST(LibreVna, ALibreVnaProgressReportsWhilePointsKeepArriving) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{101}}}, "the sweep");
+  session.fake->point_delay = 6ms; // a 0.6 s sweep with no silent read
+  session.sink.request_after_frames(1, StopReason::idle);
+  auto const acquired = session.device->acquire(session.sink);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  auto const reports = session.sink.received_reports();
+  ASSERT_FALSE(reports.empty()) << "a sweep that never pauses reported no progress";
+  EXPECT_GT(reports.front(), 0.0);
+  EXPECT_LT(reports.front(), 1.0);
+}
+
+TEST(LibreVna, AnUnplugDuringASweepOrWhileIdleEndsAcquireAsDisconnected) {
+  for (bool const continuous : {true, false}) {
+    Session session;
+    ASSERT_TRUE(session.open()) << session.error.message;
+    write_ok(session, {{"sweep.points", std::int64_t{11}}, {"continuous", continuous}}, "the sweep");
+    session.fake->fail_receive = Error{.code = Code::disconnected, .message = "unplugged", .id = ""};
+    if (continuous) {
+      session.fake->fail_receive.reset();
+      session.fake->budget = 5;
+      pause_mid_cycle(session, 5, session.sink);
+      session.sink.request(StopReason::none);
+      session.fake->fail_receive = Error{.code = Code::disconnected, .message = "unplugged", .id = ""};
+    }
+    auto const acquired = session.device->acquire(session.sink);
+    ASSERT_FALSE(acquired.has_value()) << continuous;
+    EXPECT_EQ(acquired.error().code, Code::disconnected) << continuous;
+    EXPECT_TRUE(session.sink.received_frames().empty());
+  }
+}
+
+TEST(LibreVna, ARefusedSweepEndsAcquireAndTheNextOneStartsAfresh) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}}, "the mode");
+  write_ok(session, {{"sweep.points", std::int64_t{11}}}, "the sweep");
+  session.fake->refuse = PacketType::SpectrumAnalyzerSettings;
+  auto const refused = session.device->acquire(session.sink);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, Code::device_error);
+  session.fake->refuse.reset();
+  session.sink.request_after_frames(1, StopReason::idle);
+  auto const acquired = session.device->acquire(session.sink);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  EXPECT_EQ(session.sink.received_frames().size(), 1U);
+}
+
 TEST(LibreVna, ALibreVnaDatapointsDuringAReadJoinThePendingCycle) {
   Session session;
   ASSERT_TRUE(session.open(test_options(2s))) << session.error.message;

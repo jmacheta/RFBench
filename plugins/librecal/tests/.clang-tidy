@@ -1,0 +1,10 @@
+# Test code relaxes three checks of the repository root's configuration; every other warning is fixed in the tests.
+# bugprone-unchecked-optional-access: it flags x.value(), which the conventions allow (it throws and gtest reports the
+# failure), and it does not see ASSERT_TRUE(x.has_value()) as a check; clang-tidy 21 has no option to ignore value().
+# readability-magic-numbers: the expected values of a test are the literal numbers it pins down.
+# readability-function-cognitive-complexity: a test body is a linear sequence of steps; splitting it would only hide them.
+InheritParentConfig: true
+Checks: >-
+  -bugprone-unchecked-optional-access,
+  -readability-magic-numbers,
+  -readability-function-cognitive-complexity

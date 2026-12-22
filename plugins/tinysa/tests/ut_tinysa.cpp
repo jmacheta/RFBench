@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -107,6 +108,10 @@ public:
   [[nodiscard]] std::vector<std::string> busy_notes() const {
     std::scoped_lock const lock{mutex};
     return busy_note_log;
+  }
+  [[nodiscard]] std::vector<Values> changes() const {
+    std::scoped_lock const lock{mutex};
+    return changed_values;
   }
   [[nodiscard]] std::size_t not_busy_count() const {
     std::scoped_lock const lock{mutex};
@@ -243,6 +248,9 @@ public:
       pending.reset();
       return out;
     }
+    if (read_failure.has_value()) {
+      return std::unexpected(transport::Error{.status = *read_failure, .message = "the scripted stream fails"});
+    }
     std::this_thread::sleep_for(timeout);
     return std::unexpected(transport::Error{.status = transport::Status::timeout, .message = "the scripted stream holds no answer"});
   }
@@ -250,9 +258,44 @@ public:
 
   std::map<std::string, std::string> answers; // the command (without its \r) and the reply it answers with
   std::vector<std::string> writes;            // every write, in order
+  std::optional<transport::Status> read_failure; // a read with no answer fails this way instead of timing out
 
 private:
   std::optional<std::string> pending;
+};
+
+// The replies of an open. Each carries the device's echo of the command and its lines; the stream appends the `ch> `
+// prompt.
+std::map<std::string, std::string> open_answers() {
+  return {{"", "?\r\n"}, // the sync's empty line: the shell answers `?`
+          {"version", "version\r\ntinySA4_v1.4-347\r\n"},
+          {"info", "info\r\ntinySA ULTRA+ ZS407\r\n"},
+          {"sweep", "sweep\r\n88000000 108000000 450\r\n"},
+          {"rbw", "rbw\r\n100kHz\r\n"},
+          {"attenuate", "attenuate\r\n30\r\n"},
+          {"sweeptime", "sweeptime\r\n192ms\r\n"},
+          {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
+          {"vbat", "vbat\r\n4275 mV\r\n"},
+          {"status", "status\r\nready\r\n"}};
+}
+
+// A device opened over the scripted stream, which the test keeps a handle of to change its answers.
+struct ScriptedSession {
+  QuietHost host;
+  TestProgress progress;
+  ScriptedStream *stream = nullptr;
+  std::unique_ptr<Device> device;
+
+  ScriptedSession() {
+    auto owned = std::make_unique<ScriptedStream>();
+    owned->answers = open_answers();
+    stream = owned.get();
+    auto opened = open_tinysa(std::move(owned), host, progress);
+    EXPECT_TRUE(opened.has_value()) << (opened.has_value() ? "" : opened.error().message);
+    if (opened.has_value()) {
+      device = std::move(*opened);
+    }
+  }
 };
 
 [[maybe_unused]] Value const *find_value(Values const &values, std::string_view id) {
@@ -596,23 +639,13 @@ TEST(TinySa, ATinySaAcquireSendsTheModeOnce) {
 // scripted replies stand in for the device (no hardware test: its port carries an antenna).
 TEST(TinySa, ATinySaGeneratorModeWrites) {
   auto stream = std::make_unique<ScriptedStream>();
-  // Each reply carries the device's echo of the command and its lines; the stream appends the `ch> ` prompt.
-  stream->answers = {{"", "?\r\n"}, // the sync's empty line: the shell answers `?`
-                     {"version", "version\r\ntinySA4_v1.4-347\r\n"},
-                     {"info", "info\r\ntinySA ULTRA+ ZS407\r\n"},
-                     {"sweep", "sweep\r\n88000000 108000000 450\r\n"},
-                     {"rbw", "rbw\r\n100kHz\r\n"},
-                     {"attenuate", "attenuate\r\n30\r\n"},
-                     {"sweeptime", "sweeptime\r\n192ms\r\n"},
-                     {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
-                     {"vbat", "vbat\r\n4275 mV\r\n"},
-                     {"status", "status\r\nready\r\n"},
-                     {"mode low output", "mode low output\r\n"},
-                     {"freq 433000000", "freq 433000000\r\n"},
-                     {"level -20", "level -20\r\n"},
-                     {"level -19", "level -19\r\n"}, // the coerced limit of the write below
-                     {"output on", "output on\r\n"},
-                     {"output off", "output off\r\n"}};
+  stream->answers = open_answers();
+  stream->answers.insert({{"mode low output", "mode low output\r\n"},
+                          {"freq 433000000", "freq 433000000\r\n"},
+                          {"level -20", "level -20\r\n"},
+                          {"level -19", "level -19\r\n"}, // the coerced limit of the write below
+                          {"output on", "output on\r\n"},
+                          {"output off", "output off\r\n"}});
   ScriptedStream *const spy = stream.get();
   QuietHost host;
   TestProgress progress;
@@ -628,6 +661,7 @@ TEST(TinySa, ATinySaGeneratorModeWrites) {
   EXPECT_EQ(result_for(*report, "mode")->outcome, Outcome::applied);
   EXPECT_TRUE(report->schema_changed);
   EXPECT_EQ(std::ranges::count(spy->writes, std::string{"mode low output\r"}), 1);
+  EXPECT_FALSE((*device)->run("single_sweep", {}, progress).has_value());
   // In the generator mode the entries are sent as the device takes them.
   report = (*device)->write({{Id{"generator.frequency"}, Value{433e6}},
                              {Id{"generator.level"}, Value{-20.0}},
@@ -646,6 +680,14 @@ TEST(TinySa, ATinySaGeneratorModeWrites) {
   ASSERT_TRUE(report.has_value()) << report.error().message;
   EXPECT_EQ(result_for(*report, "generator.level")->outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(result_for(*report, "generator.level")->value), -19.0);
+  // Watching the generator leaves it running: no mode command, no scan, no frame.
+  auto const sent_before = spy->writes.size();
+  auto const acquired = (*device)->acquire(progress);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  EXPECT_TRUE(progress.frames().empty());
+  EXPECT_TRUE(std::all_of(spy->writes.begin() + static_cast<std::ptrdiff_t>(sent_before), spy->writes.end(),
+                          [](std::string const &write) { return write == "vbat\r" || write == "trace\r"; }))
+      << "the acquisition sent a command that changes the device";
 }
 
 // One test per parameter: the write's outcome and the value as read back.
@@ -1641,6 +1683,21 @@ TEST(TinySa, ATinySaWriteDuringAZeroSpanTriggerWaitDiscardsThePendingScan) {
   EXPECT_EQ(std::get<std::string>(report->results[0].value), "auto");
 }
 
+// A write before the wait is announced does not sit out the trigger: it discards the scan once the announced end passes.
+TEST(TinySa, ATinySaWriteEarlyInAZeroSpanTriggerScanDoesNotWaitForTheTrigger) {
+  auto session = open_zero_span_waiting();
+  ASSERT_TRUE(session->ok());
+  session->progress().pause_after_checks(10);
+  auto const acquired = session->device().acquire(session->progress());
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  ASSERT_TRUE(session->progress().busy_notes().empty()) << "the pause came after the wait was announced";
+  session->progress().stop_pausing();
+  session->progress().close_after_checks(200); // bounds the test: a write that waits for the trigger ends cancelled
+  auto const report = session->device().write({{Id{"trigger.mode"}, Value{"auto"}}}, session->progress());
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(report->results.at(0).outcome, Outcome::applied);
+}
+
 // A close during the wait ends acquire at once with Code::cancelled; the device keeps waiting.
 TEST(TinySa, ATinySaCloseDuringAZeroSpanTriggerWaitReturnsAtOnce) {
   auto session = open_zero_span_waiting();
@@ -1652,6 +1709,133 @@ TEST(TinySa, ATinySaCloseDuringAZeroSpanTriggerWaitReturnsAtOnce) {
   auto const notes = session->progress().busy_notes();
   ASSERT_FALSE(notes.empty()) << "the wait was never announced before the close";
   EXPECT_EQ(notes.back(), "waiting for trigger");
+}
+
+TEST(TinySa, ATinySaRefusesToOpenADeviceItCannotUnderstand) {
+  for (auto const &[command, reply, code] : {std::tuple{"version", "version\r\nnanoVNA 1.0\r\n", Code::unsupported},
+                                             std::tuple{"sweep", "sweep\r\n88000000\r\n", Code::device_error},
+                                             std::tuple{"trace", "trace\r\nV 1 2\r\n", Code::device_error}}) {
+    auto stream = std::make_unique<ScriptedStream>();
+    stream->answers = open_answers();
+    stream->answers[command] = reply;
+    QuietHost host;
+    TestProgress progress;
+    auto const device = open_tinysa(std::move(stream), host, progress);
+    ASSERT_FALSE(device.has_value()) << command;
+    EXPECT_EQ(device.error().code, code) << command;
+  }
+}
+
+TEST(TinySa, ATinySaRejectsUnusableValuesWithoutSendingAnything) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  double const infinity = std::numeric_limits<double>::infinity();
+  Values const bad{{Id{"sweep.start"}, Value{std::string{"low"}}}, {Id{"sweep.stop"}, Value{infinity}},
+                   {Id{"sweep.span"}, Value{-1.0}}, {Id{"sweep.points"}, Value{10.5}},
+                   {Id{"rbw"}, Value{-1.0}}, {Id{"rbw.auto"}, Value{1.0}},
+                   {Id{"attenuation"}, Value{std::string{"x"}}}, {Id{"attenuation.auto"}, Value{1.0}},
+                   {Id{"sweep_time"}, Value{infinity}}, {Id{"ref_level"}, Value{std::string{"x"}}},
+                   {Id{"display.range"}, Value{infinity}}, {Id{"preamp"}, Value{std::string{"x"}}},
+                   {Id{"spur_removal"}, Value{std::string{"maybe"}}}, {Id{"ext_gain"}, Value{infinity}},
+                   {Id{"lna2"}, Value{true}}, {Id{"trace[1].mode"}, Value{std::string{"nope"}}},
+                   {Id{"trigger.mode"}, Value{std::string{"external"}}}, {Id{"trigger.level"}, Value{infinity}},
+                   {Id{"continuous"}, Value{1.0}}, {Id{"mode"}, Value{std::string{"high"}}},
+                   {Id{"generator.frequency"}, Value{std::string{"x"}}}, {Id{"generator.level"}, Value{infinity}},
+                   {Id{"generator.output"}, Value{1.0}}};
+  auto const sent_before = session.stream->writes.size();
+  for (auto const &entry : bad) {
+    auto const report = session.device->write({entry}, session.progress);
+    ASSERT_TRUE(report.has_value()) << entry.first << ": " << report.error().message;
+    EXPECT_EQ(report->results.at(0).outcome, Outcome::rejected) << entry.first;
+    EXPECT_FALSE(report->results.at(0).message.empty()) << entry.first;
+    EXPECT_TRUE(report->changed.empty()) << entry.first;
+  }
+  EXPECT_EQ(session.stream->writes.size(), sent_before) << "a rejected value reached the device";
+}
+
+TEST(TinySa, ATinySaCommandTheDeviceDoesNotKnowRejectsItsEntry) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["rbw 10"] = "rbw 10\r\n?\r\n";
+  auto const report = session.device->write({{Id{"rbw"}, Value{10e3}}}, session.progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(report->results.at(0).outcome, Outcome::rejected);
+  EXPECT_FALSE(report->results.at(0).message.empty());
+  EXPECT_TRUE(report->changed.empty());
+}
+
+TEST(TinySa, ATinySaDeviceSilentOnTheSecondWindowEdgeTimesOutWithTheWindowReadBack) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["sweep stop 100000000"] = "sweep stop 100000000\r\n"; // the start edge gets no answer
+  session.stream->answers["sweep"] = "sweep\r\n88000000 100000000 450\r\n";   // what the device holds after it
+  auto const report =
+      session.device->write({{Id{"sweep.start"}, Value{90e6}}, {Id{"sweep.stop"}, Value{100e6}}}, session.progress);
+  ASSERT_FALSE(report.has_value());
+  EXPECT_EQ(report.error().code, Code::timeout);
+  auto const values = session.device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, session.progress);
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), 88e6);
+  EXPECT_DOUBLE_EQ(std::get<double>(values->at(1).second), 100e6);
+}
+
+// The scan of the open's window, and a data block of its 450 points.
+constexpr char const *open_window_scan = "scanraw 88000000 108000000 450";
+
+std::string scan_reply() {
+  std::string reply = std::string{open_window_scan} + "\r\n{";
+  for (int point = 0; point < 450; ++point) {
+    reply += std::string{"x\x00\x10", 3};
+  }
+  return reply + "}";
+}
+
+TEST(TinySa, ATinySaUnpluggedDuringAScanEndsAcquireAsDisconnected) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["mode low input"] = "mode low input\r\n";
+  session.stream->read_failure = transport::Status::disconnected;
+  auto const acquired = session.device->acquire(session.progress);
+  ASSERT_FALSE(acquired.has_value());
+  EXPECT_EQ(acquired.error().code, Code::disconnected);
+  EXPECT_TRUE(session.progress.frames().empty());
+}
+
+TEST(TinySa, ATinySaMalformedScanOutputIsADeviceErrorAndTheNextScanRuns) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["mode low input"] = "mode low input\r\n";
+  session.stream->answers[open_window_scan] = std::string{open_window_scan} + "\r\n{short}";
+  auto const failed = session.device->acquire(session.progress);
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, Code::device_error);
+  session.stream->answers[open_window_scan] = scan_reply();
+  session.progress.pause_after_frames(1);
+  auto const acquired = session.device->acquire(session.progress);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  EXPECT_EQ(session.progress.frames().size(), 1U);
+}
+
+// Takes the 10 s of the poll's period.
+TEST(TinySa, ATinySaStoppedReportsWhatTheFrontPanelChanged) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  auto const stopped = session.device->write({{Id{"continuous"}, Value{false}}}, session.progress);
+  ASSERT_TRUE(stopped.has_value()) << stopped.error().message;
+  session.stream->answers["vbat"] = "vbat\r\n4100 mV\r\n";
+  session.stream->answers["trace"] = "trace\r\n1: dBm -30.000000000 5.000000000 \r\n";
+  std::this_thread::sleep_for(10100ms);
+  auto const acquired = session.device->acquire(session.progress);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  auto const changes = session.progress.changes();
+  ASSERT_EQ(changes.size(), 1U);
+  auto const *battery = find_value(changes[0], "battery");
+  auto const *level = find_value(changes[0], "ref_level");
+  auto const *range = find_value(changes[0], "display.range");
+  ASSERT_TRUE(battery != nullptr && level != nullptr && range != nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*battery), 4.1);
+  EXPECT_DOUBLE_EQ(std::get<double>(*level), -30.0);
+  EXPECT_DOUBLE_EQ(std::get<double>(*range), 50.0);
 }
 
 } // namespace

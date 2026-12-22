@@ -195,6 +195,10 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
       sweeping = false;
       return std::unexpected{received.error()};
     }
+    if (now - pending->last_progress >= progress_interval) {
+      pending->last_progress = now;
+      report_progress(pending.value(), sink);
+    }
     if (received->has_value()) {
       pending->last_packet = now;
       handle_packet(received->value(), &sink);
@@ -205,10 +209,6 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
       pending.reset();
       sweeping = false;
       return std::unexpected{Error{.code = Code::timeout, .message = "librevna: the sweep stalled", .id = ""}};
-    }
-    if (now - pending->last_progress >= progress_interval) {
-      pending->last_progress = now;
-      report_progress(pending.value(), sink);
     }
   }
   return false;

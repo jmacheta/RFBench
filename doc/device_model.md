@@ -197,7 +197,8 @@ in the state its measurement needed).
 - In every `Device` call, `stop_requested()` is checked at least every 50 ms, also while waiting for a deaf device: the
   plugin reads in slices of at most 50 ms (`Stream::read_until` keeps partial input between calls; a `Scpi` session's
   `is_aborted` reads a `Progress *current` that the plugin sets at the start of every `Device` call and clears at its end:
-  `current && current->stop_requested() != StopReason::none`). On `close` the call returns at once, with
+  `current` with a stop reason of `close` or `cancel`; a `pause` or `idle` stop waits for the reply in flight, because
+  an aborted query's late reply would answer the next one). On `close` the call returns at once, with
   `Error{Code::cancelled}` when it had not finished.
 - `Driver` methods are called from the server's worker threads. `open` calls of one driver run one at a time; `discover`
   may run while an `open` of the same driver runs.
@@ -313,11 +314,15 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `correction.transducer` | boolean, choice, text | transducer factor correction: `correction.transducer[c].state`, `.select` and `.unit` (Transducers below) |
 | `device.position` | real, choice, integer | the position a GPS receiver reports: latitude, longitude, altitude, fix and satellites (Position below) |
 | `device.max_input_level` | real, dBm | the device's maximum safe input level — the damage level of its data sheet, read-only; layer 2 warns when a frame's level nears it ([measurement](measurement.md#input-warning)) |
-| `device.mode` | choice | the device's mode; a change changes the schema. Option ids: `analyzer` (spectrum analyzer), `network_analyzer` (VNA), `generator`, `other` |
+| `device.mode` | choice | the device's mode; a change changes the schema. Option ids: `analyzer` (spectrum analyzer), `network_analyzer` (VNA), `generator`, `iq`, `other` |
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz, real dBm, boolean | signal generator; in a network analyzer mode `generator.level` is the stimulus level of the sweep (no `generator.output`: the stimulus is on while the sweep runs) |
 | `vna.if_bandwidth` | real, Hz | IF bandwidth of a network analyzer sweep |
 | `vna.parameters` | choice | the S-parameters a sweep measures, which also decide which ports transmit; `tag_value` the channel ids joined by `,` (`s11,s21`, `s11,s21,s12,s22`) |
 | `vna.calibration` | text | the active error correction of a network analyzer (the type the device or its software names), `None` without |
+| `ecal.port_standard` | choice | the standard an electronic calibration module switches to port `n`: ids `none`, `open`, `short`, `load`, `through<m>` (to its port `m`, which switches too) |
+| `ecal.stable` | boolean | the module's temperature is stable, so its stored coefficients are valid |
+| `ecal.coefficient_set` | choice | the set of stored coefficients the coefficient tables are read from |
+| `ecal.coefficients` | table | the stored S-parameters of one standard of the chosen set: columns `frequency` (Hz) and the real and imaginary parts `s11_re`, `s11_im`, for a through also `s21_…`, `s12_…`, `s22_…` |
 
 Detector `tag_value`s describe **what the trace data contains**, not the vendor's name: `peak`, `neg_peak`, `sample`, `rms`,
 `average_voltage`, `normal` (alternating max/min, Rosenfell), `auto_peak` (positive and negative peak delivered as two
@@ -373,6 +378,10 @@ plugin carries yet keeps its definition above only.
 | `vna.if_bandwidth` | `if_bandwidth` | IF bandwidth | Hz | yes |
 | `vna.parameters` | `s_parameters.select` | S-parameters | — | yes |
 | `vna.calibration` | `calibration.active` | Calibration | — | yes |
+| `ecal.port_standard` | `port[n].standard` | Port n | — | no |
+| `ecal.stable` | `temperature.stable` | Temperature stable | — | no |
+| `ecal.coefficient_set` | `coefficients.set` | Coefficient set | — | no |
+| `ecal.coefficients` | `coefficients.p<n>_open`, `_short`, `_load`; `coefficients.p<n><m>_through` (n < m) | Port n open, …; Through n-m | — | no |
 
 **Maximum input level.** A plugin carries `device.max_input_level` only when its device's damage level is documented
 in the repository, the source cited in the plugin's document; a device without a documented value carries no parameter,
@@ -405,8 +414,10 @@ select change that changes the level unit or the unit choices is a schema change
 `position.latitude` (real, °, label Latitude), `position.longitude` (real, °, label Longitude), `position.altitude`
 (real, m, label Altitude), `position.fix` (choice, label Fix) and `position.satellites` (integer, label
 Satellites); with them the receiver switch `gps.receiver` (boolean, read_write, label GPS receiver) and the
-frequency correction `gps.correction` (real, read-only, no unit, label Frequency correction), both untagged. A device without a
-receiver carries none of them. The five travel in the provenance of every frame (§6.2); none of the seven is
+receiver's frequency correction, both untagged: a read-only `gps.correction` (real, no unit, label Frequency
+correction) on the FSH, the plugin's own `gnss.*` parameters on the RSA (the read-write choice
+`gnss.freq_correction` among them). A device without a
+receiver carries none of them. The five travel in the provenance of every frame (§6.2); none of these is
 `shapes_data`: a position change raises no settings sequence. A fix is valid when the device's own validity answer
 says so, whatever its quality answer names it. While no fix is valid the coordinates and the
 satellite count carry no value (`std::monostate`) and `position.fix` carries the state that says so; the
@@ -746,8 +757,8 @@ struct Found { std::string address; std::string label; std::string serial; bool 
 ## 11. Serialization
 
 `rfbench/device/json.hpp` (in `rfbench_device`, with nlohmann_json as a PUBLIC dependency)
-converts the types of this document as [the protocol](protocol.md#json-encoding-of-model-types) describes. The server, the
-process host and the relay use this one codec.
+converts the types of this document as [the protocol](protocol.md#json-encoding-of-model-types) describes. The server uses this
+one codec.
 
 ```cpp
 nlohmann::json to_json(Value const &value);
@@ -758,7 +769,8 @@ Result<Values> values_from_json(nlohmann::json const &json);         // {id: val
 nlohmann::json to_json(Schema const &schema);
 Result<Schema> schema_from_json(nlohmann::json const &json);
 nlohmann::json to_json(Error const &error);
-std::string encode_frame(Frame const &frame, std::string_view device);           // binary message of the protocol
+std::string encode_frame(Frame const &frame, std::string_view device,            // binary message of the protocol
+                         nlohmann::json const &extra = nullptr);                 // extra: added header fields
 Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes);      // device id and frame
 std::string_view enum_name(Code code);                                          // the Code's name in the protocol
 std::string format_iso_utc(std::chrono::system_clock::time_point const &time);   // ISO 8601 UTC with microseconds

@@ -42,7 +42,7 @@ call was not carried out; a write entry the device refused is not an error but a
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}`; controller only |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}`; controller only |
 | `operation.cancel` | `{"operation"}` | `{}` |
-| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail"}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
+| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "measurement", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail"}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream, of every trace |
 | `measure.store` | `{"device", "stream", "slot", "trace"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
 | `measure.clear` | `{"device", "stream", "slot"}` | `{}`; empties the slot |
@@ -58,11 +58,12 @@ every character of the serial outside `[A-Za-z0-9_-]` as `-`, so an id is safe i
 discovery gave no serial gets `<plugin>_<n>` from a per-plugin counter from 1, and an id another open device holds gets
 `_2`, `_3`. A device's serial is the one `devices.discover` gave for its address, whether or not a round ran before the
 open: for an address no round listed, the server asks the plugin's discovery about that address first, and remembers
-every address's serial for the run. The id is final when `device.open` starts, so `device.opening` and `device.log`
-carry it from the first event. Closing and reopening a device gives its id back, with or without a serial (the server
-remembers the id of each address). An open of a device whose close is still running waits for it, so the watchers hear
+every address's serial for the run. The id is final when `device.open` starts, so `device.log`
+carries it from the first event (`device.opening` names the device by its address). Closing and reopening a device
+gives its id back, with or without a serial (the server remembers the id of each address). An open of a device whose close is still running waits for it, so the watchers hear
 that `device.closed` before the answer of the new open, and one id never has two live devices.
-A client id is assigned at `hello` (`c1`, `c2`, ...) and appears in `device.control` events.
+A client id (`c1`, `c2`, ...) is assigned when the WebSocket connection is accepted; `hello` returns it and it appears
+in `device.control` events.
 
 - Opening does not take control and does not watch. A device stays open until `device.close` by its controller, a
   `disconnected` error, or server exit; a device without a controller may be closed by any client.
@@ -165,7 +166,8 @@ safe input, [measurement](measurement.md#input-warning)). Each channel holds `x.
 The server computes markers and trace processing per client ([measurement](measurement.md)). Any client that may watch
 a device may call these methods; the settings belong to the calling client and the device's trace stream, and are dropped
 when the client unwatches the device or disconnects. A frame layer 2 does not use is sent as the device's frame,
-without a `measure` header.
+without a `measure` header. An S-parameter stream is the exception: it is processed with the default settings, so its
+frames carry a `measure` header even for a client that set nothing ([measurement](measurement.md#group-delay)).
 
 `measure.set` replaces the client's settings of one stream:
 
@@ -216,8 +218,12 @@ twice`, `trace N: source is not a channel of the stream`, `trace N: mode is not 
 min_hold, view or blank`, `trace N: count is not within 2-10000`, `trace N: math is not none, T1–T6, +T1–+T6 or
 MEM1–MEM4`, `trace N: the math names its own trace` and `marker M1: trace_no is not within 1-6` (N the
 trace's id, M1 the marker's id); the first also for an entry that is no object or whose `id` is no integer, the last
-for a `trace_no` that is no integer either. The measurement refusals read `measurement is not channel_power, aclr, obw,
-cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss` (an unknown `id` and a field that is no number), `measurement: start is not a
+for a `trace_no` that is no integer either. The marker refusals read `a marker id is empty or used twice`, `a marker
+must be an object with the marker fields`, `marker M1: kind is not x, peak, min, next_peak, peak_left, peak_right, ndb
+or noise`, `marker M1: an x or noise marker needs x`, `marker M1: x is not a finite number`, `marker M1: the stream has
+no channel X`, `marker M1: trace is not a memory slot`, `marker M1: of names no earlier marker`, `marker M1: db is not
+a number above 0` and `marker M1: reference names no earlier marker`. The measurement refusals read `measurement is
+not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss` (an unknown `id` and a field that is no number), `measurement: start is not a
 number`, `measurement: stop is not a number`, `measurement: the channel's start is above its stop`,
 `measurement: gate_start is not a number`, `measurement: gate_stop is not a number`, `measurement:
 adjacent is not an array`, `measurement: an adjacent channel is not {offset, bandwidth} numbers`, `measurement: more
@@ -258,8 +264,8 @@ fields keep their own checks: a `trace_mode` outside the four
 names is refused with `trace_mode is not clear_write, average, max_hold or min_hold` and an `average_count` outside
 2–10000 with `average_count is not within 2-10000`; a `traces` entry's `count` is checked whatever its mode. A change of
 a trace's mode, source or count restarts that trace's average or hold; a switch to `view` freezes its last result
-instead. Settings whose traces are all `clear_write` or `blank`, without markers, without limit lines, without ripple
-tables, without a measurement, without `memory_math`, with a smoothing of 0, a time domain of `off` and the default
+instead. Settings whose traces are all `clear_write` or `blank` and carry no math, without markers, without limit lines,
+without ripple tables, without a measurement, without `memory_math`, with a smoothing of 0, a time domain of `off` and the default
 delay aperture, end the processing: the client receives the
 device's frames again. The kinds and fields are additive: a settings object saved with fewer fields still loads, each
 field it lacks reading as its default — one with only the marker kinds `x`, `peak`, `next_peak` and `ndb` loads, one
