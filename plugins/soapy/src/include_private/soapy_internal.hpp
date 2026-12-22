@@ -73,6 +73,9 @@ constexpr double trace_min_interval_s = 1.0 / 30.0;
 // The sensor poll interval: at most one read of every sensor per second of host clock; the values that differ go to
 // Sink::changed, and no settings sequence rises.
 constexpr double sensor_poll_interval_s = 1.0;
+// The samples the Lime captures in the first few hundred us after the stream time read behind a setFrequency still carry
+// the retune, a floor up to 10 dB high (measured 2026-12-22); 1 ms covers it.
+constexpr long long settle_ns = 1'000'000;
 // The sample-rate ratios the Lime's OVERSAMPLING setting takes; the value 0 is the chip's auto choice.
 constexpr std::array<std::int64_t, 7> oversampling_ratios = {0, 1, 2, 4, 8, 16, 32};
 // The CALIBRATE_RX bandwidth bounds: the setting's range (SoapyLMS7/Settings.cpp:976-979), the floor the one
@@ -243,6 +246,10 @@ private:
   [[nodiscard]] device::Result<void> teardown_stream();
   // The read's buffer list: one entry per stream channel, the unused second entry null.
   [[nodiscard]] std::array<void *, 2> read_buffers();
+  // Dates the samples of the old settings: the blocks before this stream time are dropped.
+  void mark_stale();
+  // Converts the first `count` samples of the CS16 read buffers into the float buffers.
+  void convert_cs16(std::size_t count);
   void prepare_trace();
   // One block's delivery of the iq run: the cs16 conversion, the driver clock's jump, the stale drop, the frames.
   void deliver_block(device::Sink &sink, StreamRead const &read);
@@ -254,7 +261,8 @@ private:
   void read_receive_controls();
   void refresh_sensors();
   void poll_sensors(device::Sink &sink);
-  [[nodiscard]] device::Result<void> switch_channel(std::size_t new_channel);
+  // Moves the stream to another channel set; a failed rebuild restores the previous one.
+  [[nodiscard]] device::Result<void> switch_stream(std::size_t new_channel, bool both_channels);
   // The stream rebuild a channel write and the rf.mimo toggle run: the stream is set up again on the channels it now
   // runs on and everything the new channel set reports is re-read.
   [[nodiscard]] device::Result<void> rebuild_stream();
@@ -469,6 +477,7 @@ private:
   std::vector<std::complex<float>> read_buffer;  // the first stream channel's block
   std::vector<std::complex<float>> read_buffer2; // the second stream channel's block, when rf.mimo is on
   std::vector<std::int16_t> cs16_buffer; // the CS16 read buffer: 2 * read_block interleaved I/Q int16
+  std::vector<std::int16_t> cs16_buffer2; // the second stream channel's, when rf.mimo is on
   std::vector<std::complex<float>> fft_buffer;
   std::vector<float> window_coefficients; // the window's coefficients of the current size, computed once
   double window_gain = 1.0;               // the sum of window_coefficients, the trace's normalisation

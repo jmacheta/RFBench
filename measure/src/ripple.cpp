@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -67,19 +68,22 @@ std::optional<double> ripple_level(device::Channel const &channel, std::size_t p
  * @param levels the channel's group delay in s for the `delay` format or its unwrapped phase in ° for `unwrap`,
  * empty otherwise
  *
- * @return the band's result, and whether it held a point
+ * @return the band's result, whether it was judged, and whether it could not be for a point without a value
  */
-std::pair<RippleBandResult, bool> ripple_band(RippleBandSpec const &band, std::vector<double> const &coords,
+std::tuple<RippleBandResult, bool, bool> ripple_band(RippleBandSpec const &band, std::vector<double> const &coords,
                                               device::Channel const &channel, SFormat format,
                                               std::vector<double> const &levels) {
   RippleBandResult entry{.f1 = band.f1, .f2 = band.f2, .max = band.max};
   double low = 0;
   double high = 0;
   bool any = false;
+  bool gap = false;
+  auto const *const real = std::get_if<std::vector<float>>(&channel.data);
   for (auto [point, at_x] : enumerate(coords)) {
     if (at_x < band.f1 || at_x > band.f2) {
       continue;
     }
+    gap = gap || (real != nullptr && std::isnan((*real)[static_cast<std::size_t>(point)]));
     auto const value = ripple_level(channel, static_cast<std::size_t>(point), format, levels);
     if (!value.has_value()) {
       continue;
@@ -91,14 +95,20 @@ std::pair<RippleBandResult, bool> ripple_band(RippleBandSpec const &band, std::v
     low = std::min(low, value.value());
     high = std::max(high, value.value());
   }
+  // A band holding an SWR of +∞ measures an infinite ripple, even when every one of its points is +∞.
+  double const measured = high == infinity ? infinity : high - low;
+  // A band not checked everywhere gives no PASS; a failure in the points it has stays one.
+  if (gap && (!any || measured <= band.max)) {
+    entry.reason = "the trace has no value at points of the band";
+    return {entry, false, true};
+  }
   if (!any) {
     entry.reason = "the band holds no points";
-    return {entry, false};
+    return {entry, false, false};
   }
-  // A band holding an SWR of +∞ measures an infinite ripple, even when every one of its points is +∞.
-  entry.measured = high == infinity ? infinity : high - low;
-  entry.passed = entry.measured.value() <= band.max;
-  return {entry, true};
+  entry.measured = measured;
+  entry.passed = measured <= band.max;
+  return {entry, true, false};
 }
 
 } // namespace
@@ -176,11 +186,17 @@ std::optional<RippleReport> evaluate_ripple(device::Frame const &frame, std::vec
     }
     bool evaluated = false;
     bool failed = false;
+    bool gap = false;
     for (auto const &band : table.bands) {
-      auto [entry, held] = ripple_band(band, coords, channel, table.format, levels);
+      auto [entry, held, unchecked] = ripple_band(band, coords, channel, table.format, levels);
+      gap = gap || unchecked;
       evaluated = evaluated || held;
       failed = failed || (held && !entry.passed);
       out.bands.push_back(std::move(entry));
+    }
+    if (gap && !failed) {
+      out.reason = "the trace has no value at points of the table";
+      continue;
     }
     if (!evaluated) {
       out.reason = "no band holds a point";

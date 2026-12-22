@@ -177,6 +177,9 @@
         return { x: 0, y: 0 };
       }
       if (line.reference === "ref_level") {
+        if ((header?.transducers ?? null) !== null) {
+          return null; // the reference level does not include the transducers
+        }
         const parameter = (schema.parameters ?? []).find((candidate) => candidate.tag === "spectrum.ref_level");
         const value = parameter === undefined ? undefined : values[parameter.id];
         return typeof value === "number" ? { x: 0, y: value } : null;
@@ -223,10 +226,12 @@
       if (autoscale || applied) {
         return null;
       }
-      if (deviceLevel !== null) {
+      // The device's level axis is in its own unit and level: corrected values fit the data instead.
+      const chain = header?.transducers ?? null;
+      if (deviceLevel !== null && chain === null) {
         return deviceLevel;
       }
-      const windowKey = `${unitData.xUnit}:${unitData.x[0]}:${unitData.x[unitData.x.length - 1]}`;
+      const windowKey = `${unitData.xUnit}:${unitData.x[0]}:${unitData.x[unitData.x.length - 1]}:${chain?.revision}`;
       const held = fallbacks[key];
       if (held === undefined || held.windowKey !== windowKey) {
         fallbacks[key] = { windowKey, axis: stableLevelAxis(unitData) };

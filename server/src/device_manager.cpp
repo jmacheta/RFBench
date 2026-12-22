@@ -248,7 +248,8 @@ void DeviceManager::Impl::dispatch(ClientId const &client, std::weak_ptr<Client>
   }
   if (method == "measure.set" || method == "measure.reset" || method == "measure.store" || method == "measure.clear" ||
       method == "measure.save" || method == "measure.load" || method == "measure.limit.import" ||
-      method == "measure.limit.export" || method == "measure.ripple.import" || method == "measure.ripple.export") {
+      method == "measure.limit.export" || method == "measure.ripple.import" || method == "measure.ripple.export" ||
+      method == "measure.transducer.import" || method == "measure.transducer.export") {
     do_measure(client, who, id, method, device_id, params, log);
     return;
   }

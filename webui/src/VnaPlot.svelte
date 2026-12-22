@@ -672,18 +672,18 @@
     const yUnit = lines.find((line) => line.scale === "y")?.unit ?? "";
     // The time domain view labels its x axis with the display prefix and renders the ticks in it; every other view
     // labels it with the frame's unit and lets uPlot format the ticks.
-    const xAxis: uPlot.Axis = { label: format === "time" ? timeAxisScale.unit : xUnit, grid: { stroke: grid }, ticks: { stroke: axisColor } };
+    const xAxis: uPlot.Axis = { label: format === "time" ? timeAxisScale.unit : xUnit, grid: { stroke: grid }, ticks: { stroke: axisColor }, stroke: axisColor };
     if (format === "time") {
       xAxis.values = (_u: uPlot, splits: number[]) => splits.map((value) => timeTick(value));
     }
     const axes: uPlot.Axis[] = [
       xAxis,
-      { scale: "y", label: format === "vswr" ? "VSWR" : yUnit, size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axisColor } },
+      { scale: "y", label: format === "vswr" ? "VSWR" : yUnit, size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axisColor }, stroke: axisColor },
     ];
     const scales: uPlot.Scales = { x: { time: false }, y: { range: rangeOf("y") } };
     if (format === "magphase") {
       scales.y2 = { range: rangeOf("y2") };
-      axes.push({ scale: "y2", side: 1, label: "°", size: plot_axis_size, labelSize: plot_label_size, grid: { show: false }, ticks: { stroke: axisColor } });
+      axes.push({ scale: "y2", side: 1, label: "°", size: plot_axis_size, labelSize: plot_label_size, grid: { show: false }, ticks: { stroke: axisColor }, stroke: axisColor });
     }
     const drawn = [...lines, ...memoryLines];
     return {

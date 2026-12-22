@@ -12,6 +12,9 @@
     s_formats,
     sFormatUnit,
     type LimitSetting,
+    newTransducer,
+    type TransducerKind,
+    type TransducerSetting,
     type MeasurementField,
     type MeasurementReadout,
     type MeasurementSetting,
@@ -272,6 +275,41 @@
       input.value = unitParts(line.unit, value).mantissa;
     }
     measure.patchLimitLine(stream, line.id, { points: line.points.map((point, at) => (at === index ? { ...point, [which]: value } : point)) });
+  }
+
+  // The transducer chain of the stream: each edit sends the whole list.
+  const transducers = $derived(settings.transducers ?? []);
+  let openTransducers = $state(false);
+  let openFactors = $state<Record<number, boolean>>({});
+  let transducerInput = $state<HTMLInputElement | undefined>(undefined);
+
+  function setTransducers(next: TransducerSetting[]): void {
+    void measure.update(stream, { transducers: next });
+  }
+
+  function patchTransducer(index: number, patch: Partial<TransducerSetting>): void {
+    setTransducers(transducers.map((factor, at) => (at === index ? { ...factor, ...patch } : factor)));
+  }
+
+  function addTransducer(): void {
+    const xs = frame?.header.x.unit === "Hz" ? axisValues(frame.header.x) : [];
+    setTransducers([...transducers, newTransducer(transducers, xs[0] ?? edge("start"), xs[xs.length - 1] ?? edge("stop"))]);
+  }
+
+  /** Commits one table field on Enter: `column` 0 is the frequency, 1 the factor in dB. */
+  function commitFactor(index: number, point: number, column: 0 | 1, input: HTMLInputElement): void {
+    fieldError = "";
+    const unit = column === 0 ? "Hz" : "dB";
+    const parsed = parseQuantity(input.value, unit);
+    if (!parsed.ok) {
+      fieldError = parsed.reason;
+      return;
+    }
+    input.value = unitParts(unit, parsed.value).mantissa;
+    const points = (transducers[index]?.points ?? []).map((pair, at): [number, number] =>
+      at !== point ? pair : column === 0 ? [parsed.value, pair[1]] : [pair[0], parsed.value],
+    );
+    patchTransducer(index, { points });
   }
 
   // The ripple tables of the stream: up to eight, edited in their own section.
@@ -685,6 +723,141 @@
       </div>
     {/if}
   </div>
+  {#if !sParameter}
+    <div class="sect" data-testid="transducers">
+      <div class="shead">
+        <button class="shexpand" aria-expanded={openTransducers} onclick={() => (openTransducers = !openTransducers)}>
+          <span class="nm">Transducers</span>
+          <span class="st">{transducers.length === 0 ? "none" : `${transducers.filter((factor) => factor.enabled !== false).length} of ${transducers.length} on`}</span>
+        </button>
+      </div>
+      {#if openTransducers}
+        <div class="sbody">
+          {#each transducers as factor, index (index)}
+            {@const open = openFactors[index] === true}
+            <div class="sect" data-transducer={factor.name}>
+              <div class="shead">
+                <button class="shexpand" aria-expanded={open} onclick={() => (openFactors[index] = !open)}>
+                  <span class="nm">{factor.name}</span>
+                  <span class="st">{factor.kind} · {factor.points.length} points</span>
+                </button>
+                <span class="sp">
+                  <input
+                    type="checkbox"
+                    class="switch"
+                    aria-label={`Apply ${factor.name}`}
+                    checked={factor.enabled !== false}
+                    onchange={(event) => patchTransducer(index, { enabled: event.currentTarget.checked })}
+                  />
+                  <button class="trash" aria-label={`Delete ${factor.name}`} title="Delete the factor" onclick={() => setTransducers(transducers.filter((_factor, at) => at !== index))}>🗑</button>
+                </span>
+              </div>
+              {#if open}
+                <div class="sbody">
+                  <div class="pgrid">
+                    <div class="lab"><label for={`${session.deviceId}-transducer-${index}-name`}>Name</label></div>
+                    <input
+                      class="box wide"
+                      type="text"
+                      id={`${session.deviceId}-transducer-${index}-name`}
+                      aria-label={`Name of ${factor.name}`}
+                      value={factor.name}
+                      onchange={(event) => patchTransducer(index, { name: event.currentTarget.value })}
+                    />
+                    <div class="lab"><label for={`${session.deviceId}-transducer-${index}-kind`}>Kind</label></div>
+                    <select
+                      class="box wide"
+                      id={`${session.deviceId}-transducer-${index}-kind`}
+                      aria-label={`Kind of ${factor.name}`}
+                      value={factor.kind}
+                      onchange={(event) => patchTransducer(index, { kind: event.currentTarget.value as TransducerKind })}
+                    >
+                      <option value="loss">Loss (added)</option>
+                      <option value="gain">Gain (subtracted)</option>
+                      <option value="antenna">Antenna factor (dB/m)</option>
+                    </select>
+                  </div>
+                  <div class="pgrid">
+                    {#each factor.points as point, at (at)}
+                      {@const f = unitParts("Hz", point[0])}
+                      <div class="lab"><label for={`${session.deviceId}-transducer-${index}-f${at}`}>f{at + 1}</label></div>
+                      <input
+                        class="box"
+                        type="text"
+                        inputmode="decimal"
+                        id={`${session.deviceId}-transducer-${index}-f${at}`}
+                        aria-label={`${factor.name} point ${at + 1} frequency`}
+                        value={f.mantissa}
+                        onkeydown={(event) => event.key === "Enter" && commitFactor(index, at, 0, event.currentTarget)}
+                      />
+                      <span class="unitcol">{f.unit}</span>
+                      <div class="lab ptlab">
+                        <label for={`${session.deviceId}-transducer-${index}-db${at}`}>dB{at + 1}</label>
+                        <button
+                          class="trash"
+                          aria-label={`Remove point ${at + 1} of ${factor.name}`}
+                          disabled={factor.points.length <= 2}
+                          onclick={() => patchTransducer(index, { points: factor.points.filter((_point, other) => other !== at) })}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <input
+                        class="box"
+                        type="text"
+                        inputmode="decimal"
+                        id={`${session.deviceId}-transducer-${index}-db${at}`}
+                        aria-label={`${factor.name} point ${at + 1} factor`}
+                        value={String(point[1])}
+                        onkeydown={(event) => event.key === "Enter" && commitFactor(index, at, 1, event.currentTarget)}
+                      />
+                      <span class="unitcol">dB</span>
+                    {/each}
+                  </div>
+                  <div class="bar">
+                    <button
+                      class="full"
+                      aria-label={`Add a point to ${factor.name}`}
+                      onclick={() => {
+                        const last = factor.points[factor.points.length - 1] ?? [1, 0];
+                        patchTransducer(index, { points: [...factor.points, [last[0] * 2, last[1]]] });
+                      }}
+                    >
+                      + Add point
+                    </button>
+                    <button aria-label={`Export ${factor.name} as JSON`} onclick={() => void measure.exportTransducer(stream, factor.name, "json")}>Export JSON</button>
+                    <button aria-label={`Export ${factor.name} as CSV`} onclick={() => void measure.exportTransducer(stream, factor.name, "csv")}>Export CSV</button>
+                  </div>
+                </div>
+              {/if}
+            </div>
+          {/each}
+          {#each header?.transducers?.warnings ?? [] as warning (warning)}
+            <p class="twarn" data-testid="transducer-warning">{warning}</p>
+          {/each}
+          <div class="bar">
+            <button data-testid="add-transducer" title="Adds a 0 dB loss across the shown window" onclick={addTransducer}>+ Add factor</button>
+            <button onclick={() => transducerInput?.click()}>Import…</button>
+            <input
+              hidden
+              bind:this={transducerInput}
+              type="file"
+              data-testid="import-transducers"
+              aria-label="Import transducer factors"
+              accept=".json,.csv,application/json,text/csv"
+              onchange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file !== undefined) {
+                  void measure.importTransducers(stream, file);
+                }
+              }}
+            />
+          </div>
+        </div>
+      {/if}
+    </div>
+  {/if}
   <div class="sect" data-testid="ripple">
     <div class="shead">
       <button class="shexpand" aria-expanded={openRipple} onclick={() => (openRipple = !openRipple)}>
@@ -955,6 +1128,11 @@
     align-items: center;
     gap: 0.3rem;
     flex: none;
+  }
+  .twarn {
+    margin: 0;
+    color: var(--text-dim);
+    font-size: 0.9em;
   }
   .stopfail {
     display: flex;

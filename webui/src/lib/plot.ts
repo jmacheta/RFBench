@@ -321,6 +321,9 @@ export function stableLevelAxis(data: PlotData): { min: number; max: number } | 
   let max = -Infinity;
   for (const series of data.series) {
     for (const value of series.values) {
+      if (!Number.isFinite(value)) {
+        continue; // a point without a value
+      }
       min = Math.min(min, value);
       max = Math.max(max, value);
     }

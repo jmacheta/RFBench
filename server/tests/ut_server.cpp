@@ -702,6 +702,94 @@ TEST(SendQueue, ANoneStreamDropsTheFrameItAlreadyHolds) {
   EXPECT_FALSE(queue.pop(std::chrono::milliseconds(10)).has_value());
 }
 
+// Pops the queued frame and returns its bytes, "" when no frame waits.
+std::string pop_frame(SendQueue &queue) {
+  auto const out = queue.pop(std::chrono::milliseconds(0));
+  return out.has_value() ? *std::get<rfbench::server::EncodedFrame>(*out) : std::string{};
+}
+
+void push_numbered(SendQueue &queue, std::string const &stream, std::size_t count, std::size_t size = 0) { // NOLINT(bugprone-easily-swappable-parameters): a test helper
+  for (std::size_t i = 0; i < count; ++i) {
+    std::string bytes = std::to_string(i);
+    bytes.resize(std::max(size, bytes.size()), ' ');
+    queue.push_frame("d1", stream, std::make_shared<std::string const>(std::move(bytes)));
+  }
+}
+
+TEST(SendQueue, AnAllStreamKeepsItsFramesInOrderAndDropsTheOldestPast1024) {
+  // The client never pops while the frames come in: a blocked client.
+  SendQueue queue;
+  queue.set_streams("d1", {{"rx", "all"}});
+  push_numbered(queue, "rx", SendQueue::all_max_frames + 3);
+  for (std::size_t i = 3; i < SendQueue::all_max_frames + 3; ++i) {
+    ASSERT_EQ(pop_frame(queue), std::to_string(i));
+  }
+  EXPECT_EQ(pop_frame(queue), "");
+}
+
+TEST(SendQueue, AnAllStreamHoldsNoMoreThanItsByteBound) {
+  SendQueue queue;
+  queue.set_streams("d1", {{"rx", "all"}});
+  constexpr std::size_t size = std::size_t{1} << 20U;
+  constexpr std::size_t kept = SendQueue::all_max_bytes / size;
+  push_numbered(queue, "rx", kept + 5, size);
+  std::size_t count = 0;
+  std::size_t first = 0;
+  for (std::string frame = pop_frame(queue); !frame.empty(); frame = pop_frame(queue)) {
+    first = count == 0 ? std::stoul(frame) : first;
+    ++count;
+  }
+  EXPECT_EQ(count, kept);
+  EXPECT_EQ(first, 5U);
+
+  // A single frame over the bound is still delivered.
+  queue.push_frame("d1", "rx", std::make_shared<std::string const>(SendQueue::all_max_bytes + 1, 'x'));
+  EXPECT_EQ(pop_frame(queue).size(), SendQueue::all_max_bytes + 1);
+}
+
+TEST(SendQueue, TextGoesBeforeQueuedFramesAndAFullStreamStarvesNoOther) {
+  SendQueue queue;
+  queue.set_streams("d1", {{"rx", "all"}, {"spectrum", "latest"}});
+  push_numbered(queue, "rx", 3);
+  queue.push_frame("d1", "spectrum", std::make_shared<std::string const>("trace"));
+  queue.push_text({{"id", 1}, {"result", nlohmann::json::object()}});
+  auto const first = queue.pop(std::chrono::milliseconds(0));
+  ASSERT_TRUE(first.has_value());
+  EXPECT_TRUE(std::holds_alternative<nlohmann::json>(*first));
+  EXPECT_EQ(pop_frame(queue), "0");
+  EXPECT_EQ(pop_frame(queue), "trace");
+  EXPECT_EQ(pop_frame(queue), "1");
+  EXPECT_EQ(pop_frame(queue), "2");
+}
+
+TEST_F(Server, TwoClientsGetOneFrameAtTheSameAddress) {
+  ClientId const first = hello();
+  ClientId const second = hello();
+  std::string const device = open_device(first, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(first, device);
+  watch(second, device);
+  // Collect frames by sequence from both until one sequence came to both.
+  std::map<std::uint64_t, std::shared_ptr<std::string const>> seen;
+  auto const end = std::chrono::steady_clock::now() + limit;
+  while (std::chrono::steady_clock::now() < end) {
+    for (ClientId const &client : {first, second}) {
+      auto const message = next_message(*manager, client, std::chrono::milliseconds(50));
+      if (!message || message->frame == nullptr) {
+        continue;
+      }
+      auto const decoded = device::decode_frame(*message->frame);
+      ASSERT_TRUE(decoded.has_value());
+      auto const [held, fresh] = seen.try_emplace(decoded->second.sequence, message->frame);
+      if (!fresh) {
+        EXPECT_EQ(held->second.get(), message->frame.get());
+        return;
+      }
+    }
+  }
+  FAIL() << "no frame reached both clients";
+}
+
 TEST_F(Server, ASlowClientGetsOnlyTheNewestFrameAndEveryTextMessage) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
@@ -1463,6 +1551,148 @@ TEST_F(Server, LimitImportRefusesMalformedFiles) {
 
 // The ripple tables in the server: measure.set carries them and the frame header returns their verdicts, the import
 // parses files, the export returns a table.
+
+// One 10 dB loss over the sim's whole range, as measure.set takes it.
+nlohmann::json loss_params(std::string const &kind = "loss") {
+  return nlohmann::json{{"name", "cable"}, {"kind", kind}, {"points", {{1, 10}, {1e10, 10}}}};
+}
+
+TEST_F(Server, ATransducerCorrectsTheTraceAndTheHeaderNamesTheChain) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  // The sim's −40 dBm tone fails a −35 dBm line only with the 10 dB loss added.
+  manager->request(client, request(50, "measure.set",
+                                   {{"device", device}, {"stream", "spectrum"},
+                                    {"limits", nlohmann::json::array({limit_params(-35.0)})},
+                                    {"transducers", nlohmann::json::array({loss_params()})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 50).has_value());
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("transducers") && head["measure"].contains("limits");
+  });
+  ASSERT_TRUE(header.has_value());
+  auto const &measure = (*header)["measure"];
+  EXPECT_EQ(measure["transducers"]["factors"][0]["name"], "cable");
+  EXPECT_EQ(measure["transducers"]["factors"][0]["kind"], "loss");
+  EXPECT_TRUE(measure["transducers"]["warnings"].empty());
+  EXPECT_EQ((*header)["provenance"]["transducers"], "cable (loss)");
+  EXPECT_FALSE(measure["limits"]["passed"].get<bool>());
+  EXPECT_NEAR(measure["limits"]["lines"][0]["worst_margin"].get<double>(), -5.0, 3.0);
+}
+
+TEST_F(Server, TransducerFilesImportAndExportAndAStoredCorrectedTraceLoadsBack) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  int id = 200;
+  auto const ask = [&](std::string const &method, nlohmann::json params) {
+    params["device"] = device;
+    params["stream"] = "spectrum";
+    manager->request(client, request(++id, method, std::move(params)));
+    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+  };
+  auto const imported = ask("measure.transducer.import",
+                            {{"file", limit_file("# kind=antenna name=Horn 1\nf,db\n1,10\n1e10,10\n")}});
+  ASSERT_TRUE(imported.contains("result")) << imported.dump();
+  EXPECT_EQ(imported["result"]["transducers"][0]["name"], "Horn 1");
+  EXPECT_EQ(imported["result"]["transducers"][0]["kind"], "antenna");
+  auto const csv = ask("measure.transducer.export", {{"name", "Horn 1"}, {"format", "csv"}});
+  EXPECT_EQ(limit_file_text(csv["result"]["file"]), "# kind=antenna name=Horn 1\nf,db\n1,10\n1e+10,10\n");
+  auto const json = ask("measure.transducer.export", {{"name", "Horn 1"}});
+  auto const again = ask("measure.transducer.import",
+                         {{"file", limit_file(limit_file_text(json["result"]["file"]))}});
+  EXPECT_EQ(again["result"]["transducers"].size(), 1U) << again.dump(); // the same name replaces
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+                return head.contains("measure") && head["measure"].contains("transducers");
+              }).has_value());
+  // The corrected trace is in dBµV/m, the device's in dBm: its file still loads.
+  auto const stored = ask("measure.store", {{"slot", "MEM1"}});
+  ASSERT_TRUE(stored.contains("result")) << stored.dump();
+  auto const loaded = ask("measure.load", {{"slot", "MEM2"}, {"file", stored["result"]["file"]}});
+  EXPECT_TRUE(loaded.contains("result")) << loaded.dump();
+  auto const missing = ask("measure.transducer.export", {{"name", "nothing"}});
+  EXPECT_EQ(missing["error"]["message"], "the stream has no transducer nothing");
+  auto const broken = ask("measure.transducer.import", {{"file", limit_file("# kind=cable name=x\nf,db\n")}});
+  EXPECT_EQ(broken["error"]["message"], "the CSV header's kind is not loss, gain or antenna");
+}
+
+TEST_F(Server, AChainOfDisabledFactorsIsKeptForExportAndImport) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  auto off = loss_params();
+  off["enabled"] = false;
+  int id = 400;
+  auto const ask = [&](std::string const &method, nlohmann::json params) {
+    params["device"] = device;
+    params["stream"] = "spectrum";
+    manager->request(client, request(++id, method, std::move(params)));
+    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+  };
+  ASSERT_TRUE(ask("measure.set", {{"transducers", nlohmann::json::array({off})}}).contains("result"));
+  auto const exported = ask("measure.transducer.export", {{"name", "cable"}});
+  ASSERT_TRUE(exported.contains("result")) << exported.dump();
+  auto const imported = ask("measure.transducer.import", {{"file", limit_file("# kind=loss name=pad\nf,db\n1,1\n2,1\n")}});
+  ASSERT_TRUE(imported.contains("result")) << imported.dump();
+  EXPECT_EQ(imported["result"]["transducers"].size(), 2U) << imported.dump();
+}
+
+TEST_F(Server, ATransducerFileWithAMissingOrOutOfRangeNumberIsRefused) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  int id = 500;
+  for (std::string const row : {"100,", ",1", "100,1e999", "1e999,1"}) {
+    manager->request(client, request(++id, "measure.transducer.import",
+                                     {{"device", device}, {"stream", "spectrum"},
+                                      {"file", limit_file("# kind=loss name=x\nf,db\n1,1\n" + row + "\n")}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    EXPECT_EQ((*answer)["error"]["message"], "the CSV row is not f,db") << row;
+  }
+}
+
+TEST_F(Server, TheTransducerRevisionFollowsTheValuesAndNotTheNames) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  int id = 600;
+  auto const revision_of = [&](nlohmann::json const &factor) {
+    manager->request(client, request(++id, "measure.set",
+                                     {{"device", device}, {"stream", "spectrum"},
+                                      {"transducers", nlohmann::json::array({factor})}}));
+    EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
+    auto const header = wait_frame(*manager, client, [&factor](nlohmann::json const &head) {
+      return head.contains("measure") && head["measure"].contains("transducers") &&
+             head["measure"]["transducers"]["factors"][0]["name"] == factor["name"];
+    });
+    return header.has_value() ? (*header)["measure"]["transducers"]["revision"] : nlohmann::json{};
+  };
+  auto factor = loss_params();
+  auto const first = revision_of(factor);
+  factor["name"] = "renamed";
+  EXPECT_EQ(revision_of(factor), first);
+  factor["points"][0][1] = 11;
+  factor["name"] = "edited";
+  EXPECT_NE(revision_of(factor), first);
+}
+
+TEST_F(Server, TransducersAreNotOfferedOnAnSParameterStream) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:vna?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  manager->request(client, request(300, "measure.set",
+                                   {{"device", device}, {"stream", "s_parameters"},
+                                    {"transducers", nlohmann::json::array({loss_params()})}}));
+  auto const refused = wait_answer(*manager, client, 300);
+  ASSERT_TRUE(refused.has_value());
+  EXPECT_EQ((*refused)["error"]["message"], "transducers do not apply to an S-parameter stream");
+}
 
 TEST_F(Server, RippleImportParsesCsvAndExportReturnsTheTable) {
   ClientId const client = hello();

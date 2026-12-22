@@ -45,6 +45,32 @@ Build and run the offline tests with `cmake --build --preset native-linux-covera
 then `gcovr -r . --object-directory build/native-linux-coverage --exclude 'build/.*' --exclude '\.cpm-cache/.*' --exclude '.*/tests/.*' --exclude '.*/fuzz/.*' --exclude 'webui/.*' --html-details build/coverage/index.html --print-summary`.
 The HTML report lands in `build/coverage/index.html`; the web UI is measured by `npx vitest run --coverage --coverage.include='src/**'` from `webui/` (every source file counts, not only the loaded ones); the report lands in `webui/coverage/` (git-ignored).
 
+## Benchmark
+
+`bench/` measures the data path and is neither part of the default build nor a test:
+
+```sh
+cmake --build --preset native-linux-release --target rfbench_bench rfbench_plugin_sim
+build/native-linux/Release/rfbench_bench --seconds 3
+```
+
+It runs three cases — IQ blocks and a large trace replayed by the bench's own device (a prepared block, so no signal
+generator limits the rate) and the sim's `iq` stream — and prints MB/s, MS/s, frames/s, CPU time and C++ allocations per
+frame for each stage: the `DeviceRunner` with a consumer in the process, the frame encoder, `SendQueue`, and one and two
+WebSocket clients, the second time with one of them reading slowly. The WebSocket lines count the CPU time and
+allocations of the whole process, the clients included. `dropped` counts the frames missing by `sequence`.
+
+| Option | Says | Default |
+| --- | --- | --- |
+| `--seconds <s>` | the length of each measurement | 3 |
+| `--mode latest\|all` | the clients' delivery mode | `latest` |
+| `--block <n>` | complex samples per IQ block | 16384 |
+| `--points <n>` | points of each of the large trace's two channels | 100000 |
+| `--rate <values/s>` | pace the replay device, per channel; 0: as fast as possible | 0 |
+| `--device <address>` `--stream <id>` | one case on any device, e.g. `soapy:driver=lime`, instead of the three | — |
+| `--write <id>=<value>` | a setting of that device, repeatable | — |
+| `--plugins <dir>` | the plugin modules of `--device` | the build's `plugins/` |
+
 ## Fuzzing
 
 The preset `native-linux-fuzz` (clang 21, Debug, AddressSanitizer and UndefinedBehaviorSanitizer) builds the libFuzzer

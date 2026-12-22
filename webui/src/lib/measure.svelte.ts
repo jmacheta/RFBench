@@ -24,6 +24,7 @@ import {
   type RippleTableSetting,
   type StreamSettings,
   type TraceSetting,
+  type TransducerSetting,
 } from "./measure";
 import type { DecodedFrame } from "./protocol";
 import type { DeviceSession } from "./session.svelte";
@@ -350,6 +351,38 @@ export class MeasureState {
     const answer = await this.ask<{ file?: { base64: string } }>("measure.limit.export", { stream, id, format });
     if (answer?.file !== undefined) {
       download(answer.file.base64, `${id}.${format}`);
+    }
+  }
+
+  /**
+   * Imports a transducer file; the answer's effective factor list replaces the stored ones.
+   *
+   * @param stream the stream id
+   * @param file the file the Import input gave
+   *
+   * @return the request's promise
+   */
+  async importTransducers(stream: string, file: File): Promise<void> {
+    const answer = await this.ask<{ transducers?: TransducerSetting[] }>("measure.transducer.import", { stream, file: { base64: await encodeFile(file) } });
+    if (answer?.transducers !== undefined) {
+      const held = this.streams[stream] ?? emptySettings();
+      this.streams[stream] = { ...held, transducers: answer.transducers };
+    }
+  }
+
+  /**
+   * Exports one transducer factor under its name and the format's extension.
+   *
+   * @param stream the stream id
+   * @param name the factor's name
+   * @param format the file format, `json` or `csv`
+   *
+   * @return the request's promise
+   */
+  async exportTransducer(stream: string, name: string, format: "json" | "csv"): Promise<void> {
+    const answer = await this.ask<{ file?: { base64: string } }>("measure.transducer.export", { stream, name, format });
+    if (answer?.file !== undefined) {
+      download(answer.file.base64, `${name}.${format}`);
     }
   }
 

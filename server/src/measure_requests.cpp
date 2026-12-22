@@ -24,8 +24,23 @@
 
 namespace rfbench::server {
 namespace {
+bool s_parameter_stream(device::Schema const &schema, std::vector<device::Id> const &channels);
 
 constexpr double default_excursion = 6;
+
+/**
+ * A whole text as a number.
+ *
+ * @param text the text
+ * @param number where the value goes
+ *
+ * @return false for an empty text, trailing characters or a value out of the type's range
+ */
+template <typename Number>
+bool parse_number(std::string_view text, Number &number) {
+  auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+  return error == std::errc{} && end == text.data() + text.size();
+}
 // The protocol's six traces, numbered 1 to last_trace.
 constexpr std::int64_t last_trace = 6;
 constexpr std::int64_t max_average_count = 10000;
@@ -375,9 +390,7 @@ std::optional<measure::LimitSpec> parse_limit_csv(std::string const &text, std::
     double point_y = 0;
     auto const x_text = std::string_view{*it}.substr(0, comma);
     auto const y_text = std::string_view{*it}.substr(comma + 1);
-    const auto *const x_end = std::from_chars(x_text.data(), x_text.data() + x_text.size(), point_x).ptr;
-    const auto *const y_end = std::from_chars(y_text.data(), y_text.data() + y_text.size(), point_y).ptr;
-    if (x_end != x_text.data() + x_text.size() || y_end != y_text.data() + y_text.size()) {
+    if (!parse_number(x_text, point_x) || !parse_number(y_text, point_y)) {
       why = "the CSV row is not x,y";
       return std::nullopt;
     }
@@ -544,8 +557,7 @@ std::optional<measure::RippleTableSpec> parse_ripple_csv(std::string const &text
       auto const value = token.substr(separator + 1);
       if (key == "trace") {
         std::int64_t number = 0;
-        const auto *const end = std::from_chars(value.data(), value.data() + value.size(), number).ptr;
-        if (end != value.data() + value.size() || number < 1 || number > last_trace) {
+        if (!parse_number(value, number) || number < 1 || number > last_trace) {
           why = "the CSV header's trace is not within 1-6";
           return std::nullopt;
         }
@@ -583,11 +595,7 @@ std::optional<measure::RippleTableSpec> parse_ripple_csv(std::string const &text
     auto const first_text = std::string_view{*it}.substr(0, comma);
     auto const middle_text = std::string_view{*it}.substr(comma + 1, second - comma - 1);
     auto const last_text = std::string_view{*it}.substr(second + 1);
-    const auto *const from_end = std::from_chars(first_text.data(), first_text.data() + first_text.size(), band_from).ptr;
-    const auto *const to_end = std::from_chars(middle_text.data(), middle_text.data() + middle_text.size(), band_to).ptr;
-    const auto *const max_end = std::from_chars(last_text.data(), last_text.data() + last_text.size(), max).ptr;
-    if (from_end != first_text.data() + first_text.size() || to_end != middle_text.data() + middle_text.size() ||
-        max_end != last_text.data() + last_text.size()) {
+    if (!parse_number(first_text, band_from) || !parse_number(middle_text, band_to) || !parse_number(last_text, max)) {
       why = "the CSV row is not f1,f2,max";
       return std::nullopt;
     }
@@ -644,6 +652,229 @@ std::optional<std::vector<measure::RippleTableSpec>> parse_ripple_file(std::stri
   }
   fill_free_ids(imported, existing, "R");
   return imported;
+}
+
+constexpr std::array<std::pair<std::string_view, measure::TransducerKind>, 3> transducer_kinds{{
+    {"loss", measure::TransducerKind::loss},
+    {"gain", measure::TransducerKind::gain},
+    {"antenna", measure::TransducerKind::antenna},
+}};
+
+/**
+ * The protocol name of a transducer kind.
+ *
+ * @param kind the kind
+ *
+ * @return the name
+ */
+std::string kind_name(measure::TransducerKind kind) {
+  for (auto const &[name, value] : transducer_kinds) {
+    if (value == kind) {
+      return std::string{name};
+    }
+  }
+  return {};
+}
+
+/**
+ * One transducer factor of a measure.set `transducers` list or a factor file's JSON.
+ *
+ * @param json the factor object
+ * @param why the reason when it is refused
+ *
+ * @return the factor, or nullopt with why set
+ */
+std::optional<measure::TransducerSpec> parse_transducer(nlohmann::json const &json, std::string &why) {
+  measure::TransducerSpec factor;
+  std::string kind;
+  if (!json.is_object() || !read_string(json, "name", factor.name) || !read_string(json, "kind", kind) ||
+      !read_bool(json, "enabled", factor.enabled)) {
+    why = "a transducer must be an object with the transducer fields";
+    return std::nullopt;
+  }
+  auto const kind_found = lookup(transducer_kinds, kind);
+  if (!kind_found.has_value()) {
+    why = "transducer " + factor.name + ": kind is not loss, gain or antenna";
+    return std::nullopt;
+  }
+  factor.kind = kind_found.value();
+  if (auto const points = json.find("points"); points != json.end()) {
+    if (!points->is_array()) {
+      why = "transducer " + factor.name + ": points are not [Hz, dB] pairs";
+      return std::nullopt;
+    }
+    for (auto const &point : *points) {
+      if (!point.is_array() || point.size() != 2 || !point[0].is_number() || !point[1].is_number()) {
+        why = "transducer " + factor.name + ": points are not [Hz, dB] pairs";
+        return std::nullopt;
+      }
+      factor.points.push_back(measure::TransducerPoint{.f = point[0].get<double>(), .db = point[1].get<double>()});
+    }
+  }
+  return factor;
+}
+
+/**
+ * The JSON of one transducer factor: its `measure.set` fields, as the import answer and the JSON export carry them.
+ *
+ * @param factor the factor
+ *
+ * @return the object
+ */
+nlohmann::json transducer_answer_json(measure::TransducerSpec const &factor) {
+  nlohmann::json points = nlohmann::json::array();
+  for (auto const &point : factor.points) {
+    points.push_back(nlohmann::json{point.f, point.db});
+  }
+  return nlohmann::json{{"name", factor.name},
+                        {"enabled", factor.enabled},
+                        {"kind", kind_name(factor.kind)},
+                        {"points", std::move(points)}};
+}
+
+/**
+ * The CSV of one transducer factor: a `# kind=<kind> name=<name>` row, the `f,db` row and one row per point.
+ *
+ * @param factor the factor
+ *
+ * @return the file text
+ */
+std::string transducer_csv(measure::TransducerSpec const &factor) {
+  std::string out = "# kind=" + kind_name(factor.kind) + " name=" + factor.name + "\nf,db\n";
+  for (auto const &point : factor.points) {
+    out += std::format("{},{}\n", point.f, point.db);
+  }
+  return out;
+}
+
+/**
+ * One CSV transducer factor; the header's `name=` takes the rest of its row.
+ *
+ * @param text the file
+ * @param why the reason when it is refused
+ *
+ * @return the factor, or nullopt with why set
+ */
+std::optional<measure::TransducerSpec> parse_transducer_csv(std::string const &text, std::string &why) {
+  measure::TransducerSpec factor;
+  std::vector<std::string> const rows = csv_rows(text);
+  if (rows.empty() || !rows.front().starts_with("#")) {
+    why = "the CSV needs a header row";
+    return std::nullopt;
+  }
+  std::string header = rows.front().substr(1);
+  constexpr std::string_view name_key = "name=";
+  if (auto const found = header.find(name_key); found != std::string::npos) {
+    factor.name = header.substr(found + name_key.size());
+    header.resize(found);
+  }
+  std::string kind;
+  std::istringstream tokens{header};
+  for (std::string token; tokens >> token;) {
+    if (constexpr std::string_view kind_key = "kind="; token.starts_with(kind_key)) {
+      kind = token.substr(kind_key.size());
+    }
+  }
+  auto const kind_found = lookup(transducer_kinds, kind);
+  if (!kind_found.has_value()) {
+    why = "the CSV header's kind is not loss, gain or antenna";
+    return std::nullopt;
+  }
+  factor.kind = kind_found.value();
+  if (rows.size() < 2 || rows[1] != "f,db") {
+    why = "the CSV row is not f,db";
+    return std::nullopt;
+  }
+  for (auto it = rows.begin() + 2; it != rows.end(); ++it) {
+    auto const comma = it->find(',');
+    measure::TransducerPoint point;
+    std::string_view const row{*it};
+    if (comma == std::string::npos || !parse_number(row.substr(0, comma), point.f) ||
+        !parse_number(row.substr(comma + 1), point.db)) {
+      why = "the CSV row is not f,db";
+      return std::nullopt;
+    }
+    factor.points.push_back(point);
+  }
+  return factor;
+}
+
+/**
+ * The factors of a transducer file, JSON or CSV by its first non-blank byte; a factor without a name takes the lowest
+ * free `T<n>`.
+ *
+ * @param text the file
+ * @param existing the stream's factors, for the free names
+ * @param why the reason when the file is refused
+ *
+ * @return the imported factors, or nullopt with why set
+ */
+std::optional<std::vector<measure::TransducerSpec>> parse_transducer_file(
+    std::string const &text, std::vector<measure::TransducerSpec> const &existing, std::string &why) {
+  std::vector<measure::TransducerSpec> imported;
+  auto const first = text.find_first_not_of(" \t\r\n");
+  if (first != std::string::npos && (text[first] == '{' || text[first] == '[')) {
+    auto const json = nlohmann::json::parse(text, nullptr, false);
+    if (json.is_discarded()) {
+      why = "the file is not JSON";
+      return std::nullopt;
+    }
+    for (auto const &entry : json.is_array() ? json : nlohmann::json::array({json})) {
+      auto factor = parse_transducer(entry, why);
+      if (!factor.has_value()) {
+        return std::nullopt;
+      }
+      imported.push_back(std::move(factor.value()));
+    }
+  } else {
+    auto factor = parse_transducer_csv(text, why);
+    if (!factor.has_value()) {
+      return std::nullopt;
+    }
+    imported.push_back(std::move(factor.value()));
+  }
+  auto const used = [&existing, &imported](std::string const &name) {
+    return std::ranges::contains(existing, name, &measure::TransducerSpec::name) ||
+           std::ranges::contains(imported, name, &measure::TransducerSpec::name);
+  };
+  for (auto &factor : imported) {
+    for (std::size_t number = 1; factor.name.empty(); ++number) {
+      if (!used("T" + std::to_string(number))) {
+        factor.name = "T" + std::to_string(number);
+      }
+    }
+  }
+  return imported;
+}
+
+/**
+ * The `transducers` field of the `measure` header: the enabled factors, a revision that differs when their values do and
+ * why points have no value.
+ *
+ * @param chain the stream's factors
+ * @param warnings the correction's warnings
+ *
+ * @return the field
+ */
+nlohmann::json transducers_json(std::vector<measure::TransducerSpec> const &chain,
+                                std::vector<std::string> const &warnings) {
+  nlohmann::json factors = nlohmann::json::array();
+  constexpr std::size_t hash_step = 31;
+  std::size_t revision = 0;
+  auto const mix = [&revision](double value) { revision = (revision * hash_step) + std::hash<double>{}(value); };
+  for (auto const &factor : chain) {
+    if (factor.enabled) {
+      factors.push_back(nlohmann::json{{"name", factor.name}, {"kind", kind_name(factor.kind)}});
+      mix(static_cast<double>(factor.kind));
+      for (auto const &point : factor.points) {
+        mix(point.f);
+        mix(point.db);
+      }
+    }
+  }
+  return nlohmann::json{{"factors", std::move(factors)},
+                        {"revision", static_cast<std::uint32_t>(revision)},
+                        {"warnings", warnings}};
 }
 
 /**
@@ -1305,6 +1536,20 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
     }
     settings.time_domain = spec.value();
   }
+  if (auto const chain = params.find("transducers"); chain != params.end()) {
+    // The stream's transducer chain; check() refuses the factors' own rules.
+    if (!chain->is_array()) {
+      why = "transducers is not an array";
+      return std::nullopt;
+    }
+    for (auto const &entry : *chain) {
+      auto factor = parse_transducer(entry, why);
+      if (!factor.has_value()) {
+        return std::nullopt;
+      }
+      settings.transducers.push_back(std::move(factor.value()));
+    }
+  }
   if (!read_bool(params, "stop_on_fail", settings.stop_on_fail)) {
     why = "stop_on_fail is not a boolean";
     return std::nullopt;
@@ -1880,7 +2125,9 @@ std::optional<std::string> check_memory_file(device::Frame const &file, device::
     }
     bool const complex_file = std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
     bool const complex_raw = std::holds_alternative<std::vector<std::complex<float>>>(raw->data);
-    if (channel.unit != raw->unit || complex_file != complex_raw) {
+    bool const corrected =
+        std::ranges::contains(file.provenance, device::Id{"transducers"}, &std::pair<device::Id, device::Value>::first);
+    if ((channel.unit != raw->unit && !corrected) || complex_file != complex_raw) {
       return "the file's channels do not match the stream's";
     }
   }
@@ -2096,9 +2343,64 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
             }
           }
         }
+      } else if (method == "measure.transducer.import" || method == "measure.transducer.export") {
+        auto const held = entry.measures.find(key);
+        measure::Settings settings = held != entry.measures.end() ? held->second.settings() : measure::Settings{};
+        if (s_parameter_stream(entry.cache.schema, stream->channels)) {
+          why = "transducers do not apply to an S-parameter stream";
+        } else if (method == "measure.transducer.import") {
+          auto const bytes = file_bytes(params, why);
+          if (bytes.has_value() && bytes->size() > max_limit_file_bytes) {
+            why = "the file is too large";
+          } else if (bytes.has_value()) {
+            if (auto const parsed = parse_transducer_file(to_string(bytes.value()), settings.transducers, why);
+                parsed.has_value()) {
+              for (auto const &factor : parsed.value()) {
+                auto const same = std::ranges::find(settings.transducers, factor.name, &measure::TransducerSpec::name);
+                if (same != settings.transducers.end()) {
+                  *same = factor; // a factor whose name is held replaces it
+                } else {
+                  settings.transducers.push_back(factor);
+                }
+              }
+            }
+          }
+          if (why.empty()) {
+            if (auto refused = measure::check(settings, stream->channels, window); refused.has_value()) {
+              why = std::move(refused.value());
+            } else {
+              nlohmann::json factors = nlohmann::json::array();
+              for (auto const &factor : settings.transducers) {
+                factors.push_back(transducer_answer_json(factor));
+              }
+              result = nlohmann::json{{"transducers", std::move(factors)}};
+              if (held != entry.measures.end()) {
+                held->second.configure(std::move(settings));
+              } else if (measure::active(settings)) {
+                entry.measures.emplace(key, measure::Processor{std::move(settings)});
+              }
+            }
+          }
+        } else {
+          std::string name;
+          std::string format = "json";
+          auto const found = read_string(params, "name", name)
+                                 ? std::ranges::find(settings.transducers, name, &measure::TransducerSpec::name)
+                                 : settings.transducers.end();
+          if (found == settings.transducers.end()) {
+            why = "the stream has no transducer " + name;
+          } else if (!read_string(params, "format", format) || (format != "json" && format != "csv")) {
+            why = "format is not json or csv";
+          } else {
+            std::string const file = format == "json" ? transducer_answer_json(*found).dump() : transducer_csv(*found);
+            result = nlohmann::json{{"file", device::to_json(device::Value{to_bytes(file)})}};
+          }
+        }
       } else if (auto settings = parse_settings(params, why); settings.has_value()) {
         measure::chain_markers(settings.value()); // the peak chain rule
-        if (auto refused = measure::check(settings.value(), stream->channels, window); refused.has_value()) {
+        if (!settings->transducers.empty() && s_parameter_stream(entry.cache.schema, stream->channels)) {
+          why = "transducers do not apply to an S-parameter stream";
+        } else if (auto refused = measure::check(settings.value(), stream->channels, window); refused.has_value()) {
           why = std::move(refused.value());
         } else {
           // The answer carries the effective marker list, the chain rule applied.
@@ -2208,8 +2510,21 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
   auto const result =
       held->second.process(frame, entry.cache.schema, entry.cache.settings_sequence, &memory);
   if (!result.has_value()) {
-    memory.last = measure::Memory::Slot{.frame = frame};
-    return nullptr;
+    // A frame layer 2 does not process still goes out corrected: a partial sweep must not show the raw levels.
+    auto const corrected = held->second.correct(frame, entry.cache.schema);
+    auto const &chain = held->second.settings().transducers;
+    memory.last = measure::Memory::Slot{.frame = corrected.frame};
+    if (!corrected.applied) {
+      return nullptr;
+    }
+    nlohmann::json header{{"measure",
+                           {{"traces", nlohmann::json::array()},
+                            {"markers", nlohmann::json::array()},
+                            {"transducers", transducers_json(chain, corrected.warnings)}}}};
+    if (input_extra.is_object()) {
+      header.update(input_extra);
+    }
+    return std::make_shared<std::string const>(device::encode_frame(*corrected.frame, entry.id, header));
   }
   // The stop on fail: a failing frame of a stream that asks for it stops the device's continuous run.
   if (auto const &limits = result->limits; limits.has_value() && !limits->passed &&
@@ -2222,6 +2537,11 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
   memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .processed = configured,
                                       .delay = result->delay};
   auto header = measure_header(result.value());
+  if (std::ranges::contains(result->frame->provenance, device::Id{"transducers"},
+                            &std::pair<device::Id, device::Value>::first)) {
+    header["measure"]["transducers"] =
+        transducers_json(held->second.settings().transducers, result->transducer_warnings);
+  }
   if (input_extra.is_object()) {
     header.update(input_extra);
   }

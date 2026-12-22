@@ -55,6 +55,9 @@ Every C++ component has the same layout:
   cmake/                  only when the project needs its own helpers
 ```
 
+`bench/` is the exception to the layout: the data path benchmark, its own replay device and no tests, built only on
+request ([building and testing](development/building_and_testing.md#benchmark)).
+
 webui keeps npm's own layout: its tests run through the npm scripts (Vitest in `src/lib/`, Playwright in `e2e/`) and
 moving them into `tests/` would fight the npm and Playwright configuration for no gain.
 
@@ -69,6 +72,18 @@ moving them into `tests/` would fight the npm and Playwright configuration for n
 - The core applies no limits of its own: whatever the device can be set to, a write attempts. The device protects itself.
   Rules of the test bench (levels on receiver inputs, outputs off after tests) live in the test code
   ([hardware bench](development/hardware_bench.md)).
+
+## Data path
+
+A frame is never changed once the plugin has delivered it, and it is passed on by shared ownership:
+
+- The plugin fills the `Frame`'s own vectors and moves the frame into `Sink::frame`; the `DeviceRunner` moves it into a
+  `std::shared_ptr<Frame const>`, so the owner reads the very memory the plugin filled and may keep it past the callback.
+- The server encodes a frame once, into an immutable `std::shared_ptr<std::string const>` that every client's send queue
+  holds; only a client with layer-2 settings gets an encoding of its own. The channel data is copied whole into it (the
+  wire is little-endian float32, the layout of the supported hosts); JSON holds the header only.
+- A slow client fills only its own send queue, which is bounded ([protocol](protocol.md#delivery)); the device thread
+  never waits for a client.
 
 ## Layer 2: measurement
 

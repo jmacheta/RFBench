@@ -124,7 +124,7 @@ The core is independent of civetweb: the tests exercise it with in-memory client
 namespace rfbench::server {
 using ClientId = std::string;                       // "c1", "c2", ... (returned by hello)
 
-using EncodedFrame = std::shared_ptr<std::string const>;   // device::encode_frame output, shared by all clients
+using EncodedFrame = std::shared_ptr<std::string const>;   // device::encode_frame output, immutable, shared by all clients
 using Outgoing = std::variant<nlohmann::json, EncodedFrame>;
 
 class SendQueue {                                   // one per client; thread safe
@@ -172,7 +172,8 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
 - **Host.** One per open attempt, created before `Driver::open` with the device id the manager assigns at that moment.
   `log` is thread safe: it takes the manager mutex and queues `device.log` (levels `debug` and above; `trace` stays in the server log) to that device's watchers; during `open` it goes to
   the client that asked to open. `data_directory()` creates `$XDG_DATA_HOME/rfbench/<plugin>` on first call.
-- **Delivery modes.** The server implements `latest` and `none` and treats `all` as `latest`.
+- **Delivery modes.** `latest`, `all` and `none` are kept per client and stream by the client's `SendQueue`
+  (doc/protocol.md#delivery).
 - **Discovery.** `devices.discover` runs one task per driver on the pool with one shared 5 s deadline; the answer is sorted by plugin (the address up to `:`), then label, then address, not in the order the tasks finished, and `devices.list` is sorted the same way.
 - **Device manager.** Clients are held by `std::shared_ptr`; a `done` callback captures a `std::weak_ptr` and drops the
   response when the client is gone. One mutex guards the table of open devices, the control holders, the watcher sets and the per-device
@@ -201,9 +202,11 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
   (client, stream), whichever comes first, kept independently of the processor's settings and dropped with them on
   unwatch or disconnect (doc/measurement.md#memory-traces). The entry also keeps the device's last frame per stream,
   the raw one, which the `measure.load` check reads the channel units and complex flags from.
-- **Send queue per client.** A text queue (never dropped) and, per (device, stream), one frame slot: a newer frame replaces
-  the unsent one; `all` is treated as `latest` (Delivery modes above). A new `device.values` is merged per id into the queued
-  one only when that is the last queued text message of the same device. The sender thread waits on a condition variable, sends text messages first in order, then the frame slots,
+- **Send queue per client.** A text queue (never dropped) and, per (device, stream) with waiting frames, a frame queue:
+  `latest` holds one frame, which a newer one replaces; `all` holds up to `SendQueue::all_max_frames` (1024) frames and
+  `all_max_bytes` (64 MiB) and drops the oldest. `pop` takes one frame of the stream at the front and moves the stream to
+  the back. A push never waits, so a client that reads slowly costs the device thread nothing. A new `device.values` is merged per id into the queued
+  one only when that is the last queued text message of the same device. The sender thread waits on a condition variable, sends text messages first in order, then the frames,
   with `mg_websocket_write`. A `device.values` caused by a write is queued before the write's response because the runner
   emits it before calling `done`.
 - **Open.** Before calling `Driver::open` the manager returns the id of the open device when the address is open, or when

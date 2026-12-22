@@ -127,6 +127,10 @@ std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line,
                                                           std::vector<Readout> const &markers, std::string const &channel_id,
                                                           std::string &reason) {
   if (line.reference == "ref_level") {
+    if (provenance_of(frame, "transducers") != nullptr) {
+      reason = "the reference level does not include the transducers";
+      return std::nullopt;
+    }
     auto const level = number_of(frame, schema, "spectrum.ref_level");
     if (!level.has_value()) {
       reason = "no reference level in the provenance";
@@ -167,17 +171,23 @@ std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line,
  * @param shift_x the reference's x offset
  * @param shift_y the reference's y offset
  *
- * @return false when no point fell inside the line's x range
+ * @return false, with the reason in `out`, when the line gives no verdict: no point fell inside its x range, or a point
+ * there has no value and none fails
  */
 bool scan_points(LimitResult &out, LimitSpec const &line, device::Channel const &channel, SFormat format,
                  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the x values and the levels are different axes; a wrapper type adds noise
                  std::vector<double> const &coords, std::vector<double> const &levels, double shift_x, double shift_y) {
   bool evaluated = false;
   bool failed = false;
+  bool gap = false; // a point inside the line's x range without a value
   std::size_t last_failure = coords.size();
   for (auto [point, at_x] : enumerate(coords)) {
     auto const level = point_level(channel, static_cast<std::size_t>(point), format, levels);
     if (!level.has_value()) {
+      if (auto const *values = std::get_if<std::vector<float>>(&channel.data);
+          values != nullptr && std::isnan((*values)[static_cast<std::size_t>(point)])) {
+        gap = gap || line_level(line, at_x - shift_x).has_value();
+      }
       continue;
     }
     auto const line_y = line_level(line, at_x - shift_x);
@@ -206,6 +216,14 @@ bool scan_points(LimitResult &out, LimitSpec const &line, device::Channel const 
     last_failure = static_cast<std::size_t>(point);
   }
   out.passed = !failed;
+  if (gap && !failed) {
+    // A line not checked everywhere gives no PASS.
+    out.reason = "the trace has no value at points of the line";
+    return false;
+  }
+  if (!evaluated) {
+    out.reason = "the line's x range holds no trace point";
+  }
   return evaluated;
 }
 
@@ -318,7 +336,6 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
       levels = unwrapped_phase(channel);
     }
     if (!scan_points(out, line, channel, format, coords, levels, shift_x, shift_y)) {
-      out.reason = "the line's x range holds no trace point";
       continue;
     }
     out.evaluated = true;

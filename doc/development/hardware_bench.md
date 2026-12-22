@@ -12,8 +12,8 @@ Hardware tests may use them freely within the rules below.
 | Tektronix RSA507A (tracking generator) | USB (vendor library `libRSA_API.so`) | USB `0699:a500` | **not attached now**; when attached: tracking generator → 30 dB attenuator → RF input, and its advanced tests run with `rsa_loopback_30db` |
 | LibreCAL | USB serial (the `librecal` plugin) | USB `1209:4122`, product `LibreCAL`, fw 0.3.0, 4 ports | LibreCAL port 1 and port 2 are cabled to the LibreVNA's port 1 and port 2. Tests send queries and switch standards only, and end with all ports `none` ([librecal.md](../plugins/librecal.md)) |
 | LibreVNA | USB (`1209:4121`, the plugin speaks the device protocol with libusb, no GUI) | | cabled to the LibreCAL (port 1 → port 1, port 2 → port 2); the `librevna_thru` tests need port 1 → 3 dB attenuator → port 2 instead |
-| LimeSDR-USB (LimeSuite 23.11, SoapySDR 0.8.1) | USB 3.0 (SoapySDR `driver=lime`) | USB `1d50:6108`, serial `0009070602503135` | **attached, receive only**; an FM antenna on `LNAW`. Nothing transmits; the plugin never sets up TX |
-| LibreSDR (AD9363, Pluto-compatible firmware) | USB (libiio, SoapySDR `driver=plutosdr`) and Ethernet through a USB adapter (RTL8153, host side `192.168.1.20/24`) | USB `0456:b673`, shows as ADALM-PLUTO; Ethernet `libre.local` (192.168.1.10). The soapy plugin opens it as `soapy:driver=plutosdr,uri=usb:…` or `…,uri=ip:…` ([soapy.md §6a](../plugins/soapy.md)) | attached; an antenna on RX1A; TX1/TX2 end in attenuators with nothing behind them (LO leakage there is harmless). It transmits only under rule 2 |
+| LimeSDR-USB (LimeSuite 23.11, SoapySDR 0.8.1) | USB 3.0 (SoapySDR `driver=lime`) | USB `1d50:6108`, serial `0009070602503135` | **attached, receive only**; all RX inputs are terminated. Nothing transmits; the plugin never sets up TX |
+| LibreSDR (AD9363, Pluto-compatible firmware) | USB (libiio, SoapySDR `driver=plutosdr`) and Ethernet through a USB adapter (RTL8153, host side `192.168.1.20/24`) | USB `0456:b673`, shows as ADALM-PLUTO; Ethernet `libre.local` (192.168.1.10). The soapy plugin opens it as `soapy:driver=plutosdr,uri=usb:…` or `…,uri=ip:…` ([soapy.md §6a](../plugins/soapy.md)) | attached; TX1A → 25 dB attenuator → RX1A (`libresdr_loopback_25db`), so `libresdr_antenna` does not hold now; the other TX ports end in attenuators with nothing behind them (LO leakage there is harmless). It transmits only under rule 2 |
 
 Serial ports change names between boots. Identify a port only by its USB identity in
 `/sys/class/tty/ttyACM*/device/../{idVendor,idProduct,product}`. The LibreCAL (product `LibreCAL`) is a
@@ -53,14 +53,15 @@ instrument.
   attached: they check discovery, open, read, write and read-back, frames with the right shape, close and re-open, and
   timing. They assert nothing about what the RF input sees (no peak, no level, no noise-floor value); a sweep's own
   stimulus stays within rule 3 and no other output is switched on — except the LibreVNA generator test,
-  which switches the generator on at −30 dBm and off again at its end.
+  which switches the generator on at −30 dBm and off again at its end. The LimeSDR's tests read its terminated inputs and
+  the chip's internal digital test signal; nothing leaves the chip.
 - **Advanced** tests carry the label `hardware_rf` (and `hw_long` where they are long). They measure over a known RF path
   and run only when `RFBENCH_RF_SETUP` — a comma-separated list of setup names — names the setup they need; otherwise
   they skip with a message naming it.
 
 ```
 RFBENCH_HARDWARE=1 ctest --preset native-linux -L '^hardware$' --output-on-failure    # basic tier
-RFBENCH_HARDWARE=1 RFBENCH_RF_SETUP=tinysa_antenna,lime_fm_antenna,libresdr_antenna,librevna_thru \
+RFBENCH_HARDWARE=1 RFBENCH_RF_SETUP=tinysa_antenna \
   ctest --preset native-linux -L hardware_rf --output-on-failure                      # advanced tier
 ```
 
@@ -80,11 +81,11 @@ name says which devices and cables it means:
 | `librevna_thru` | the LibreVNA's port 1 through a 3 dB attenuator to port 2 | `ALibreVnaMeasuresTheThruOfPortOneToPortTwo`, `ALibreVnaPowerSweepOfTheThruStaysFlat`, `ALibreVnaSignalIdMovesTheImageLines`, `ALibreVnaThruDividedByItsStoredMemoryReadsZero` (the server's layer 2, `server/tests/hw_measure.cpp`) |
 | `librevna_librecal` | the LibreVNA's port 1 on the LibreCAL's port 1 and port 2 on port 2 | `HwCalibration.TheCorrectedStandardsAgreeWithTheFactoryCoefficients` (the server's calibration at −20 dBm, `server/tests/hw_measure.cpp`; with `RFBENCH_CAL_FIXTURE=<path>` it also writes the calibration it made) |
 | `libresdr_antenna` | an antenna on the LibreSDR's RX1A | `APlutoSdrTracesAWindowWiderThanOneCapture` |
-| `lime_fm_antenna` | an FM antenna on the LimeSDR's `LNAW` | `ALimeSdrTraceFrameAcrossTheFmBand`, `ALimeSdrTracesAWindowWiderThanOneCapture` |
+| `libresdr_loopback_<dB>db` (dB ≥ 20) | the LibreSDR's TX1A through a <dB> dB attenuator into its own RX1A | none yet |
 
-On this bench the fitted cabling is the antennas on the tinySA, the LimeSDR's `LNAW` and the LibreSDR's RX1A, and the
+On this bench the fitted cabling is the antenna on the tinySA, the LibreSDR's TX1A through 25 dB into its RX1A, and the
 LibreVNA's ports 1 and 2 on the LibreCAL's ports 1 and 2:
-`RFBENCH_RF_SETUP=tinysa_antenna,lime_fm_antenna,libresdr_antenna,librevna_librecal`; `librevna_thru` is added when the thru is fitted
+`RFBENCH_RF_SETUP=tinysa_antenna,libresdr_loopback_25db,librevna_librecal`; `librevna_thru` replaces `librevna_librecal` when the thru is fitted
 instead of the LibreCAL. The FSH carries the thru on `fsh_input_10db`. An advanced test runs with its instrument's setup names added to the value — `rsa_loopback_30db` for the RSA's, `fsh_input_10db` for the FSH's.
 
 Addresses stay variables: `RFBENCH_FSH_HOST` (default none: the FSH tests skip; on this bench `192.168.11.117`). Devices

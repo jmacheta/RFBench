@@ -38,7 +38,7 @@ Each client keeps its own layer-2 settings and state per (device, trace stream):
 sources, average counts and math, the peak excursion, the markers, the places of markers that do not track, the running
 average or hold of every trace, the memory slots ([Memory traces](#memory-traces)), the
 [measurement](#measurements), the [limit lines](#limit-lines) and the [ripple tables](#ripple-limits), the
-[smoothing](#smoothing) and the [group delay aperture](#group-delay). Two browser tabs on one device
+[smoothing](#smoothing), the [group delay aperture](#group-delay) and the [transducer chain](#transducers). Two browser tabs on one device
 are two users at two screens: one tab's reset or average count never changes what the other sees, and nothing a watcher
 does touches the controller's view. The state is dropped when the client unwatches the device or disconnects; the client
 sends its settings again after a new watch.
@@ -104,6 +104,48 @@ the results of its traces: one channel per non-blank trace, in trace-number orde
 (a source appears twice when two traces share it), and then the stream's channels that no non-blank trace sources, raw
 and in schema order — so a channel the views draw without a trace (an S-parameter of a VNA) is still there. The
 `measure` header carries one entry per non-blank trace with its counts ([Results](#results)).
+
+## Transducers
+
+A stream carries a chain of up to 8 transducer factors, `{name, enabled, kind, points}`: `name` non-empty and unique,
+`points` 2–1024 `[Hz, dB]` pairs with frequencies ascending above 0, `kind` one of
+
+| Kind | For | The level |
+| --- | --- | --- |
+| `loss` | a cable, LISN or attenuator | plus the factor |
+| `gain` | a preamplifier | minus the factor |
+| `antenna` | an antenna factor in dB(1/m); at most one enabled | converted to dBµV (50 Ω), plus the factor, unit `dBµV/m` |
+
+The chain corrects the device's frame **before anything else reads it**: holds, averages, trace math, markers, limit
+lines, measurements and memory stores all see corrected values. It applies to the real channels of a 1-D frame, at each
+point of a Hz axis or, in zero span (x in s), at the center frequency of the provenance (`spectrum.center`). A frame
+layer 2 does not process (incomplete, or older than the last write) is corrected too. S-parameter streams take no chain.
+
+- **Interpolation** is linear in dB over log f; the factors of all enabled entries add, each on its own grid.
+- **No invented values.** Where any enabled table has no value at a frequency, the point is NaN and draws as a gap,
+  with the warning `points outside the transducer tables have no value`. A zero-span frame without a center frequency
+  (`no center frequency in the provenance`) and a unit the chain cannot correct — for an antenna factor anything but
+  dBm, dBµV, dBmV, dBV, V and W; otherwise anything but a dB unit, V and W (`the transducers do not apply to the unit X`)
+  — give NaN everywhere.
+- **Consumers of a point without a value:** markers and peak searches skip it (an `x` marker on it is not found, with
+  `the trace has no value here`; an N dB down that reaches it finds nothing), and the peak excursion treats it as the end
+  of the trace. A measurement whose windows (channel, adjacent, noise or gate; the whole frame for OBW, burst and AM)
+  hold such a point is refused with `the trace has points without a value`; harmonics, TOI and the peak table pass over
+  such points with the warning `points without a value are skipped`, and a harmonic or IM3 product searched only there
+  reads `no value`. A limit line with such a point inside its x range, or a ripple table with one inside a band, gives
+  no verdict unless it fails elsewhere (`the trace has no value at points of the line`, `… of the table`).
+- **Field strength.** With the unit `dBµV/m`, channel power, ACLR, CNR, TOI and the gated measurement are refused
+  (`a power in 50 ohm is not defined for a field strength in dBµV/m`).
+- **The reference level** stays the device's: a line relative to `ref_level` is not evaluated while the chain applies,
+  and the plots and the waterfall fit their level axis to the corrected data instead of the device's.
+- **Changing** the enabled factors' kinds or points restarts the averages and holds; a `view` trace and the memory
+  traces keep the values and unit they were computed with.
+- A device's own transducer correction (`correction.transducer` in the provenance) stays on and is shown beside this
+  chain.
+
+The corrected frame's provenance carries `transducers`, the enabled factors as `name (kind), …` — so the provenance
+line, the CSV export header and the memory files name the chain — and the `measure` header carries
+[`transducers`](protocol.md#layer-2).
 
 ## Trace processing
 
@@ -381,7 +423,8 @@ it:
   `Ta + Tb` in power against it, or `MEM1`–`MEM4` — `Ta − MEMn` against the slot. The math runs after the trace's own
   processing, on real channels only; a complex channel carries the reason `the trace math does not apply to a complex
   channel` in the entry's `math_reason`. A trace target that is blank or whose source left the stream carries
-  `trace N delivers no channel`; a memory target follows the rules below.
+  `trace N delivers no channel`; a trace target in another unit than the trace's (a `view` frozen before an antenna
+  factor was applied) carries `the units of the two traces differ`; a memory target follows the rules below.
 - the stream's `memory_math`: the slot (MEM1–MEM4) or none, on the whole displayed live trace. It runs after the
   per-trace math; the operation follows the channel:
 
@@ -890,7 +933,7 @@ its file travels with the answer of its store or load.
 
 Processing runs in the device's frame event, for every frame the runner delivers (so averages and holds include the
 frames a `latest` delivery drops), under the server's manager mutex: per client with settings, one pass over the points
-of every processing trace's source channel, one pass per channel for the trace math when it is on, one per marker, one
+of every processing trace's source channel, one per point and enabled [transducer factor](#transducers), one pass per channel for the trace math when it is on, one per marker, one
 per [limit line](#limit-lines), one per [ripple table](#ripple-limits), one per complex channel for the
 [smoothing](#smoothing) and the group delay when a processor runs, one zero-padded FFT per complex channel for the
 [time domain](#time-domain) when its mode is other than `off`, and one frame encoding. The `delay` arrays of a VNA

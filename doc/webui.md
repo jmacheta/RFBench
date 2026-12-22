@@ -23,6 +23,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   CTest passes the path of `rfb` in `RFBENCH_RFB` (`$<TARGET_FILE:rfb>`) and the built web UI directory in
   `RFBENCH_WEBUI_DIR`; Playwright's `webServer`
   starts `$RFBENCH_RFB serve --port 18080 --webui $RFBENCH_WEBUI_DIR`, which loads the sim plugin from `rfb`'s `plugins/`.
+  Specs that need a server of their own start it on a fixed port between 18180 and 18980. `RFBENCH_PORT` replaces 18080
+  and moves those ports by the same amount, so runs at the same time set it at least 1000 apart; a spec whose port is
+  taken fails at once.
 
 ## Screens
 
@@ -281,7 +284,13 @@ Nothing is device-specific: it works on every trace stream.
   the frame's x unit, the y, and a remove button; **+ Add point** adds a row), **Export JSON** and **Export CSV** buttons
   (`measure.limit.export`, the file downloads), and the section's **Stop on fail** switch (`stop_on_fail` of
   `measure.set`: a failing frame stops the device's run; the verdicts live on the plot's badge and the readout
-  corner). Below it the **Ripple** section (doc/measurement.md#ripple-limits): **+ Add table** (up to eight tables), an
+  corner). Below it, on streams that are no S-parameter stream, the **Transducers** section
+  (doc/measurement.md#transducers): **+ Add factor** (a 0 dB loss across the window), **Import…** (a JSON or CSV file,
+  `measure.transducer.import`), and one collapsible section per factor — its name, kind and point count, an apply
+  switch and a trash — and inside: the name, the kind, a point table (frequency in an SI text field, factor in dB),
+  **+ Add point**, **Export JSON** and **Export CSV** (`measure.transducer.export`). The chain's warnings show under the
+  list and in the provenance line, which also names the factors; while the chain applies, the plots and the waterfall fit
+  their level axis to the data and a line relative to the reference level is not drawn. Below it the **Ripple** section (doc/measurement.md#ripple-limits): **+ Add table** (up to eight tables), an
   **Import** button (`measure.ripple.import`), and one collapsible section per table — its name, a summary of readable
   labels (`T1 · Log mag · 2 bands`), a trash — and inside: the name, the trace (`T1`–`T6`), the format, one row per band
   (the edges in SI text fields of the frame's x unit, the max in the unit the report carries — the format's unit on a complex channel, the trace's channel unit on a real one — and a remove button; **+ Add band**
@@ -687,6 +696,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `limits.spec.ts`, on its own server (port 18970, `sim:analyzer`) — the Measure chip's Limit lines section: an upper
   line under the sim's tone shows the `FAIL` badge and draws the line, moved above the tone the badge shows `PASS`, an
   imported CSV file appears as a line of the list, and stop on fail stops the sweep and says which line failed;
+  `transducers.spec.ts`, on its own server (port 19130, `sim:analyzer`) — the Measure chip's Transducers section: an
+  added factor is named in the provenance line, a table covering part of the window warns, and an imported antenna factor
+  turns the axis into dBµV/m, with `transducers-light.png` and `transducers-dark.png` of the plot, and edited factors
+  move the axis while a leading gap leaves Autoscale a finite range;
   `vna-formats.spec.ts`, on its own server (port 18980, `sim:vna`) — smoothing flattens the drawn log magnitude, a phase
   limit line shows its `FAIL` and its `PASS` badge, a ripple band shows its bracket (`data-bands`) and the `ripple`
   badge's result and loses the bracket in another format, the marker reads its impedance in the Smith chart's corner,

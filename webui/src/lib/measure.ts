@@ -348,6 +348,35 @@ export interface StreamSettings {
   delay_aperture?: number; // the group delay aperture's value; 2 by default
   delay_aperture_unit?: "pts" | "hz"; // points either side or a frequency span; `pts` by default
   stop_on_fail?: boolean; // a failing frame stops the device's continuous run
+  transducers?: TransducerSetting[]; // the transducer chain applied to the trace; none when unset
+}
+
+export type TransducerKind = "loss" | "gain" | "antenna";
+
+/** One transducer factor as `measure.set` takes it: the points are [Hz, dB], ascending in Hz. */
+export interface TransducerSetting {
+  name: string;
+  enabled?: boolean; // true when unset
+  kind: TransducerKind;
+  points: [number, number][];
+}
+
+/**
+ * The next factor of the chain: a 0 dB loss across the window, named by the lowest free `T<n>`.
+ *
+ * @param factors the factors
+ * @param from the window's first frequency, Hz
+ * @param to its last frequency, Hz
+ *
+ * @return the factor
+ */
+export function newTransducer(factors: TransducerSetting[], from: number, to: number): TransducerSetting {
+  let number = 1;
+  while (factors.some((factor) => factor.name === `T${number}`)) {
+    number++;
+  }
+  const low = Math.max(from, 1); // the table interpolates over log f
+  return { name: `T${number}`, enabled: true, kind: "loss", points: [[low, 0], [Math.max(to, low + 1), 0]] };
 }
 
 /**
@@ -1014,6 +1043,7 @@ export interface MeasureHeader {
   unwrap?: Record<string, (number | string)[]> | null; // the unwrapped phase of every complex channel, in °
   time_domain?: TimeDomainReadout | null; // the time domain's result, present only when the mode is other than `off`
   time_gate?: { start: number; stop: number } | null; // the gate's interval in s, present only when the gate is on
+  transducers?: { factors: { name: string; kind: TransducerKind }[]; revision?: number; warnings: string[] } | null; // present while the chain applies
 }
 
 /**
@@ -1900,6 +1930,10 @@ export function measureSegments(measure: MeasureHeader | null): string[] {
   }
   if (measure.device_trace_mode !== undefined) {
     segments.push(`on device ${measure.device_trace_mode.replace("_", " ")}`);
+  }
+  const chain = measure.transducers;
+  if (chain !== null && chain !== undefined) {
+    segments.push(`transducers ${chain.factors.map((factor) => factor.name).join(", ")}`, ...chain.warnings);
   }
   return segments;
 }

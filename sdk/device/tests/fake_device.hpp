@@ -90,7 +90,12 @@ public:
     add(Entry{.kind = "values", .number = settings_sequence, .values = std::move(values)});
   }
 
+  std::function<void(Frame const &)> on_frame; // a test hook: looks at the delivered frame
+
   void frame(std::shared_ptr<Frame const> frame) override {
+    if (on_frame) {
+      on_frame(*frame);
+    }
     add(Entry{.kind = "frame", .number = frame->sequence, .text = frame->stream});
   }
 
