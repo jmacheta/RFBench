@@ -202,8 +202,8 @@
         })),
       ],
       axes: [
-        { label: data.xUnit, grid: { stroke: grid }, ticks: { stroke: axis_color } },
-        { label: data.series[0]?.unit ?? "", size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color } },
+        { label: data.xUnit, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
+        { label: data.series[0]?.unit ?? "", size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
       ],
     };
   }
