@@ -1,5 +1,5 @@
-// The per-client send queue: text messages are never dropped and device.values of one device are merged per id; per
-// (device, stream) the newest frame waits and a stream set to "none" is dropped.
+// The per-client send queue: text messages are never dropped, go before frames and device.values of one device are
+// merged per id; per (device, stream) the frames wait by the stream's delivery mode.
 
 #include <algorithm>
 #include <chrono>
@@ -83,14 +83,21 @@ void SendQueue::push_frame(std::string const &device, device::Id const &stream, 
   if (mode == stream_modes.end() || mode->second == "none") {
     return; // the client does not want this stream
   }
-  for (auto &waiting : frames) {
-    if (waiting.device == device && waiting.stream == stream) {
-      waiting.bytes = std::move(frame); // latest: a newer frame replaces the unsent one
-      cv.notify_one();
-      return;
-    }
+  auto found = std::ranges::find_if(
+      waiting, [&](Waiting const &one) { return one.device == device && one.stream == stream; });
+  if (found == waiting.end()) {
+    found = waiting.insert(waiting.end(), Waiting{.device = device, .stream = stream, .frames = {}});
   }
-  frames.push_back(Frame{.device = device, .stream = stream, .bytes = std::move(frame)});
+  if (mode->second == "latest") {
+    found->frames.clear(); // a newer frame replaces the unsent one
+    found->bytes = 0;
+  }
+  found->bytes += frame->size();
+  found->frames.push_back(std::move(frame));
+  while (found->frames.size() > 1 && (found->frames.size() > all_max_frames || found->bytes > all_max_bytes)) {
+    found->bytes -= found->frames.front()->size();
+    found->frames.pop_front(); // the jump in the frames' sequence tells the client
+  }
   cv.notify_one();
 }
 
@@ -102,7 +109,7 @@ void SendQueue::set_streams(std::string const &device, std::map<device::Id, std:
     }
     stream_modes[{device, stream}] = mode;
     if (mode == "none") {
-      std::erase_if(frames, [&](Frame const &frame) { return frame.device == device && frame.stream == stream; });
+      std::erase_if(waiting, [&](Waiting const &one) { return one.device == device && one.stream == stream; });
     }
   }
 }
@@ -115,7 +122,8 @@ bool SendQueue::wants(std::string const &device, device::Id const &stream) const
 
 std::optional<Outgoing> SendQueue::pop(std::chrono::milliseconds timeout) {
   std::unique_lock lock{mutex};
-  cv.wait_for(lock, timeout, [this] { return closed || !text.empty() || !frames.empty(); });
+  auto const has_frame = [](Waiting const &one) { return !one.frames.empty(); };
+  cv.wait_for(lock, timeout, [&] { return closed || !text.empty() || std::ranges::any_of(waiting, has_frame); });
   if (closed) {
     return std::nullopt;
   }
@@ -124,12 +132,19 @@ std::optional<Outgoing> SendQueue::pop(std::chrono::milliseconds timeout) {
     text.pop_front();
     return out;
   }
-  if (frames.empty()) {
-    return std::nullopt; // the wait ran out
+  // One frame per stream in turn, so that a full "all" queue starves no other stream.
+  for (std::size_t looked = 0; looked < waiting.size(); ++looked) {
+    std::size_t const at = (turn + looked) % waiting.size();
+    Waiting &one = waiting[at];
+    if (has_frame(one)) {
+      EncodedFrame frame = std::move(one.frames.front());
+      one.frames.pop_front();
+      one.bytes -= frame->size();
+      turn = at + 1;
+      return Outgoing{std::move(frame)};
+    }
   }
-  Frame next = std::move(frames.front());
-  frames.pop_front();
-  return Outgoing{std::move(next.bytes)};
+  return std::nullopt; // the wait ran out
 }
 
 void SendQueue::close() {
@@ -137,7 +152,7 @@ void SendQueue::close() {
     std::scoped_lock const lock{mutex};
     closed = true;
     text.clear();
-    frames.clear();
+    waiting.clear();
   }
   cv.notify_all();
 }

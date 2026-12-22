@@ -60,20 +60,6 @@ ping still answers): once idle, once at the test fixture's reopen after a networ
 mode switch. No cause was found in the plugin. Untested: a close with an unread reply in the socket (the destructor's
 `ABOR`), the fixture's fast close and reopen, and the firmware (V3.50). Needs the FSH.
 
-### P5g — Data path throughput
-
-A benchmark executable (`bench/`, not in CTest by default) drives the sim's `iq` stream, the LimeSDR's and a large trace
-stream through `DeviceRunner`, the server's frame encoder, `SendQueue` and one WebSocket client, and reports MB/s,
-frames/s, CPU time and allocations per frame at each stage. Targets: the path from `acquire` to the in-process consumer
-sustains ≥ 112 MS/s complex float32 (~900 MB/s, twice the RSA507A's 56 MS/s) on this PC without a dropped block; the
-WebSocket path sends `latest` frames without blocking the device thread, whatever the browser's speed. Means, decided
-from the measurements: frame data in shared, immutable buffers (no copy between runner, server and queues), the binary
-frame header and data written once per frame and shared by every client, no per-sample work in JSON, buffers reused
-across frames, `iq` blocks delivered in place. The step report lists each stage's numbers before and after;
-[architecture](architecture.md) and [server internals](server.md) state the buffer ownership rules. Verification: the
-benchmark numbers in the step report; unit tests that a frame's data is not copied between the runner and two clients
-(same buffer address); ASan/TSan.
-
 ### P5p5 — FSH front-panel remainder
 
 The remaining FSH front-panel functions from [analyzer features](analyzer_features.md) (trace modes and count, detectors
@@ -187,9 +173,8 @@ analyzer (K15/K16: C/N, C/I, maps, geographic data), scan lists (list mode, SEM)
 ### P8 — Spectrum from IQ in layer 2
 
 The spectrum from IQ frames computed in layer 2; the soapy plugin delivers the IQ streams and computes its trace
-plugin-side. The step also delivers the `all` delivery mode (until then the server treats `all` as `latest`) and the IQ
-and sample-rate tags: the IQ stream's center frequency and sample rate, and the SDR receiver controls, carry no tags
-until then.
+plugin-side. The step also delivers the IQ and sample-rate tags: the IQ stream's center frequency and sample rate, and
+the SDR receiver controls, carry no tags until then.
 
 ### P10b — Process host
 

@@ -353,6 +353,31 @@ TEST(DeviceRunner, FramesAreNumberedPerStream) {
   EXPECT_EQ(got, (std::vector<std::pair<std::string, std::uint64_t>>{{"a", 1}, {"a", 2}, {"b", 1}}));
 }
 
+TEST(DeviceRunner, AFrameReachesTheOwnerWithTheDataThePluginFilled) {
+  Harness harness;
+  std::atomic<float const *> filled{nullptr};
+  harness.dev->acquire_fn = [&filled](Sink &sink) -> Result<void> {
+    if (filled.load() == nullptr) {
+      std::vector<float> data(1000, 1.0F);
+      filled.store(data.data());
+      Frame frame;
+      frame.stream = "a";
+      frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(data)});
+      sink.frame(std::move(frame));
+    }
+    return {};
+  };
+  std::atomic<float const *> delivered{nullptr};
+  harness.rec->on_frame = [&delivered](Frame const &frame) {
+    delivered.store(std::get<std::vector<float>>(frame.channels.at(0).data).data());
+  };
+
+  harness.start();
+  harness.runner->watch();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("frame") >= 1; }));
+  EXPECT_EQ(delivered.load(), filled.load());
+}
+
 TEST(DeviceRunner, ProgressEveryTenSecondsIsNeverUnresponsive) {
   Harness harness;
   harness.dev->run_fn = [&clock = harness.clock](Id const &, Values const &, Progress &progress) -> Result<Values> {
