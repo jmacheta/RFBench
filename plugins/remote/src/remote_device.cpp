@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <set>
+#include <tuple>
 #include <utility>
 
 #include "remote_internal.hpp"
@@ -45,12 +46,14 @@ public:
   RemoteDevice(RemoteDevice &&) = delete;
   RemoteDevice &operator=(RemoteDevice &&) = delete;
 
-  // A device this connection opened is closed again; the connection's end releases control and watching.
+  // A device this connection opened is closed again, one that was open before keeps running and only loses the control.
+  // Both are asked for, so that it is done when this returns and not when the server notices the closed connection.
   ~RemoteDevice() override {
-    if (opened_here && !session->lost().has_value()) {
+    if (!session->mirror.device.empty() && !session->lost().has_value()) {
       try {
         Unwatched progress;
-        (void)session->request("device.close", target(), progress, close_patience);
+        session->busy_floor = {}; // a close does not wait out a sweep
+        std::ignore = session->request(opened_here ? "device.close" : "device.release_control", target(), progress, close_patience);
       } catch (...) { // NOLINT(bugprone-empty-catch): the close of a device must not throw
       }
     }
@@ -66,7 +69,7 @@ public:
       return std::unexpected(opened.error());
     }
     auto const id = opened->find("device");
-    if (id == opened->end() || !id->is_string()) {
+    if (id == opened->end() || !id->is_string() || id->get<std::string>().empty()) {
       return std::unexpected(bad_answer("no device id"));
     }
     session->mirror.device = id->get<std::string>();
@@ -77,7 +80,7 @@ public:
       });
     }
     // control is free for the taking or it is not; a write tries again
-    has_control = session->request("device.take_control", target(), progress, answer_patience).has_value();
+    std::ignore = take_control(progress);
     if (auto const watched = watch(json::object(), progress); !watched.has_value()) {
       return std::unexpected(watched.error());
     }
@@ -145,7 +148,7 @@ public:
       }
     }
     if (!was_watching) {
-      (void)unwatch(progress); // a lost connection shows at the next call
+      std::ignore = unwatch(progress); // a lost connection shows at the next call
     }
     return report;
   }
@@ -163,7 +166,7 @@ public:
     }
     auto result = run_watched(action, arguments, progress);
     if (!was_watching && progress.stop_requested() != device::StopReason::close) {
-      (void)unwatch(progress);
+      std::ignore = unwatch(progress);
     }
     return result;
   }
@@ -214,7 +217,8 @@ private:
   [[nodiscard]] json modes(bool frames) const {
     json streams = json::object();
     for (auto const &stream : session->mirror.schema.streams) {
-      streams[stream.id] = !frames ? "none" : stream.kind == device::StreamKind::iq ? "all" : "latest";
+      char const *const delivery = stream.kind == device::StreamKind::iq ? "all" : "latest";
+      streams[stream.id] = frames ? delivery : "none";
     }
     return json{{"streams", std::move(streams)}};
   }
@@ -263,6 +267,7 @@ private:
     streaming = false;
     auto const answer = session->request("device.unwatch", target(), progress, answer_patience);
     session->link->drop_frames();
+    session->busy_floor = {};
     if (session->busy.has_value()) { // the end of it would not be heard
       session->busy.reset();
       progress.not_busy();
@@ -273,15 +278,13 @@ private:
     return {};
   }
 
+  // Asked before every write and action, as the holder may ask again: control is lost unnoticed when the remote device
+  // was closed and opened again, and another client that holds it is named by the refusal.
   device::Result<void> take_control(device::Progress &progress) {
-    if (has_control) {
-      return {};
-    }
     auto const taken = session->request("device.take_control", target(), progress, answer_patience);
     if (!taken.has_value()) {
-      return std::unexpected(taken.error()); // busy, naming the holder
+      return std::unexpected(taken.error());
     }
-    has_control = true;
     return {};
   }
 
@@ -369,7 +372,6 @@ private:
 
   std::unique_ptr<Session> session;
   bool opened_here = false;
-  bool has_control = false;
   bool watching = false;
   bool streaming = false;          // the watch asks for frames
   std::uint64_t watched_schema = 0; // the schema whose streams the watch names

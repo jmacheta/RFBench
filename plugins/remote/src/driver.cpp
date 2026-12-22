@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <charconv>
-#include <cstdio>
 #include <cstdlib>
+#include <iostream>
 #include <map>
 #include <thread>
 #include <tuple>
@@ -86,7 +86,7 @@ std::vector<Found> ask(ServerAddress const &server, std::map<std::string, std::s
                           : device::Result<json>{std::unexpected(session.error())};
   if (!answer.has_value()) {
     // the plugin has no log channel outside an open device
-    std::ignore = std::fprintf(stderr, "remote: discovery of %s failed: %s\n", server.spec.c_str(), answer.error().message.c_str());
+    std::cerr << "remote: discovery of " + server.spec + " failed: " + answer.error().message + "\n";
     return {};
   }
   std::vector<Found> found;
@@ -186,6 +186,7 @@ std::vector<Found> RemoteDriver::discover(device::DiscoveryContext const &contex
   std::vector<std::vector<Found>> answers(servers.size());
   {
     std::vector<std::jthread> threads;
+    threads.reserve(servers.size());
     std::size_t index = 0;
     for (auto const &[spec, server] : servers) {
       threads.emplace_back([&answer = answers[index++], &server, deadline = context.deadline] {

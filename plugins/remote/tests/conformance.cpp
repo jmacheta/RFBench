@@ -1,9 +1,13 @@
 // The conformance suite on two relayed devices, the sim analyzer and network analyzer of a server in the process. The
 // relay has no call log: open and close are covered by the relay's own tests.
 
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
+
+#include <gtest/gtest.h>
 
 #include "rfbench/conformance/suite.hpp"
 #include "rfbench/plugins/remote/remote.hpp"
@@ -15,18 +19,34 @@ namespace {
 using rfbench::conformance::Check;
 using rfbench::conformance::Fixture;
 
-// The server the relayed devices live in: one for the run, on a free port.
-std::string const &server_address() {
-  static rfbench::server::DeviceManager manager{{RFBENCH_UT_REMOTE_SERVER_PLUGINS}, {}};
-  static auto server = rfbench::server::HttpServer::start(manager, "127.0.0.1", 0, ".");
-  static std::string const address = "remote:127.0.0.1:" + std::to_string(server.value().port());
-  return address;
-}
+// The server the relayed devices live in: one for the run, on a free port. gtest ends it after the last test, before the
+// static objects it logs with are destroyed.
+class RelayServer final : public ::testing::Environment {
+public:
+  void SetUp() override {
+    manager = std::make_unique<rfbench::server::DeviceManager>(
+        std::vector<std::filesystem::path>{RFBENCH_UT_REMOTE_SERVER_PLUGINS}, std::vector<std::string>{});
+    server.emplace(rfbench::server::HttpServer::start(*manager, "127.0.0.1", 0, ".").value());
+    address = "remote:127.0.0.1:" + std::to_string(server->port());
+  }
+  void TearDown() override {
+    server.reset();
+    manager.reset();
+  }
 
-auto relayed(std::string inner) {
+  std::unique_ptr<rfbench::server::DeviceManager> manager;
+  std::optional<rfbench::server::HttpServer> server;
+  std::string address;
+};
+
+// gtest owns it
+// NOLINTNEXTLINE(cert-err58-cpp,cppcoreguidelines-avoid-non-const-global-variables,cppcoreguidelines-pro-type-static-cast-downcast): the registration gtest documents
+auto *const relay_server = static_cast<RelayServer *>(::testing::AddGlobalTestEnvironment(new RelayServer));
+
+auto relayed(std::string const &inner) {
   return [inner](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
     static rfbench::plugins::remote::RemoteDriver driver;
-    return driver.open(server_address() + "?inner=" + inner, host, progress);
+    return driver.open(relay_server->address + "?inner=" + inner, host, progress);
   };
 }
 

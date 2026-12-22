@@ -5,10 +5,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <tuple>
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
   rfbench::plugins::remote::Mirror mirror;
   mirror.device = "d";
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): libFuzzer hands over bytes
   std::string_view text{reinterpret_cast<char const *>(data), size};
   while (!text.empty()) {
     auto const end = text.find('\n');
@@ -17,9 +19,9 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
     if (!message.is_object()) {
       continue;
     }
-    (void)mirror.apply(message);
-    (void)rfbench::plugins::remote::decode_report(message, mirror.schema.parameters);
-    (void)rfbench::plugins::remote::decode_error(message);
+    std::ignore = mirror.apply(message);
+    std::ignore = rfbench::plugins::remote::decode_report(message, mirror.schema.parameters);
+    std::ignore = rfbench::plugins::remote::decode_error(message);
   }
   return 0;
 }

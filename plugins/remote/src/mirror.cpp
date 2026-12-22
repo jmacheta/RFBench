@@ -66,6 +66,26 @@ SteadyTime steady_from_utc(std::chrono::system_clock::time_point utc) {
   return std::chrono::steady_clock::now() + (std::clamp(utc, now - day, now + day) - now);
 }
 
+// Only what the schema holds, so that a server cannot grow the mirror without end.
+void keep_known(std::map<device::Id, device::Value> &values, device::Values decoded,
+                std::vector<device::Parameter> const &parameters) {
+  for (auto &[id, value] : decoded) {
+    if (std::ranges::find(parameters, id, &device::Parameter::id) != parameters.end()) {
+      values[id] = std::move(value);
+    }
+  }
+}
+
+std::optional<device::Outcome> outcome_of(std::string_view name) {
+  if (name == "applied") {
+    return device::Outcome::applied;
+  }
+  if (name == "coerced") {
+    return device::Outcome::coerced;
+  }
+  return name == "rejected" ? std::optional{device::Outcome::rejected} : std::nullopt;
+}
+
 } // namespace
 
 device::Result<device::Values> decode_values(json const &object, std::vector<device::Parameter> const &parameters) {
@@ -115,18 +135,16 @@ device::Result<device::WriteReport> decode_report(json const &result, std::vecto
   report.settings_sequence = *sequence;
   for (auto const &entry : entries) {
     std::string const id = text_of(entry, "id");
-    std::string const outcome = text_of(entry, "outcome");
+    auto const outcome = outcome_of(text_of(entry, "outcome"));
     auto values = decode_values(json{{id, member(entry, "value")}}, parameters);
     if (!values.has_value()) {
       return std::unexpected(values.error());
     }
-    if (outcome != "applied" && outcome != "coerced" && outcome != "rejected") {
+    if (!outcome.has_value()) {
       return std::unexpected(malformed("an unknown write outcome"));
     }
     report.results.push_back(device::WriteResult{.id = id,
-                                                 .outcome = outcome == "applied"   ? device::Outcome::applied
-                                                            : outcome == "coerced" ? device::Outcome::coerced
-                                                                                   : device::Outcome::rejected,
+                                                 .outcome = outcome.value(),
                                                  .value = std::move(values->front().second),
                                                  .message = text_of(entry, "message")});
   }
@@ -179,9 +197,7 @@ device::Result<Notice> Mirror::apply(json const &message) {
     if (!decoded.has_value()) {
       return std::unexpected(decoded.error());
     }
-    for (auto &[id, value] : *decoded) {
-      values[id] = std::move(value);
-    }
+    keep_known(values, std::move(*decoded), schema.parameters);
     settings_sequence = sequence.value_or(settings_sequence);
     ++values_events;
   } else if (event == "device.busy") {

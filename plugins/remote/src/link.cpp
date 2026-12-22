@@ -46,26 +46,24 @@ bool nested_too_deep(std::string_view text) {
   return false;
 }
 
-std::size_t data_bytes(device::Frame const &frame) {
-  std::size_t bytes = 0;
-  for (auto const &channel : frame.channels) {
-    std::visit([&bytes](auto const &data) { bytes += data.size() * sizeof(data[0]); }, channel.data);
-  }
-  return bytes;
-}
-
 } // namespace
 
 struct Inbox {
   struct Stream {
-    std::deque<RemoteFrame> frames;
+    std::deque<std::pair<RemoteFrame, std::size_t>> frames; // with their sizes on the wire
     std::size_t bytes = 0;
     std::uint64_t sequence = 0; // of the last frame queued, as the remote counts it
   };
 
+  // of the message under way; only civetweb's thread uses these
+  std::string fragments;
+  unsigned fragmented = 0; // its opcode; 0: none is under way
+
   std::mutex mutex;
   std::condition_variable changed;
-  std::deque<nlohmann::json> texts;
+  std::deque<std::pair<nlohmann::json, std::size_t>> texts; // with their sizes on the wire
+  std::size_t text_bytes = 0;
+  device::Id popped; // the stream the last frame was taken from
   std::map<device::Id, Stream> streams;
   std::set<device::Id> queued;
   std::uint64_t arrivals = 0; // messages taken in
@@ -73,45 +71,29 @@ struct Inbox {
   std::optional<std::string> failure;
   SteadyTime received = std::chrono::steady_clock::now();
 
-  // Takes one message; false ends the connection.
+  // Takes one frame of the connection; false ends the connection.
   bool take(unsigned bits, std::string_view payload) {
-    unsigned const opcode = bits & opcode_mask;
+    unsigned opcode = bits & opcode_mask;
     std::optional<nlohmann::json> text;
     std::optional<RemoteFrame> frame;
-    std::string why;
-    if (opcode == MG_WEBSOCKET_OPCODE_CONNECTION_CLOSE) {
-      why = "the server closed the connection";
-    } else if (opcode == MG_WEBSOCKET_OPCODE_PING || opcode == MG_WEBSOCKET_OPCODE_PONG) {
-      // only counts as a sign of life
-    } else if ((bits & fin_bit) == 0 || (opcode != MG_WEBSOCKET_OPCODE_TEXT && opcode != MG_WEBSOCKET_OPCODE_BINARY)) {
-      why = "the server sent a fragmented message";
-    } else if (opcode == MG_WEBSOCKET_OPCODE_TEXT) {
-      if (payload.size() > Link::max_text_bytes || nested_too_deep(payload)) {
-        why = "the server sent a message beyond the limits";
-      } else if (auto parsed = nlohmann::json::parse(payload, nullptr, false); parsed.is_object()) {
-        text = std::move(parsed);
-      } else {
-        why = "the server sent a malformed message";
-      }
-    } else if (payload.size() > Link::max_frame_bytes) {
-      why = "the server sent a frame beyond the limit";
-    } else if (auto decoded = device::decode_frame(payload); decoded.has_value()) {
-      frame = RemoteFrame{.device = std::move(decoded->first), .frame = std::move(decoded->second)};
-    } else {
-      why = "the server sent a malformed frame: " + decoded.error().message;
+    std::string whole;
+    std::string why = join(opcode, (bits & fin_bit) != 0, payload, whole);
+    if (why.empty()) {
+      why = read_message(opcode, payload, text, frame);
     }
     {
       std::scoped_lock const lock{mutex};
       received = std::chrono::steady_clock::now();
       ++arrivals;
       if (text.has_value()) {
-        texts.push_back(std::move(*text));
-        if (texts.size() > max_waiting_texts) {
+        text_bytes += payload.size();
+        texts.emplace_back(std::move(*text), payload.size());
+        if (texts.size() > max_waiting_texts || text_bytes > Link::max_frame_bytes) {
           why = "the server sent more messages than the limit";
         }
       }
       if (frame.has_value() && (streams.size() < max_streams || streams.contains(frame->frame.stream))) {
-        push(std::move(*frame));
+        push(std::move(*frame), payload.size());
       }
       if (!why.empty() && !failure.has_value()) {
         failure = why;
@@ -121,8 +103,70 @@ struct Inbox {
     return why.empty();
   }
 
+  // Joins the fragments of a message: the end of one puts its opcode and `whole` in place of what arrived, a part before
+  // the end reads as a ping. Returns why the connection ends, "" when it goes on.
+  std::string join(unsigned &opcode, bool last, std::string_view &payload, std::string &whole) {
+    if (opcode >= MG_WEBSOCKET_OPCODE_CONNECTION_CLOSE) {
+      return {}; // a control frame may stand between the fragments
+    }
+    bool const starts = opcode != MG_WEBSOCKET_OPCODE_CONTINUATION;
+    if (starts && fragmented == 0 && last) {
+      return {};
+    }
+    if (starts == (fragmented != 0)) {
+      return "the server sent fragments out of order";
+    }
+    fragmented = starts ? opcode : fragmented;
+    std::size_t const limit = fragmented == MG_WEBSOCKET_OPCODE_TEXT ? Link::max_text_bytes : Link::max_frame_bytes;
+    if (payload.size() > limit - fragments.size()) {
+      return "the server sent a message beyond the limits";
+    }
+    fragments.append(payload);
+    opcode = MG_WEBSOCKET_OPCODE_PING;
+    if (last) {
+      opcode = std::exchange(fragmented, 0U);
+      whole = std::exchange(fragments, {});
+      payload = whole;
+    }
+    return {};
+  }
+
+  // Decodes a whole message into `text` or `frame`; returns why the connection ends, "" when it goes on.
+  static std::string read_message(unsigned opcode, std::string_view payload, std::optional<nlohmann::json> &text,
+                                  std::optional<RemoteFrame> &frame) {
+    if (opcode == MG_WEBSOCKET_OPCODE_CONNECTION_CLOSE) {
+      return "the server closed the connection";
+    }
+    if (opcode == MG_WEBSOCKET_OPCODE_PING || opcode == MG_WEBSOCKET_OPCODE_PONG) {
+      return {}; // only counts as a sign of life
+    }
+    if (opcode == MG_WEBSOCKET_OPCODE_TEXT) {
+      if (payload.size() > Link::max_text_bytes || nested_too_deep(payload)) {
+        return "the server sent a message beyond the limits";
+      }
+      auto parsed = nlohmann::json::parse(payload, nullptr, false);
+      if (!parsed.is_object()) {
+        return "the server sent a malformed message";
+      }
+      text = std::move(parsed);
+      return {};
+    }
+    if (opcode != MG_WEBSOCKET_OPCODE_BINARY) {
+      return "the server sent an unknown kind of message";
+    }
+    if (payload.size() > Link::max_frame_bytes) {
+      return "the server sent a frame beyond the limit";
+    }
+    auto decoded = device::decode_frame(payload);
+    if (!decoded.has_value()) {
+      return "the server sent a malformed frame: " + decoded.error().message;
+    }
+    frame = RemoteFrame{.device = std::move(decoded->first), .frame = std::move(decoded->second)};
+    return {};
+  }
+
   // The mutex is held.
-  void push(RemoteFrame frame) {
+  void push(RemoteFrame frame, std::size_t wire_bytes) {
     bool const queues = queued.contains(frame.frame.stream);
     Stream &stream = streams[frame.frame.stream];
     if (!queues) {
@@ -133,12 +177,12 @@ struct Inbox {
       frame.frame.gap = true;
     }
     stream.sequence = frame.frame.sequence;
-    stream.bytes += data_bytes(frame.frame);
-    stream.frames.push_back(std::move(frame));
+    stream.bytes += wire_bytes;
+    stream.frames.emplace_back(std::move(frame), wire_bytes);
     while (stream.frames.size() > 1 && (stream.frames.size() > max_waiting_frames || stream.bytes > Link::max_frame_bytes)) {
-      stream.bytes -= data_bytes(stream.frames.front().frame);
+      stream.bytes -= stream.frames.front().second;
       stream.frames.pop_front();
-      stream.frames.front().frame.gap = true;
+      stream.frames.front().first.frame.gap = true;
     }
   }
 };
@@ -152,6 +196,7 @@ int on_data(struct mg_connection * /*conn*/, int bits, char *data, size_t length
   } catch (...) { // out of memory: the connection ends, civetweb's thread must not throw
     std::scoped_lock const lock{inbox->mutex};
     inbox->failure = "a message of the server could not be taken in";
+    inbox->changed.notify_all();
     return 0;
   }
 }
@@ -234,18 +279,26 @@ std::optional<nlohmann::json> Link::pop_text() {
   if (inbox->texts.empty()) {
     return std::nullopt;
   }
-  nlohmann::json text = std::move(inbox->texts.front());
+  nlohmann::json text = std::move(inbox->texts.front().first);
+  inbox->text_bytes -= inbox->texts.front().second;
   inbox->texts.pop_front();
   return std::optional<nlohmann::json>{std::move(text)};
 }
 
 std::optional<RemoteFrame> Link::pop_frame() {
   std::scoped_lock const lock{inbox->mutex};
-  for (auto &[id, stream] : inbox->streams) {
+  // the streams take turns: one that is faster than its reader does not starve the others
+  auto next = inbox->streams.upper_bound(inbox->popped);
+  for (std::size_t tried = 0; tried < inbox->streams.size(); ++tried, ++next) {
+    if (next == inbox->streams.end()) {
+      next = inbox->streams.begin();
+    }
+    auto &[id, stream] = *next;
     if (!stream.frames.empty()) {
-      RemoteFrame frame = std::move(stream.frames.front());
+      RemoteFrame frame = std::move(stream.frames.front().first);
+      stream.bytes -= stream.frames.front().second;
       stream.frames.pop_front();
-      stream.bytes -= data_bytes(frame.frame);
+      inbox->popped = id;
       return frame;
     }
   }

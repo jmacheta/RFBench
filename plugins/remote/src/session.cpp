@@ -172,7 +172,7 @@ device::Result<json> Session::request(std::string const &method, json params, de
   auto const result = answer->find("result");
   if (result == answer->end() || !result->is_object()) {
     fail("the server sent an answer without a result");
-    return std::unexpected(*lost());
+    return std::unexpected(lost().value_or(device::Error{.code = device::Code::disconnected, .message = "no result", .id = ""}));
   }
   return *result;
 }

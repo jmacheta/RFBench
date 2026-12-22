@@ -2,12 +2,12 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { OwnServer, own_port, showWaterfall } from "./helpers";
+import { OwnServer, showWaterfall } from "./helpers";
 
 // Two servers: the second one names the first in RFBENCH_REMOTES and presents its sim analyzer as a device of its own.
 // Both load the sim and remote modules alone, so that their discovery asks no instrument.
-const origin = new OwnServer(own_port + 1);
-const relay = new OwnServer(own_port + 2);
+const origin = new OwnServer(18210);
+const relay = new OwnServer(18220);
 
 let plugins = "";
 

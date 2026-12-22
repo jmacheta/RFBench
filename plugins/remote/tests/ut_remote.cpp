@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -35,7 +36,6 @@ using namespace std::chrono_literals;
 using nlohmann::json;
 using rfbench::device::Code;
 using rfbench::device::Device;
-using rfbench::device::Error;
 using rfbench::device::Frame;
 using rfbench::device::StopReason;
 using rfbench::device::Value;
@@ -155,8 +155,8 @@ public:
 class Script {
 public:
   Script() {
-    char const *options[] = {"listening_ports", "127.0.0.1:0", "num_threads", "4", "tcp_nodelay", "1", nullptr};
-    context = mg_start(nullptr, nullptr, options);
+    std::array<char const *, 7> options{"listening_ports", "127.0.0.1:0", "num_threads", "4", "tcp_nodelay", "1", nullptr};
+    context = mg_start(nullptr, nullptr, options.data());
     mg_set_websocket_handler(context, "/ws", nullptr, nullptr, &Script::on_data, nullptr, this);
     mg_server_port port{};
     mg_get_server_ports(context, 1, &port);
@@ -195,7 +195,7 @@ public:
 private:
   static int on_data(mg_connection *conn, int bits, char *data, size_t length, void *user) {
     auto *self = static_cast<Script *>(user);
-    if ((bits & 0xF) != MG_WEBSOCKET_OPCODE_TEXT || self->silent) {
+    if ((static_cast<unsigned>(bits) & 0xFU) != MG_WEBSOCKET_OPCODE_TEXT || self->silent) {
       return 1;
     }
     auto const request = json::parse(std::string_view{data, length}, nullptr, false);
@@ -259,12 +259,12 @@ std::vector<rfbench::device::Found> discovered(RemoteDriver &driver, std::vector
 }
 
 TEST_F(Remote, DiscoveryListsTheDevicesOfTheServersNamedAndNoRelayedOnes) {
-  Server server;
+  Server const server;
   EXPECT_TRUE(discovered(driver).empty()) << "nothing is asked without a named server";
   // the server asks itself through its own remote plugin, which must end and must not be listed
-  ::setenv("RFBENCH_REMOTES", server.name.c_str(), 1);
+  ::setenv("RFBENCH_REMOTES", server.name.c_str(), 1); // NOLINT(concurrency-mt-unsafe): no thread reads it now
   auto const found = discovered(driver);
-  ::unsetenv("RFBENCH_REMOTES");
+  ::unsetenv("RFBENCH_REMOTES"); // NOLINT(concurrency-mt-unsafe): the discovery has ended
   ASSERT_EQ(found.size(), 2U);
   EXPECT_EQ(found[0].address, "remote:" + server.name + "?inner=sim:analyzer");
   EXPECT_EQ(found[0].serial, server.name + "-sim-1");
@@ -272,7 +272,7 @@ TEST_F(Remote, DiscoveryListsTheDevicesOfTheServersNamedAndNoRelayedOnes) {
 }
 
 TEST_F(Remote, AConfiguredAddressIsListedAsWrittenAndAloneOfItsServer) {
-  Server server;
+  Server const server;
   auto const found = discovered(driver, {server.address("sim:vna")});
   ASSERT_EQ(found.size(), 1U);
   EXPECT_EQ(found[0].address, server.address("sim:vna"));
@@ -280,12 +280,15 @@ TEST_F(Remote, AConfiguredAddressIsListedAsWrittenAndAloneOfItsServer) {
 
 TEST_F(Remote, AServerThatAcceptsAndNeverAnswersCostsNoMoreThanTheDeadline) {
   int const listener = ::socket(AF_INET, SOCK_STREAM, 0);
+  ASSERT_GE(listener, 0);
   sockaddr_in bound{};
   bound.sin_family = AF_INET;
   bound.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the socket API takes a sockaddr
   ASSERT_EQ(::bind(listener, reinterpret_cast<sockaddr *>(&bound), sizeof(bound)), 0);
   ASSERT_EQ(::listen(listener, 4), 0);
   socklen_t length = sizeof(bound);
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the socket API takes a sockaddr
   ::getsockname(listener, reinterpret_cast<sockaddr *>(&bound), &length);
   std::string const name = "127.0.0.1:" + std::to_string(ntohs(bound.sin_port));
   auto const begin = Clock::now();
@@ -295,7 +298,7 @@ TEST_F(Remote, AServerThatAcceptsAndNeverAnswersCostsNoMoreThanTheDeadline) {
 }
 
 TEST_F(Remote, OpenReportsWhatIsWrong) {
-  Server server;
+  Server const server;
   auto const code = [this](std::string const &address) {
     auto const result = open(address);
     return result.has_value() ? std::optional<Code>{} : std::optional<Code>{result.error().code};
@@ -311,7 +314,7 @@ TEST_F(Remote, OpenReportsWhatIsWrong) {
 }
 
 TEST_F(Remote, WritesAreReadBackCoercedAndRefused) {
-  Server server;
+  Server const server;
   auto device = opened(server.address("sim:analyzer%3Fspeed%3D1000"));
   ASSERT_NE(device, nullptr);
   auto const report = device->write({{"sweep.points", Value{std::int64_t{201}}}, {"rbw", Value{1.0e12}}}, progress);
@@ -342,7 +345,6 @@ TEST_F(Remote, AWriteWhileAnotherClientHoldsControlNamesItAndControlIsNeverTaken
   EXPECT_TRUE(device->write({{"sweep.points", Value{std::int64_t{201}}}}, progress).has_value());
   EXPECT_TRUE(other.call("device.take_control", {{"device", id}}).contains("error"));
   device.reset();
-  std::this_thread::sleep_for(200ms); // the server learns of the closed connection
   EXPECT_TRUE(other.call("device.take_control", {{"device", id}}).contains("result"));
   EXPECT_EQ(other.devices().size(), 1U) << "a device open before the relay stays open";
 }
@@ -393,7 +395,7 @@ TEST_F(Remote, AFrameIsBitIdenticalToTheRemotes) {
 }
 
 TEST_F(Remote, TwoDevicesOfOneServerBothDeliverFrames) {
-  Server server;
+  Server const server;
   auto analyzer = opened(server.address("sim:analyzer%3Fspeed%3D1000"));
   auto vna = opened(server.address("sim:vna%3Fspeed%3D1000"));
   ASSERT_NE(analyzer, nullptr);
@@ -426,7 +428,7 @@ TEST_F(Remote, TheRemoteDeviceIsWatchedOnlyWhileTheRelayIs) {
 }
 
 TEST_F(Remote, AnActionReturnsItsResultsAndReportsProgress) {
-  Server server;
+  Server const server;
   auto device = opened(server.address("sim:analyzer%3Fspeed%3D20"));
   ASSERT_NE(device, nullptr);
   auto const result = device->run("self_test", {}, progress);
@@ -509,7 +511,7 @@ TEST_F(Remote, CloseReturnsPromptlyWhenThePeerDiedUnnoticed) {
 }
 
 TEST_F(Remote, ACloseEndsAWaitingAcquireAtOnce) {
-  Script script;
+  Script const script;
   auto device = opened(script.address());
   ASSERT_NE(device, nullptr);
   auto const begin = Clock::now();
@@ -568,6 +570,154 @@ TEST_F(Remote, AMalformedMessageOrFrameEndsTheConnection) {
     auto const again = device->read({}, progress);
     EXPECT_FALSE(again.has_value()) << bad.what;
   }
+}
+
+// One WebSocket frame written as it is, FIN and opcode in `first`: what mg_websocket_write cannot send.
+void raw_frame(mg_connection *conn, unsigned first, std::string const &payload) {
+  std::string message{static_cast<char>(first), static_cast<char>(payload.size())};
+  ASSERT_LT(payload.size(), 126U);
+  message += payload;
+  mg_write(conn, message.data(), message.size());
+}
+
+TEST_F(Remote, AFragmentedMessageIsJoinedAndFragmentsOutOfOrderEndTheConnection) {
+  Script script;
+  auto device = opened(script.address());
+  ASSERT_NE(device, nullptr);
+  bool broken = false;
+  script.instead = [&broken](mg_connection *conn, std::string const &method, json const &id) {
+    if (method != "device.read") {
+      return false;
+    }
+    std::string const answer = json{{"id", id}, {"result", {{"values", {{"level", 2.0}}}}}}.dump();
+    if (broken) {
+      raw_frame(conn, 0x80U, answer); // a continuation of nothing
+      return true;
+    }
+    raw_frame(conn, 0x01U, answer.substr(0, 5));
+    raw_frame(conn, 0x89U, ""); // a ping between the fragments
+    raw_frame(conn, 0x00U, answer.substr(5, 5));
+    raw_frame(conn, 0x80U, answer.substr(10));
+    return true;
+  };
+  auto const read = device->read({}, progress);
+  ASSERT_TRUE(read.has_value()) << read.error().message;
+  EXPECT_EQ(std::get<double>(value_of(*read, "level")), 2.0);
+  broken = true;
+  auto const lost = device->read({}, progress);
+  ASSERT_FALSE(lost.has_value());
+  EXPECT_EQ(lost.error().code, Code::disconnected) << lost.error().message;
+}
+
+TEST_F(Remote, FragmentsBeyondTheLimitEndTheConnection) {
+  Script script;
+  auto device = opened(script.address());
+  ASSERT_NE(device, nullptr);
+  script.instead = [](mg_connection *conn, std::string const &method, json const & /*id*/) {
+    if (method != "device.read") {
+      return false;
+    }
+    std::string const part(1U << 20U, ' ');
+    for (unsigned index = 0; index < 20; ++index) { // never finished: 20 MiB of a 16 MiB text message
+      std::string header{static_cast<char>(index == 0 ? 0x01 : 0x00), 127, 0, 0, 0, 0, 0, 0x10, 0, 0};
+      if (mg_write(conn, header.data(), header.size()) <= 0 || mg_write(conn, part.data(), part.size()) <= 0) {
+        break;
+      }
+    }
+    return true;
+  };
+  auto const read = device->read({}, progress);
+  ASSERT_FALSE(read.has_value());
+  EXPECT_NE(read.error().message.find("beyond the limits"), std::string::npos) << read.error().message;
+}
+
+TEST_F(Remote, CloseReturnsPromptlyWhenThePeerDiedInTheMiddleOfAFrame) {
+  Script script;
+  auto device = opened(script.address());
+  ASSERT_NE(device, nullptr);
+  script.instead = [&script](mg_connection *conn, std::string const &method, json const & /*id*/) {
+    if (method != "device.read") {
+      return false;
+    }
+    // a sweep that lasts, then a frame that claims a mebibyte and never carries it
+    Script::event(conn, "device.busy", {{"busy", true}, {"until", nullptr}, {"note", "waiting for trigger"}});
+    std::string const header{static_cast<char>(0x82), 127, 0, 0, 0, 0, 0, 0x10, 0, 0};
+    mg_write(conn, header.data(), header.size());
+    script.silent = true;
+    return true;
+  };
+  EXPECT_FALSE(device->read({}, progress).has_value());
+  auto const closing = Clock::now();
+  device.reset();
+  EXPECT_LT(Clock::now() - closing, 2s);
+}
+
+TEST_F(Remote, CloseDoesNotWaitOutABusyPeer) {
+  Script script;
+  auto device = opened(script.address());
+  ASSERT_NE(device, nullptr);
+  script.instead = [&script](mg_connection *conn, std::string const &method, json const &id) {
+    if (method != "device.read") {
+      return false;
+    }
+    Script::event(conn, "device.busy", {{"busy", true}, {"until", nullptr}, {"note", "waiting for trigger"}});
+    Script::text(conn, json{{"id", id}, {"result", {{"values", json::object()}}}}.dump());
+    script.silent = true;
+    return true;
+  };
+  ASSERT_TRUE(device->read({}, progress).has_value());
+  auto const closing = Clock::now();
+  device.reset();
+  EXPECT_LT(Clock::now() - closing, 2s);
+}
+
+// A device closed and opened again while nobody watched it has no controller, which the relay cannot know.
+TEST_F(Remote, ControlIsAskedForAtOpenAndBeforeEveryWrite) {
+  Script script;
+  auto device = opened(script.address());
+  ASSERT_NE(device, nullptr);
+  script.instead = [](mg_connection *conn, std::string const &method, json const &id) {
+    if (method != "device.write") {
+      return false;
+    }
+    Script::text(conn, json{{"id", id}, {"result", {{"results", json::array()}, {"settings_sequence", 2}, {"changed", json::object()}}}}.dump());
+    return true;
+  };
+  auto const report = device->write({}, progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  std::scoped_lock const lock{script.mutex};
+  EXPECT_EQ(std::ranges::count(script.methods, std::string{"device.take_control"}), 2);
+}
+
+TEST_F(Remote, AnIpv6ServerIsReachedByItsAddressInBrackets) {
+  rfbench::server::DeviceManager manager({RFBENCH_UT_REMOTE_SERVER_PLUGINS}, {});
+  auto http = rfbench::server::HttpServer::start(manager, "[::1]", 0, ".");
+  if (!http.has_value()) {
+    GTEST_SKIP() << "no IPv6 loopback";
+  }
+  EXPECT_NE(opened("remote:[::1]:" + std::to_string(http->port()) + "?inner=sim:vna"), nullptr);
+}
+
+// The calibration of the server works on the devices by their tags: a relayed analyzer with a module opened here.
+TEST_F(Remote, ARelayedVnaIsCalibratedWithALocalModule) {
+  Server const origin;
+  Server local;
+  Observer client{local};
+  std::string const vna = client.open(origin.address("sim:vna%3Fspeed%3D100%26ecal%3D12"));
+  std::string const ecal = client.open("sim:ecal");
+  for (auto const &id : {vna, ecal}) {
+    ASSERT_TRUE(client.call("device.take_control", {{"device", id}}).contains("result"));
+  }
+  json const started = client.call("calibration.run", {{"device", vna}, {"ecal", ecal}, {"stimulus_dbm", -20}});
+  ASSERT_TRUE(started.contains("result")) << started.dump();
+  json done;
+  for (auto const end = Clock::now() + 30s; done.is_null() && Clock::now() < end;) {
+    if (auto message = client.take(); message.has_value() && message->value("event", "") == "operation.done") {
+      done = (*message)["params"];
+    }
+  }
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  EXPECT_EQ(done["result"]["calibration"], "SOLT 1,2 · 1.5 GHz–3.5 GHz");
 }
 
 TEST_F(Remote, AnIqFrameAfterOneTheServerDroppedCarriesAGap) {

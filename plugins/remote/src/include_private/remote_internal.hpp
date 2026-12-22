@@ -121,9 +121,9 @@ struct Mirror {
 };
 
 // {id: value} decoded by the types of `parameters`; an id they do not hold decodes by its form.
-device::Result<device::Values> decode_values(nlohmann::json const &json, std::vector<device::Parameter> const &parameters);
+device::Result<device::Values> decode_values(nlohmann::json const &object, std::vector<device::Parameter> const &parameters);
 // The error object of the protocol.
-device::Error decode_error(nlohmann::json const &json);
+device::Error decode_error(nlohmann::json const &object);
 // The result of device.write.
 device::Result<device::WriteReport> decode_report(nlohmann::json const &result,
                                                   std::vector<device::Parameter> const &parameters);

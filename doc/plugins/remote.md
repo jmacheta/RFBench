@@ -32,10 +32,11 @@ method is ever sent, layer 2 runs in the local server.
 | `write` | `device.write`, inside a `device.watch` with every stream `none` when the device is not watched |
 | `run`, cancel | `device.run`, `operation.cancel`; `operation.progress` and `operation.done` |
 | `acquire` | `device.watch` with `latest` for trace streams and `all` for `iq` streams; `device.unwatch` when the runner goes idle |
-| close | `device.close` when this connection's `device.open` opened it; the connection's end releases control and watch |
+| close | `device.close` when this connection's `device.open` opened it, else `device.release_control`; the connection's end releases the watch |
 
-- **Control** is taken at open when it is free, else at the first write or action; it is never taken from another
-  client. While another client holds it, a write or action fails with `busy` and the message names the holder.
+- **Control** is taken at open when it is free and asked for again before every write and action; it is never taken
+  from another client. While another client holds it, a write or action fails with `busy` and the message names the
+  holder.
 - A device the remote server had open before stays open after the local close. One this connection opened is closed
   again, which the server refuses when another client holds control.
 - Timestamps, units, tags, `settings_sequence`, log lines, busy states, sweep progress and errors pass through; a
@@ -44,9 +45,10 @@ method is ever sent, layer 2 runs in the local server.
 **Errors.** `not_controller` reads as `busy`, `no_such_device` as `disconnected`, `bad_request` as `invalid_argument`. A
 lost connection, a server silent for 5 s (a quiet one is pinged with `devices.list` every second), a device closed at the
 server and a message that is malformed or beyond the limits are `disconnected`; a request whose answer does not come in
-time is `timeout`; a server of another protocol version is `unsupported` at open. Limits: text message 16 MiB with 32
-levels of nesting, frame 64 MiB, 10000 waiting messages, 64 streams, 1024 waiting `iq` frames or 64 MiB (the oldest is
-dropped and the next one carries `gap`).
+time is `timeout`; a server of another protocol version is `unsupported` at open. A fragmented message is joined
+within the same size limits. Limits: text message 16 MiB with 32 levels of nesting, frame 64 MiB, 10000 waiting messages
+or 64 MiB of them, 64 streams, 1024 waiting `iq` frames or 64 MiB (the oldest is
+dropped and the next one carries `gap`); a frame counts with its size on the wire.
 
 ## 3. Quirks
 
@@ -55,6 +57,9 @@ dropped and the next one carries `gap`).
 - The remote device is watched only while the local one is, and for the length of a write or action, so it sweeps no
   more than a local device would. A change made at the remote server while nobody watches here shows at the next watch,
   write or read.
+- Frame times are the remote server's clock. The calibration of the local server takes only sweeps that started after it
+  asked for them by its own clock, so a relayed analyzer is calibrated only when the two clocks agree.
+- A calibration active at the remote server applies to the frames that arrive; one made here is computed on top of it.
 - civetweb's client allocates a message before the plugin sees its size, up to 2 GiB.
 - A connect that outlasts its deadline is left to end on its own thread.
 - The remote server's discovery takes part of the local deadline of 5 s; one that needs all of it is not listed.
