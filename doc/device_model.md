@@ -774,6 +774,7 @@ std::string encode_frame(Frame const &frame, std::string_view device,           
 Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes);      // device id and frame
 std::string_view enum_name(Code code);                                          // the Code's name in the protocol
 std::string format_iso_utc(std::chrono::system_clock::time_point const &time);   // ISO 8601 UTC with microseconds
+Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view text);
 ```
 
 ## 12. Later additions (additive, not implemented yet)

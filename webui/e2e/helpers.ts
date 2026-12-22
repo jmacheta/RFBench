@@ -171,9 +171,14 @@ export class OwnServer {
     this.base = `http://127.0.0.1:${this.port}`;
   }
 
-  /** Starts `rfb serve` on its port and waits until it answers. */
-  async start(): Promise<void> {
-    this.process = spawn(process.env.RFBENCH_RFB as string, ["serve", "--port", String(this.port), "--webui", process.env.RFBENCH_WEBUI_DIR as string], { stdio: "ignore" });
+  /**
+   * Starts `rfb serve` on its port and waits until it answers.
+   *
+   * @param env variables added to the server's environment
+   * @param options command line options added to `serve`
+   */
+  async start(env: Record<string, string> = {}, options: string[] = []): Promise<void> {
+    this.process = spawn(process.env.RFBENCH_RFB as string, ["serve", "--port", String(this.port), "--webui", process.env.RFBENCH_WEBUI_DIR as string, ...options], { stdio: "ignore", env: { ...process.env, ...env } });
     for (let attempt = 0; attempt < 100; ++attempt) {
       try {
         if ((await fetch(this.base)).ok) {

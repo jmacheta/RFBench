@@ -1,0 +1,4 @@
+{"event":"device.busy","params":{"device":"d","busy":true,"until":"2026-12-10T10:42:54.123456Z","note":"sweep"}}
+{"event":"device.log","params":{"device":"d","level":"info","message":"m"}}
+{"event":"device.closed","params":{"device":"d","reason":{"code":"disconnected","message":"gone"}}}
+{"results":[{"id":"p","outcome":"coerced","value":2.0,"message":""}],"changed":{"p":2.0},"settings_sequence":3}

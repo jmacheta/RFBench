@@ -11,7 +11,8 @@ Device support comes from plugins, one per device family, written in C++ against
 
 The architecture in [doc/architecture.md](doc/architecture.md) is implemented; the open work is [doc/plan.md](doc/plan.md).
 Linux only. Devices: tinySA, R&S FSH, Tektronix RSA, LibreVNA (device protocol over USB), SoapySDR receivers (LimeSDR,
-LibreSDR) and the LibreCAL electronic calibration module are implemented; the sim plugin provides simulated devices for the tests.
+LibreSDR) and the LibreCAL electronic calibration module are implemented, and the devices of another RFBench server can be used
+as local ones ([doc/plugins/remote.md](doc/plugins/remote.md)); the sim plugin provides simulated devices for the tests.
 
 ## Build
 

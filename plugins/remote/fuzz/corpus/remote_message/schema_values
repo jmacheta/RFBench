@@ -1,0 +1,2 @@
+{"event":"device.schema","params":{"device":"d","schema":{"device_label":"x","parameters":[{"id":"p","type":"real"}],"streams":[{"id":"s","kind":"iq","channels":["c"]}]}}}
+{"event":"device.values","params":{"device":"d","values":{"p":1.5},"settings_sequence":2}}

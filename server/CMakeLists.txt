@@ -2,18 +2,12 @@
 # are split by concern: the device manager and its clients, the send queue, discovery and the device list, open and
 # close and control, watch and the frame fan-out, the writes and actions, and the answering and logging of requests.
 # argparse: the rfb command line; spdlog: the server's logging, the std::format backend keeps the project free of fmt;
-# civetweb: the HTTP and WebSocket layer.
+# civetweb (cmake/requirements.cmake): the HTTP and WebSocket layer.
 project(server LANGUAGES CXX)
 
 CPMAddPackage(NAME argparse GITHUB_REPOSITORY p-ranav/argparse GIT_TAG v3.2 SYSTEM YES)
 CPMAddPackage(NAME spdlog GITHUB_REPOSITORY gabime/spdlog GIT_TAG v1.15.3 SYSTEM YES
   OPTIONS "SPDLOG_USE_STD_FORMAT ON" "SPDLOG_BUILD_SHARED OFF")
-# civetweb v1.16 asks for CMake 3.3, which CMake 4 refuses; this variable raises the floor for it.
-set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
-CPMAddPackage(NAME civetweb GITHUB_REPOSITORY civetweb/civetweb GIT_TAG v1.16 SYSTEM YES
-  OPTIONS "CIVETWEB_ENABLE_WEBSOCKETS ON" "CIVETWEB_ENABLE_SSL OFF" "CIVETWEB_BUILD_TESTING OFF"
-          "CIVETWEB_ENABLE_SERVER_EXECUTABLE OFF" "CIVETWEB_ENABLE_ASAN OFF" "BUILD_SHARED_LIBS OFF")
-unset(CMAKE_POLICY_VERSION_MINIMUM)
 add_library(rfbench_server STATIC
   src/device_manager.cpp
   src/send_queue.cpp
@@ -38,10 +32,6 @@ target_compile_definitions(rfbench_server PRIVATE RFBENCH_VERSION="${RFBench_VER
 add_executable(rfb src/main.cpp)
 target_link_libraries(rfb PRIVATE rfbench_server argparse::argparse)
 target_compile_definitions(rfb PRIVATE RFBENCH_VERSION="${RFBench_VERSION}")
-
-# civetweb only checks its stop flag between poll waits of SOCKET_TIMEOUT_QUANTUM (2000 ms by default, civetweb.c),
-# so mg_stop would outlast the 2 s the SIGINT shutdown must stay within; a 100 ms quantum keeps shutdown prompt.
-target_compile_definitions(civetweb-c-library PRIVATE SOCKET_TIMEOUT_QUANTUM=100)
 
 if (RFBENCH_TESTS)
   # The test-only plugin of the event and id tests: it stays in this directory, so `rfb` never loads it and no normal

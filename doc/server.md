@@ -81,7 +81,7 @@ caller writes after it released the mutex. No frame is logged at `info` or `debu
 
 ## civetweb
 
-`server/CMakeLists.txt` adds civetweb v1.16 with CPM (`GITHUB_REPOSITORY civetweb/civetweb`, `GIT_TAG v1.16`) and the
+`cmake/requirements.cmake` adds civetweb v1.16 with CPM (`GITHUB_REPOSITORY civetweb/civetweb`, `GIT_TAG v1.16`) and the
 options `CIVETWEB_ENABLE_WEBSOCKETS ON`, `CIVETWEB_ENABLE_SSL OFF`, `CIVETWEB_BUILD_TESTING OFF`,
 `CIVETWEB_ENABLE_SERVER_EXECUTABLE OFF`, `CIVETWEB_ENABLE_ASAN OFF`, `BUILD_SHARED_LIBS OFF`, and the server links the
 target `civetweb-c-library`. The server uses the C API (`civetweb.h`) only. The option and target names match
@@ -93,7 +93,7 @@ civetweb's CMake files.
 reply never waits behind frames.
 
 civetweb v1.16 needs
-`CMAKE_POLICY_VERSION_MINIMUM 3.5` under CMake 4 or newer, which `server/CMakeLists.txt` sets around its
+`CMAKE_POLICY_VERSION_MINIMUM 3.5` under CMake 4 or newer, which `cmake/requirements.cmake` sets around its
 `CPMAddPackage` only. The tsan preset suppresses the two civetweb stop-flag races (`race:mg_close_connection`, `race:mg_stop`), the master thread's socket close at stop (`race:close_all_listening_sockets`) and the plutosdr module's mDNS scan (`deadlock:libdbus-1.so`) through
 `cmake/tsan-suppressions.txt`.
 

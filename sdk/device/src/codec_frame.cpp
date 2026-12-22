@@ -53,105 +53,6 @@ std::int64_t days_from_civil(std::int64_t year, std::int64_t month, std::int64_t
   return (era * era_days) + day_of_era - epoch_shift;
 }
 
-Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view text) {
-  auto const fail = [&text](std::string_view why) {
-    return std::unexpected(invalid("a frame time is ISO 8601 UTC with microseconds (" + std::string(why) + "): " +
-                                   std::string(text)));
-  };
-  if (text.size() < 20 || text.back() != 'Z') {
-    return fail("it must end in Z");
-  }
-  auto const read_int = [&text, &fail](std::size_t pos, std::size_t width) -> Result<std::int64_t> {
-    if (pos + width > text.size()) {
-      return fail("it is too short");
-    }
-    std::int64_t value = 0;
-    const auto [last, error] = std::from_chars(text.data() + static_cast<std::ptrdiff_t>(pos),
-                                               text.data() + static_cast<std::ptrdiff_t>(pos + width), value);
-    if (error != std::errc{} || last != text.data() + static_cast<std::ptrdiff_t>(pos + width)) {
-      return fail("it holds a number where digits belong");
-    }
-    return value;
-  };
-  // The fixed layout of "YYYY-MM-DDTHH:MM:SS.ffffffZ": the start and the width of every field, and the separators.
-  constexpr std::size_t year_start = 0;
-  constexpr std::size_t year_width = 4;
-  constexpr std::size_t two_digits = 2;
-  constexpr std::size_t month_start = 5;
-  constexpr std::size_t day_start = 8;
-  constexpr std::size_t hour_start = 11;
-  constexpr std::size_t minute_start = 14;
-  constexpr std::size_t second_start = 17;
-  constexpr std::size_t fraction_start = 19; // the '.' of the fraction, or the 'Z' when there is none
-  constexpr std::size_t dash_after_year = 4;
-  constexpr std::size_t dash_after_month = 7;
-  constexpr std::size_t time_separator = 10;
-  constexpr std::size_t colon_after_hour = 13;
-  constexpr std::size_t colon_after_minute = 16;
-  constexpr std::int64_t last_month = 12;
-  constexpr std::int64_t last_day = 31;
-  constexpr std::int64_t last_hour = 23;
-  constexpr std::int64_t last_minute = 59;
-  constexpr std::int64_t last_second = 59;
-  constexpr std::size_t max_fraction_digits = 6;
-  constexpr std::int64_t seconds_per_day = 86400;
-  constexpr std::int64_t seconds_per_hour = 3600;
-  constexpr std::int64_t seconds_per_minute = 60;
-  constexpr std::int64_t nanos_per_second = 1000000000LL;
-  constexpr std::int64_t nanos_per_micro = 1000LL;
-
-  const auto year = read_int(year_start, year_width);
-  const auto month = read_int(month_start, two_digits);
-  const auto day = read_int(day_start, two_digits);
-  const auto hour = read_int(hour_start, two_digits);
-  const auto minute = read_int(minute_start, two_digits);
-  const auto second = read_int(second_start, two_digits);
-  if (!year.has_value() || !month.has_value() || !day.has_value() || !hour.has_value() || !minute.has_value() ||
-      !second.has_value()) {
-    return fail("its date or time is not a number");
-  }
-  if (*month < 1 || *month > last_month || *day < 1 || *day > last_day || *hour > last_hour || *minute > last_minute ||
-      *second > last_second) {
-    return fail("its date or time is out of range");
-  }
-  if (text[dash_after_year] != '-' || text[dash_after_month] != '-' || text[time_separator] != 'T' ||
-      text[colon_after_hour] != ':' || text[colon_after_minute] != ':') {
-    return fail("it is not YYYY-MM-DDTHH:MM:SS");
-  }
-  std::int64_t micros = 0;
-  std::size_t pos = fraction_start;
-  if (text[pos] == '.') {
-    ++pos;
-    std::int64_t value = 0;
-    std::size_t digits = 0;
-    while (pos < text.size() - 1 && digits < max_fraction_digits && text[pos] >= '0' && text[pos] <= '9') {
-      value = (value * 10) + (text[pos] - '0');
-      ++pos;
-      ++digits;
-    }
-    if (digits == 0) {
-      return fail("the fraction holds no digits");
-    }
-    if (pos != text.size() - 1) {
-      return fail("the fraction is not followed by Z");
-    }
-    static constexpr std::array<std::int64_t, max_fraction_digits> powers_of_ten{1, 10, 100, 1000, 10000, 100000};
-    micros = value * powers_of_ten[max_fraction_digits - digits];
-  } else if (pos != text.size() - 1) {
-    return fail("the seconds are not followed by Z");
-  }
-  const auto seconds =
-      (days_from_civil(*year, *month, *day) * seconds_per_day) + (*hour * seconds_per_hour) + (*minute * seconds_per_minute) + *second;
-  // The system clock holds nanoseconds: refuse a time whose seconds and fraction cannot convert without overflow.
-  constexpr std::int64_t nanos_max = std::numeric_limits<std::int64_t>::max();
-  constexpr std::int64_t seconds_limit = nanos_max / nanos_per_second;
-  if (seconds > seconds_limit || seconds < -seconds_limit
-      || (seconds == seconds_limit && micros * nanos_per_micro > nanos_max - (seconds_limit * nanos_per_second))) {
-    return fail("its year is outside the range the system clock can hold");
-  }
-  return std::chrono::system_clock::time_point{std::chrono::seconds(seconds) + std::chrono::microseconds(micros)};
-}
-
 nlohmann::json axis_to_json(Axis const &axis) {
   nlohmann::json out;
   std::visit([&out](auto const &form) {
@@ -432,6 +333,105 @@ Result<void> channel_data_from_message(std::string_view bytes, Frame &frame, std
 }
 
 } // namespace
+
+Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view text) {
+  auto const fail = [&text](std::string_view why) {
+    return std::unexpected(invalid("a frame time is ISO 8601 UTC with microseconds (" + std::string(why) + "): " +
+                                   std::string(text)));
+  };
+  if (text.size() < 20 || text.back() != 'Z') {
+    return fail("it must end in Z");
+  }
+  auto const read_int = [&text, &fail](std::size_t pos, std::size_t width) -> Result<std::int64_t> {
+    if (pos + width > text.size()) {
+      return fail("it is too short");
+    }
+    std::int64_t value = 0;
+    const auto [last, error] = std::from_chars(text.data() + static_cast<std::ptrdiff_t>(pos),
+                                               text.data() + static_cast<std::ptrdiff_t>(pos + width), value);
+    if (error != std::errc{} || last != text.data() + static_cast<std::ptrdiff_t>(pos + width)) {
+      return fail("it holds a number where digits belong");
+    }
+    return value;
+  };
+  // The fixed layout of "YYYY-MM-DDTHH:MM:SS.ffffffZ": the start and the width of every field, and the separators.
+  constexpr std::size_t year_start = 0;
+  constexpr std::size_t year_width = 4;
+  constexpr std::size_t two_digits = 2;
+  constexpr std::size_t month_start = 5;
+  constexpr std::size_t day_start = 8;
+  constexpr std::size_t hour_start = 11;
+  constexpr std::size_t minute_start = 14;
+  constexpr std::size_t second_start = 17;
+  constexpr std::size_t fraction_start = 19; // the '.' of the fraction, or the 'Z' when there is none
+  constexpr std::size_t dash_after_year = 4;
+  constexpr std::size_t dash_after_month = 7;
+  constexpr std::size_t time_separator = 10;
+  constexpr std::size_t colon_after_hour = 13;
+  constexpr std::size_t colon_after_minute = 16;
+  constexpr std::int64_t last_month = 12;
+  constexpr std::int64_t last_day = 31;
+  constexpr std::int64_t last_hour = 23;
+  constexpr std::int64_t last_minute = 59;
+  constexpr std::int64_t last_second = 59;
+  constexpr std::size_t max_fraction_digits = 6;
+  constexpr std::int64_t seconds_per_day = 86400;
+  constexpr std::int64_t seconds_per_hour = 3600;
+  constexpr std::int64_t seconds_per_minute = 60;
+  constexpr std::int64_t nanos_per_second = 1000000000LL;
+  constexpr std::int64_t nanos_per_micro = 1000LL;
+
+  const auto year = read_int(year_start, year_width);
+  const auto month = read_int(month_start, two_digits);
+  const auto day = read_int(day_start, two_digits);
+  const auto hour = read_int(hour_start, two_digits);
+  const auto minute = read_int(minute_start, two_digits);
+  const auto second = read_int(second_start, two_digits);
+  if (!year.has_value() || !month.has_value() || !day.has_value() || !hour.has_value() || !minute.has_value() ||
+      !second.has_value()) {
+    return fail("its date or time is not a number");
+  }
+  if (*month < 1 || *month > last_month || *day < 1 || *day > last_day || *hour > last_hour || *minute > last_minute ||
+      *second > last_second) {
+    return fail("its date or time is out of range");
+  }
+  if (text[dash_after_year] != '-' || text[dash_after_month] != '-' || text[time_separator] != 'T' ||
+      text[colon_after_hour] != ':' || text[colon_after_minute] != ':') {
+    return fail("it is not YYYY-MM-DDTHH:MM:SS");
+  }
+  std::int64_t micros = 0;
+  std::size_t pos = fraction_start;
+  if (text[pos] == '.') {
+    ++pos;
+    std::int64_t value = 0;
+    std::size_t digits = 0;
+    while (pos < text.size() - 1 && digits < max_fraction_digits && text[pos] >= '0' && text[pos] <= '9') {
+      value = (value * 10) + (text[pos] - '0');
+      ++pos;
+      ++digits;
+    }
+    if (digits == 0) {
+      return fail("the fraction holds no digits");
+    }
+    if (pos != text.size() - 1) {
+      return fail("the fraction is not followed by Z");
+    }
+    static constexpr std::array<std::int64_t, max_fraction_digits> powers_of_ten{1, 10, 100, 1000, 10000, 100000};
+    micros = value * powers_of_ten[max_fraction_digits - digits];
+  } else if (pos != text.size() - 1) {
+    return fail("the seconds are not followed by Z");
+  }
+  const auto seconds =
+      (days_from_civil(*year, *month, *day) * seconds_per_day) + (*hour * seconds_per_hour) + (*minute * seconds_per_minute) + *second;
+  // The system clock holds nanoseconds: refuse a time whose seconds and fraction cannot convert without overflow.
+  constexpr std::int64_t nanos_max = std::numeric_limits<std::int64_t>::max();
+  constexpr std::int64_t seconds_limit = nanos_max / nanos_per_second;
+  if (seconds > seconds_limit || seconds < -seconds_limit
+      || (seconds == seconds_limit && micros * nanos_per_micro > nanos_max - (seconds_limit * nanos_per_second))) {
+    return fail("its year is outside the range the system clock can hold");
+  }
+  return std::chrono::system_clock::time_point{std::chrono::seconds(seconds) + std::chrono::microseconds(micros)};
+}
 
 std::string_view enum_name(Code code) {
   switch (code) {

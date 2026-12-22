@@ -111,6 +111,15 @@ std::string_view enum_name(Code code);
 std::string format_iso_utc(std::chrono::system_clock::time_point const &time);
 
 /**
+ * Reads a time written as format_iso_utc writes it (the fraction is optional).
+ *
+ * @param text "2026-12-10T10:42:54.123456Z"
+ *
+ * @return the time, or Code::invalid_argument
+ */
+Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view text);
+
+/**
  * Converts one frame into the protocol's binary message: uint32 little-endian header length, the compact JSON header,
  * 0–3 zero pad bytes, then the channels' float32 little-endian data (complex: re, im). Each channel's data must hold
  * x.count values, or x.count × y.count when the frame carries y; decode_frame refuses a message whose data size does

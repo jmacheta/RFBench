@@ -145,10 +145,6 @@ the SDR receiver controls, carry no tags until then.
 and speaks the protocol to the server; used for vendor libraries (Tektronix RSA) that may hang or allow one connection
 per process. Plugin code does not change; the `rsa` plugin moves into it unchanged.
 
-### P11 — Relay
-
-A plugin `remote` presents the devices of another RFBench server as local ones.
-
 ### P12 — Windows build
 
 Build RFBench on Windows.

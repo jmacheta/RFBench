@@ -12,12 +12,13 @@ It has two layers:
  web UI ──WebSocket──┐
                      ├── server: device manager · control token · protocol · layer 2 (measure)
  other server ───────┘          │ (in-process C++ interface, one thread per device)
-   (relay, later)               ├── plugin tinysa  ── USB serial ── tinySA
+   (plugin remote)              ├── plugin tinysa  ── USB serial ── tinySA
                                 ├── plugin fsh     ── TCP SCPI   ── R&S FSH
                                 ├── plugin rsa     ── vendor lib ── Tektronix RSA
                                 ├── plugin librevna ── USB (libusb) ── LibreVNA
                                 ├── plugin librecal ── USB serial ── LibreCAL
                                 ├── plugin soapy   ── SoapySDR   ── SDRs
+                                ├── plugin remote  ── WebSocket  ── another RFBench server
                                 └── plugin sim     (simulated devices, tests)
 ```
 
@@ -39,7 +40,7 @@ plugin. An agent working on one plugin reads the device model, the plugin guide 
 
 The repository is a monorepo of CMake projects: sdk/device, sdk/transport, server, every plugin and webui is a component
 with its own `CMakeLists.txt`. A package one component uses is declared in that component's `CMakeLists.txt`; a package
-several use (googletest, nlohmann_json) once in `cmake/requirements.cmake`. Each component is a CMake project — a `project(...)`
+several use (googletest, nlohmann_json, civetweb) once in `cmake/requirements.cmake`. Each component is a CMake project — a `project(...)`
 in its own `CMakeLists.txt` — with the layout below; the sim plugin, `plugins/sim/`, is the example. The root
 `CMakeLists.txt`, the presets and CI configure, build and test everything with the same commands.
 
@@ -119,10 +120,13 @@ frames and may not change anything. A token is released when its client disconne
 Settings changed on the device's own panel are seen when values are read: when watching starts, after every write, when a
 plugin notices a change by itself, and on "Refresh" ([device model §4.3](device_model.md#43-changes-made-outside-rfbench)).
 
+## Relay
+
+The plugin [`remote`](plugins/remote.md) presents the devices of another RFBench server as local ones.
+
 ## Later stages
 
 - **Process host**: `rfb-plugin-host` loads one plugin module in a process of its own per device, runs its discovery, open
   and device there, and speaks the protocol to the server; used for vendor libraries (Tektronix RSA) that may hang or allow
   one connection per process. Plugin code does not change.
-- **Relay**: a plugin `remote` presents the devices of another RFBench server as local ones.
 - **Windows** builds.
