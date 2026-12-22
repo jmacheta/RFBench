@@ -1,10 +1,6 @@
 // The relay against a real server in the process over the sim module, and against a scripted server for what a real one
 // never does: another protocol, silence, malformed messages.
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -28,6 +24,7 @@
 
 #include "remote_internal.hpp"
 #include "rfbench/device/json.hpp"
+#include "rfbench/test_support/posix.hpp"
 #include "rfbench/plugins/remote/remote.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
@@ -281,7 +278,7 @@ TEST_F(Remote, AConfiguredAddressIsListedAsWrittenAndAloneOfItsServer) {
 }
 
 TEST_F(Remote, AServerThatAcceptsAndNeverAnswersCostsNoMoreThanTheDeadline) {
-  int const listener = ::socket(AF_INET, SOCK_STREAM, 0);
+  auto const listener = ::socket(AF_INET, SOCK_STREAM, 0);
   ASSERT_GE(listener, 0);
   sockaddr_in bound{};
   bound.sin_family = AF_INET;
@@ -296,7 +293,7 @@ TEST_F(Remote, AServerThatAcceptsAndNeverAnswersCostsNoMoreThanTheDeadline) {
   auto const begin = Clock::now();
   EXPECT_TRUE(discovered(driver, {"remote:" + name + "?inner=sim:vna"}).empty());
   EXPECT_LT(Clock::now() - begin, 3s);
-  ::close(listener); // the abandoned connect ends with it
+  rfbench::test_support::close_socket(listener); // the abandoned connect ends with it
 }
 
 TEST_F(Remote, OpenReportsWhatIsWrong) {

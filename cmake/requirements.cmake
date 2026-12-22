@@ -5,6 +5,13 @@ include(${CMAKE_CURRENT_LIST_DIR}/CPM.cmake)
 # ISO C23 and C++26 without compiler extensions; target_compile_features gives each target its standard
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# MSVC has no /std:c++26 and CMake therefore knows no cxx_std_26 for it: its newest mode is /std:c++latest
+if (MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/std:c++latest>)
+  list(APPEND CMAKE_CXX_COMPILE_FEATURES cxx_std_26)
+  # windows.h without its min/max macros and rarely used parts; std::getenv and the POSIX names are not deprecated here
+  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+endif ()
 
 # JSON: the value codec of sdk/device and the session recordings of sdk/transport
 CPMAddPackage(NAME nlohmann_json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz VERSION 3.12.0 SYSTEM YES)

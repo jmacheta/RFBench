@@ -5,10 +5,20 @@
 # and driver seam.
 project(librevna LANGUAGES CXX)
 
-# A package one component uses is declared in that component's CMakeLists.txt: libusb-1.0 has no CMake build of its own,
-# so CPM does not fit, and the CI installs libusb-1.0-0-dev.
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
+# A package one component uses is declared in that component's CMakeLists.txt: libusb-1.0 is the system's on Linux (CI
+# installs libusb-1.0-0-dev); Windows has none, so CPM builds it from source with libusb's CMake project.
+if (WIN32)
+  CPMAddPackage(NAME libusb-cmake GITHUB_REPOSITORY libusb/libusb-cmake GIT_TAG v1.0.29-0 SYSTEM YES
+    OPTIONS "LIBUSB_BUILD_SHARED_LIBS OFF" "LIBUSB_INSTALL_TARGETS OFF")
+  set(libusb_target usb-1.0)
+  # the sources name the header as Linux installs it
+  configure_file("${libusb-cmake_SOURCE_DIR}/libusb/libusb/libusb.h" "${CMAKE_CURRENT_BINARY_DIR}/include/libusb-1.0/libusb.h" COPYONLY)
+  target_include_directories(usb-1.0 SYSTEM INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>)
+else ()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
+  set(libusb_target PkgConfig::LIBUSB)
+endif ()
 
 add_library(rfbench_librevna STATIC
   src/librevna_device.cpp
@@ -28,7 +38,7 @@ target_include_directories(
   PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
-target_link_libraries(rfbench_librevna PUBLIC rfbench_device rfbench_transport PRIVATE PkgConfig::LIBUSB)
+target_link_libraries(rfbench_librevna PUBLIC rfbench_device rfbench_transport PRIVATE ${libusb_target})
 # the module links this library and still exports only its entry points
 set_target_properties(rfbench_librevna PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
@@ -45,7 +55,7 @@ if (RFBENCH_TESTS)
     tests/ut_pure.cpp tests/ut_compute.cpp tests/ut_open.cpp tests/ut_write.cpp tests/ut_acquire.cpp tests/ut_replay.cpp
   )
   target_include_directories(rfbench_ut_librevna PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
-  target_link_libraries(rfbench_ut_librevna PRIVATE rfbench_librevna PkgConfig::LIBUSB GTest::gtest_main)
+  target_link_libraries(rfbench_ut_librevna PRIVATE rfbench_librevna ${libusb_target} GTest::gtest_main)
   target_compile_definitions(rfbench_ut_librevna PRIVATE
     RFBENCH_UT_LIBREVNA_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
     RFBENCH_UT_MODULE_LIBREVNA="$<TARGET_FILE:rfbench_plugin_librevna>")

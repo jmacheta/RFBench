@@ -71,7 +71,7 @@ namespace rfbench::test_support {
     if (!listed.starts_with(prefix) || !listed.ends_with(unit_suffix) || listed.size() < prefix.size() + unit_suffix.size()) {
       continue;
     }
-    std::string_view const number = listed.substr(prefix.size(), listed.size() - prefix.size() - unit_suffix.size());
+    std::string const number = listed.substr(prefix.size(), listed.size() - prefix.size() - unit_suffix.size());
     if (number.empty()) {
       continue;
     }

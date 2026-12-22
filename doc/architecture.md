@@ -129,4 +129,3 @@ The plugin [`remote`](plugins/remote.md) presents the devices of another RFBench
 - **Process host**: `rfb-plugin-host` loads one plugin module in a process of its own per device, runs its discovery, open
   and device there, and speaks the protocol to the server; used for vendor libraries (Tektronix RSA) that may hang or allow
   one connection per process. Plugin code does not change.
-- **Windows** builds.

@@ -15,20 +15,20 @@
 #include <thread>
 #include <tuple>
 
-#include <fcntl.h>
 #include <gtest/gtest.h>
-#include <netinet/in.h>
-#include <pthread.h>
-#include <sys/file.h>
-#include <sys/socket.h>
-#include <termios.h>
-#include <unistd.h>
+#ifndef _WIN32
+#  include <fcntl.h>
+#  include <pthread.h>
+#  include <sys/file.h>
+#  include <termios.h>
+#endif
 
 #include "rfbench/transport/process.hpp"
 #include "rfbench/transport/scpi.hpp"
 #include "rfbench/transport/serial_port.hpp"
 #include "rfbench/transport/stream.hpp"
 #include "rfbench/transport/tcp_socket.hpp"
+#include "rfbench/test_support/posix.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
 namespace {
@@ -69,7 +69,7 @@ public:
  * @return the path, whose directory exists
  */
 [[nodiscard]] std::filesystem::path temporary(std::string const &name) {
-  auto const folder = std::filesystem::temp_directory_path() / ("rfbench_ut_transport_" + std::to_string(::getpid()));
+  auto const folder = std::filesystem::temp_directory_path() / ("rfbench_ut_transport_" + std::to_string(getpid()));
   std::filesystem::create_directories(folder);
   return folder / name;
 }
@@ -228,6 +228,8 @@ TEST(Recording, ReplayChecksTheDelimiterAndTheFile) {
   EXPECT_FALSE(rfbench::transport::replay(file).has_value());
 }
 
+// Pseudo-terminals and sysfs: the serial port and the USB lists are tried this way on Linux only.
+#ifndef _WIN32
 namespace {
 
 // The master side of a pseudo-terminal, whose slave a SerialPort opens.
@@ -414,12 +416,14 @@ TEST(UsbSerial, TellsDevicesThatShareAnIdPairByTheirProductName) {
   EXPECT_FALSE(ports[0].matches(0x0483, 0x374b, "tinySA"));
 }
 
+#endif
+
 namespace {
 
 // A server on a free loopback port that answers each line it reads with the line in capitals, once.
 class UpperServer {
 public:
-  UpperServer() : listener(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)) {
+  UpperServer() : listener(::socket(AF_INET, SOCK_STREAM, 0)) {
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -432,17 +436,17 @@ public:
     EXPECT_EQ(::listen(listener, 1), 0);
     port = ntohs(address.sin_port);
     thread = std::thread{[this] {
-      int const connection = ::accept(listener, nullptr, nullptr);
+      auto const connection = ::accept(listener, nullptr, nullptr);
       std::string line;
       char byte = 0;
-      while(::read(connection, &byte, 1) == 1) {
+      while(::recv(connection, &byte, 1, 0) == 1) {
         line += static_cast<char>(std::toupper(static_cast<unsigned char>(byte)));
         if(byte == '\n') {
-          std::ignore = ::write(connection, line.data(), line.size());
+          std::ignore = ::send(connection, line.data(), static_cast<int>(line.size()), 0);
           line.clear();
         }
       }
-      ::close(connection);
+      rfbench::test_support::close_socket(connection);
     }};
   }
   UpperServer(UpperServer const &) = delete;
@@ -451,13 +455,13 @@ public:
   UpperServer &operator=(UpperServer &&) = delete;
   ~UpperServer() {
     thread.join();
-    ::close(listener);
+    rfbench::test_support::close_socket(listener);
   }
 
   std::uint16_t port = 0;
 
 private:
-  int listener;
+  rfbench::test_support::socket_t listener;
   std::thread thread;
 };
 
@@ -619,6 +623,7 @@ TEST(Scpi, TheReplyOfAQueryAbortedInFlightIsNotTheNextCommandsEventStatus) {
   EXPECT_TRUE(scpi.command("X:ACQ:STOP").has_value());
 }
 
+#ifndef _WIN32
 TEST(UsbDevices, ListsTheDevicesWithTheirIdsAndSkipsInterfaces) {
   auto const root = temporary("usb_devices");
   std::filesystem::create_directories(root / "3-1.4");
@@ -659,3 +664,16 @@ TEST(ChildProcess, StopKillsAProgramThatIgnoresSigterm) {
   EXPECT_FALSE(started->is_running());
   EXPECT_LT(std::chrono::steady_clock::now() - begin, 2s) << "the kill ends the program within the grace time";
 }
+#else
+TEST(ChildProcess, RunsAProgramAndStopsIt) {
+  auto started = rfbench::transport::ChildProcess::start("C:\\windows\\system32\\cmd.exe", {"/c", "ping -n 30 127.0.0.1"},
+                                                         {"RFBENCH_TEST=1"});
+  ASSERT_TRUE(started.has_value()) << started.error().message;
+  EXPECT_TRUE(started->is_running());
+  auto const begin = std::chrono::steady_clock::now();
+  started->stop(200ms);
+  EXPECT_FALSE(started->is_running());
+  EXPECT_LT(std::chrono::steady_clock::now() - begin, 2s);
+  EXPECT_FALSE(rfbench::transport::ChildProcess::start("C:\\nonexistent\\program.exe", {}, {}).has_value());
+}
+#endif

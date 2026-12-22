@@ -1150,7 +1150,7 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
         auto const json = nlohmann::json::parse(text, nullptr, false);
         auto const level = json.is_object() ? json.find("level_dbm") : json.end();
         auto const serial = json.is_object() ? json.find("vna_serial") : json.end();
-        if (!json.is_object() || json.value("format", nlohmann::json()) != file_format ||
+        if (!json.is_object() || json.value("format", nlohmann::json()) != nlohmann::json(file_format) ||
             json.value("version", nlohmann::json()) != 1 || level == json.end() || !level->is_number() ||
             serial == json.end() || !serial->is_string()) {
           refuse_with("bad_request", "the file is not a calibration");

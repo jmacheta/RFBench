@@ -17,6 +17,14 @@
 
 namespace rfbench::server {
 
+namespace {
+#ifdef _WIN32
+constexpr std::string_view module_suffix = ".dll";
+#else
+constexpr std::string_view module_suffix = ".so";
+#endif
+} // namespace
+
 DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured,
                           device::WatchdogTiming watchdog)
   : steady_base(clock.now()), system_base(std::chrono::system_clock::now()), watchdog(watchdog),
@@ -28,7 +36,7 @@ DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::v
     std::error_code ignored;
     for (auto const &entry : std::filesystem::directory_iterator{dir, ignored}) {
       if (entry.is_regular_file() && entry.path().filename().string().starts_with("rfbench_plugin_") &&
-          entry.path().filename().string().ends_with(".so")) {
+          entry.path().extension() == module_suffix) {
         modules.push_back(entry.path());
       }
     }

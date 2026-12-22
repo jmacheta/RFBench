@@ -20,8 +20,8 @@ namespace {
 
 std::optional<double> parse_double(std::string_view text) {
   double value = 0;
-  auto [ptr, ec] = std::from_chars(text.begin(), text.end(), value);
-  if (ec == std::errc{} && ptr == text.end()) {
+  auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+  if (ec == std::errc{} && ptr == text.data() + text.size()) {
     return value;
   }
   return std::nullopt;
@@ -29,8 +29,8 @@ std::optional<double> parse_double(std::string_view text) {
 
 std::optional<std::uint64_t> parse_count(std::string_view text) {
   std::uint64_t value = 0;
-  auto [ptr, ec] = std::from_chars(text.begin(), text.end(), value);
-  if (ec == std::errc{} && ptr == text.end()) {
+  auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+  if (ec == std::errc{} && ptr == text.data() + text.size()) {
     return value;
   }
   return std::nullopt;

@@ -545,7 +545,7 @@ frames carry `uncalibrated` true (§2d).
   fixture does (`generator.output` false where the mode has it, which sends the `Generator` packet with port 0).
 - The LibreCAL (`1209:4122`) is never touched: discovery never lists it, the plugin opens no serial port.
 - Every hardware test has a CTest `TIMEOUT`.
-- Windows: the device needs a WinUSB driver; the path is unverified (no Windows CI yet).
+- Windows: the device needs a WinUSB driver; libusb is built from source and the path is not run against a device.
 
 ### Unit tests (suite `LibreVna`, `rfbench_ut_librevna`)
 

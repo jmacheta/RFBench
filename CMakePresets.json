@@ -90,9 +90,57 @@
                 "RFBENCH_WEBUI": "OFF",
                 "RFBENCH_FUZZ": "ON"
             }
+        },
+        {
+            "name": "native-windows",
+            "displayName": "Windows native (MSVC)",
+            "description": "Windows x64 with Visual Studio's compiler, from its developer prompt",
+            "inherits": "common",
+            "cacheVariables": {
+                "CMAKE_CXX_FLAGS_DEBUG": "/Ob0 /Od /RTC1",
+                "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded",
+                "CMAKE_POLICY_DEFAULT_CMP0141": "NEW"
+            },
+            "environment": {
+                "CC": "cl",
+                "CXX": "cl",
+                "CFLAGS": "/W4 /utf-8",
+                "CXXFLAGS": "/W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /bigobj"
+            }
+        },
+        {
+            "name": "cross-windows",
+            "displayName": "Windows cross (MSVC under Wine)",
+            "description": "Windows x64 built on Linux with msvc-wine; the tests run under Wine",
+            "inherits": "native-windows",
+            "toolchainFile": "${sourceDir}/cmake/toolchains/msvc-wine.cmake"
         }
     ],
     "buildPresets": [
+        {
+            "name": "native-windows-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "native-windows",
+            "configuration": "Debug"
+        },
+        {
+            "name": "native-windows-release",
+            "displayName": "all [Release]",
+            "configurePreset": "native-windows",
+            "configuration": "Release"
+        },
+        {
+            "name": "cross-windows-debug",
+            "displayName": "all [Debug]",
+            "configurePreset": "cross-windows",
+            "configuration": "Debug"
+        },
+        {
+            "name": "cross-windows-release",
+            "displayName": "all [Release]",
+            "configurePreset": "cross-windows",
+            "configuration": "Release"
+        },
         {
             "name": "native-linux-debug",
             "displayName": "all [Debug]",
@@ -131,6 +179,30 @@
         }
     ],
     "testPresets": [
+        {
+            "name": "native-windows",
+            "displayName": "Run Tests [Debug]",
+            "configurePreset": "native-windows",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error"
+            }
+        },
+        {
+            "name": "cross-windows",
+            "displayName": "Run Tests [Debug]",
+            "configurePreset": "cross-windows",
+            "configuration": "Debug",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "noTestsAction": "error"
+            }
+        },
         {
             "name": "native-linux",
             "displayName": "Run Tests [Debug]",
@@ -193,6 +265,42 @@
         }
     ],
     "workflowPresets": [
+        {
+            "name": "cross-windows",
+            "displayName": "Windows cross: configure, build [Debug], test under Wine",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "cross-windows"
+                },
+                {
+                    "type": "build",
+                    "name": "cross-windows-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "cross-windows"
+                }
+            ]
+        },
+        {
+            "name": "native-windows",
+            "displayName": "Windows: configure, build [Debug], test",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "native-windows"
+                },
+                {
+                    "type": "build",
+                    "name": "native-windows-debug"
+                },
+                {
+                    "type": "test",
+                    "name": "native-windows"
+                }
+            ]
+        },
         {
             "name": "native-linux",
             "displayName": "Linux native: configure, build [Debug], test",

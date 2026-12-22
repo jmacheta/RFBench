@@ -568,6 +568,7 @@ public:
   device::Result<void> initialize();
 
   device::Schema schema() override { return built_schema; }
+  using device::Device::read;
   device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override;
   device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
   device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,

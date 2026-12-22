@@ -27,7 +27,7 @@ target_sources(
 )
 target_compile_features(rfbench_conformance PUBLIC cxx_std_26)
 target_link_libraries(rfbench_conformance PUBLIC rfbench_device GTest::gtest PRIVATE rfbench_test_support)
-if (RFBENCH_TESTS AND UNIX)
+if (RFBENCH_TESTS)
   add_executable(rfbench_ut_conformance tests/ut_conformance.cpp)
   target_link_libraries(rfbench_ut_conformance PRIVATE rfbench_conformance GTest::gtest_main)
   # The two module_abi cases load the device tests' modules.

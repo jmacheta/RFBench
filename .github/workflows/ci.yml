@@ -50,3 +50,23 @@ jobs:
         uses: lukka/run-cmake@5d55ea7949e25f69f0ecb516d8d572297e03a956 # v10.9
         with:
           workflowPreset: ${{ matrix.preset }}
+
+  windows:
+    name: 🔨 Windows tests (native-windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      # The presets use the compiler, Ninja and CMake of Visual Studio's developer prompt. The browser tests stay on
+      # Linux, as do the hardware tests.
+      - name: 🔨 Configure, build, test
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cmake --preset native-windows || exit /b 1
+          cmake --build --preset native-windows-debug || exit /b 1
+          ctest --preset native-windows -LE "hardware|hardware_rf|hw_long|webui_e2e" -j4

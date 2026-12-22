@@ -53,17 +53,17 @@ constexpr double radians_to_degrees = 180.0 / std::numbers::pi;
 } // namespace
 
 std::optional<SFormat> s_format(std::string_view name) {
-  const auto *const found = std::ranges::find(format_names, name, &std::pair<std::string_view, SFormat>::first);
+  auto const found = std::ranges::find(format_names, name, &std::pair<std::string_view, SFormat>::first); // NOLINT(readability-qualified-auto): an iterator, a class with MSVC
   return found == format_names.end() ? std::nullopt : std::optional<SFormat>{found->second};
 }
 
 std::string_view s_format_name(SFormat format) {
-  const auto *const found = std::ranges::find(format_names, format, &std::pair<std::string_view, SFormat>::second);
+  auto const found = std::ranges::find(format_names, format, &std::pair<std::string_view, SFormat>::second); // NOLINT(readability-qualified-auto): an iterator, a class with MSVC
   return found == format_names.end() ? std::string_view{"logmag"} : found->first;
 }
 
 std::string_view s_format_unit(SFormat format) {
-  const auto *const found = std::ranges::find(format_units, format, &std::pair<SFormat, std::string_view>::first);
+  auto const found = std::ranges::find(format_units, format, &std::pair<SFormat, std::string_view>::first); // NOLINT(readability-qualified-auto): an iterator, a class with MSVC
   return found == format_units.end() ? std::string_view{""} : found->second;
 }
 

@@ -756,7 +756,7 @@ struct Found { std::string address; std::string label; std::string serial; bool 
 
 - The server creates the `Host` before `Driver::open` and hands it to the `DeviceRunner` with the device. The `Progress`
   given to `open` reports to the client that asked to open; `busy_until` there means "opening takes until then".
-  `data_directory()` is `$XDG_DATA_HOME/rfbench/<plugin>` (default `~/.local/share/rfbench/<plugin>`), created on first use.
+  `data_directory()` is `$XDG_DATA_HOME/rfbench/<plugin>` (default `~/.local/share/rfbench/<plugin>`; on Windows `XDG_DATA_HOME` when set, else `%LOCALAPPDATA%\rfbench\<plugin>`), created on first use.
 - `log_level()` is the lowest level the host keeps, the level `rfb --log-level` chose; a plugin may skip building a message
   below it. At `trace` a plugin wraps the stream it opened with `transport::traced` ([plugin guide](plugin_guide.md#transport)),
   whose lines it logs at `trace`.

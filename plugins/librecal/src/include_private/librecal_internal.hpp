@@ -35,6 +35,7 @@ public:
   [[nodiscard]] device::Result<void> open(device::Host &host, device::Progress &progress);
 
   [[nodiscard]] device::Schema schema() override { return current_schema; }
+  using device::Device::read;
   [[nodiscard]] device::Result<device::Values> read(std::span<device::Id const> ids, device::Progress &progress) override;
   [[nodiscard]] device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
   [[nodiscard]] device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,

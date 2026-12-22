@@ -1,19 +1,21 @@
 #include "rfbench/device/plugin.hpp"
 
-#include <dlfcn.h>
+#ifdef _WIN32
+#  include <windows.h>
+
+#  include <system_error>
+#else
+#  include <dlfcn.h>
+#endif
 
 namespace rfbench::device {
 namespace {
 
 using Entry = PluginRecord const *(*)();
 
-constexpr std::uint32_t host_glibcxx_release = static_cast<std::uint32_t>(_GLIBCXX_RELEASE);
-constexpr std::uint32_t host_glibcxx_cxx11_abi = static_cast<std::uint32_t>(_GLIBCXX_USE_CXX11_ABI);
-#ifdef _GLIBCXX_DEBUG
-constexpr std::uint32_t host_glibcxx_debug = 1;
-#else
-constexpr std::uint32_t host_glibcxx_debug = 0;
-#endif
+constexpr std::uint32_t host_glibcxx_release = static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_RELEASE);
+constexpr std::uint32_t host_glibcxx_cxx11_abi = static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_CXX11_ABI);
+constexpr std::uint32_t host_glibcxx_debug = static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_DEBUG);
 constexpr std::uint64_t host_cplusplus = static_cast<std::uint64_t>(__cplusplus);
 
 Error unsupported(std::filesystem::path const &path, std::string message) {
@@ -25,9 +27,17 @@ Error mismatch(std::filesystem::path const &path, std::string_view field, std::u
   return unsupported(path, std::string(field) + ": plugin " + std::to_string(plugin_value) + ", server " + std::to_string(host_value));
 }
 
-} // namespace
-
-Result<std::shared_ptr<PluginLibrary>> PluginLibrary::load(std::filesystem::path const &path) {
+// The module's entry point; the module stays mapped.
+Result<std::pair<void *, Entry>> open_module(std::filesystem::path const &path) {
+#ifdef _WIN32
+  // the module's own directory and the default ones hold the libraries it needs
+  HMODULE const handle = LoadLibraryExW(std::filesystem::absolute(path).c_str(), nullptr,
+                                        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+  if (handle == nullptr) {
+    return std::unexpected(unsupported(path, std::system_category().message(static_cast<int>(GetLastError()))));
+  }
+  auto const entry = reinterpret_cast<Entry>(GetProcAddress(handle, "rfbench_plugin_entry")); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): GetProcAddress returns FARPROC
+#else
   void *const handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (handle == nullptr) {
     // NOLINTNEXTLINE(concurrency-mt-unsafe): the loader keeps dlerror's text per thread, and no other thread loads here yet
@@ -35,9 +45,21 @@ Result<std::shared_ptr<PluginLibrary>> PluginLibrary::load(std::filesystem::path
     return std::unexpected(unsupported(path, reason != nullptr ? reason : "dlopen failed"));
   }
   auto const entry = reinterpret_cast<Entry>(dlsym(handle, "rfbench_plugin_entry")); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): dlsym returns void *, the entry point is a function
+#endif
   if (entry == nullptr) {
     return std::unexpected(unsupported(path, "no rfbench_plugin_entry"));
   }
+  return std::pair{static_cast<void *>(handle), entry};
+}
+
+} // namespace
+
+Result<std::shared_ptr<PluginLibrary>> PluginLibrary::load(std::filesystem::path const &path) {
+  auto const module = open_module(path);
+  if (!module.has_value()) {
+    return std::unexpected(module.error());
+  }
+  auto const [handle, entry] = *module;
   PluginRecord const *const record = entry();
   if (record == nullptr) {
     return std::unexpected(unsupported(path, "rfbench_plugin_entry returned no record"));

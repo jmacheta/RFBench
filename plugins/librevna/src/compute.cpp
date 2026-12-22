@@ -63,8 +63,8 @@ std::vector<double> mean_per_point(std::span<double const> sums, std::span<std::
   std::vector<double> means;
   means.reserve(counts.size());
   for (std::size_t index = 0; index < counts.size(); ++index) {
-    means.push_back(counts.at(index) == 0 || index >= sums.size() ? std::numeric_limits<double>::quiet_NaN()
-                                                                  : sums.at(index) / static_cast<double>(counts.at(index)));
+    means.push_back(counts[index] == 0 || index >= sums.size() ? std::numeric_limits<double>::quiet_NaN()
+                                                                  : sums[index] / static_cast<double>(counts[index]));
   }
   return means;
 }
@@ -76,8 +76,8 @@ std::vector<std::vector<std::complex<double>>> mean_complex(std::span<std::vecto
     std::vector<std::complex<double>> averaged;
     averaged.reserve(counts.size());
     for (std::size_t index = 0; index < counts.size(); ++index) {
-      averaged.push_back(counts.at(index) == 0 || index >= channel.size() ? nan_value()
-                                                                          : channel.at(index) / static_cast<double>(counts.at(index)));
+      averaged.push_back(counts[index] == 0 || index >= channel.size() ? nan_value()
+                                                                          : channel[index] / static_cast<double>(counts[index]));
     }
     means.push_back(std::move(averaged));
   }
@@ -90,7 +90,7 @@ void apply_trace_hold(std::string_view mode, std::span<double const> current, st
     return;
   }
   for (std::size_t index = 0; index < held.size(); ++index) {
-    auto const value = static_cast<float>(current.at(index));
+    auto const value = static_cast<float>(current[index]);
     if (std::isnan(value)) {
       continue; // a point no pass carried keeps what the hold has, as the GUI's comparison leaves it
     }

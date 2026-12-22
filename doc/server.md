@@ -8,8 +8,8 @@ The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` 
 | What | Build tree | Found by `rfb` at |
 | --- | --- | --- |
 | `rfb` | `build/<preset>/<Config>/rfb` | — |
-| plugin modules `rfbench_plugin_<name>.so` | `build/<preset>/<Config>/plugins/` | `<directory of rfb>/plugins/`, or every `--plugins <dir>` given |
-| saved calibrations `<VNA serial>.json` | `$XDG_DATA_HOME/rfbench/calibration/` (`~/.local/share/...`) | `calibration.load` without a file |
+| plugin modules `rfbench_plugin_<name>.so` (Windows: `.dll`) | `build/<preset>/<Config>/plugins/` | `<directory of rfb>/plugins/`, or every `--plugins <dir>` given |
+| saved calibrations `<VNA serial>.json` | `$XDG_DATA_HOME/rfbench/calibration/` (`~/.local/share/...`; Windows: `%LOCALAPPDATA%\rfbench\calibration\`) | `calibration.load` without a file |
 | web UI files | `build/<preset>/<Config>/webui/` | `<directory of rfb>/webui/`, or `--webui <dir>` |
 
 - `cmake/rfbench_plugin.cmake` (included by the root `CMakeLists.txt`) defines

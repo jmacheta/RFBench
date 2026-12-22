@@ -106,7 +106,7 @@ std::optional<Value> lookup(std::array<std::pair<std::string_view, Value>, N> co
  * @return its protocol name
  */
 std::string mode_name(measure::TraceMode mode) {
-  auto const *const found = std::ranges::find(trace_modes, mode, &std::pair<std::string_view, measure::TraceMode>::second);
+  auto const found = std::ranges::find(trace_modes, mode, &std::pair<std::string_view, measure::TraceMode>::second); // NOLINT(readability-qualified-auto): an iterator, a class with MSVC
   return std::string{found == trace_modes.end() ? std::string_view{"clear_write"} : found->first};
 }
 
@@ -118,7 +118,7 @@ std::string mode_name(measure::TraceMode mode) {
  * @return its protocol name
  */
 std::string kind_name(measure::MarkerKind kind) {
-  auto const *const found = std::ranges::find(marker_kinds, kind, &std::pair<std::string_view, measure::MarkerKind>::second);
+  auto const found = std::ranges::find(marker_kinds, kind, &std::pair<std::string_view, measure::MarkerKind>::second); // NOLINT(readability-qualified-auto): an iterator, a class with MSVC
   return std::string{found == marker_kinds.end() ? std::string_view{"peak"} : found->first};
 }
 

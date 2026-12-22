@@ -227,6 +227,7 @@ public:
   SimDevice(device::Clock const &clock, SimOptions const &options);
 
   device::Schema schema() override;
+  using device::Device::read;
   device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override;
   device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
   device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,

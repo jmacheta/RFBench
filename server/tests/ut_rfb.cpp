@@ -1,14 +1,21 @@
 // The rfb command line's tests: the built rfb binary as a child process — `devices` through popen, `serve` through
-// posix_spawn, a WebSocket client and plain HTTP against it, each on a port the system picks, so that the tests run
+// posix_spawn (CreateProcessW on Windows), a WebSocket client and plain HTTP against it, each on a port the system picks, so that the tests run
 // next to each other and to anything else.
 
 #include <gtest/gtest.h>
 
-#include <netinet/in.h>
-#include <spawn.h>
-#include <sys/socket.h>
-#include <sys/wait.h>
-#include <unistd.h>
+#include "rfbench/test_support/posix.hpp"
+#ifdef _WIN32
+#  include <windows.h>
+#  define popen _popen
+#  define pclose _pclose
+#  define WIFEXITED(status) true
+#  define WEXITSTATUS(status) (status)
+#else
+#  include <spawn.h>
+#  include <sys/wait.h>
+#endif
+
 
 #include <algorithm>
 #include <array>
@@ -23,8 +30,10 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -36,10 +45,93 @@ namespace {
 constexpr auto connect_limit = std::chrono::seconds(5);
 constexpr auto exit_limit = std::chrono::seconds(2);
 
+// The serve child: started, asked to end as Ctrl+C does, and asked whether it has ended.
+class Child {
+public:
+  Child() = default;
+  Child(Child const &) = delete;
+  Child &operator=(Child const &) = delete;
+  Child(Child &&) = delete;
+  Child &operator=(Child &&) = delete;
+
+#ifdef _WIN32
+  // Quoted arguments are enough for the test's own: none holds a quote or ends in a backslash.
+  bool start(std::vector<std::string> const &arguments) {
+    std::string line;
+    for (std::string const &argument : arguments) {
+      line += "\"" + argument + "\" ";
+    }
+    STARTUPINFOA startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION started{};
+    if (CreateProcessA(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &startup, &started) == FALSE) {
+      return false;
+    }
+    CloseHandle(started.hThread);
+    process = started.hProcess;
+    group = started.dwProcessId;
+    return true;
+  }
+  [[nodiscard]] bool interrupt() const { return GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, group) != FALSE; }
+  // The exit code once the child has ended.
+  [[nodiscard]] std::optional<int> exit_code() {
+    DWORD code = 0;
+    if (process == nullptr || WaitForSingleObject(process, 0) != WAIT_OBJECT_0 || GetExitCodeProcess(process, &code) == FALSE) {
+      return std::nullopt;
+    }
+    CloseHandle(std::exchange(process, nullptr));
+    return static_cast<int>(code);
+  }
+  ~Child() {
+    if (process != nullptr) {
+      TerminateProcess(process, 1);
+      WaitForSingleObject(process, INFINITE);
+      CloseHandle(process);
+    }
+  }
+
+private:
+  HANDLE process = nullptr;
+  DWORD group = 0;
+#else
+  bool start(std::vector<std::string> arguments) {
+    std::vector<char *> argv;
+    argv.reserve(arguments.size() + 1);
+    for (std::string &argument : arguments) {
+      argv.push_back(argument.data());
+    }
+    argv.push_back(nullptr);
+    return posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(), environ) == 0;
+  }
+  [[nodiscard]] bool interrupt() const { return kill(pid, SIGINT) == 0; }
+  // The exit code once the child has ended; -1 for an end by a signal.
+  [[nodiscard]] std::optional<int> exit_code() {
+    int status = 0;
+    if (pid <= 0 || waitpid(pid, &status, WNOHANG) != pid) {
+      return std::nullopt;
+    }
+    pid = -1; // reaped: the destructor must not signal a reused pid
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  }
+  ~Child() {
+    if (pid > 0) {
+      kill(pid, SIGKILL);
+      waitpid(pid, nullptr, 0);
+    }
+  }
+
+private:
+  pid_t pid = -1;
+#endif
+};
+
 // A fixture over the rfb binary: a temporary web UI directory with an index.html, and the serve child process.
 class Rfb : public ::testing::Test {
 protected:
   void SetUp() override {
+#ifdef _WIN32
+    AllocConsole(); // console events reach a child only through a console; it fails harmlessly when there is one
+#endif
     webui = std::filesystem::temp_directory_path() / ("rfbench_ut_rfb_" + std::to_string(static_cast<long>(getpid())));
     std::filesystem::create_directories(webui);
     std::ofstream index{webui / "index.html"};
@@ -47,20 +139,12 @@ protected:
   }
 
   void TearDown() override {
-    if (pid > 0) {
-      int status = 0;
-      if (waitpid(pid, &status, WNOHANG) == 0) {
-        kill(pid, SIGKILL);
-        waitpid(pid, &status, 0);
-      }
-      pid = -1;
-    }
     std::error_code ignored;
-    std::filesystem::remove_all(webui, ignored);
+    std::filesystem::remove_all(webui, ignored); // a child still running keeps its log file open: Windows leaves it
   }
 
   /**
-   * Starts rfb serve on a free port with the fixture's web UI directory, keeps the child's pid and waits for the line
+   * Starts rfb serve on a free port with the fixture's web UI directory, and waits for the line
    * that names the port; the line and what follows go to log_file().
    *
    * @param extra the options that follow, e.g. {"--log-level", "debug"}
@@ -71,25 +155,28 @@ protected:
 
   [[nodiscard]] std::filesystem::path log_file() const { return webui / "rfb.log"; }
 
-  // Polls waitpid until the serve child ended or the exit limit passed; a shutdown regression fails the test instead of hanging it.
-  bool child_ended(int &status) const {
+  // Polls until the serve child ended or the exit limit passed; a shutdown regression fails the test instead of hanging it.
+  std::optional<int> child_ended() {
     auto const begin = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - begin < exit_limit) {
-      pid_t const done = waitpid(pid, &status, WNOHANG);
-      if (done == pid) {
-        return true;
-      }
-      if (done < 0) {
-        return false; // waitpid failed; the test's expectations report it
+      if (auto const code = child.exit_code(); code.has_value()) {
+        return code;
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-    return false;
+    return std::nullopt;
   }
 
-  pid_t pid = -1;
+  Child child;
   std::filesystem::path webui;
 };
+
+// The rfb binary as the shell names it: cmd.exe reads a leading "/" as a switch.
+std::string native_rfb() {
+  std::filesystem::path binary{RFBENCH_RFB};
+  binary.make_preferred();
+  return binary.string();
+}
 
 /**
  * Runs the rfb binary with a command line and collects what it wrote, stdout and stderr together.
@@ -99,7 +186,10 @@ protected:
  * @return the exit code and the output, in `output`
  */
 int run_rfb(std::string const &arguments, std::string &output) {
-  std::string const command = "\"" + std::string{RFBENCH_RFB} + "\" " + arguments + " 2>&1";
+  std::string command = "\"" + native_rfb() + "\" " + arguments + " 2>&1";
+#ifdef _WIN32
+  command = "call " + command; // cmd.exe strips the outer quotes of a line that starts with one
+#endif
   // NOLINTNEXTLINE(cert-env33-c): the test runs the built rfb binary on a fixed command line and collects its output
   FILE *const pipe = popen(command.c_str(), "r");
   if (pipe == nullptr) {
@@ -140,13 +230,7 @@ std::uint16_t Rfb::spawn_serve(std::vector<std::string> const &extra) {
   std::vector<std::string> arguments{RFBENCH_RFB, "serve", "--port", "0", "--webui", webui.string(),
                                      "--log-file", log_file().string()};
   arguments.insert(arguments.end(), extra.begin(), extra.end());
-  std::vector<char *> argv;
-  argv.reserve(arguments.size() + 1);
-  for (std::string &argument : arguments) {
-    argv.push_back(argument.data());
-  }
-  argv.push_back(nullptr);
-  EXPECT_EQ(posix_spawn(&pid, argv[0], nullptr, nullptr, argv.data(), environ), 0);
+  EXPECT_TRUE(child.start(arguments));
   std::string const listening = "listening on 127.0.0.1:";
   // The comma ends the port: only a whole line has it, never one still being written.
   std::string const held = wait_for_line(log_file(), ", web UI ", std::chrono::steady_clock::now() + connect_limit);
@@ -160,8 +244,10 @@ std::uint16_t Rfb::spawn_serve(std::vector<std::string> const &extra) {
 
 TEST_F(Rfb, RfbDevicesListsTheSimDevice) {
   // Both paths are quoted so that a build tree with a space in it still runs.
-  std::string const command =
-      "\"" + std::string{RFBENCH_RFB} + "\" devices --plugins \"" + RFBENCH_UT_SERVER_PLUGINS + "\"";
+  std::string command = "\"" + native_rfb() + "\" devices --plugins \"" + RFBENCH_UT_SERVER_PLUGINS + "\"";
+#ifdef _WIN32
+  command = "call " + command; // cmd.exe strips the outer quotes of a line that starts with one
+#endif
   // NOLINTNEXTLINE(cert-env33-c): the test runs the built rfb binary on a fixed command line and collects its output
   FILE *const pipe = popen(command.c_str(), "r");
   ASSERT_NE(pipe, nullptr);
@@ -231,7 +317,7 @@ TEST_F(Rfb, RfbWithoutASubcommandEndsWithTheUsageAndTheCode) {
 
 TEST_F(Rfb, RfbServeEndsWithTheErrorWhenThePortIsTaken) {
   // A socket of this test holds the port, so civetweb cannot listen on it (exit code 1).
-  int const sock = socket(AF_INET, SOCK_STREAM, 0);
+  auto const sock = socket(AF_INET, SOCK_STREAM, 0);
   ASSERT_GE(sock, 0);
   struct sockaddr_in address {};
   address.sin_family = AF_INET;
@@ -247,7 +333,7 @@ TEST_F(Rfb, RfbServeEndsWithTheErrorWhenThePortIsTaken) {
   std::string output;
   EXPECT_EQ(run_rfb("serve --port " + taken + " --webui " + webui.string(), output), 1) << output;
   EXPECT_NE(output.find("could not listen"), std::string::npos) << output;
-  close(sock);
+  rfbench::test_support::close_socket(sock);
 }
 
 TEST_F(Rfb, RfbUnknownOptionEndsWithTheUsageAndTheCode) {
@@ -272,15 +358,10 @@ TEST_F(Rfb, RfbServeWritesItsStartLineToTheLogFile) {
   EXPECT_NE(held.find("web UI " + webui.string()), std::string::npos) << held;
   EXPECT_NE(held.find("plugins:"), std::string::npos) << held;
 
-  ASSERT_EQ(kill(pid, SIGINT), 0);
-  int status = 0;
-  auto const ended = child_ended(status);
-  EXPECT_TRUE(ended) << "the serve child did not end within the exit limit";
-  if (ended) {
-    pid = -1; // reaped here; the teardown must not signal a reused pid
-    EXPECT_TRUE(WIFEXITED(status));
-    EXPECT_EQ(WEXITSTATUS(status), 0);
-  }
+  ASSERT_TRUE(child.interrupt());
+  auto const ended = child_ended();
+  ASSERT_TRUE(ended.has_value()) << "the serve child did not end within the exit limit";
+  EXPECT_EQ(ended.value(), 0);
 }
 
 TEST_F(Rfb, RfbDebugLevelLogsARequest) {
@@ -291,14 +372,10 @@ TEST_F(Rfb, RfbDebugLevelLogsARequest) {
   client.send({{"id", 1}, {"method", "hello"}, {"params", {{"client", "test"}, {"protocol", 1}}}});
   ASSERT_TRUE(client.wait_answer(1).has_value());
 
-  ASSERT_EQ(kill(pid, SIGINT), 0);
-  int status = 0;
-  auto const ended = child_ended(status);
-  EXPECT_TRUE(ended) << "the serve child did not end within the exit limit";
-  if (ended) {
-    pid = -1; // reaped here; the teardown must not signal a reused pid
-    EXPECT_TRUE(WIFEXITED(status));
-  }
+  ASSERT_TRUE(child.interrupt());
+  auto const ended = child_ended();
+  ASSERT_TRUE(ended.has_value()) << "the serve child did not end within the exit limit";
+  EXPECT_EQ(ended.value(), 0);
 
   const std::ifstream input{log_file()};
   std::ostringstream held;
@@ -324,15 +401,10 @@ TEST_F(Rfb, RfbServeEndsWithin2SecondsOnSigint) {
   WsClient client;
   ASSERT_TRUE(client.connect(port, std::chrono::steady_clock::now() + connect_limit));
 
-  ASSERT_EQ(kill(pid, SIGINT), 0);
-  int status = 0;
-  auto const ended = child_ended(status);
-  EXPECT_TRUE(ended) << "the serve child did not end within the exit limit";
-  if (ended) {
-    pid = -1; // reaped here; the teardown must not signal a reused pid
-    EXPECT_TRUE(WIFEXITED(status));
-    EXPECT_EQ(WEXITSTATUS(status), 0);
-  }
+  ASSERT_TRUE(child.interrupt());
+  auto const ended = child_ended();
+  ASSERT_TRUE(ended.has_value()) << "the serve child did not end within the exit limit";
+  EXPECT_EQ(ended.value(), 0);
 }
 
 } // namespace

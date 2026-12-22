@@ -1,8 +1,12 @@
 // The rfb command line: `rfb devices` lists one discovery round, `rfb serve` runs the server; SIGINT and SIGTERM end
-// serve through the shutdown order.
+// serve through the shutdown order. On Windows the console control events (Ctrl+C, Ctrl+Break, the console closing) do.
 
-#include <poll.h>
-#include <unistd.h>
+#ifdef _WIN32
+#  include <windows.h>
+#else
+#  include <poll.h>
+#  include <unistd.h>
+#endif
 
 #include <array>
 #include <cerrno>
@@ -40,22 +44,83 @@ constexpr int exit_usage = 2;
 // The port serve listens on when --port does not name one.
 constexpr std::uint16_t default_port = 8080;
 
+#ifdef _WIN32
+// Set by the console control handler, waited for by serve.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the handler takes no argument
+HANDLE stop_event = nullptr;
+
+BOOL WINAPI on_console_event(DWORD type) {
+  SetEvent(stop_event);
+  if (type != CTRL_C_EVENT && type != CTRL_BREAK_EVENT) {
+    Sleep(INFINITE); // Windows ends the process when this returns, and serve is still shutting down
+  }
+  return TRUE;
+}
+#else
 // The self-pipe the signal handlers write to; poll on it is what ends serve.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the signal handler writes it; it must stay mutable and outlive the handler
 std::array<int, 2> signal_pipe{{-1, -1}};
+#endif
+
+/**
+ * Makes the signals (console events) that end serve wake wait_for_stop.
+ *
+ * @return false when the system refuses, with the reason on stderr
+ */
+bool catch_stop_requests() {
+#ifdef _WIN32
+  stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (stop_event == nullptr || SetConsoleCtrlHandler(on_console_event, TRUE) == FALSE) {
+    std::cerr << "rfb: cannot set the console control handler\n";
+    return false;
+  }
+  SetConsoleCtrlHandler(nullptr, FALSE); // a parent may have turned Ctrl+C off for its children
+#else
+  if (pipe(signal_pipe.data()) != 0) {
+    std::perror("rfb: pipe");
+    return false;
+  }
+  struct sigaction action {};
+  action.sa_handler = +[](int) {
+    auto const saved = errno;
+    ssize_t const written = write(signal_pipe[1], "s", 1);
+    (void)written;
+    errno = saved;
+  };
+  sigaction(SIGINT, &action, nullptr);
+  sigaction(SIGTERM, &action, nullptr);
+#endif
+  return true;
+}
+
+void wait_for_stop() {
+#ifdef _WIN32
+  WaitForSingleObject(stop_event, INFINITE);
+#else
+  struct pollfd watcher {.fd = signal_pipe[0], .events = POLLIN, .revents = 0};
+  poll(&watcher, 1, -1); // until SIGINT or SIGTERM
+#endif
+}
 
 /**
  * The directory of the running executable; the default plugin and web UI directories hang next to it.
  *
- * @param argv0 argv[0], the fallback when /proc/self/exe cannot be read
+ * @param argv0 argv[0], the fallback when the system does not name the executable
  *
  * @return the directory of the executable
  */
 std::filesystem::path executable_dir(std::string const &argv0) {
+#ifdef _WIN32
+  std::array<wchar_t, 32768> path{}; // the longest path Windows names
+  if (DWORD const length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())); length > 0) {
+    return std::filesystem::path{std::wstring_view{path.data(), length}}.parent_path();
+  }
+#else
   std::error_code ignored;
   if (auto const path = std::filesystem::read_symlink("/proc/self/exe", ignored); !ignored && !path.empty()) {
     return path.parent_path();
   }
+#endif
   return std::filesystem::path{argv0}.parent_path();
 }
 
@@ -259,19 +324,9 @@ int run_devices(CommandLine const &cmd) {
  * @return the exit code: 0, or 1 when civetweb could not listen
  */
 int run_serve(CommandLine const &cmd) {
-  if (pipe(signal_pipe.data()) != 0) {
-    std::perror("rfb: pipe");
+  if (!catch_stop_requests()) {
     return exit_error;
   }
-  struct sigaction action {};
-  action.sa_handler = +[](int) {
-    auto const saved = errno;
-    ssize_t const written = write(signal_pipe[1], "s", 1);
-    (void)written;
-    errno = saved;
-  };
-  sigaction(SIGINT, &action, nullptr);
-  sigaction(SIGTERM, &action, nullptr);
 
   {
     DeviceManager manager{cmd.plugin_dirs, cmd.configured};
@@ -291,12 +346,13 @@ int run_serve(CommandLine const &cmd) {
     }();
     rfbench::server::logging::server_log(Level::info, "listening on " + cmd.bind + ":" + std::to_string(server.port()) +
                                                           ", web UI " + cmd.webui.string() + ", plugins: " + plugins);
-    struct pollfd watcher {.fd = signal_pipe[0], .events = POLLIN, .revents = 0};
-    poll(&watcher, 1, -1); // until SIGINT or SIGTERM
+    wait_for_stop();
   }
+#ifndef _WIN32
   // The pipe closes only after both destructors, so a signal during shutdown cannot write into a reused descriptor.
   close(signal_pipe[0]);
   close(signal_pipe[1]);
+#endif
   return 0;
 }
 

@@ -449,7 +449,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
       // The task holds the entry until close() has returned.
       if (held->runner != nullptr) {
         held->runner->close();
-      held->spectra.clear();
+        held->spectra.clear();
       }
     });
   }

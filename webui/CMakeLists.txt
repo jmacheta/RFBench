@@ -29,11 +29,9 @@ if (RFBENCH_WEBUI)
 endif ()
 
 if (RFBENCH_WEBUI AND npm AND webui_node_ok)
-  # Run npm ci only when the lockfile is newer than the installed one.
   add_custom_target(
     rfbench_webui ALL
-    COMMAND
-      sh -c "if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then '${npm}' ci; fi"
+    COMMAND ${CMAKE_COMMAND} "-DNPM=${npm}" -P "${CMAKE_CURRENT_SOURCE_DIR}/npm_install.cmake"
     COMMAND ${CMAKE_COMMAND} -E env "RFBENCH_WEBUI_OUT_DIR=${RFBENCH_WEBUI_OUT}" "${npm}" run build
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     VERBATIM
@@ -72,7 +70,8 @@ if (RFBENCH_TESTS AND RFBENCH_WEBUI AND npm AND webui_node_ok)
     ERROR_QUIET
     TIMEOUT 120
   )
-  if (webui_playwright_result EQUAL 0)
+  # a cross build's rfb does not run here
+  if (webui_playwright_result EQUAL 0 AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME rfbench_webui_e2e COMMAND "${npm}" run test:e2e)
     set_tests_properties(
       rfbench_webui_e2e
