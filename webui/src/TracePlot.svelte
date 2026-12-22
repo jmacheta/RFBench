@@ -368,8 +368,8 @@
   }
 
   /**
-   * The id of the drawn marker the pointer is on: within 8 px of its point in x, and from 16 px above to 8 px below
-   * in y — the triangle and its name sit above the point.
+   * The id of the drawn marker the pointer is on: within 8 px of it in x, at any height — on a noisy trace the point
+   * jumps with every sweep. Of markers at one x the one nearest in y wins.
    *
    * @param event the pointer event
    *
@@ -385,7 +385,8 @@
     const px = event.clientX - rect.left - plot.bbox.left;
     const py = event.clientY - rect.top - plot.bbox.top;
     let best = "";
-    let bestDistance = 8;
+    let bestDx = 8;
+    let bestDy = Infinity;
     for (const marker of unit.markers) {
       const mx = plot.valToPos(marker.x, "x", false);
       const my = plot.valToPos(marker.y, "y", false);
@@ -393,12 +394,10 @@
         continue;
       }
       const dx = Math.abs(mx - px);
-      const dy = py - my; // positive below the point
-      if (dx > 8 || dy < -16 || dy > 8) {
-        continue;
-      }
-      if (dx <= bestDistance) {
-        bestDistance = dx;
+      const dy = Math.abs(my - py);
+      if (dx < bestDx || (dx === bestDx && dy < bestDy)) {
+        bestDx = dx;
+        bestDy = dy;
         best = marker.id;
       }
     }
