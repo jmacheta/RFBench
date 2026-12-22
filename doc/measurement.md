@@ -10,7 +10,8 @@ device-specific: it reads the frame, the schema's tags and the provenance.
 ## Rules that are fixed
 
 - Inputs are frames with provenance (`device_model.md` §6). A function that needs a parameter value takes it from the frame's
-  provenance through its tag, never from the current device values.
+  provenance through its tag, never from the current device values. The [input warning](#input-warning) is outside this
+  rule: it reads the device's current `max_input_level`, which shapes no data.
 - Only complete frames whose settings sequence is at least the one of the last write are used.
 - Trace averaging is done in power: convert the level to linear power in the frame's unit, average, convert back.
 - Max/min hold detects missed sweeps from `device_sweep_count` when the device has one, otherwise from a jump in `sequence`
@@ -440,7 +441,7 @@ time), `gate` (the mean, peak and minimum power inside a time gate), `am` (the A
 delivered channel of the lowest-numbered non-blank trace — before the trace math, and it needs a channel in a power
 unit: a dB, `W` or `V` scale ([Units](#trace-processing)). A complex channel carries the warning `not a real channel`,
 a plain one `not a power unit`, a stream without a channel `the stream has no channel`, one that holds no point
-`the channel holds no points`. It needs the RBW of the
+`the channel holds no points`. Every measurement but `cable_loss` needs the RBW of the
 provenance (`spectrum.rbw`) too; without one it carries `no RBW in the provenance` and no result — a reason, never a
 wrong number. The result travels in the frame's `measure` header as `measurement` (doc/protocol.md#layer-2) and the web
 UI shows it in its Measure chip and the readout corner.

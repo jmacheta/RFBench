@@ -12,8 +12,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 ## Build
 
 - `webui/package.json` and `webui/package-lock.json` are committed; dependencies are installed with `npm ci`.
-- `option(RFBENCH_WEBUI "Build the web UI with Node.js" ON)`; the asan and tsan presets set it `OFF`, and then only the
-  placeholder is copied and no `webui` tests are added.
+- `option(RFBENCH_WEBUI "Build the web UI with Node.js" ON)`; the asan, tsan, coverage and fuzz presets set it `OFF`,
+  and then only the placeholder is copied and no `webui` tests are added.
 - `webui/CMakeLists.txt`: when `RFBENCH_WEBUI` is on and `find_program(npm)` succeeds and `node --version` is ≥ 22, a custom target `rfbench_webui`
   (part of `ALL`) runs `npm ci` (only when `package-lock.json` is newer than `node_modules/.package-lock.json`) and
   `npm run build` with output in `${CMAKE_BINARY_DIR}/$<CONFIG>/webui`. Without Node it copies `webui/placeholder/index.html`
@@ -39,7 +39,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     slowest driver under the server's shared 5 s deadline. The interval is 25 times the slowest driver, so a page never
     asks for a discovery the server is still answering.
   - The discovered and the open devices come in the server's order, sorted by plugin name, then label, then address
-    (doc/protocol.md); the page never reorders them, and rows are keyed by address.
+    (doc/protocol.md); the page never reorders them; discovered rows are keyed by address, open rows by session id.
   - A small line under the heading shows the time of the last finished discovery, a "Discovering…" mark while one runs
     and the interval ("every 2 s"); there is no Discover button.
   - Every row names its device by the display name (`label` plus the last six characters of the
@@ -402,14 +402,15 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   JSON, is refused, and a tab whose tree is invalid is dropped.
 - **Rail** (`webui/src/Rail.svelte`, `lib/rail.ts`): hidden by default; the one ☰ button — always visible at the top
   left of the plot area — brings the rail as an overlay over the plots, and a press outside it or Escape hides it again.
-  The rail keeps no state: a reload leaves it hidden. It holds the General card first — the colour scheme segment
-  (Auto, Light, Dark), the layout presets and the layout actions ("Save as default for this kind", "Reset", "Export",
+  The rail keeps no state: a reload leaves it hidden. Its top row holds the "All devices" button; below it the General card comes first — the colour
+  scheme segment (Auto, Light, Dark), the layout presets and the layout actions ("Save as default for this kind", "Reset", "Export",
   "Import", the notice of one) — then one card per device the active
   tab shows, in the server's list order, and a card with only its name and an Open button for an address the tab names
   that is not open; a device no tile names has no card. Nothing is device-specific: the chips and the buttons
   come from the schema and its tags. The card column scrolls on its own
   when the cards need more room than the screen has, so the page itself never scrolls.
-- **Tiles**: every tile is a view only. It has a header: the device list — a button showing the readable display name
+- **Tiles**: every tile is a view only. Its header (a tile whose device is not open has a
+  plain device select instead, see Device keys above): the device list — a button showing the readable display name
   (ellipsized when long, the full name on hover) with a ▾ arrow; pressing it opens a popup that lists the open devices
   by their display names and points the tile at the chosen one, and a press outside it or Escape closes the popup again,
   Escape returning the focus to the button — then the view select, the export actions (below), split side by side, split
@@ -552,8 +553,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   versioned JSON (round trip, refusal of a wrong or newer version, invalid tabs dropped), `views.test.ts` the registry's
   `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entries, `rail.test.ts` the rail's cards (one per device of the tab, the open ones in the server's order, the
   not-open addresses after them), the state chips and the position chip of the `device.position` tag (the label of
-  the fix value with the satellite count, the label alone while no fix is valid, nothing for a schema without the
-  tag), `session.test.ts` the
+  the fix value with the satellite count, the label alone without a satellite count, no chip while no fix is
+  valid or for a schema without the tag), `session.test.ts` the
   pool (one watch for several panels, unwatch after the last and none for a closed device, frames per stream,
   control, the Run/Stop parameter and Single action from the tags, the busy text: the countdown while `until` has an
   end, the event's note — `waiting for trigger` — while `until` is null and the note is not empty, and plain `busy`
@@ -561,7 +562,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   order of the list, and
   `measure.test.ts` layer 2 (the marker names, next peak and N dB down from the newest marker, the new kinds min, peak
   left, peak right and noise added relative to the active marker, the click and drag placement of a fixed `x` marker,
-  the keyboard moves, the layer-2 label —
+  the layer-2 label —
   one numbered segment per processing trace —, the provenance line with calibration and transducer, the readout corner
   lines — the SI x and level with the comma and the minus, the complex value as `dB ∠ phase°`, the Δ of a delta, the
   crossings and BW of N dB down, the noise density, the warnings and not found —, the device traces from the schema
@@ -672,7 +673,9 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   saved and loaded back keeps its place, a load of a file that is not a frame shows the refusal, and a trace math whose
   memory does not match the frame shows its reason under the Math select;
   `control.spec.ts` — two tiles of one device: take control from the card, write RBW there, both tiles follow; a mixed
-  tab: the ring follows the focused tile and control stays on its card; `zero_span.spec.ts`, on its own server (port
+  tab: the ring follows the focused tile and control stays on its card; `obw-edges.spec.ts`, on its own server (port
+  18559) — the OBW's edges reach the canvas as vertical lines;
+  `zero_span.spec.ts`, on its own server (port
   18450) — the sim analyzer in zero span shows a time axis from 0 to the sweep time and a marker reads seconds;
   `zero_span_measurements.spec.ts`, on its own server (port 19110) — the Measure chip's select lists the zero-span
   kinds on a zero-span view, the AM depth reads the sim's envelope at 50 % ± 2 % with its modulation frequency at
