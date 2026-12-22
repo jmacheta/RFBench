@@ -50,7 +50,7 @@ confirmed are stated in the section where they belong (Transducers).
 | Span auto | `FREQ:SPAN:AUTO` — K40: `FREQuency:SPAN:AUTO` | — | — | — | — | — | yes — untagged boolean | 1 |
 | Frequency step (tune) | `FREQ:CENT:STEP` — K40: `FREQuency:CENTer:STEP` | `:FREQuency:CENTer:STEP` — SIG | `:FREQuency:CENTer:STEP`, `:CENTer:UP`, `:DOWN` — RIG | `:FREQuency:CENTer:STEP` — FF | — | — | yes — untagged real, Hz | 1 |
 | Frequency offset | `FREQ:OFFS` — K40: `FREQuency:OFFSet` | `:FREQuency:OFFSet` — SIG | `:FREQuency:OFFSet` — RIG | — | — | — | yes — untagged real, Hz, `shapes_data` | 1 |
-| Swept vs zero-span vs FFT mode | `FREQ:MODE` — K40: `FREQuency:MODE` (the plugin writes `FREQ:MODE SWE` at open, fsh.md §2b) | `:SENSe:SWEep:MODE AUTO\|FFT\|SWEep` — SIG | — (span 0) | `:SENSe:SWEep:TYPE AUTO\|FFT\|STEP` — FF | — | — | yes — untagged choice | 1 |
+| Swept vs zero-span vs FFT mode | `FREQ:MODE` — K40: `FREQuency:MODE` (the plugin writes `FREQ:MODE SWE` when a window write starts, fsh.md §2c) | `:SENSe:SWEep:MODE AUTO\|FFT\|SWEep` — SIG | — (span 0) | `:SENSe:SWEep:TYPE AUTO\|FFT\|STEP` — FF | — | — | yes — untagged choice | 1 |
 | Monitor / frequency scan (CISPR bands, list) | list mode `SWE:MODE LIST` — K40: `SWEep:MODE`; interference analyzer K15/K16 (K40op §5) | `:SENSe:FSCan:*` (ranges, scan BW, dwell); signal list `:CALC:FSCan:MARKer:SET:SLISt` — SIG | — | `:SENSe:MEASurement:INTerference SPECtrogram\|WATerfall`, `:CHSCanner:*` — FF | — | — | yes — `device.mode` choice; the scan list is a table result | 1 result, 2 display |
 
 10 functions.
@@ -59,7 +59,7 @@ confirmed are stated in the section where they belong (Transducers).
 
 | Function | FSH | Siglent | Rigol | FieldFox | tinySA | RSA | Model | Layer |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Reference level | `DISP:TRAC:Y:RLEV` — K40: `DISPlay:TRACe:Y:RLEVel` | `:DISP:WIND:TRAC:Y:RLEVel` — SIG | `:DISP:WIN:TRAC:Y:RLEVel` — RIG | `DISP:WIND:TRACe<n>:Y:RLEVel` — FF | `trace reflevel <dBm>` — tinysa.md §2 | `CONFIG_SetReferenceLevel` — rsa.md §4 | yes — tag `spectrum.ref_level`, but its unit is fixed dBm (see Units) | 1 |
+| Reference level | `DISP:TRAC:Y:RLEV` — K40: `DISPlay:TRACe:Y:RLEVel` | `:DISP:WIND:TRAC:Y:RLEVel` — SIG | `:DISP:WIN:TRAC:Y:RLEVel` — RIG | `DISP:WIND:TRACe<n>:Y:RLEVel` — FF | `trace reflevel <dBm>` — tinysa.md §2 | `CONFIG_SetReferenceLevel` — rsa.md §4 | yes — tag `spectrum.ref_level`, in the level unit (see Units) | 1 |
 | Reference level offset | `DISP:TRAC:Y:RLEV:OFFS` — K40: `…:RLEVel:OFFSet` | `…:RLEVel:OFFSet` — SIG | `…:RLEVel:OFFSet` — RIG | — (`:Y:BOTTom`, `:Y:TOP`) | — (`leveloffset` is calibration, never send) | — | yes — untagged real, dB | 1 |
 | Reference position | `DISP:TRAC:Y:RPOS` — K40: `…:RPOSition` | `:RPOSition` — SIG | `:Y:NRPosition` (noise) — RIG | `:Y:RPOSition` — FF | — | — | yes — untagged integer | 1 |
 | Display range (dB span) | `DISP:TRAC:Y` — K40: `DISPlay:TRACe:Y:SCALe` | `:Y:PDIVision` (dB/div) — SIG | `:Y:PDIVision` — RIG | `:Y:PDIVision` — FF | `trace scale <dB/div>` — tinysa.md §2 | plugin copy (no vendor call) — rsa.md §4 | yes — tag `spectrum.display_range` | 1 |
@@ -140,7 +140,8 @@ delta markers and channel power at the marker are not exposed on the device.
 
 ## 7. Measurements
 
-Channel power, ACLR, OBW and SEM are computable from the trace and are layer 2 ([architecture](architecture.md)); a
+Channel power, ACLR, OBW and SEM are computable from the trace and belong to layer 2 ([architecture](architecture.md));
+SEM has no measurement there. A
 device's native result is a device result (read-only parameter or action) shown by layer 2; the FSH's native measurement
 rows are in fsh.md §4.
 
@@ -150,7 +151,7 @@ rows are in fsh.md §4.
 | Channel power | marker function `CALC:MARK:FUNCtion:POWer:SELect`, `:RESult?` — K40 | `:MEASure:CHPower?`, `:CHPower:DENSity?`; config `:SENSe:CHPower:BANDwidth:INTegration` — SIG | `:FETCh:CHPower?`, `:CHPower:DENSity?` — RIG | `CALC:MEASure:DATA?` (main + offsets) — FF | — | — | layer 2 integrates the trace; native result read-only | 2 / 1 result |
 | Adjacent channel power (ACLR) | `POWer:ACHannel:*` (pairs, BW, spacing, TX channels); result `CALC:LIM<k>:ACPower:*:RESult?` — K40 | `:MEASure:ACPRatio:MAIN?/LOWer?/UPPer?`; config `:SENSe:ACPRatio:*` — SIG | `:FETCh:ACPower?/LOWer?/MAIN?/UPPer?` — RIG | `:SENSe:ACPower:OFFSet<n>:*`; `CALC:MEASure:DATA?` — FF | — | — | layer 2; native result read-only | 2 / 1 result |
 | Occupied bandwidth | config `CALC:MARK:FUNCtion:OBAN:BANDwidth[:PCT]`; result `CALC:MARK:FUNCtion:POWer:RESult? OBANdwidth` — K40 | `:MEASure:OBWidth?`, `:CENTroid?`, `:FERRor?` — SIG | `:FETCh:OBWidth?`, `:OBWidth:FERRor?` — RIG | `:SENSe:OBW:PPOW`; `CALC:MEASure:DATA?` — FF | — | — | layer 2; native result read-only | 2 / 1 result |
-| Spectrum emission mask (SEM) | `SWE:MODE ESPectrum`; mask `ESP:PRES[:STANdard] '<file>'`, `:SETTings ONCE`; result `CALC:MARK:FUNCtion:TXPower:RESult?` — K40 | — (mask trigger only) | — | `:SENSe:SEMask:*` (offsets, detectors, limits) — FF | — | — | layer 2 evaluates a mask table over the trace; the mask itself is a file/table | 2 |
+| Spectrum emission mask (SEM) | `SWE:MODE ESPectrum`; mask `ESP:PRES[:STANdard] '<file>'`, `:SETTings ONCE`; result `CALC:MARK:FUNCtion:TXPower:RESult?` — K40 | — (mask trigger only) | — | `:SENSe:SEMask:*` (offsets, detectors, limits) — FF | — | — | **missing** — layer 2 would evaluate a mask table over the trace; the mask itself is a file/table | 2 |
 | Spurious / list emission | `SWE:MODE LIST` — K40 | FSCan signal list `:CALC:SLISt:MARK:SIGNal`, `:SORT:*` — SIG | — | — | — | — | layer 2 list from frames; device list is a table result | 2 / 1 result |
 | TX power | `CALC:MARK:FUNCtion:TXPower:RESult?` — K40 | `:MEASure:TPOWer?`; config `:SENSe:TPOWer:*` — SIG | `:FETCh:TPOWer?` — RIG | — | — | — | layer 2 | 2 / 1 result |
 | Harmonics | `CALC:MARK:FUNCtion:HARMonics[:STATe]`, `:DISTortion?`, `:LIST?` — K40 | `:SENSe:HARMonics:*` (no result query) — SIG | `:FETCh:HARMonics[:DISTortion]?`, `:FREQuency:ALL?`, `:AMPLitude:ALL?` — RIG | — | — | — | layer 2 | 2 / 1 result |
@@ -192,14 +193,14 @@ plus a pass/fail result: untagged parameters and a read-only value today.
 
 | Function | FSH | Siglent | Rigol | FieldFox | tinySA | RSA | Model | Layer |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Position / GPS | `SYST:POS:LAT?`, `:LON?` (`LONGitude`), `:ALT?`, `:VAL?`, `GPS:CONN?`, `GPS:QUAL?`, `GPS:SAT?`; receiver `GPS[:STATe]` — K40 | — | — | `SYSTem:GPS:DATA?`, `:DATA:LAST?`, `:LSTate?`, `:CNOise?`, `:GNSS`, `[:STATe]` — FF | — | GNSS hardware on the bench unit; the seam has only antenna power — rsa.md §2b | **missing** — a read-only position value with fix quality; see GPS | 1 |
+| Position / GPS | `SYST:POS:LAT?`, `:LON?` (`LONGitude`), `:ALT?`, `:VAL?`, `GPS:CONN?`, `GPS:QUAL?`, `GPS:SAT?`; receiver `GPS[:STATe]` — K40 | — | — | `SYSTem:GPS:DATA?`, `:DATA:LAST?`, `:LSTate?`, `:CNOise?`, `:GNSS`, `[:STATe]` — FF | — | GNSS receiver: position, enable, system, antenna power — rsa.md §4 | yes — tag `device.position` (device_model.md §5); see GPS | 1 |
 | Time and date | `SYST:DATE`, `SYST:TIME` — K40 | `:SYSTem:DATE`, `:SYSTem:TIME` — SIG | `:SYSTem:DATE?`, `:SYSTem:TIME?` — RIG | `SYSTem:DATE?`, `:TIME?`, `:TZONe?` — FF | — | — | yes — untagged read-only text/real; a frame `info` value carries device time | 1 |
-| Preset / factory preset | `SYST:PRESet`, `:PRESet:FACTory`, `:PRESet:USER` — K40 (never send on the bench, fsh.md §2) | `:SYSTem:PRESet`, `:PRESet:TYPE` — SIG | `:SYSTem:PRESet`, `:PRESet:TYPE` — RIG | `SYSTem:PRESet`, `:PRESet:MODE` — FF | `reset` never send — tinysa.md §2b | `CONFIG_Preset` at open — rsa.md §2d | yes — action; bench policy forbids it on the FSH | 1 |
+| Preset / factory preset | `SYST:PRESet`, `:PRESet:FACTory`, `:PRESet:USER` — K40 (never send on the bench, fsh.md §2) | `:SYSTem:PRESet`, `:PRESet:TYPE` — SIG | `:SYSTem:PRESet`, `:PRESet:TYPE` — RIG | `SYSTem:PRESet`, `:PRESet:MODE` — FF | `reset` never send — tinysa.md §2b | — (`CONFIG_Preset` is not sent, rsa.md §2d) | yes — action; bench policy forbids it on the FSH | 1 |
 | Instrument state save / recall | `MMEM:STORe:STATe 1,<file>`, `MMEM:LOAD:STATe 1,<file>` — K40 (never send) | `:MMEM:STORe/LOAD STA` — SIG | `:MMEM:STORe/LOAD:STATe` — RIG | `MMEM:STORe/LOAD:STATe` — FF | `saveconfig`, `clearconfig` never send — tinysa.md §2b | — | yes — action with a file argument; bench policy forbids MMEM on the FSH | 1 |
 | Identity, options | `*IDN?`, `*OPT?` — K40 | `*IDN?`, `:SYSTem:OPTions?` — SIG | `*IDN?`, `:SYSTem:OPTions?`, `:VERSion?` — RIG | `*IDN?`, `*OPT?` — FF | `version`, `info` — tinysa.md §1 | `DEVICE_GetInfo` — rsa.md §2b | yes — text parameters and `Schema::device_label` | 1 |
 | Battery / power source | `SYST:POW:SOUR?`, `SYST:POW:STAT?` — K40 | — | — | — | `vbat` — tinysa.md §4 | `POWER_GetStatus` — rsa.md §4 | yes — untagged read-only | 1 |
 | Self test, alignment, calibration | `CALibration:STATus?`, `:MODE?` (read-only) — K40 | — | `*TST?`, `:CALibration:AUTO` — RIG | `:SENSe:ALIGnment:*[:STATe]`, `:NOW` — FF | `selftest` never send — tinysa.md §2b | `ALIGN_GetWarmupStatus`, `ALIGN_GetAlignmentNeeded` (never `RunAlignment`) — rsa.md §2b | yes — untagged read-only boolean | 1 |
-| Frequency reference source | `ROSC:SOUR?` (INT, EXT) — K40 (field 20 of the settings query) | — | `:SENSe:EXTRef:STATe?` (query only) — RIG | `:SENSe:ROSCillator:SOURce INT\|EXT\|GPS`, `:STATus?` — FF | — | `CONFIG_SetFrequencyReferenceSource` (open only) — rsa.md §2b | yes — untagged choice | 1 |
+| Frequency reference source | `ROSC:SOUR?` (INT, EXT) — K40 (field 20 of the settings query) | — | `:SENSe:EXTRef:STATe?` (query only) — RIG | `:SENSe:ROSCillator:SOURce INT\|EXT\|GPS`, `:STATus?` — FF | — | `CONFIG_SetFrequencyReferenceSource` (a write of `clock.source`) — rsa.md §2e | yes — untagged choice | 1 |
 | Language | `SYST:LANG?`, `:LANG:CATalog?` — K40 | `:SYSTem:LANGuage` — SIG | `:SYSTem:LANGuage` — RIG | no language-select command; `:SYSTem:PREFerences:DFLT` resets language and display preferences — FF | — | — | yes — untagged choice | 1 |
 | Key lock / remote lockout | — | — | `:SYSTem:KLOCk` — RIG | `:INSTrument:RLOCkout:DISable` — FF | — | — | yes — untagged boolean | 1 |
 | Output / tracking generator | `SOUR:TG:POW`, `SOUR:TG[:STATe]`, `:FREQuency`, `:ATTenuation` — K40 | `:OUTPut[:STATe]` ("Sets TG on or off") — SIG | `:OUTPut[:STATe]`, `:SOURce:POWer:LEVel:IMM:AMPLitude` — RIG | `SOURce:ENABle`, `SOURce:POWer`, `SOURce:FREQuency`, `:MODE` — FF | `output`, `level`, `freq` never on at the bench — tinysa.md §2b | `TRKGEN_SetEnable/OutputLevel` — rsa.md §4 | yes — tags `generator.output`, `generator.level`, `generator.frequency` | 1 |
@@ -240,18 +241,17 @@ What the devices do today:
 - Siglent `:UNIT:POWer` (DBM|DBMV|DBUV|V|W; the parameter range adds DBUA) and Rigol `:UNIT:POWer`
   (DBM|DBMV|DBUV|V|W) behave the same (SIG, RIG). FieldFox `:SENSe:AMPLitude:UNIT` has the long list and states that it affects reference level, trigger
   level, limit lines, marker annotation, channel power and `TRACe:DATA?` (FF).
-- The tinySA has no unit command (dBm only); the RSA's `Spectrum_Settings` carries `verticalUnit`, which the plugin sets
-  to dBm at open (rsa.md §2d step 10) and never changes.
+- The tinySA has no unit command (dBm only); the RSA's `Spectrum_Settings` carries `verticalUnit`, which the open reads
+  and a write of `unit.power` changes (rsa.md §4).
 
-What the model says today: the tag `spectrum.ref_level` is "real, dBm" (device_model.md §5) and `Channel::unit` is a
-free string (§6). A device in dBµV therefore cannot be described faithfully: writing dBµV into a parameter tagged
-`dBm` would lie to layer 2, which adds levels and thresholds in the unit of the tag.
+In the model the tag `spectrum.ref_level` is real, in the level unit (device_model.md §5), and `Channel::unit` is a
+free string (§6).
 
 **The rule**:
 
-1. One choice parameter `unit.power` per device that has a unit command, tagged with a new tag `spectrum.level_unit`;
+1. One choice parameter `unit.power` per device that has a unit command, tagged `spectrum.level_unit`;
    its `tag_value`s are the unit symbols the device supports (`dBm`, `dBµV`, `dBmV`, `V`, `W`, …). `shapes_data`: the
-   unit changes what a frame's numbers mean. A device without the command (tinySA, RSA) has no parameter; layer 2 must
+   unit changes what a frame's numbers mean. A device without the command (tinySA) has no parameter; layer 2 must
    not assume dBm but read the unit from the frame.
 2. `spectrum.ref_level` keeps its tag; the plugin sets the parameter's `unit` string to the selected unit, and a unit
    change is a schema change (`schema_changed`, device_model.md §7) so the panel and the codec follow.
@@ -301,13 +301,11 @@ What the FSH stores and how it is reached remotely:
   the seconds since the last fix; `:GPS:LSTate?` the lock state (0 off, 1 locked, 2 on unlocked, 3 no device);
   `:GPS:CNOise?` the per-satellite C/N; `:GPS:GNSS` the constellation; `:GPS[:STATe] OFF|EXTernal|INTernal`
   (FF, System chapter). Again read-only queries do not change state.
-- **What the model needs**: a read-only position value with fix quality. No new type is required: scalar parameters
+- **In the model**: a read-only position value with fix quality, as scalar parameters
   under a `position` group — `position.latitude` (real, °), `position.longitude` (real, °), `position.altitude`
-  (real, m), `position.fix` (choice: `none`, `fix2d`, `fix3d`, `dgps`), `position.satellites` (integer) — polled like
-  the battery and reported with `Sink::changed` while watched (device_model.md §4.3). A tag is optional: layer 2 needs
-  no position today, so untagged ids suffice; if a tag is wanted it should be one new tag `device.position` on
-  `position.fix` only. A single `table` or text value would pack the five into one parameter but makes polling and
-  display coarser; the scalars are proposed.
+  (real, m), `position.fix` (choice; `tag_value`s `none` and `vendor:<id>`), `position.satellites` (integer), all five tagged
+  `device.position` (device_model.md §5) — polled like the battery and reported with `Sink::changed` while watched
+  (device_model.md §4.3).
 - The RSA has GNSS hardware on the bench unit; its `GNSS_*` seam and the `position.*` values are documented in rsa.md.
 
 ## Proposed next steps

@@ -63,7 +63,7 @@ The data traffic is a stream of bytes; every packet is:
 
 All values are little-endian. **The one exception: `VNADatapoint` (type 27) carries `0x00000000` in the CRC field** — the firmware skips the
 calculation because it would take about 18 µs per point at high IF bandwidths (FW `Protocol.cpp:147`); the decoder accepts a datapoint whose CRC
-field is zero and checks no others' absence. Decoding follows the firmware's own rules (FW `Protocol::DecodeBuffer`): bytes before a `0x5A` header
+field is zero and drops one whose field is not. Decoding follows the firmware's own rules (FW `Protocol::DecodeBuffer`): bytes before a `0x5A` header
 are skipped; a length below 8 (every field but the payload) or above the firmware's bound `sizeof(PacketInfo) × 2` ≈ 522 — its largest union member is
 `FirmwarePacket` at 260 bytes — is an error, one byte is skipped and the scan resumes; a CRC mismatch drops one byte and resynchronises. The plugin's
 decoder runs the same rules with its own generous length bound of 1024; the largest legitimate packet is a 32-value `VNADatapoint` at 308 bytes.
@@ -83,7 +83,7 @@ SweepSettings and `limits_maxDwellTime` in DeviceInfo — so the layouts in this
 libusb-1.0, added with `find_package(PkgConfig)` + `pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)` in `plugins/librevna/CMakeLists.txt`
 (a package one component uses is declared there; libusb has no CMake build of its own, so CPM does not fit); the CI installs `libusb-1.0-0-dev`
 (`.github/workflows/ci.yml`). The link opens the device by VID/PID and the serial of the address, claims interface 0 and talks to the bulk endpoints;
-a failing claim (another program holds the device) is `Error{Code::busy}`, a device that is gone during a transfer is `Code::disconnected`, any other
+a failing claim (another program holds the device) is `Error{Code::busy}`, a missing permission is `Code::io_error` with a hint at the udev rule, a serial that is not on the bus and a device that is gone during a transfer is `Code::disconnected`, any other
 libusb failure `Code::io_error` with `libusb_strerror` in the message. Everything runs on the device thread (device model §4.1): sends are blocking
 bulk transfers on `0x01` (1 s timeout), every wait reads `0x81` in slices of at most 20 ms and checks `stop_requested()` in every slice, and `0x82`
 (the debug log) is read and dropped in the same slices — the firmware resets its transmit FIFO when neither IN endpoint has been read for 100 ms (FW
@@ -96,7 +96,8 @@ resynchronises (the FIFO reset can cut a stream mid-packet). `?record=` wraps th
 The plugin sends and receives these packets (types per FW `Protocol.hpp:573`; directions per DP §4). A command packet is answered with `Ack` (7, no
 payload) when the firmware handled it, `Nack` (10) when it did not — a `Nack` is `Error{Code::device_error}`. The firmware drops a packet — an `Ack`
 with it — when its 6 KB transmit FIFO is full (FW `usb.c:244`, observed on the bench 2026-12-13): a command whose `Ack` has not arrived after 5 s is
-sent once more before the timeout is an error, and every packet the plugin sends is idempotent to a second send. The request packets answer with
+sent once more before the timeout is an error; a request whose data packet has not arrived 5 s after its `Ack` is likewise sent once more (the
+calibration table reads are not). Every packet the plugin sends is idempotent to a second send. The request packets answer with
 `Ack` first and then their data packets — the two calibration reads answer with one packet per table point (FW `App.cpp:237`–`244`, `Cal.cpp:107`–
 `127`). A settings packet without the standby bit starts a sweep; the device repeats the sweep on its own until `SetIdle` (FW `App.cpp:329`,
 `VNA.cpp:427`, `SpectrumAnalyzer.cpp:485`), which is the native continuous mode. A settings packet with the standby bit (network analyzer only)
@@ -204,14 +205,16 @@ switches its outputs off in its teardown (§5), and the stimulus levels stay ins
   with the `FrequencyCorrection` packet; `mode` and `sweeping` answer the copies (the mode last set or
   observed at open, `sweeping` true from a settings packet until `SetIdle`, §2d); `calibration.active` answers `None`
   always (§4). A pending sweep stays
-  pending; datapoints that arrive during a read join its accumulator (§2d).
+  pending; datapoints that arrive during a read join its accumulator (§2d). An id that the current mode's schema does not have is
+  `Error{Code::invalid_argument}`. A calibration table without points answers no point packet: the read takes the 5 s limit and the table is empty; a
+  table that stops short of its `totalPoints` is `Error{Code::timeout}`.
 - `write` applies the entries in the order below; results are in request order. An entry is `rejected` with a message naming the id and the reason when
   its id is unknown or read-only, its value has the wrong type, is not finite or is not one of its choices,
   or it belongs to another mode than the current one's (a `mode` entry in the same write counts, so a write may switch the mode and
   write the new mode's settings). A number outside its range is `coerced` to the limit the GUI's setter would clamp to (§2a: frequency edges, IF
   bandwidth, RBW, points 2..`maxPoints`, levels −40..0 dBm, `generator.offset` −`maxFreq`..`maxFreq`, `dwell_time` 0..`limits_maxDwellTime`,
-  `acquisition.limit` 0..65535); the read-back is the copy, so a clamped entry
-  reports `coerced` with the value the plugin now holds. A refused packet (`Nack`) makes its entries `rejected` with the `Nack`.
+  `acquisition.limit` 0..65535, `trace[1].average_count` 1..65535, `generator.frequency` and `sweep.stimulus_frequency` to the frequency edges); the read-back is the copy, so a clamped entry
+  reports `coerced` with the value the plugin now holds. A refused packet (`Nack`) makes its entries `rejected` with the `Nack`, and the plugin keeps the values it held.
 - Order: (1) `mode`; (2) `s_parameters.select`, `trace[2].enabled`; (3) the window; (4) `sweep.points`, `dwell_time`, `sweep.spacing`, `sweep.type`,
   `sweep.stimulus_frequency`, `sweep.power_start`, `sweep.power_stop`, `sweep.fixed_power`, `sweep.suppress_peaks`; (5) `rbw`; (6) `if_bandwidth`;
   (7) `detector`, `dft_window`, `signal_id`, `dft_mode`, `apply_receiver_correction`, `apply_source_correction`;
@@ -281,7 +284,8 @@ sends the standby bit and never sends `InitiateSweep` (32); the firmware keeps b
 - `DeviceStatus`: the status copy updates; a value that differs from the last reported one goes to `sink.changed(status ids, sequence)`. The three
   temperatures update their copies with every status packet and carry no `changed` event (they move with every packet; the reads answer them).
 - `Ack`, `Nack`: ignored (a command's own `Ack` is consumed by the sender).
-- Progress: every 250 ms, `report((passes·points + point)/ (average_count·points), "sweeping")`, NaN never needed — the fraction is known.
+- Progress: every 250 ms, `report((passes·points + point) / (average_count·points), "sweeping")`.
+- A failing transfer drops the cycle and `acquire` returns its error.
 - Stall: no packet at all for `stall_limit` (60 s): best-effort `SetIdle`, `Error{Code::timeout}`, the cycle is dropped.
 - `pause`: return at once, the cycle stays pending and **the device keeps sweeping** (pause does not abort); the next `acquire` collects it.
 - `idle`: `SetIdle` when a cycle is pending or the device runs, the cycle is dropped, return.
@@ -304,8 +308,7 @@ level always satisfies — while `sweep.type` is `power` the rule is the power e
 `us` union member, FW `VNA.cpp:379`, `SpectrumAnalyzer.cpp:447`); the frame's `x`
 is that list of times in seconds (`Axis` points, unit `s`) — zero span is native where the protocol offers it: the
 device model §6 `Grid{0, sweep_time, count}` form prescribes a `sweep_time` parameter this device does not carry (§4, "Not offered"), and the
-device's own timestamps are the native axis. Zero span is scoped to the analyzer mode; the network analyzer mode gets the same
-native time axis for free. `provenance` carries every `shapes_data` value of the cycle start;
+device's own timestamps are the native axis. Both sweep modes deliver it. `provenance` carries every `shapes_data` value of the cycle start;
 `settings_sequence` the sequence at the start; `overload` the latest `ADC_overload` status bit; `uncalibrated` true in the network analyzer mode
 (there is no error correction anywhere in the plugin), and in the analyzer mode while `apply_receiver_correction` is off (the device applies
 the stored table only with the bit, §2e); false in the analyzer mode otherwise; `complete` false when a pass lost points (a dropped USB
@@ -550,15 +553,16 @@ frames carry `uncalibrated` true (§2d).
   `settings.cpp`, `compute.cpp`, `schema.cpp`, `window.cpp`, `read_write.cpp`, `acquire.cpp`, `driver.cpp`, `plugin.cpp`),
   `src/include/rfbench/plugins/librevna/` (`librevna_device.hpp`, `librevna_protocol.hpp`), `src/include_private/` — flat, as in tinysa and sim —
   (`librevna_internal.hpp`, `link.hpp`, `compute.hpp`), `tests/`
-  (`ut_pure.cpp`, `ut_compute.cpp`, `ut_open.cpp`, `ut_write.cpp`, `ut_acquire.cpp`, `ut_replay.cpp`, `fake_device.hpp`, `test_support.hpp`),
-  `tests/data/`.
+  (`ut_pure.cpp`, `ut_compute.cpp`, `ut_open.cpp`, `ut_write.cpp`, `ut_acquire.cpp`, `ut_replay.cpp`, `fake_device.hpp`, `test_support.hpp`,
+  `conformance.cpp` — the suite of the SDK, label `conformance`), `tests/data/`, and `fuzz/` (the locator and the packet decoder).
 - **Scripted device.** `fake_device.hpp` is a stateful stand-in for the LibreVNA, scripted from this document, not recorded: it keeps the settings the
   plugin sent, answers the requests with `Ack`/`DeviceInfo`/`DeviceStatus` packets, and generates `VNADatapoint`/`SpectrumAnalyzerResult` packets for
   the sweeps it is told to run. It implements `PacketLink`, logs every packet it receives and flags a packet type it does not list or that is on the
   never-send list. Its `ut_*.cpp` tests carry that remark in their top comment.
 - **Recordings.** `tests/data/ALibreVna<HardwareTest>.jsonl` is a copy of the file the hardware test recorded. The format is the jsonl of §2's
   recorder: a header line `{"rfbench_packet_recording":1}`, then one line per packet, `{"t":<seconds since the start>,"dir":"tx"|"rx","hex":<the
-  packet bytes>}`, and `"eof"`/`"error"` lines for a link that is gone — the shape of `transport::record`, but per packet: `transport::record` wraps a
+  packet bytes>}`, and `"eof"`/`"error"` lines for a link that is gone or a failing call, whose message is under `"data"` (replay also takes a `"quiet"`
+  line, one receive without a packet) — the shape of `transport::record`, but per packet: `transport::record` wraps a
   `Stream`, whose reads are delimited by a separator the binary protocol does not have. Replay is strict: a send that differs from the recording's next
   `tx` fails the test. `NoLibreVnaRecordingContainsAnUnlistedPacket` feeds every `tx` packet of every recording to the guard and the replay list;
   `ARecordedPacketDecodesToItsDocumentFields` decodes every `rx` packet to the document's fields (an rx table or correction packet is the device's
@@ -580,7 +584,9 @@ frames carry `uncalibrated` true (§2d).
   nothing, a shapes_data write drops the pending cycle with `SetIdle`); read; run; acquire (one cycle in each mode, `average_count` passes per frame,
   single sweep arms one cycle, continuous delivers frame after frame, pause keeps the cycle pending, idle stops, the stall times out, a status packet
   reports `changed`, missing points make `complete` false, the generator mode delivers no frames, the progress reports, zero span delivers the time
-  axis).
+  axis). The lost packets and short payloads: `ACommandWhoseAckIsDroppedIsSentOnceMore`, `ARequestWhoseDataPacketIsDroppedIsSentOnceMore`,
+  `ALibreVnaDatapointsDuringAReadJoinThePendingCycle`, `AShortDeviceInfoPayloadIsAnErrorNotAThrow`; the recorder's error line:
+  `ARecordedErrorLineCarriesItsMessageUnderData`.
 - **Extended-settings tests.** Encoding (`ut_write.cpp`, `ut_pure.cpp`): the builders place the bits the firmware lays out — including the standby bit the device
   never sets (§2d) — the log bit from `sweep.spacing`, `dwell_time` coerced to `limits_maxDwellTime`, the fixed power bit from the GUI's derivation and
   the suppress peaks bit; the power sweep sends the stimulus frequency as both edges and `sweep.power_start/stop` as `cdbm_excitation_start/stop`; the
@@ -626,7 +632,7 @@ frames carry `uncalibrated` true (§2d).
 | `ALibreVnaReadsBackAndCoercesEverySetting` | basic | IF bandwidth 0.001 Hz, 1 point and −90 dBm are `coerced`; window start above stop; RBW 1 Hz `coerced`; detector, trace mode and RBW read back |
 | `ALibreVnaSwitchesModes` | basic | analyzer → network analyzer → analyzer → generator → analyzer; each mode reads back and the schema has the mode's ids; the generator output reads false after the switch back |
 | `ALibreVnaWritesBackTheS12AndS22Traces` | basic | `s_parameters.select` `full`: four channels, one frame; `forward`: two |
-| `ALibreVnaDrivesTheGeneratorAndLeavesItOff` | basic | generator mode: frequency 433.92 MHz, level −30 dBm, port 2 (the antenna), output on; read back; output off; after close and re-open the output reads false (the copy) |
+| `ALibreVnaDrivesTheGeneratorAndLeavesItOff` | basic | generator mode: frequency 433.92 MHz, level −30 dBm, port 2, output on; read back; output off; after close and re-open the output reads false (the copy) |
 | `ALibreVnaCloseDuringASweepReturnsWithin200Ms` | basic | analyzer, RBW 13 Hz at 2 MHz span, `acquire` on a thread; 2 s in, a `close` request: `acquire` returns within 200 ms, the destructor within 200 ms |
 | `ALibreVnaRunsInARunnerForSixtySeconds` (`hw_long`) | basic | network analyzer, standard write, a `DeviceRunner`: ≥ 1 frame within 15 s; a `write` of `if_bandwidth` 20 kHz during acquisition delivers its values; at 30 s `continuous` false: no frame until 55 s; sequences non-decreasing; never `unresponsive` |
 | `ALibreVnaWritesBackEveryNewSetting` | basic | writes each extended setting (`sweep.spacing`, `sweep.type`, `sweep.stimulus_frequency`, `sweep.power_start/stop`, `sweep.fixed_power`, `sweep.suppress_peaks`, `dwell_time`, `acquisition.limit`, `signal_id`, `dft_mode`, `apply_receiver_correction`, `apply_source_correction`, `clock.source`, `reference.output`, `trace[2].enabled`, the analyzer `sweep.points`); each reads back its value (the read-back is the copy, §2c); every written value goes back to its default and the standard writes restore the state |
@@ -642,7 +648,7 @@ frames carry `uncalibrated` true (§2d).
 Recordings copied to `tests/data/`: `ALibreVnaIsDiscoveredAndOpens`, `…SweepsTheAnalyzerOnce`, `…SweepsTheNetworkAnalyzerOnce`,
 `…ReadsBackAndCoercesEverySetting`, `…SwitchesModes`, `…WritesBackTheS12AndS22Traces`, `…DrivesTheGeneratorAndLeavesItOff`,
 `…CloseDuringASweepReturnsWithin200Ms`, `…WritesBackEveryNewSetting`, `…SweepsLogAndPowerAndPort2`, `…ReadsTemperaturesAndCorrectionAndTables`,
-`…ArmsSingleSweeps`. `ut_replay.cpp` replays `ALibreVnaIsDiscoveredAndOpens` and `ALibreVnaSwitchesModes`.
+`…ArmsSingleSweeps`, `…RunsInARunnerForSixtySeconds`. `ut_replay.cpp` replays `ALibreVnaIsDiscoveredAndOpens` and `ALibreVnaSwitchesModes`.
 
 ## 6. Verification against LibreVNA-GUI
 
@@ -677,12 +683,12 @@ plugin's default — the firmware applies it even in analog mode, FW `SpectrumAn
 average 1. The DFT speed-up is not a factor at this RBW: 100 kHz is above the 3 kHz limit, and both ran in analog mode. The one setting that differs is
 **signal ID** (§3): the GUI's USB driver holds it on by default (`librevnausbdriver.cpp:29`, and in this bench's saved configuration), and above a 10 kHz
 RBW the firmware then samples the ADC at eight prescalers to move the aliased images away from the IF (FW `SpectrumAnalyzer.cpp:294`–`306`); the plugin
-leaves signal ID off. A broadband noise floor contains those images, so with signal ID off the plugin's floor keeps the image power the GUI's
+ran with signal ID off. A broadband noise floor contains those images, so with signal ID off the plugin's floor keeps the image power the GUI's
 moves away — the higher floor, in the direction signal ID predicts. The dBm conversion itself is the same in both — `20·log10` of the device's
 receiver-corrected linear level — and it is verified independently by the VNA agreement above and by the §2e unit tests; §7 L4 stays the open row for how
 far signal ID moves the levels near an image.
 
-**The signal ID comparison re-run (2026-12-15).** The row above ran with the plugin's signal ID off; `signal_id` is true the default (the
+**The signal ID comparison re-run (2026-12-15).** The row above ran with the plugin's signal ID off; `signal_id` is true by default (the
 GUI's default, `librevnausbdriver.cpp:27`–`33`). The comparison repeated by hand as this section does — the GUI first (v1.6.5, its SCPI server on port
 19542, killed by the PID the run started; the device disconnected before the plugin's native USB driver opened it), then the plugin, one device at a
 time; the plugin's run ended with its outputs off. The same SA settings (center 433.92 MHz, span 2 MHz, RBW 100 kHz, +peak, average 1; the GUI's read
@@ -728,8 +734,8 @@ notes for it, from the firmware at v1.6.5:
   plugins against two serials; the step needs a server-side grouping (two devices, one schema) — a device-model question (one device or several),
   not a plugin one. The plugin keeps `syncMode` 0 and `syncMaster` 0 until then (§2).
 - **Stages.** `SweepSettings` carries `stages` and `port1Stage`…`port4Stage` (3 bits each, FW `Protocol.hpp:175`–`179`): which stage of a compound
-  device each port belongs to. The bench hardware is 2-port, so stages only mean something with two synchronised units; the single-device plugin
-  sends 0.
+  device each port belongs to. The bench hardware is 2-port, so compound stages only mean something with two synchronised units; the single-device
+  plugin uses the word for the excitation order alone (`0x1240` for `forward`, `0x2441` for `full`, §2e).
 - **External trigger.** `SetTrigger` (28) and `ClearTrigger` (29) exist, but the firmware handles them only while the GUI holds the device in USB_GUI
   mode (FW `App.cpp` dispatch: a `Nack` otherwise), so a native trigger in/out needs that decision re-opened; the plugin never sends
   them (§2, §5).

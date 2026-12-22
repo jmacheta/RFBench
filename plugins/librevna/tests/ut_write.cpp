@@ -457,4 +457,49 @@ TEST(LibreVna, ALibreVnaRunArmsOneSweepAndOtherActionsAreRefused) {
   EXPECT_EQ(in_generator.error().code, Code::invalid_argument);
 }
 
+TEST(LibreVna, ARefusedPacketRejectsItsEntriesAndKeepsTheHeldValues) {
+  struct Refusal {
+    PacketType packet;
+    char const *mode;
+    Values changes;
+  };
+  for (Refusal const &refusal : {Refusal{.packet = PacketType::Generator,
+                                         .mode = "generator",
+                                         .changes = {{"generator.frequency", 2.5e9}, {"generator.level", -30.0}, {"generator.output", true}}},
+                                 Refusal{.packet = PacketType::Reference,
+                                         .mode = "analyzer",
+                                         .changes = {{"clock.source", text("external")}, {"reference.output", text("10")}}},
+                                 Refusal{.packet = PacketType::SetIdle, .mode = "analyzer", .changes = {{"mode", text("generator")}}}}) {
+    Session session;
+    ASSERT_TRUE(session.open()) << session.error.message;
+    write_ok(session, {{"mode", text(refusal.mode)}}, "the mode");
+    std::vector<Id> ids;
+    for (auto const &[id, value] : refusal.changes) {
+      ids.push_back(id);
+    }
+    auto const before = session.device->read(ids, session.sink);
+    ASSERT_TRUE(before.has_value());
+    session.fake->refuse = refusal.packet;
+    auto const report = session.write(refusal.changes);
+    ASSERT_TRUE(report.has_value()) << report.error().message;
+    for (auto const &result : report->results) {
+      EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
+      EXPECT_FALSE(result.message.empty()) << result.id;
+    }
+    EXPECT_FALSE(report->schema_changed);
+    auto const after = session.device->read(ids, session.sink);
+    ASSERT_TRUE(after.has_value());
+    ASSERT_EQ(after->size(), before->size());
+    for (std::size_t index = 0; index < after->size(); ++index) {
+      auto const &[id, held] = after->at(index);
+      auto const &old = before->at(index).second;
+      EXPECT_TRUE(std::get_if<double>(&held) != nullptr ? std::get<double>(held) == std::get<double>(old)
+                  : std::get_if<bool>(&held) != nullptr ? std::get<bool>(held) == std::get<bool>(old)
+                                                        : std::get<std::string>(held) == std::get<std::string>(old))
+          << "a refused value stayed in " << id;
+    }
+    EXPECT_TRUE(report->changed.empty()) << report->changed.front().first;
+  }
+}
+
 } // namespace

@@ -1,7 +1,8 @@
 # Measurement (layer 2)
 
 Layer 2 computes from frames: markers, trace processing, measurements, and the [VNA formats](#vna-formats),
-[smoothing](#smoothing) and [ripple limits](#ripple-limits) of the S-parameter channels. The split between device and layer 2 is in
+[smoothing](#smoothing) and [ripple limits](#ripple-limits) of the S-parameter channels, and it holds the math of the
+[VNA calibration](#calibration). The split between device and layer 2 is in
 [architecture](architecture.md#layer-2-measurement). It runs in the server: the library `measure/`
 (`rfbench_measure`, namespace `rfbench::measure`) computes, the server keeps the state and speaks
 [the protocol](protocol.md#layer-2), the web UI shows the results ([web UI](webui.md#layer-2)). Nothing in it is
@@ -10,7 +11,8 @@ device-specific: it reads the frame, the schema's tags and the provenance.
 ## Rules that are fixed
 
 - Inputs are frames with provenance (`device_model.md` §6). A function that needs a parameter value takes it from the frame's
-  provenance through its tag, never from the current device values.
+  provenance through its tag, never from the current device values. The [input warning](#input-warning) is outside this
+  rule: it reads the device's current `max_input_level`, which shapes no data.
 - Only complete frames whose settings sequence is at least the one of the last write are used.
 - Trace averaging is done in power: convert the level to linear power in the frame's unit, average, convert back.
 - Max/min hold detects missed sweeps from `device_sweep_count` when the device has one, otherwise from a jump in `sequence`
@@ -391,13 +393,13 @@ it:
   infinite or NaN value, carried as it is in the frame's float32 data.
 - **A plain unit**: the plain difference of the values, in the channel's unit (the marker Delta rule of
   [Markers](#markers)).
-- **A power sum** (a trace's `+T<n>` math): the result is `10·log10(to_power(data) + to_power(target))` in `dB` for a
-  dB, `W` or `V` scale and the plain sum of the values for a plain unit, in the channel's unit.
+- **A power sum** (a trace's `+T<n>` math): the two values are added as powers and the result is a level in the
+  channel's unit: −10 dBm + −10 dBm is −6.99 dBm, 1 W + 2 W is 3 W, 3 V + 4 V is 5 V. A plain unit gives the plain sum.
 
 The result frame keeps the live frame's x axis and provenance — the math is a display transform, not a new
 measurement; the memory's own provenance and time travel with the memory trace. The result frame's channels carry the
-unit `dB` (a real channel with a dB, `W` or `V` scale), `""` (a complex channel) or the channel's own unit (a plain
-one), and a marker readout's `unit` follows the trace it was evaluated on — the result frame for a marker on the live
+unit `dB` (a difference of real channels with a dB, `W` or `V` scale), `""` (a complex channel) or the channel's own
+unit (a power sum, a plain unit), and a marker readout's `unit` follows the trace it was evaluated on — the result frame for a marker on the live
 trace, the memory's channel for one on a memory — so the marker table and the plot's axis show the difference. Markers
 evaluate on the result like on any processed trace.
 
@@ -440,7 +442,7 @@ time), `gate` (the mean, peak and minimum power inside a time gate), `am` (the A
 delivered channel of the lowest-numbered non-blank trace — before the trace math, and it needs a channel in a power
 unit: a dB, `W` or `V` scale ([Units](#trace-processing)). A complex channel carries the warning `not a real channel`,
 a plain one `not a power unit`, a stream without a channel `the stream has no channel`, one that holds no point
-`the channel holds no points`. It needs the RBW of the
+`the channel holds no points`. Every measurement but `cable_loss` needs the RBW of the
 provenance (`spectrum.rbw`) too; without one it carries `no RBW in the provenance` and no result — a reason, never a
 wrong number. The result travels in the frame's `measure` header as `measurement` (doc/protocol.md#layer-2) and the web
 UI shows it in its Measure chip and the readout corner.
@@ -689,6 +691,49 @@ converted, because its reference is not the device's input level; a frame with n
 The warning is `over` at or above the maximum and `near` within 10 dB below it, and the header then carries
 `{"state", "level", "max"}` with the frame's level and the device's maximum in dBm. A signal outside the sweep window
 is not seen: the comparison reads the frame's points only.
+
+## Calibration
+
+VNA error correction from the standards of an electronic calibration box (LibreCAL). The library holds the math only
+(`measure/src/calibration.cpp`, `rfbench/measure/calibration.hpp`): it takes raw sweeps and the standards' coefficients
+and does no I/O.
+
+**Coefficients.** A standard is a table of its actual S-parameters over an ascending frequency grid: one value per
+frequency for a reflection, S11, S21, S12, S22 for a through, whose port 1 is the lower of its two box ports. Between two
+table frequencies the real and imaginary parts are interpolated linearly; a table says nothing outside its range.
+
+**Error terms.** One port gives SOL, two to four ports give SOLT, without isolation. They are solved at every
+calibration sweep point that lies inside the range of all standards used.
+
+- One port (3 terms: directivity D, source match S, reflection tracking R): the model is Γm = D + R·Γa / (1 − S·Γa), so
+  each standard of actual value Γa and raw value Γm gives D + Γa·Γm·S − Γa·Δ = Γm with Δ = D·S − R.
+- Per driven port i and receiving port j, from the through T (port 1 on the driven side, δ = T11·T22 − T21·T12, raw
+  M11 = S_ii, M21 = S_ji, X = M11 − D): load match L = (X·(1 − S·T11) − T11·R) / (X·(T22 − S·δ) − δ·R), transmission
+  tracking Tr = M21·(1 − S·T11 − L·T22 + S·L·δ) / T21. A through between box ports in the reverse order of the VNA ports
+  is turned around.
+
+A singular system (two equal standards, nothing connected, no transmission through the through) gives no calibration;
+the error names the port or port pair and the frequency.
+
+**Correction.** For each driven port i: b_ii = (M_ii − D_i) / R_i, a_ii = 1 + S_i·b_ii, and for j ≠ i b_ji = M_ji / Tr_ij,
+a_ji = L_ij·b_ji; the corrected matrix is B·A⁻¹. Every parameter of the calibrated ports is required: a frame without one
+(a two-port calibration on a forward-only sweep) is left unchanged. Channels of other ports are left alone.
+
+**Frequencies.** At a sweep point between two calibration points, each error term's magnitude and phase (the short way
+round) are interpolated linearly. A point outside the calibrated span is not corrected: it stays raw, as does a point
+whose matrix A is singular, and the frame stays `uncalibrated`. The flag is cleared when every point of the calibrated
+parameters is corrected and the frame holds no other, raw S-parameter (s21 beside a one-port calibration's s11). A frame whose x is not a frequency (power sweep, zero span) is corrected at a frequency the
+caller gives.
+
+**Port detection.** As the LibreVNA GUI does it: N + 1 measurements of the raw S_pp, first with all N box ports open,
+then with box port k shorted and the others open. For each VNA port, d_k = |S_pp(k) − S_pp(open)|; the port is on the box
+port with the largest d_k if that is strictly greater than 0.25 (on a tie the lowest k), otherwise it is unused, as is a
+port not excited in every measurement. An assignment, detected or chosen by hand, is refused when two VNA ports share a
+box port or no port is assigned.
+
+**Cost.** The terms are interpolated once per frame grid and cached; every further frame on that grid costs one N × N
+solve per point. For 10001 points and four S-parameters on one desktop core (Release): about 14 ms for the first frame of
+a grid, 1.7 ms for the following ones.
 
 ## Markers
 

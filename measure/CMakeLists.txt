@@ -1,6 +1,6 @@
 # Layer 2: trace processing and markers on the frames of a trace stream, linked into the server. The sources are split
 # by concern: the processing with its settings check, the markers, the measurements, the limit lines, the ripple tables,
-# the VNA formats, the time domain and the input warning.
+# the VNA formats, the time domain, the input warning and the VNA calibration.
 project(measure LANGUAGES CXX)
 
 add_library(rfbench_measure STATIC
@@ -12,6 +12,7 @@ add_library(rfbench_measure STATIC
   src/formats.cpp
   src/time_domain.cpp
   src/input_warning.cpp
+  src/calibration.cpp
 )
 target_include_directories(
   rfbench_measure
@@ -25,7 +26,7 @@ target_link_libraries(rfbench_measure PUBLIC rfbench_device PRIVATE pocketfft)
 set_source_files_properties(src/time_domain.cpp PROPERTIES COMPILE_OPTIONS "-Wno-null-dereference")
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_measure tests/ut_measure.cpp)
+  add_executable(rfbench_ut_measure tests/ut_measure.cpp tests/ut_calibration.cpp)
   target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure GTest::gtest_main)
   gtest_discover_tests(rfbench_ut_measure)
 endif ()

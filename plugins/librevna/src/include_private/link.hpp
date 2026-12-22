@@ -5,6 +5,9 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <span>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -26,6 +29,26 @@ namespace rfbench::plugins::librevna {
  * handle and ends the libusb context without sending anything
  */
 [[nodiscard]] device::Result<std::unique_ptr<PacketLink>> open_usb_link(std::string const &serial);
+
+// One bulk read of the data endpoint: fills `buffer`, sets `transferred` and returns the libusb code.
+using BulkRead = std::function<int(std::span<std::uint8_t> buffer, int &transferred, unsigned int timeout_ms)>;
+
+/**
+ * The receive loop of the USB link: returns a packet the decoder already holds without reading, else reads in slices
+ * until a packet is complete or the time is up.
+ *
+ * @param decoder the bytes read and not yet returned
+ * @param last_byte when the decoder last grew; a partial packet older than 250 ms is dropped
+ * @param timeout how long to wait at most
+ * @param read the bulk read
+ * @param after_read called after each read that completed no packet
+ *
+ * @return the packet, nothing on a timeout, or the failure of the read
+ */
+[[nodiscard]] device::Result<std::optional<Packet>> receive_packet(PacketDecoder &decoder,
+                                                                   std::chrono::steady_clock::time_point &last_byte,
+                                                                   std::chrono::milliseconds timeout, BulkRead const &read,
+                                                                   std::function<void()> const &after_read);
 
 /**
  * Wraps a link so that every packet sent and every packet received goes to a JSON Lines file: the header line

@@ -1938,7 +1938,8 @@ TEST_F(Soapy, ASoapyMimoIsOfferedOnlyOnATwoChannelLime) {
     }
     fake::fake().num_channels = num_channels;
     open(driver);
-    auto const *param = find_param(dev().schema(), "rf.mimo");
+    auto const schema = dev().schema(); // param points into it
+    auto const *param = find_param(schema, "rf.mimo");
     EXPECT_EQ(param != nullptr, std::string_view{driver} == "lime" && num_channels >= 2) << driver;
     if (param != nullptr) {
       EXPECT_EQ(param->type, Type::boolean);

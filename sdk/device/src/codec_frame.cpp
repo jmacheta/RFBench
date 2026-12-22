@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,8 +24,6 @@ constexpr std::uint32_t byte_bits = 8;
 constexpr std::uint32_t float32_bytes = 4;
 // The most a header's pad can add: a length is padded up to a multiple of 4.
 constexpr std::uint32_t max_pad_bytes = 3;
-// The margin the encoder keeps beyond the data it names.
-constexpr std::uint32_t data_margin_bytes = 8;
 
 // Hinnant's civil-date algorithm: the Gregorian cycle of 400 years holds 146097 days, a century 36524, four years 1460,
 // a year 365; the algorithm's day zero (0000-03-01) is 719468 days before the Unix epoch.
@@ -225,13 +224,6 @@ std::uint64_t axis_count(Axis const &axis) {
       return form.size();
     }
   }, axis.points);
-}
-
-void append_float32_le(std::string &out, float value) {
-  const auto bits = std::bit_cast<std::uint32_t>(value);
-  for (auto const byte : iota(0U, float32_bytes)) {
-    out.push_back(static_cast<char>((bits >> (byte * byte_bits)) & 0xFFU));
-  }
 }
 
 float read_float32_le(std::string_view bytes, std::size_t offset) {
@@ -546,31 +538,26 @@ std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::
   }
   const auto text = header.dump();
 
+  // The wire's data is little-endian float32, the memory layout of every supported host, so a channel is copied whole.
+  static_assert(std::endian::native == std::endian::little);
+  auto const bytes_of = [](Channel const &channel) {
+    return std::visit([](auto const &data) { return std::as_bytes(std::span{data}); }, channel.data);
+  };
   std::string message;
   const auto length = static_cast<std::uint32_t>(text.size());
-  message.reserve(length_field_bytes + text.size() + max_pad_bytes + (frame.channels.size() * axis_count(frame.x) * 8) +
-                 data_margin_bytes);
+  std::size_t data_bytes = 0;
+  for (auto const &channel : frame.channels) {
+    data_bytes += bytes_of(channel).size();
+  }
+  message.reserve(length_field_bytes + text.size() + max_pad_bytes + data_bytes);
   for (auto const byte : iota(0U, length_field_bytes)) {
     message.push_back(static_cast<char>((length >> (byte * byte_bits)) & 0xFFU));
   }
   message.append(text);
   message.append((length_field_bytes - (length % length_field_bytes)) % length_field_bytes, '\0');
   for (auto const &channel : frame.channels) {
-    std::visit(
-        [&message](auto const &data) {
-          using Data = std::decay_t<decltype(data)>;
-          if constexpr (std::is_same_v<Data, std::vector<float>>) {
-            for (auto const &value : data) {
-              append_float32_le(message, value);
-            }
-          } else {
-            for (auto const &value : data) {
-              append_float32_le(message, value.real());
-              append_float32_le(message, value.imag());
-            }
-          }
-        },
-        channel.data);
+    auto const data = bytes_of(channel);
+    message.append(reinterpret_cast<char const *>(data.data()), data.size()); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): the object bytes are the wire bytes
   }
   return message;
 }

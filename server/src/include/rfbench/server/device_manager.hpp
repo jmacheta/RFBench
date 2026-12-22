@@ -34,10 +34,14 @@ using EncodedFrame = std::shared_ptr<std::string const>;
 // What leaves the server for one client: a text message or a frame.
 using Outgoing = std::variant<nlohmann::json, EncodedFrame>;
 
-// One client's outgoing messages. Text is never dropped; per (device, stream) the newest frame waits, and a frame of a
-// stream the client set to "none" is dropped here.
+// One client's outgoing messages. Text is never dropped and goes first; per (device, stream) a "latest" stream keeps the
+// newest frame, an "all" stream keeps a bounded queue that drops its oldest, and a "none" stream gets nothing.
 class SendQueue {
 public:
+  // The bounds of one "all" queue; the newest frame stays even when it alone is over the byte bound.
+  static constexpr std::size_t all_max_frames = 1024;
+  static constexpr std::size_t all_max_bytes = std::size_t{64} * 1024 * 1024;
+
   SendQueue() = default;
   SendQueue(SendQueue const &) = delete;
   SendQueue &operator=(SendQueue const &) = delete;
@@ -50,7 +54,7 @@ public:
   void push_text(nlohmann::json message);
 
   /**
-   * Queues one frame of a stream; a newer frame replaces the one waiting for the same stream.
+   * Queues one frame of a stream: in "latest" mode it replaces the waiting one, in "all" mode it joins the queue.
    *
    * @param device the device id in the frame's header
    * @param stream the stream the frame belongs to
@@ -78,7 +82,7 @@ public:
   [[nodiscard]] bool wants(std::string const &device, device::Id const &stream) const;
 
   /**
-   * Waits for the next message: the queued text first in order, then the frames.
+   * Waits for the next message: the queued text first in order, then the frames, one stream after another.
    *
    * @param timeout at most this long
    *
@@ -90,16 +94,18 @@ public:
   void close();
 
 private:
-  struct Frame {
+  struct Waiting {
     std::string device;
     device::Id stream;
-    EncodedFrame bytes;
+    std::deque<EncodedFrame> frames;
+    std::size_t bytes = 0; // of the frames held
   };
 
   mutable std::mutex mutex;
   std::condition_variable cv;
   std::deque<nlohmann::json> text;
-  std::deque<Frame> frames;
+  std::vector<Waiting> waiting; // one per stream that had a frame; kept when empty, so a push allocates nothing
+  std::size_t turn = 0;         // where pop looks first, one past the stream it took from
   std::map<std::pair<std::string, device::Id>, std::string> stream_modes; // per (device, stream): latest, all or none
   bool closed = false;
 };

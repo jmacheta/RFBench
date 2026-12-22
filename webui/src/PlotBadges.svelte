@@ -63,7 +63,7 @@
         {badges.input.state === "over" ? "INPUT MAX" : "INPUT"}
       </span>
     {/if}
-    {#if badges.limits !== null}
+    {#if badges.limits !== null && hasLines}
       <span
         class="badge limits"
         class:pass={badges.limits.passed}

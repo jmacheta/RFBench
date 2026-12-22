@@ -326,7 +326,7 @@ void math_channel(device::Channel &channel, device::Channel const &target, bool 
                                             : to_db(value, scale) - target_level);
   }
   channel.data = std::move(result);
-  if (scale != Scale::plain) {
+  if (!sum && scale != Scale::plain) { // a sum of two levels is a level in the same unit
     channel.unit = "dB";
   }
 }

@@ -90,12 +90,16 @@ public:
   std::optional<std::uint16_t> skip_point_at; // the point number the fake never sends (a middle point)
   bool silent = false;                        // the sweep generates nothing (the stall test)
   std::int64_t budget = -1;                   // generate at most this many points, then go silent
+  std::chrono::milliseconds point_delay{0};   // how long one point takes, for a sweep that lasts
   std::optional<std::int64_t> announce_after; // after this many generated points, a status packet of the current script
   std::optional<std::int64_t> status_after_points; // a RequestDeviceStatus answers after this many generated points
 
   // Failures the link reports instead of answering.
   std::optional<Error> fail_send;
   std::optional<Error> fail_receive;
+
+  // Every packet of this type is answered with a Nack and has no effect.
+  std::optional<PacketType> refuse;
 
   // The first send of this type is not answered with an Ack, as the device's full transmit FIFO drops it (FW usb.c:244);
   // the drop happens once and the second send is answered.
@@ -177,6 +181,10 @@ public:
     if (!is_listed(packet.type)) {
       unlisted.push_back(std::string{packet_name(packet.type)});
       return std::unexpected{Error{.code = Code::device_error, .message = "fake: " + std::string{packet_name(packet.type)} + " is not listed", .id = ""}};
+    }
+    if (refuse == packet.type) {
+      queue(Packet{.type = PacketType::Nack, .payload = {}});
+      return {};
     }
     bool const drop_ack = drop_first_ack.has_value() && *drop_first_ack == packet.type;
     if (drop_ack) {
@@ -348,6 +356,7 @@ public:
         return packet;
       }
       if (auto packet = next_point()) {
+        std::this_thread::sleep_for(point_delay);
         return packet;
       }
     }

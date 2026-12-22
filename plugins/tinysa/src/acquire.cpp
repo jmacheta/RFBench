@@ -69,7 +69,20 @@ void TinySaDevice::clear_busy(Progress &progress) {
   }
 }
 
-Result<bool> TinySaDevice::read_scan(Progress &progress) {
+// Past the announced end: a trigger scan waits, the others grow the wait by 50 % each time.
+void TinySaDevice::extend_overdue_scan(SteadyTime now, Progress &progress) {
+  if (!scan.zero_span_trigger) {
+    scan.wait_s *= busy_growth;
+    scan.announced_end = now + seconds_duration(scan.wait_s);
+    set_busy(progress, scan.announced_end);
+  } else if (!scan.waiting_trigger) {
+    scan.waiting_trigger = true;
+    busy_announced = true;
+    progress.busy_until(std::chrono::steady_clock::time_point::max(), "waiting for trigger");
+  }
+}
+
+Result<bool> TinySaDevice::read_scan(Progress &progress, bool for_command) {
   for (;;) {
     auto const stop = progress.stop_requested();
     if (stop == StopReason::close || stop == StopReason::cancel) {
@@ -83,39 +96,32 @@ Result<bool> TinySaDevice::read_scan(Progress &progress) {
     if (!scan.waiting_trigger && now >= scan.scan_start + scan_wait) {
       return std::unexpected(Error{.code = Code::timeout, .message = "tinysa: the scan output did not arrive within 10 min", .id = ""});
     }
-    if (now >= scan.announced_end) { // past the announced end: a trigger scan waits, the others grow the wait by 50 % each time
-      if (scan.zero_span_trigger) {
-        if (!scan.waiting_trigger) {
-          scan.waiting_trigger = true;
-          busy_announced = true;
-          progress.busy_until(std::chrono::steady_clock::time_point::max(), "waiting for trigger");
-        }
-      } else {
-        scan.wait_s *= busy_growth;
-        scan.announced_end = now + seconds_duration(scan.wait_s);
-        set_busy(progress, scan.announced_end);
-      }
+    if (now >= scan.announced_end) {
+      extend_overdue_scan(now, progress);
     }
     auto const got = stream->read_until(prompt, slice);
-    if (got.has_value()) {
-      std::string_view chunk = *got;
-      if (chunk.ends_with(prompt)) {
-        chunk.remove_suffix(prompt.size());
+    if (!got.has_value()) {
+      if (got.error().status != transport::Status::timeout) {
+        return std::unexpected(to_device_error(got.error()));
       }
-      scan.raw += chunk; // the prompt arrives after the whole block: the parse sees it complete
-      auto const levels = parse_scanraw(scan.raw, scan.points);
-      if (!levels.has_value()) {
-        scan.active = false; // the prompt arrived, the device answers again
-        clear_busy(progress);
-        return std::unexpected(levels.error());
+      if (for_command && scan.waiting_trigger) {
+        return false; // a command does not wait for a trigger
       }
-      scan.levels = *levels;
-      return true;
-    }
-    if (got.error().status == transport::Status::timeout) {
       continue;
     }
-    return std::unexpected(to_device_error(got.error()));
+    std::string_view chunk = *got;
+    if (chunk.ends_with(prompt)) {
+      chunk.remove_suffix(prompt.size());
+    }
+    scan.raw += chunk; // the prompt arrives after the whole block: the parse sees it complete
+    auto const levels = parse_scanraw(scan.raw, scan.points);
+    if (!levels.has_value()) {
+      scan.active = false; // the prompt arrived, the device answers again
+      clear_busy(progress);
+      return std::unexpected(levels.error());
+    }
+    scan.levels = *levels;
+    return true;
   }
 }
 
@@ -123,23 +129,27 @@ Result<std::optional<Frame>> TinySaDevice::finish_scan(Progress &progress) {
   if (!scan.active) {
     return std::nullopt;
   }
-  if (scan.waiting_trigger) {
-    // A read, write or run during a trigger wait discards the pending scan: the command ends the device's wait and the
+  bool printed = false;
+  if (!scan.waiting_trigger) {
+    set_busy(progress, scan.announced_end); // read, write and run announce the remembered end of the pending scan
+    auto const done = read_scan(progress, true);
+    if (!done.has_value()) {
+      return std::unexpected(done.error());
+    }
+    if (!*done && !scan.waiting_trigger) {
+      // A stop ended the wait and the scan stays pending: the device may still be deaf, so the calling read, write or run
+      // ends too instead of sending commands whose answers would desync the stream.
+      return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the wait for the pending scan was ended", .id = ""});
+    }
+    printed = *done;
+  }
+  if (!printed) {
+    // The scan waits for its trigger, so a read, write or run discards it: the command ends the device's wait and the
     // flushed `{}` may ride the next reply, which the firmware answers seconds later.
     scan.active = false;
     clear_busy(progress);
     slow_reply = true;
     return std::nullopt;
-  }
-  set_busy(progress, scan.announced_end); // read, write and run announce the remembered end of the pending scan
-  auto const done = read_scan(progress);
-  if (!done.has_value()) {
-    return std::unexpected(done.error());
-  }
-  if (!*done) {
-    // A stop ended the wait and the scan stays pending: the device may still be deaf, so the calling read, write or run
-    // ends too instead of sending commands whose answers would desync the stream.
-    return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the wait for the pending scan was ended", .id = ""});
   }
   scan.active = false;
   if (scan.levels.empty()) {
@@ -312,9 +322,9 @@ Result<void> TinySaDevice::acquire(Sink &sink) {
       }
       continue; // the frame is delivered; the loop goes on with the next scan
     }
-    if (armed) {
+    if (armed && !in_generator_mode()) {
       armed = false; // one scan for the single_sweep action
-    } else if (!continuous) { // stopped: poll the battery and the display values when due, and return
+    } else if (!continuous || in_generator_mode()) { // stopped, or nothing to scan: poll the battery and the display values when due, and return
       if (auto const polled = poll_stopped_values(sink); !polled.has_value()) {
         return std::unexpected(polled.error());
       }

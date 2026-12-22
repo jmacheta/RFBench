@@ -10,8 +10,8 @@ Hardware tests may use them freely within the rules below.
 | tinySA ULTRA+ ZS407, fw `tinySA4_v1.4-347-gb87432b` | USB serial | USB `1781:0a44`, product `tinySA4`, tty found in sysfs | an **antenna** is on its RF port |
 | R&S FSH20 (options K40, K42, K43, K15, K16) | LAN (VPN) | `192.168.11.117`, SCPI on TCP port 5555 | port 2 → attenuator → port 1; over USB it is a network device (RNDIS) at `172.16.10.10`, so LAN covers both |
 | Tektronix RSA507A (tracking generator) | USB (vendor library `libRSA_API.so`) | USB `0699:a500` | **not attached now**; when attached: tracking generator → 30 dB attenuator → RF input, and its advanced tests run with `rsa_loopback_30db` |
-| LibreCAL | USB serial (`1209:4122`, product `LibreCAL`) | | attached; port 1 → LibreVNA port 1, port 2 → LibreVNA port 2 |
-| LibreVNA | USB (`1209:4121`, the plugin speaks the device protocol with libusb, no GUI) | | port 1 → LibreCAL port 1, port 2 → LibreCAL port 2, so `librevna_thru` does not hold now |
+| LibreCAL | USB serial (the `librecal` plugin) | USB `1209:4122`, product `LibreCAL`, fw 0.3.0, 4 ports | LibreCAL port 1 and port 2 are cabled to the LibreVNA's port 1 and port 2. Tests send queries and switch standards only, and end with all ports `none` ([librecal.md](../plugins/librecal.md)) |
+| LibreVNA | USB (`1209:4121`, the plugin speaks the device protocol with libusb, no GUI) | | cabled to the LibreCAL (port 1 → port 1, port 2 → port 2); the `librevna_thru` tests need port 1 → 3 dB attenuator → port 2 instead |
 | LimeSDR-USB (LimeSuite 23.11, SoapySDR 0.8.1) | USB 3.0 (SoapySDR `driver=lime`) | USB `1d50:6108`, serial `0009070602503135` | **attached, receive only**; all RX inputs are terminated. Nothing transmits; the plugin never sets up TX |
 | LibreSDR (AD9363, Pluto-compatible firmware) | USB (libiio, SoapySDR `driver=plutosdr`) and Ethernet through a USB adapter (RTL8153, host side `192.168.1.20/24`) | USB `0456:b673`, shows as ADALM-PLUTO; Ethernet `libre.local` (192.168.1.10). The soapy plugin opens it as `soapy:driver=plutosdr,uri=usb:…` or `…,uri=ip:…` ([soapy.md §6a](../plugins/soapy.md)) | attached; TX1A → 25 dB attenuator → RX1A (`libresdr_loopback_25db`), so `libresdr_antenna` does not hold now; the other TX ports end in attenuators with nothing behind them (LO leakage there is harmless). It transmits only under rule 2 |
 
@@ -29,7 +29,7 @@ coefficients stored in it. Ports that must **never be opened**: the PlutoSDR con
    follows rule 3.
 3. **Generators** used in a test stay at or below −20 dBm. FSH20 tracking generator: port 2 → 10 dB attenuator → port 1,
    at most 0 dBm allowed, tests use ≤ −20 dBm. RSA507A tracking generator: through 30 dB into its own input, at most
-   0 dBm allowed, tests use ≤ −20 dBm. LibreVNA: port 1 through 3 dB into port 2, its stimulus, generator and tracking generator in tests at ≤ −20 dBm
+   0 dBm allowed, tests use ≤ −20 dBm. LibreVNA: port 1 into the LibreCAL, or through 3 dB into port 2, its stimulus, generator and tracking generator in tests at ≤ −20 dBm
    (an agent rule like the other generators; the plugin limits nothing).
 4. **Outputs off at the end** of every test, also when it fails (a fixture's teardown, not the test body).
 5. **Time limit**: every hardware test has a CTest `TIMEOUT`; long ones carry the label `hw_long`.

@@ -2,7 +2,10 @@
 
 ## Requirements
 
-Linux x86_64, GCC 15 or newer (CI: the newest GCC of [setup-gcc-toolchain](https://github.com/jmacheta/setup-gcc-toolchain), the bench machine: 16; code must build with both), CMake ≥ 3.30, Ninja. The web UI needs Node.js ≥ 22. Dependencies are fetched by CPM into `.cpm-cache/`;
+Linux x86_64, GCC 15 or newer (CI: the newest GCC of [setup-gcc-toolchain](https://github.com/jmacheta/setup-gcc-toolchain), the bench machine: 16; code must build with both), CMake ≥ 3.30, Ninja. The `librevna` plugin needs libusb-1.0 with its development files, found
+through `pkg-config`; the `soapy` plugin is built only where CMake finds the SoapySDR package. The web UI needs Node.js ≥ 22 (with an older one or
+none only a placeholder page is built), and its end-to-end tests need Playwright's Chromium, installed once with `npx playwright install chromium`
+in `webui/`. Dependencies are fetched by CPM into `.cpm-cache/`;
 a package one project uses is declared in that project's `CMakeLists.txt`, one several use in `cmake/requirements.cmake` ([architecture §Project layout](../architecture.md#project-layout)).
 
 ## Commands
@@ -24,9 +27,9 @@ Build trees are `build/<preset>/`. A step of the plan is verified on all three p
 ## Where tests live
 
 Each component builds its own tests from its own directory: `sdk/transport/tests/`, `sdk/device/tests/`,
-`plugins/<name>/tests/`, `server/tests/`, `webui/src/lib/` (Vitest) and `webui/e2e/` (Playwright). Test executables are named
-`rfbench_ut_<component>` and
-`rfbench_hw_<plugin>`; hardware tests carry the label `hardware` (or `hw_long`); tests that need cabling carry `hardware_rf` and skip unless `RFBENCH_RF_SETUP` names it.
+`plugins/<name>/tests/`, `measure/tests/`, `server/tests/`, `sdk/test_support/tests/`, `webui/src/lib/` (Vitest) and `webui/e2e/` (Playwright).
+Test executables are named `rfbench_ut_<component>`, `rfbench_conformance_<plugin>` (label `conformance`) and `rfbench_hw_<plugin>` (the server's
+layer 2 adds `rfbench_hw_measure`); the web UI's two CTest tests carry the labels `webui` and `webui_e2e`; hardware tests carry the label `hardware` (or `hw_long`); tests that need cabling carry `hardware_rf` and skip unless `RFBENCH_RF_SETUP` names it.
 
 ## Recorded sessions
 
@@ -40,7 +43,33 @@ repeated polls; the test then documents what was cut.
 The preset `native-linux-coverage` (gcc, Debug, `--coverage -fprofile-update=atomic`) builds into `build/native-linux-coverage/`.
 Build and run the offline tests with `cmake --build --preset native-linux-coverage-debug` and `ctest --preset native-linux-coverage -LE "hardware|hardware_rf|hw_long" -j8`,
 then `gcovr -r . --object-directory build/native-linux-coverage --exclude 'build/.*' --exclude '\.cpm-cache/.*' --exclude '.*/tests/.*' --exclude '.*/fuzz/.*' --exclude 'webui/.*' --html-details build/coverage/index.html --print-summary`.
-The HTML report lands in `build/coverage/index.html`; the web UI is measured by `npx vitest run --coverage --coverage.all=true --coverage.include='src/**'` from `webui/` (every source file counts, not only the loaded ones); the report lands in `webui/coverage/` (git-ignored).
+The HTML report lands in `build/coverage/index.html`; the web UI is measured by `npx vitest run --coverage --coverage.include='src/**'` from `webui/` (every source file counts, not only the loaded ones); the report lands in `webui/coverage/` (git-ignored).
+
+## Benchmark
+
+`bench/` measures the data path and is neither part of the default build nor a test:
+
+```sh
+cmake --build --preset native-linux-release --target rfbench_bench rfbench_plugin_sim
+build/native-linux/Release/rfbench_bench --seconds 3
+```
+
+It runs three cases — IQ blocks and a large trace replayed by the bench's own device (a prepared block, so no signal
+generator limits the rate) and the sim's `iq` stream — and prints MB/s, MS/s, frames/s, CPU time and C++ allocations per
+frame for each stage: the `DeviceRunner` with a consumer in the process, the frame encoder, `SendQueue`, and one and two
+WebSocket clients, the second time with one of them reading slowly. The WebSocket lines count the CPU time and
+allocations of the whole process, the clients included. `dropped` counts the frames missing by `sequence`.
+
+| Option | Says | Default |
+| --- | --- | --- |
+| `--seconds <s>` | the length of each measurement | 3 |
+| `--mode latest\|all` | the clients' delivery mode | `latest` |
+| `--block <n>` | complex samples per IQ block | 16384 |
+| `--points <n>` | points of each of the large trace's two channels | 100000 |
+| `--rate <values/s>` | pace the replay device, per channel; 0: as fast as possible | 0 |
+| `--device <address>` `--stream <id>` | one case on any device, e.g. `soapy:driver=lime`, instead of the three | — |
+| `--write <id>=<value>` | a setting of that device, repeatable | — |
+| `--plugins <dir>` | the plugin modules of `--device` | the build's `plugins/` |
 
 ## Fuzzing
 
