@@ -45,14 +45,6 @@ so one LO write serves both — has no source on this machine and stays unverifi
 open questions from the review: a failed stream rebuild while `rf.mimo` is toggled leaves the flag set without a
 rollback, and the CS16 wire format with MIMO reads only the first buffer.
 
-### Documentation against the code
-
-A check of the documents against the implementation (2026-12-18) found 76 defects — 26 wrong, 32 missing, 13 stale,
-5 unclear — in device_model.md, measurement.md, protocol.md, webui.md, analyzer_features.md and the plugin documents
-fsh.md, rsa.md, soapy.md and librevna.md; the list, one line per defect with the document line and the code location, is
-in `~/Dokumenty/strata/v2/reviews/DOCV-report.md`. Fix each one that holds when checked against the code. Not yet
-checked: librevna.md lines 1–405, tinysa.md, sim.md, plugin_guide.md, TEMPLATE.md and the development documents.
-
 ### FSH remote port hangs
 
 The FSH's SCPI server stopped answering three times on 2026-12-18 (the connection accepted, no reply, then refused;
