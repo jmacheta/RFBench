@@ -12,6 +12,7 @@
     type TimeDomainSetting,
     type TimeGateSetting,
     type TraceSetting,
+    type SpectrumSetting,
   } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { SchemaParameter } from "./lib/panel";
@@ -213,6 +214,31 @@
     }
     writeError = "";
     void measure.update(stream, { smoothing: value });
+  }
+
+  // The FFT settings of a spectrum the server computes from IQ; absent fields are the server's defaults.
+  const computed = $derived(streams.find((candidate) => candidate.id === stream)?.source !== undefined);
+  const fft = $derived(settings.spectrum ?? {});
+
+  /** Sends the stream's spectrum settings with one of them changed. */
+  function updateSpectrum(patch: Partial<SpectrumSetting>): void {
+    void measure.update(stream, { spectrum: { ...fft, ...patch } });
+  }
+
+  /** Commits the spectrum's RBW box: a frequency with an optional SI prefix, empty or 0 for automatic. */
+  function commitRbw(input: HTMLInputElement): void {
+    if (input.value.trim() === "") {
+      writeError = "";
+      updateSpectrum({ rbw: 0 });
+      return;
+    }
+    const parsed = parseQuantity(input.value, "Hz");
+    if (!parsed.ok) {
+      writeError = parsed.reason;
+      return;
+    }
+    writeError = "";
+    updateSpectrum({ rbw: parsed.value });
   }
 
   /** Commits the delay aperture box on Enter, in the selected unit; an Hz text may carry an SI prefix. An unparseable one shows as an alert. */
@@ -442,6 +468,58 @@
   <div class="bar">
     <button aria-label="Reset" title="Restarts the average and the hold of every trace" onclick={() => void measure.reset(stream)}>Reset</button>
   </div>
+  {#if computed}
+    <div class="sect" data-trace-spectrum>
+      <div class="shead"><span class="nm">Spectrum from IQ</span></div>
+      <div class="sbody">
+        <div class="pgrid">
+        <div class="lab"><label for={`${session.deviceId}-fft-rbw`}>RBW</label></div>
+        <input
+          class="box"
+          type="text"
+          inputmode="decimal"
+          id={`${session.deviceId}-fft-rbw`}
+          aria-label="Spectrum RBW"
+          title="Noise bandwidth of one bin; empty: 4096 points over the sample rate"
+          placeholder="Auto"
+          value={fft.rbw ? `${formatSI(fft.rbw, "Hz").mantissa} ${formatSI(fft.rbw, "Hz").unit}` : ""}
+          onkeydown={(event) => {
+            if (event.key === "Enter") {
+              commitRbw(event.currentTarget);
+            }
+          }}
+        />
+        <span class="unitcol"></span>
+        <div class="lab"><label for={`${session.deviceId}-fft-window`}>Window</label></div>
+        <select
+          class="box"
+          id={`${session.deviceId}-fft-window`}
+          aria-label="Spectrum window"
+          value={fft.window ?? "blackman_harris"}
+          onchange={(event) => updateSpectrum({ window: event.currentTarget.value as SpectrumSetting["window"] })}
+        >
+          <option value="rectangle">Rectangle</option>
+          <option value="hann">Hann</option>
+          <option value="blackman_harris">Blackman-Harris</option>
+          <option value="flat_top">Flat top</option>
+        </select>
+        <span class="unitcol"></span>
+        <div class="lab"><label for={`${session.deviceId}-fft-detector`}>FFT detector</label></div>
+        <select
+          class="box"
+          id={`${session.deviceId}-fft-detector`}
+          aria-label="Spectrum detector"
+          value={fft.detector ?? "average"}
+          onchange={(event) => updateSpectrum({ detector: event.currentTarget.value as SpectrumSetting["detector"] })}
+        >
+          <option value="average">Average</option>
+          <option value="peak">Peak</option>
+        </select>
+        <span class="unitcol"></span>
+        </div>
+      </div>
+    </div>
+  {/if}
   {#if complex}
     {@const math = settings.memory_math ?? ""}
     {@const open = openSects["data"] === true}

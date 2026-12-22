@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, onDestroy, onMount } from "svelte";
+  import { getContext, onDestroy, onMount, untrack } from "svelte";
   import type { JsonValue } from "./lib/panel";
   import type { Tile } from "./lib/layout";
   import type { TileOps } from "./tile_ops";
@@ -40,6 +40,14 @@
   const accepted = $derived(schema !== null && stream !== undefined && viewsFor(schema, stream).some((view) => view.id === tile.view));
   const offers = $derived(schema === null ? [] : offersOf(schema));
   const streamCount = $derived(schema?.streams?.length ?? 0);
+  const computed = $derived(stream?.source === undefined ? "" : stream.id);
+
+  // The server computes a spectrum of IQ only for who asks; this tile asks while it shows one.
+  $effect(() => {
+    if (computed !== "") {
+      return untrack(() => session.showSpectrum(computed));
+    }
+  });
 
   // A tile whose stream and view its device no longer offers together (a new device, a mode change, a saved layout)
   // takes an offer of its stream, else one with its view, else the first offer.
@@ -134,7 +142,7 @@
   /** The CSV of the frame on screen: the columns the tile draws under a comment block naming device, stream and time. */
   function exportCsv(): void {
     if (frame === null) {
-      return;
+      return untrack(() => session.showSpectrum(computed));
     }
     downloadBlob(new Blob([tileCsvText(csvInput(frame))], { type: "text/csv" }), exportFileName(session.deviceName, tile.stream, frame.header.time, "csv"));
   }
@@ -142,7 +150,7 @@
   /** The Touchstone of the frame on screen: the raw complex data as layer 2 delivered it, .s1p or .s2p as the frame's channels allow, with the active processing named in its `!` header. */
   function exportTouchstone(): void {
     if (frame === null || touchstone.kind === null) {
-      return;
+      return untrack(() => session.showSpectrum(computed));
     }
     const text = touchstoneText(frame, touchstone, session.deviceName, processingLines(measureOf(session).of(tile.stream)));
     downloadBlob(new Blob([text], { type: "text/plain" }), exportFileName(session.deviceName, tile.stream, frame.header.time, touchstone.kind));
@@ -151,7 +159,7 @@
   /** The tile's screenshot: its plot canvases with a header line and the readout corner's text, as a PNG. */
   async function exportPng(): Promise<void> {
     if (tileEl === null) {
-      return;
+      return untrack(() => session.showSpectrum(computed));
     }
     const time = frame?.header.time ?? new Date().toISOString();
     const blob = await tilePngBlob(tileEl, { device: session.deviceName, stream: tile.stream, time });

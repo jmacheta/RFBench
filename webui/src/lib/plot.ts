@@ -242,6 +242,16 @@ export function overlaySelection(
   return { series, traceIds, next };
 }
 
+/** The labels and units of the entries the server adds to a spectrum it computes from IQ; no parameter carries them. */
+const computed: Record<string, { label: string; unit?: string }> = {
+  "fft.rbw": { label: "RBW", unit: "Hz" },
+  "fft.enbw_ratio": { label: "ENBW ratio" },
+  "fft.detector": { label: "FFT detector" },
+  "fft.window": { label: "Window" },
+  "fft.size": { label: "FFT size" },
+  "fft.averages": { label: "FFTs" },
+};
+
 /**
  * The provenance of a frame as one line of `label value unit` entries; the labels and units come from the schema where
  * the id is in it, and an id the schema does not hold shows as its id without a unit.
@@ -255,7 +265,7 @@ export function plotProvenance(provenance: Record<string, unknown>, schema: Sche
   const parameters = new Map((schema.parameters ?? []).map((parameter) => [parameter.id, parameter]));
   return Object.entries(provenance)
     .map(([id, value]) => {
-      const parameter = parameters.get(id);
+      const parameter = parameters.get(id) ?? computed[id];
       const label = parameter === undefined || parameter.label === undefined || parameter.label === "" ? id : parameter.label;
       const unit = parameter?.unit ?? "";
       if (typeof value === "number") {
