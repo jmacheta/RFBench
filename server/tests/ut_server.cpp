@@ -2937,6 +2937,30 @@ TEST_F(Server, DeviceWriteRefusesBadChanges) {
   }
 }
 
+// An entry the server refuses is answered in its place with the reason, and the device is not asked for it.
+TEST_F(Server, AWriteEntryTheDeviceCannotTakeIsRejectedWithItsReason) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  take_control(client, device);
+  nlohmann::json const changes = nlohmann::json::array(
+      {nlohmann::json::array({"noise_floor", -100}), nlohmann::json::array({"tone.level", "loud"}),
+       nlohmann::json::array({"volume", 1})});
+  manager->request(client, request(70, "device.write", {{"device", device}, {"changes", changes}}));
+  auto const answer = wait_answer(*manager, client, 70);
+  ASSERT_TRUE(answer.has_value());
+  ASSERT_TRUE(answer->contains("result")) << answer->dump();
+  auto const &results = (*answer)["result"]["results"];
+  ASSERT_EQ(results.size(), 3U);
+  for (auto const &result : results) {
+    EXPECT_EQ(result["outcome"], "rejected") << result.dump();
+    EXPECT_FALSE(result["message"].get<std::string>().empty()) << result.dump();
+  }
+  EXPECT_EQ(results[0]["message"], "read-only");
+  EXPECT_EQ(results[2]["message"], "not a parameter of this device");
+  EXPECT_TRUE((*answer)["result"]["changed"].empty());
+}
+
 TEST_F(Server, DeviceRunRefusesABadActionOrArguments) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
@@ -3200,6 +3224,188 @@ TEST_F(Server, TheTimeDomainReachesTheFrameHeaderAndProvenance) {
   EXPECT_FALSE((*refused)["provenance"].contains("time_gate"));
 }
 
+// Every file of the three kinds that cannot be read, and every export that cannot be made, names why.
+TEST_F(Server, AnUnreadableLimitRippleOrTransducerFileIsRefusedWithItsReason) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  std::string points = "# unit=dBm interp=lin\nx,y\n";
+  for (int point = 0; point < 257; ++point) {
+    points += std::to_string(point) + ",0\n";
+  }
+  std::string const header = "# unit=dBm interp=lin";
+  std::vector<std::array<std::string, 3>> const imports{
+      // method, file, the refusal
+      {"limit", "x,y\n1,2\n", "the CSV needs a header row"},
+      {"limit", "# unit=dBm\nx,y\n1,2\n", "the CSV needs a header row"},
+      {"limit", "# unit=dBm interp=sine\nx,y\n1,2\n", "the CSV header's interp is not lin or log"},
+      {"limit", header + " kind=middle\nx,y\n1,2\n", "the CSV header's kind is not upper or lower"},
+      {"limit", header + " format=loud\nx,y\n1,2\n",
+       "the CSV header's format is not logmag, phase, delay, swr, mag, re, im or unwrap"},
+      {"limit", header + "\na,b\n1,2\n", "the CSV row is not x,y"},
+      {"limit", header + "\nx,y\n1\n", "the CSV row is not x,y"},
+      {"limit", header + "\nx,y\n1,two\n", "the CSV row is not x,y"},
+      {"limit", "{", "the file is not JSON"},
+      {"limit", "[1]", "a limit must be an object with the limit fields"},
+      {"limit", R"({"id":"L1","kind":"upper","points":[{"x":1}]})", "limit L1: points are not {x, y} numbers"},
+      {"limit", R"({"id":"L1","kind":"upper","points":[],"trace_no":9})", "limit L1: trace_no is not within 1-6"},
+      {"limit", points, "limit L1: a line holds more than 256 points"},
+      {"limit", std::string(65537, ' '), "the file is too large"},
+      {"ripple", "f1,f2,max\n1,2,3\n", "the CSV needs a header row"},
+      {"ripple", "# format=logmag\nf1,f2,max\n1,2,3\n", "the CSV needs a header row"},
+      {"ripple", "# trace=9\nf1,f2,max\n1,2,3\n", "the CSV header's trace is not within 1-6"},
+      {"ripple", "# trace=1 format=loud\nf1,f2,max\n1,2,3\n",
+       "the CSV header's format is not logmag, phase, delay, swr, mag, re, im or unwrap"},
+      {"ripple", "# trace=1\nf1,f2\n1,2,3\n", "the CSV row is not f1,f2,max"},
+      {"ripple", "# trace=1\nf1,f2,max\n1,2\n", "the CSV row is not f1,f2,max"},
+      {"ripple", "{", "the file is not JSON"},
+      {"ripple", R"({"id":"R1","bands":[{"f1":1}]})", "ripple R1: bands are not {f1, f2, max} numbers"},
+      {"ripple", std::string(65537, ' '), "the file is too large"},
+      {"transducer", "f,db\n1,2\n", "the CSV needs a header row"},
+      {"transducer", "# kind=loss name=a\nx,y\n1,2\n", "the CSV row is not f,db"},
+      {"transducer", "# kind=loss name=a\nf,db\n1;2\n", "the CSV row is not f,db"},
+      {"transducer", "{", "the file is not JSON"},
+      {"transducer", "[1]", "a transducer must be an object with the transducer fields"},
+      {"transducer", R"({"name":"a","kind":"lens"})", "transducer a: kind is not loss, gain or antenna"},
+      {"transducer", R"({"name":"a","kind":"loss","points":[[1]]})", "transducer a: points are not [Hz, dB] pairs"},
+      {"transducer", R"({"name":"a","kind":"loss","points":1})", "transducer a: points are not [Hz, dB] pairs"},
+      {"transducer", std::string(65537, ' '), "the file is too large"},
+  };
+  int id = 300;
+  auto const refusal = [&](std::string const &method, nlohmann::json params) -> std::string {
+    params["device"] = device;
+    params["stream"] = "spectrum";
+    manager->request(client, request(++id, method, std::move(params)));
+    auto const answer = wait_answer(*manager, client, id);
+    if (!answer.has_value() || !answer->contains("error")) {
+      return "not refused";
+    }
+    EXPECT_EQ((*answer)["error"]["code"], "bad_request");
+    return (*answer)["error"]["message"].get<std::string>();
+  };
+  for (auto const &[kind, file, why] : imports) {
+    EXPECT_EQ(refusal("measure." + kind + ".import", {{"file", limit_file(file)}}), why)
+        << kind << ": " << file.substr(0, 80);
+  }
+  for (std::string const kind : {"limit", "ripple", "transducer"}) {
+    EXPECT_EQ(refusal("measure." + kind + ".import", nlohmann::json::object()), "file is missing") << kind;
+  }
+  // Nothing of the refused files is held, so there is nothing to export until one is imported.
+  EXPECT_EQ(refusal("measure.limit.export", {{"id", 1}}), "id is not a string");
+  EXPECT_EQ(refusal("measure.ripple.export", nlohmann::json::object()), "id is not a string");
+  EXPECT_EQ(refusal("measure.limit.export", {{"id", "L1"}}), "the stream has no limit line L1");
+  EXPECT_EQ(refusal("measure.ripple.export", {{"id", "R1"}}), "the stream has no ripple table R1");
+  EXPECT_EQ(refusal("measure.transducer.export", {{"name", "a"}}), "the stream has no transducer a");
+  // A CSV with Windows line ends and blank rows imports.
+  EXPECT_EQ(refusal("measure.limit.import", {{"file", limit_file("# unit=dBm interp=lin\r\n\r\nx,y\r\n1,0\r\n2,0\r\n")}}),
+            "not refused");
+  EXPECT_EQ(refusal("measure.ripple.import", {{"file", limit_file("# trace=1\nf1,f2,max\n99000000,101000000,3\n")}}), "not refused");
+  EXPECT_EQ(refusal("measure.transducer.import",
+                    {{"file", limit_file(R"({"name":"a","kind":"loss","points":[[1,0],[2,0]]})")}}),
+            "not refused");
+  EXPECT_EQ(refusal("measure.limit.export", {{"id", "L1"}, {"format", "xml"}}), "format is not json or csv");
+  EXPECT_EQ(refusal("measure.ripple.export", {{"id", "R1"}, {"format", 1}}), "format is not json or csv");
+  EXPECT_EQ(refusal("measure.transducer.export", {{"name", "a"}, {"format", "xml"}}), "format is not json or csv");
+}
+
+// What a line or table holds survives its export and the import of that file.
+TEST_F(Server, AnExportedLimitLineAndRippleTableImportAsTheyWere) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  int id = 400;
+  auto const call = [&](std::string const &method, nlohmann::json params) {
+    params["device"] = device;
+    params["stream"] = "spectrum";
+    manager->request(client, request(++id, method, std::move(params)));
+    auto const answer = wait_answer(*manager, client, id);
+    EXPECT_TRUE(answer.has_value() && answer->contains("result")) << method << (answer ? answer->dump() : "");
+    return answer.has_value() && answer->contains("result") ? (*answer)["result"] : nlohmann::json{};
+  };
+  auto const line = nlohmann::json::parse(
+      R"({"id":"mask","name":"the mask","kind":"lower","interp":"log","unit":"dB","channel":"trace[1]","trace_no":2,
+          "relative":true,"reference":"ref_level","points":[{"x":9000000,"y":-10},{"x":110000000,"y":-30.5}]})");
+  auto const table = nlohmann::json::parse(
+      R"({"id":"flat","name":"the band","format":"mag","trace_no":3,"bands":[{"f1":9000000,"f2":110000000,"max":1.5}]})");
+  auto const imported_line = call("measure.limit.import", {{"file", limit_file(line.dump())}})["limits"];
+  auto const imported_table = call("measure.ripple.import", {{"file", limit_file(table.dump())}})["ripple"];
+  ASSERT_EQ(imported_line.size(), 1U);
+  ASSERT_EQ(imported_table.size(), 1U);
+  EXPECT_EQ(imported_line[0], line);
+  EXPECT_EQ(imported_table[0], table);
+  EXPECT_EQ(nlohmann::json::parse(limit_file_text(call("measure.limit.export", {{"id", "mask"}})["file"])), line);
+  EXPECT_EQ(nlohmann::json::parse(limit_file_text(call("measure.ripple.export", {{"id", "flat"}})["file"])), table);
+  EXPECT_EQ(limit_file_text(call("measure.ripple.export", {{"id", "flat"}, {"format", "csv"}})["file"]),
+            "# trace=3 format=mag\nf1,f2,max\n9e+06,1.1e+08,1.5\n");
+}
+
+// A memory file's group delay keeps its non-finite values, and one that is no object of number arrays is refused.
+TEST_F(Server, AMemoryFilesDelayKeepsNonFiniteValuesAndAMalformedOneIsRefused) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  device::Frame const frame = load_test_frame("spectrum", "trace[1]", "dBm");
+  auto const file = [&frame](nlohmann::json const &delay) {
+    return frame_file(frame, nlohmann::json{{"measure", {{"trace_mode", "clear_write"}, {"trace_no", 1}, {"delay", delay}}}});
+  };
+  int id = 500;
+  auto const load = [&](nlohmann::json const &bytes) {
+    manager->request(client, request(++id, "measure.load",
+                                     {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}, {"file", bytes}}));
+    auto const answer = wait_answer(*manager, client, id);
+    return answer.has_value() ? *answer : nlohmann::json{};
+  };
+  nlohmann::json const not_arrays = 1;
+  for (auto const &delay : {not_arrays, nlohmann::json{{"trace[1]", 1}}, nlohmann::json{{"trace[1]", {1, "soon"}}},
+                            nlohmann::json{{"trace[1]", {1, true}}}}) {
+    auto const answer = load(file(delay));
+    ASSERT_TRUE(answer.contains("error")) << delay.dump();
+    EXPECT_EQ(answer["error"]["message"], "the file's delay is not an object of arrays") << delay.dump();
+  }
+  for (auto const &values : {nlohmann::json{"nan", "inf"}, nlohmann::json{"-inf", 2.5}}) {
+    auto const answer = load(file(nlohmann::json{{"trace[1]", values}}));
+    ASSERT_TRUE(answer.contains("result")) << answer.dump();
+    auto const saved = limit_file_text(answer["result"]["file"]);
+    EXPECT_EQ(frame_header(saved)["measure"]["delay"]["trace[1]"], values) << saved.substr(4);
+  }
+}
+
+// The refusals of settings that break a rule name the rule and what broke it.
+TEST_F(Server, MeasureSetNamesTheRuleASettingBreaks) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  std::string bands = R"({"f1":0,"f2":1,"max":1})";
+  for (int band = 1; band < 65; ++band) {
+    bands += R"(,{"f1":0,"f2":1,"max":1})";
+  }
+  std::vector<std::pair<std::string, std::string>> const refused{
+      {R"({"markers":[{"id":"m1","kind":"x"}]})", "marker m1: an x or noise marker needs x"},
+      {R"({"markers":[{"id":"m1","kind":"peak","trace":"MEM9"}]})", "marker m1: trace is not a memory slot"},
+      {R"({"markers":[{"id":"m1","kind":"next_peak","of":"m0"}]})", "marker m1: of names no earlier marker"},
+      {R"({"markers":[{"id":"m1","kind":"peak"},{"id":"m2","kind":"ndb","of":"m1","db":0}]})",
+       "marker m2: db is not a number above 0"},
+      {R"({"delay_aperture":2,"delay_aperture_unit":"MHz"})", "delay_aperture_unit is not pts or hz"},
+      {R"({"ripple":[{"id":"R1","bands":[)" + bands + "]}]}", "ripple R1: a table holds more than 64 bands"},
+      {R"({"transducers":{}})", "transducers is not an array"},
+  };
+  int id = 600;
+  for (auto const &[settings, why] : refused) {
+    nlohmann::json params = nlohmann::json::parse(settings);
+    params["device"] = device;
+    params["stream"] = "spectrum";
+    manager->request(client, request(++id, "measure.set", params));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << settings.substr(0, 200);
+    EXPECT_EQ((*answer)["error"]["message"], why) << settings.substr(0, 200);
+  }
+}
+
 // The device id rule and the events the sim cannot raise: a manager over the evtest module alone, whose discovery lists
 // the devices these tests open, with the watchdog's spans lowered so that a call past its expected end reports after
 // about 400 ms.
@@ -3234,6 +3440,77 @@ protected:
     EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
   }
 };
+
+// A measurement's header carries each result under its own key, on a signal whose results are known.
+TEST_F(EvTest, EveryMeasurementKindReachesTheHeaderUnderItsKeys) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "evtest:signals");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  struct Case {
+    std::string stream;
+    std::string spec;
+    std::vector<std::pair<std::string, double>> expected; // JSON pointer into the result, value
+  };
+  std::vector<Case> const cases{
+      {"tones", R"({"id":"obw","mode":"db_down","db_down":15})",
+       {{"/value", 3.3333}, {"/lower", 298.33}, {"/upper", 301.67}, {"/centre", 300}, {"/offset", -200}}},
+      {"tones", R"({"id":"cnr","start":290,"stop":310,"noise_offset":400,"noise_bandwidth":20})",
+       {{"/carrier", -10}, {"/noise", -95.23}}},
+      {"tones", R"({"id":"harmonics","fundamental":200,"count":3})",
+       {{"/fundamental_x", 200}, {"/harmonics/0/x", 400}, {"/harmonics/0/level", 30}, {"/harmonics/1/x", 600},
+        {"/thd_db", 30}, {"/thd_percent", 3162.28}}},
+      {"tones", R"({"id":"toi"})",
+       {{"/tone1_x", 300}, {"/tone1_power", -10}, {"/tone2_x", 400}, {"/tone2_power", -20}, {"/im3_lower/x", 200},
+        {"/im3_lower/power", -50}, {"/im3_upper/x", 500}, {"/im3_upper/power", -60}, {"/im3_lower/toi", 10},
+        {"/im3_upper/toi", 0}}},
+      {"tones", R"({"id":"peak_table","peaks":2})",
+       {{"/peaks/0/x", 300}, {"/peaks/0/y", -10}, {"/peaks/1/x", 400}, {"/peaks/1/y", -20}}},
+      {"burst", R"({"id":"burst","db":20})",
+       {{"/value", -10}, {"/threshold", -30}, {"/off_level", -80}, {"/width", 0.1098}, {"/period", 0.4},
+        {"/frequency", 2.5}, {"/duty_cycle", 27.45}, {"/on_periods/1/start", 0.5}, {"/on_periods/1/end", 0.59},
+        {"/rise_time", 0.008}, {"/fall_time", 0.008}, {"/rise_points/0/x", 0.091}, {"/fall_points/1/x", 0.199}}},
+      {"burst", R"({"id":"gate","gate_start":0.05,"gate_stop":0.15})", {{"/peak", -10}, {"/min", -80}}},
+      {"am", R"({"id":"am"})", {{"/value", 50}, {"/frequency", 5}, {"/vmax", 3.52}, {"/vmin", -6.02}}},
+      {"reflection", R"({"id":"cable_loss","start":100,"stop":900,"length":10})",
+       {{"/start_loss", 3.01}, {"/stop_loss", 3.01}, {"/per_metre", 0.301}}},
+  };
+  int id = 200;
+  for (auto const &one : cases) {
+    auto const spec = nlohmann::json::parse(one.spec);
+    manager->request(client, request(++id, "measure.set",
+                                     {{"device", device}, {"stream", one.stream}, {"measurement", spec}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("result")) << answer->dump();
+    auto const header = wait_frame(*manager, client, [&](nlohmann::json const &head) {
+      return head["stream"] == one.stream && head.contains("measure") && head["measure"].contains("measurement") &&
+             head["measure"]["measurement"]["id"] == spec["id"];
+    });
+    ASSERT_TRUE(header.has_value()) << one.spec;
+    auto const &result = (*header)["measure"]["measurement"];
+    for (auto const &[key, value] : one.expected) {
+      auto const pointer = nlohmann::json::json_pointer{key};
+      ASSERT_TRUE(result.contains(pointer)) << key << " in " << result.dump();
+      EXPECT_NEAR(result[pointer].get<double>(), value, std::max(0.01, std::abs(value) * 1e-3))
+          << key << " in " << result.dump();
+    }
+  }
+}
+
+// A plugin that throws out of its open answers with the error instead of taking the server down.
+TEST_F(EvTest, AnOpenThatThrowsAnswersWithAnError) {
+  ClientId const client = hello();
+  for (auto const &[address, message] : {std::pair{"evtest:plain?throw=1", "the plugin lost its library"},
+                                         std::pair{"evtest:plain?throw=2", "the plugin threw while opening"}}) {
+    manager->request(client, request(++next_id, "device.open", {{"address", address}}));
+    auto const answer = wait_answer(*manager, client, next_id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("error")) << answer->dump();
+    EXPECT_EQ((*answer)["error"]["code"], "device_error");
+    EXPECT_EQ((*answer)["error"]["message"], message);
+  }
+}
 
 TEST_F(EvTest, AnOpenTakesThePluginAndSerialAsItsId) {
   ClientId const client = hello();

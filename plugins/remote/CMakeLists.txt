@@ -41,6 +41,7 @@ if (RFBENCH_TESTS)
   )
   add_executable(rfbench_ut_remote tests/ut_remote.cpp)
   target_link_libraries(rfbench_ut_remote PRIVATE rfbench_remote rfbench_server rfbench_test_support civetweb-c-library GTest::gtest_main)
+  target_include_directories(rfbench_ut_remote PRIVATE src/include_private) # the Link and the Mirror by themselves
   target_compile_definitions(rfbench_ut_remote PRIVATE RFBENCH_UT_REMOTE_SERVER_PLUGINS="${server_plugins}")
   add_dependencies(rfbench_ut_remote rfbench_remote_server_plugins)
   gtest_discover_tests(rfbench_ut_remote)

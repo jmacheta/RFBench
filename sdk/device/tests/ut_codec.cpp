@@ -10,6 +10,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -341,6 +342,38 @@ TEST(Codec, ASchemaDecodeUsesDefaultsAndRefusesWrongTypes) {
   EXPECT_EQ(wrong_type.error().code, Code::invalid_argument);
 }
 
+// A schema comes from outside (another server, a recording), so a field of another JSON kind is refused wherever it is.
+TEST(Codec, ASchemaWithAnyFieldOfAnotherKindIsRefused) {
+  auto const schema = json::parse(R"({
+    "device_label": "d",
+    "groups": [{"id": "g", "label": "G", "parent": ""}],
+    "parameters": [{"id": "p", "label": "P", "description": "", "type": "choice", "access": "read", "unit": "Hz",
+      "ranges": [{"min": 0, "max": 1, "step": 0}], "allowed": [1], "choices": [{"id": "a", "label": "A", "tag_value": ""}],
+      "columns": ["x"], "shapes_data": true, "tag": "", "group": "g", "auto_of": "", "log_scale": false}],
+    "actions": [{"id": "a", "label": "A", "description": "", "arguments": [{"id": "x"}], "results": [{"id": "y"}],
+      "prompt": "", "long_running": true, "cancellable": true, "tag": "", "group": "g"}],
+    "streams": [{"id": "s", "label": "S", "kind": "trace", "channels": ["c"], "group": "g"}]
+  })");
+  ASSERT_TRUE(schema_from_json(schema).has_value());
+  // Every node below the root is replaced by a value of another kind: a number by a text, all else by a number.
+  auto const flat = schema.flatten();
+  std::set<std::string> paths;
+  for (auto const &[leaf, value] : flat.items()) {
+    for (json::json_pointer path{leaf}; !path.empty(); path = path.parent_pointer()) {
+      paths.insert(path.to_string());
+    }
+  }
+  for (auto const &path : paths) {
+    json broken = schema;
+    auto &node = broken[json::json_pointer{path}];
+    node = node.is_number() ? json("five") : json(5);
+    auto const decoded = schema_from_json(broken);
+    ASSERT_FALSE(decoded.has_value()) << path;
+    EXPECT_EQ(decoded.error().code, Code::invalid_argument) << path;
+    EXPECT_FALSE(decoded.error().message.empty()) << path;
+  }
+}
+
 TEST(Codec, ATwoChannelFrameEncodesByteForByte) {
   Frame frame;
   frame.stream = "spectrum";
@@ -516,6 +549,19 @@ TEST(Codec, ATypedDecodeRejectsTheWrongJsonType) {
       {Type::integer_array, R"("x")", "string"},
       {Type::bytes, "[1]", "array"},
       {Type::table, "5", "number"},
+      // inside a value of the right kind
+      {Type::real_array, R"([1, "x"])", "string"},
+      {Type::integer_array, "[1, 1.5]", "number"},
+      {Type::bytes, "{}", "base64"},
+      {Type::bytes, R"({"base64": 1})", "base64"},
+      {Type::table, R"({"rows": []})", "columns"},
+      {Type::table, R"({"columns": 1, "rows": []})", "number"},
+      {Type::table, R"({"columns": [1], "rows": []})", "number"},
+      {Type::table, R"({"columns": []})", "rows"},
+      {Type::table, R"({"columns": [], "rows": 1})", "number"},
+      {Type::table, R"({"columns": [], "rows": [1]})", "number"},
+      {Type::table, R"({"columns": ["a"], "rows": [[{}]]})", "object"},
+      {Type::table, R"({"columns": ["a"], "rows": [[18446744073709551615]]})", "table cell"},
   };
   for (std::size_t i = 0; i < cases.size(); ++i) {
     SCOPED_TRACE(static_cast<int>(i));
@@ -645,6 +691,30 @@ TEST(Codec, AHeaderWithABrokenFieldIsRejected) {
       {"a month out of range", [](json &header) { header["time_start"] = "2026-13-01T00:00:00.000000Z"; }},
       {"a year the clock cannot hold", [](json &header) { header["time_start"] = "9999-12-31T23:59:59.999999Z"; }},
       {"a complete that is not a boolean", [](json &header) { header["complete"] = "yes"; }},
+      {"a device that is not a text", [](json &header) { header["device"] = 5; }},
+      {"an x start that is not a number", [](json &header) { header["x"]["start"] = "0"; }},
+      {"an x stop that is not a number", [](json &header) { header["x"]["stop"] = "1"; }},
+      {"an x unit that is not a text", [](json &header) { header["x"]["unit"] = 5; }},
+      {"a count above 32 bits", [](json &header) { header["x"]["count"] = std::uint64_t{1} << 32U; }},
+      {"points that are not an array", [](json &header) { header["x"] = {{"points", 1}, {"unit", "Hz"}}; }},
+      {"a point that is not a number", [](json &header) { header["x"] = {{"points", {"a"}}, {"unit", "Hz"}}; }},
+      {"a channel that is not an object", [](json &header) { header["channels"] = {1}; }},
+      {"a channel unit that is not a text",
+       [](json &header) { header["channels"] = {{{"id", "c"}, {"unit", 1}, {"complex", false}}}; }},
+      {"a complex that is not a boolean",
+       [](json &header) { header["channels"] = {{{"id", "c"}, {"unit", ""}, {"complex", 1}}}; }},
+      {"a channel without its data", [](json &header) { header["channels"] = {{{"id", "c"}, {"unit", ""}, {"complex", false}}}; }},
+      {"axis counts past 64 bits",
+       [](json &header) {
+         header["x"]["count"] = 4294967295U;
+         header["y"] = {{"start", 0.0}, {"stop", 1.0}, {"count", 4294967295U}, {"unit", "s"}};
+         header["channels"] = {{{"id", "c"}, {"unit", ""}, {"complex", true}}};
+       }},
+      {"an info that is not an object", [](json &header) { header["info"] = 1; }},
+      {"a gap that is not a boolean", [](json &header) { header["gap"] = 1; }},
+      {"an uncalibrated that is not a boolean", [](json &header) { header["uncalibrated"] = 1; }},
+      {"an overload that is not a boolean", [](json &header) { header["overload"] = 1; }},
+      {"a sweep count that is not a number", [](json &header) { header["device_sweep_count"] = "1"; }},
   };
   for (auto const &[what, mutate] : cases) {
     SCOPED_TRACE(what);

@@ -61,6 +61,7 @@ repeated polls; the test then documents what was cut.
 The preset `native-linux-coverage` (gcc, Debug, `--coverage -fprofile-update=atomic`) builds into `build/native-linux-coverage/`.
 Build and run the offline tests with `cmake --build --preset native-linux-coverage-debug` and `ctest --preset native-linux-coverage -LE "hardware|hardware_rf|hw_long" -j8`,
 then `gcovr -r . --object-directory build/native-linux-coverage --exclude 'build/.*' --exclude '\.cpm-cache/.*' --exclude '.*/tests/.*' --exclude '.*/fuzz/.*' --exclude 'webui/.*' --html-details build/coverage/index.html --print-summary`.
+The test preset leaves out the frame-rate test of measure, whose limit an instrumented build misses.
 The HTML report lands in `build/coverage/index.html`; the web UI is measured by `npx vitest run --coverage --coverage.include='src/**'` from `webui/` (every source file counts, not only the loaded ones); the report lands in `webui/coverage/` (git-ignored).
 
 ## Benchmark

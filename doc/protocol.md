@@ -298,7 +298,7 @@ no channel X`, `marker M1: trace is not a memory slot`, `marker M1: of names no 
 a number above 0` and `marker M1: reference names no earlier marker`. The measurement refusals read `measurement is
 not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss` (an unknown `id` and a field that is no number), `measurement: start is not a
 number`, `measurement: stop is not a number`, `measurement: the channel's start is above its stop`,
-`measurement: gate_start is not a number`, `measurement: gate_stop is not a number`, `measurement:
+`measurement:
 adjacent is not an array`, `measurement: an adjacent channel is not {offset, bandwidth} numbers`, `measurement: more
 than 4 adjacent channels`, `measurement: an adjacent bandwidth is not above 0`, `measurement: aclr needs an adjacent
 channel`, `measurement: mode is not percent or db_down`, `measurement: percent is not within 0-100`, `measurement:
@@ -328,7 +328,7 @@ an object`, `a time_domain gate must be an object with the gate fields`, `time_d
 lowpass_impulse, lowpass_step or bandpass`, `time_domain window is not rect, hamming, hann or kaiser`, `time_domain
 kaiser_beta is not a number of at least 0`, `time_domain points is not within 2-10001`, `time_domain velocity_factor is
 not above 0 and at most 1`, `time_domain dtf_threshold is not a number`, `time_domain gate shape is not rect, normal or
-wide`, `time_domain gate type is not bandpass or notch` and `time_domain gate start or stop is not a number`. A frame
+wide` and `time_domain gate type is not bandpass or notch`. A frame
 the transform cannot carry — `low-pass needs start equal to the frequency step`, `time outside the alias-free range`,
 `the time stop is below its start`, `the gate's stop is not above its start`, `the gate is outside the time range` — is
 no refusal: it travels as the
