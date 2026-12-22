@@ -89,18 +89,9 @@ std::optional<device::Outcome> outcome_of(std::string_view name) {
 } // namespace
 
 device::Result<device::Values> decode_values(json const &object, std::vector<device::Parameter> const &parameters) {
-  if (!object.is_object()) {
-    return std::unexpected(malformed("values that are no object"));
-  }
-  device::Values values;
-  for (auto const &[id, value] : object.items()) {
-    auto const parameter = std::ranges::find(parameters, id, &device::Parameter::id);
-    auto decoded = parameter != parameters.end() ? device::value_from_json(value, parameter->type)
-                                                 : device::value_from_json(value);
-    if (!decoded.has_value()) {
-      return std::unexpected(malformed("a value of " + id + " that does not decode: " + decoded.error().message));
-    }
-    values.emplace_back(id, std::move(*decoded));
+  auto values = device::values_from_json(object, parameters);
+  if (!values.has_value()) {
+    return std::unexpected(malformed(values.error().message));
   }
   return values;
 }

@@ -20,31 +20,8 @@ namespace {
 constexpr std::size_t max_waiting_texts = 10000;
 constexpr std::size_t max_streams = 64;
 constexpr std::size_t max_waiting_frames = 1024;
-constexpr int max_nesting = 32;
 constexpr unsigned fin_bit = 0x80U;
 constexpr unsigned opcode_mask = 0x0FU;
-
-// A JSON text nested deeper than any message of the protocol would overflow the stack of a recursive walk.
-bool nested_too_deep(std::string_view text) {
-  int depth = 0;
-  bool in_string = false;
-  bool escaped = false;
-  for (char const character : text) {
-    if (in_string) {
-      in_string = escaped || character != '"';
-      escaped = !escaped && character == '\\';
-    } else if (character == '"') {
-      in_string = true;
-    } else if (character == '[' || character == '{') {
-      if (++depth > max_nesting) {
-        return true;
-      }
-    } else if (character == ']' || character == '}') {
-      --depth;
-    }
-  }
-  return false;
-}
 
 } // namespace
 
@@ -141,7 +118,7 @@ struct Inbox {
       return {}; // only counts as a sign of life
     }
     if (opcode == MG_WEBSOCKET_OPCODE_TEXT) {
-      if (payload.size() > Link::max_text_bytes || nested_too_deep(payload)) {
+      if (payload.size() > Link::max_text_bytes || device::nested_too_deep(payload)) {
         return "the server sent a message beyond the limits";
       }
       auto parsed = nlohmann::json::parse(payload, nullptr, false);

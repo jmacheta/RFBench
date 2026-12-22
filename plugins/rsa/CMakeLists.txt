@@ -26,7 +26,7 @@ if (UNIX)
   rfbench_add_fuzzer(nmea LIBRARY rfbench_rsa INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/src/include_private")
 endif ()
 
-rfbench_add_plugin(rsa SOURCES src/plugin.cpp)
+rfbench_add_plugin(rsa SOURCES src/plugin.cpp HOSTED)
 target_link_libraries(rfbench_plugin_rsa PRIVATE rfbench_rsa)
 
 if (RFBENCH_TESTS)

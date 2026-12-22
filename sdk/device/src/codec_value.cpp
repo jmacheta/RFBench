@@ -1,4 +1,5 @@
 // The value codec: one Value, a Values object, the Scalar and Table forms a table cell takes, and the base64 of Bytes.
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -409,6 +410,44 @@ nlohmann::json to_json(Values const &values) {
     out[id] = to_json(value);
   }
   return out;
+}
+
+Result<Values> values_from_json(nlohmann::json const &json, std::vector<Parameter> const &parameters) {
+  if (!json.is_object()) {
+    return std::unexpected(invalid("values are a JSON object {id: value}, found " + std::string(json.type_name())));
+  }
+  Values values;
+  for (auto const &[id, value] : json.items()) {
+    auto const parameter = std::ranges::find(parameters, id, &Parameter::id);
+    auto decoded = parameter != parameters.end() ? value_from_json(value, parameter->type) : value_from_json(value);
+    if (!decoded.has_value()) {
+      return std::unexpected(invalid("a value of " + id + " that does not decode: " + decoded.error().message));
+    }
+    values.emplace_back(id, std::move(*decoded));
+  }
+  return values;
+}
+
+bool nested_too_deep(std::string_view text) {
+  constexpr int max_nesting = 32;
+  int depth = 0;
+  bool in_string = false;
+  bool escaped = false;
+  for (char const character : text) {
+    if (in_string) {
+      in_string = escaped || character != '"';
+      escaped = !escaped && character == '\\';
+    } else if (character == '"') {
+      in_string = true;
+    } else if (character == '[' || character == '{') {
+      if (++depth > max_nesting) {
+        return true;
+      }
+    } else if (character == ']' || character == '}') {
+      --depth;
+    }
+  }
+  return false;
 }
 
 Result<Values> values_from_json(nlohmann::json const &json) {
