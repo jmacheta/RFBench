@@ -1,0 +1,190 @@
+import { expect, test as base, type Page } from "@playwright/test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
+
+// The calibration dialog on the simulated network analyzer and calibration module, on a server of its own (18600) whose
+// saved calibrations go to a directory of the test. Every test fails on a console error or a page error.
+
+const server = new OwnServer(18600);
+let data = "";
+
+const test = base.extend<{ problems: string[] }>({
+  problems: [
+    async ({ page }, use) => {
+      const seen: string[] = [];
+      page.on("console", (message) => {
+        if (message.type() === "error") {
+          seen.push(`console: ${message.text()}`);
+        }
+      });
+      page.on("pageerror", (error) => seen.push(`page: ${error.message}`));
+      await use(seen);
+      expect(seen).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+test.use({ baseURL: server.base, viewport: { width: 1280, height: 800 } });
+test.setTimeout(60_000);
+test.beforeEach(async () => {
+  data = mkdtempSync(join(tmpdir(), "rfbench-cal-"));
+  process.env.XDG_DATA_HOME = data;
+  await server.start();
+});
+test.afterEach(async ({ page }) => {
+  await page.goto("about:blank");
+  await server.stop();
+  rmSync(data, { recursive: true, force: true });
+  delete process.env.XDG_DATA_HOME;
+});
+
+const dialog = (page: Page) => page.getByRole("dialog", { name: /^Calibration of/ });
+
+/** Opens the VNA (and the module), lands on the VNA and opens its calibration dialog from the chip. */
+async function openDialog(page: Page, vna = "sim:vna?ecal=12&speed=20", module: string | null = "sim:ecal") {
+  const [id] = await server.open(vna, ...(module === null ? [] : [module]));
+  // Both transmitting ports: a two-port calibration does not apply to a forward-only sweep.
+  await controlWrite(server, id, [["s_parameters.select", "full"]]);
+  await page.goto(`/#/device/${id}`);
+  await showRail(page);
+  const vnaCard = card(page, vna);
+  const chip = vnaCard.getByRole("button", { name: /^Calibration:/ });
+  await chip.click();
+  await expect(dialog(page)).toBeVisible();
+  return { vnaCard, chip };
+}
+
+async function takeControlAndStart(page: Page): Promise<void> {
+  await dialog(page).getByRole("button", { name: "Take control" }).click();
+  await dialog(page).getByRole("button", { name: "Start" }).click();
+}
+
+test("a run detects the ports, calibrates, and the chip says so until the sweep leaves the span", async ({ page }) => {
+  const { vnaCard, chip } = await openDialog(page);
+  await expect(chip).toHaveText("None");
+  await expect(dialog(page).getByTestId("cal-temperature")).toHaveText("Stable");
+  await expect(dialog(page).getByTestId("cal-sweep")).toContainText("1.5 GHz – 3.5 GHz, 501 points");
+  await expect(dialog(page).getByRole("button", { name: "Start" })).toBeDisabled(); // no control yet
+  await takeControlAndStart(page);
+  await expect(dialog(page).getByText("Calibration done.")).toBeVisible();
+  await expect(dialog(page).getByRole("listitem")).toHaveText(["VNA port 1: module port 1", "VNA port 2: module port 2"]);
+  await expect(dialog(page).locator(".current")).toHaveText("SOLT 1,2 · 1.5 GHz–3.5 GHz");
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toBeHidden();
+  await expect(page.locator(".rail")).toBeVisible(); // Escape closed the dialog only
+  await expect(chip).toHaveText("SOLT 1,2");
+  await expect(chip).toHaveAttribute("title", "SOLT 1,2 · 1.5 GHz–3.5 GHz");
+  await openGroup(page, "Frequency", vnaCard);
+  const stop = vnaCard.getByLabel("Stop", { exact: true });
+  await stop.fill("5G");
+  await stop.press("Enter");
+  await expect(chip).toHaveText("uncalibrated");
+});
+
+test("save downloads the file, clear drops the calibration, and both loads bring it back", async ({ page }) => {
+  const { chip } = await openDialog(page);
+  await takeControlAndStart(page);
+  await expect(dialog(page).getByText("Calibration done.")).toBeVisible();
+  const [download] = await Promise.all([page.waitForEvent("download"), dialog(page).getByRole("button", { name: "Save", exact: true }).click()]);
+  expect(download.suggestedFilename()).toBe("calibration-sim-vna-1.json");
+  const file = readFileSync(await download.path(), "utf8");
+  expect(JSON.parse(file).format).toBe("rfbench-vna-calibration");
+  const current = dialog(page).locator(".current");
+  const clear = dialog(page).getByRole("button", { name: "Clear" });
+  await clear.click();
+  await expect(current).toHaveText("No calibration.");
+  await dialog(page).getByRole("button", { name: "Load saved copy" }).click();
+  await expect(current).toContainText("SOLT 1,2");
+  await clear.click();
+  await expect(current).toHaveText("No calibration.");
+  const chooser = dialog(page).getByLabel("Calibration file");
+  await chooser.setInputFiles({ name: "c.json", mimeType: "application/json", buffer: Buffer.from(file) });
+  await expect(current).toContainText("SOLT 1,2");
+  await clear.click();
+  // Another VNA's file loads only after the user confirms.
+  await chooser.setInputFiles({ name: "c.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ ...JSON.parse(file), vna_serial: "other-1" })) });
+  await expect(dialog(page).getByRole("alert")).toContainText("belongs to the VNA other-1");
+  await expect(current).toHaveText("No calibration.");
+  await dialog(page).getByRole("button", { name: "Load anyway" }).click();
+  await expect(current).toContainText("SOLT 1,2");
+  await expect(dialog(page).getByRole("alert")).toHaveCount(0);
+  await dialog(page).getByRole("button", { name: "Close" }).click();
+  await expect(chip).toHaveText("SOLT 1,2");
+});
+
+test("closing keeps the run going, reopening shows it, and Abort ends it", async ({ page }) => {
+  const { vnaCard, chip } = await openDialog(page, "sim:vna?ecal=12&speed=0.2");
+  await takeControlAndStart(page);
+  await expect(dialog(page).getByText(/measuring|reading/)).toBeVisible();
+  await dialog(page).getByRole("button", { name: "Close" }).click();
+  await expect(chip).toHaveText("calibrating…");
+  await expect(vnaCard.getByRole("status", { name: "Operation status" })).toContainText("Calibration");
+  await chip.click();
+  await expect(dialog(page).getByRole("progressbar")).toBeVisible();
+  await expect(dialog(page).getByLabel("VNA port 1")).toBeDisabled();
+  await dialog(page).getByRole("button", { name: "Abort" }).click();
+  await expect(dialog(page).getByRole("alert")).toHaveText("Aborted. The previous calibration stays.");
+  await expect(dialog(page).getByRole("button", { name: "Start" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(chip).toHaveText("None");
+});
+
+test("a port assigned twice, nothing assigned and a server problem show in the dialog", async ({ page }) => {
+  await openDialog(page, "sim:vna?speed=20"); // nothing cabled to the module
+  await dialog(page).getByRole("button", { name: "Take control" }).click();
+  const start = dialog(page).getByRole("button", { name: "Start" });
+  const first = dialog(page).getByLabel("VNA port 1");
+  const second = dialog(page).getByLabel("VNA port 2");
+  await expect(start).toBeEnabled();
+  await first.selectOption("2");
+  await second.selectOption("2");
+  await expect(dialog(page).getByRole("alert")).toHaveText("Module port 2 is assigned to more than one VNA port.");
+  await expect(start).toBeDisabled();
+  await first.selectOption("unused");
+  await second.selectOption("unused");
+  await expect(dialog(page).getByRole("alert")).toContainText("every port is unused");
+  await first.selectOption("auto");
+  await second.selectOption("auto");
+  await start.click();
+  await expect(dialog(page).getByRole("alert")).toContainText("at least one port must be assigned");
+});
+
+test("an unstable module needs the override", async ({ page }) => {
+  await openDialog(page, "sim:vna?ecal=12&speed=20", "sim:ecal?unstable=1");
+  await dialog(page).getByRole("button", { name: "Take control" }).click();
+  await expect(dialog(page).getByTestId("cal-temperature")).toHaveText("Not stable (heating up)");
+  const start = dialog(page).getByRole("button", { name: "Start" });
+  await expect(start).toBeDisabled();
+  await dialog(page).getByRole("checkbox", { name: /temperature is not stable/ }).check();
+  await start.click();
+  await expect(dialog(page).getByText("Calibration done.")).toBeVisible();
+});
+
+test("without an open module the dialog says so; a device another client holds is named", async ({ page }) => {
+  const [vna] = await server.open("sim:vna?speed=20");
+  // A second client that keeps its control while its socket stays open.
+  const holder = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
+  await new Promise<void>((resolve) => {
+    holder.onopen = () => holder.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
+    holder.onmessage = (event) => {
+      const message = JSON.parse(String(event.data));
+      if (message.id === 1) {
+        holder.send(JSON.stringify({ id: 2, method: "device.take_control", params: { device: vna } }));
+      } else if (message.id === 2) {
+        resolve();
+      }
+    };
+  });
+  await page.goto(`/#/device/${vna}`);
+  await showRail(page);
+  await card(page, "sim:vna?speed=20").getByRole("button", { name: /^Calibration:/ }).click();
+  await expect(dialog(page)).toContainText("No calibration module is open. Open one on the All devices screen");
+  await expect(dialog(page)).toContainText("Simulated network analyzer");
+  await expect(dialog(page)).toContainText("is controlled by another client.");
+  await expect(dialog(page).getByRole("button", { name: "Start" })).toBeDisabled();
+  await expect(dialog(page).getByRole("button", { name: "Clear" })).toBeDisabled();
+  holder.close();
+});

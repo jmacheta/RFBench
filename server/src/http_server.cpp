@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -19,6 +20,9 @@ namespace {
 
 // The low four bits of a WebSocket frame's first byte hold the opcode; the rest are flags.
 constexpr unsigned const websocket_opcode_mask = 0xFU;
+constexpr unsigned const websocket_fin = 0x80U;
+// A message above this is dropped: the largest the protocol takes is a 16 MiB file as base64.
+constexpr std::size_t const max_message_bytes = std::size_t{32} << 20U;
 
 // One WebSocket client of the server: its id, its send queue and the thread that sends the queue's messages to it.
 struct WsClient {
@@ -28,6 +32,8 @@ struct WsClient {
   struct mg_connection *conn = nullptr; // owned by civetweb; valid until the close handler returns
   std::atomic_bool stopping{false};
   std::jthread sender;
+  std::string fragments; // of the message under way; a browser splits a large one into several frames
+  bool fragmented = false;
 };
 
 /**
@@ -128,10 +134,27 @@ void HttpServer::Impl::ws_ready(struct mg_connection *conn, void *cbdata) {
 int HttpServer::Impl::ws_data(struct mg_connection *conn, int bits, char *data, size_t data_len, void *cbdata) {
   auto *self = static_cast<Impl *>(cbdata);
   auto *client = static_cast<WsClient *>(mg_get_user_connection_data(conn));
-  if (client == nullptr || (static_cast<unsigned>(bits) & websocket_opcode_mask) != MG_WEBSOCKET_OPCODE_TEXT) {
-    return 1; // the protocol sends only text to the server; keep the connection open
+  if (client == nullptr) {
+    return 1;
   }
-  std::string const payload(data, data_len);
+  unsigned const opcode = static_cast<unsigned>(bits) & websocket_opcode_mask;
+  bool const last = (static_cast<unsigned>(bits) & websocket_fin) != 0;
+  // The protocol sends only text to the server; keep the connection open for anything else, a ping between the
+  // fragments of a message included.
+  if (opcode == MG_WEBSOCKET_OPCODE_TEXT) {
+    client->fragments.clear();
+  } else if (opcode != MG_WEBSOCKET_OPCODE_CONTINUATION || !client->fragmented) {
+    return 1;
+  }
+  if (data_len > max_message_bytes - client->fragments.size()) {
+    return 0; // closes the connection
+  }
+  client->fragments.append(data, data_len);
+  client->fragmented = !last;
+  if (!last) {
+    return 1;
+  }
+  std::string const payload = std::exchange(client->fragments, {});
   auto const message = nlohmann::json::parse(payload, nullptr, false);
   if (message.is_discarded()) {
     client->queue->push_text({{"id", nullptr},

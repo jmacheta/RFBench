@@ -153,6 +153,8 @@ public:
 
 Text messages stay `nlohmann::json` in the queue until the sender dumps them. The WebSocket handler calls `connect` on
 open, `request` per text message, `disconnect` on close, and runs the client's sender thread over `queue(client)->pop`.
+A client's message that comes in several WebSocket frames (a browser splits a large one, such as a calibration file) is
+put together before it is parsed; one above 32 MiB closes the connection.
 
 ## Threads
 

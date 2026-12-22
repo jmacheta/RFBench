@@ -54,7 +54,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - The card of a device, from top to bottom: its display name — the `label` and short `serial` of its `devices.list`
     entry, the schema's `device_label` until that entry arrives, the session id as a tooltip — under its colour dot
     and colour edge, "Refresh" and its control button ("Take control", or an "In control" mark and "Release control");
-    the state chips — the correction or calibration state (`vna.calibration`, or the transducer states), the run
+    the state chips — the correction or calibration state (`vna.calibration`, for a VNA the key of the calibration
+    dialog below, or the transducer states), the run
     state (continuous or armed, streaming for a device with only iq streams) and the position chip when the schema
     carries a parameter tagged `device.position` (the label of the `position.fix` value with the satellite count —
     `Low · 8`; no chip while no fix is valid) — and Run/Stop and Single; then the schema's chips as keys that open
@@ -531,9 +532,23 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   and bands join the axis ranges, and a line or band whose format no view shows still gives its verdict on the badge —
   and, for a line, in the readout corner (doc/measurement.md#limit-lines, #ripple-limits).
 - The card's Bandwidth chip holds `vna.if_bandwidth` with the analyzers' RBW.
-- Calibration: the card's state chip shows `vna.calibration` (`no correction` for `None`, else `cal <type>`), and the
-  header of every tile whose last frame has `uncalibrated` set shows an `uncalibrated` chip.
-- Tests: `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
+- Calibration: the card's state chip shows the type and ports of `vna.calibration` (`SOLT 1,2`, `None` without one,
+  `uncalibrated` while the last frame has that flag set) with the whole label as its tooltip, and `calibrating…`
+  during a run of this window; the header of every tile whose last frame has `uncalibrated` set shows an
+  `uncalibrated` chip.
+- Calibration dialog (`src/CalibrationDialog.svelte`, pure parts in `lib/calibration.ts`): the chip opens it for a
+  VNA the server can calibrate (the tags of [protocol.md](protocol.md#calibration)). Module (the open devices whose
+  schema is a calibration module's; with none it says how to open one), coefficient set, one selector per VNA port
+  (`Unused`, `Auto`, `Port n`), stimulus level (empty: the server's), the module's temperature with an override while it
+  is not stable, the VNA's sweep (shown only), the control of both devices, Start or Abort with the progress, the
+  detected ports, Save (downloads the file), Load file, Load saved copy (a file of another VNA loads only after
+  "Load anyway") and Clear. A port assigned twice and nothing assigned are refused in the dialog; every other refusal
+  is the server's text. The run belongs to the VNA's session: Escape or Close leaves it running, the card's status
+  strip shows it too, and reopening shows it. Another client's run does not report progress; the dialog says that
+  another client controls the device.
+- Tests: `lib/calibration.test.ts`; `e2e/calibration.spec.ts` on its own server (port 18600) with `sim:vna` and
+  `sim:ecal`: detect and run, the chip, save, clear and both loads, the forced load, abort and reopening, the refusals,
+  the unstable override, no module and another client's control. `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
   either way, the group delay of a linear phase, VSWR, return loss, Γ to Z and back, every point of constant R or X on its circle,
   the nearest point, the axis ranges, the time domain view's x grid from the server's time or distance grid and its
   response linear or in dB, and the time boxes' rule — metres from the view's Distance switch, the round trip or the

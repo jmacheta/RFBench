@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import { assignmentProblem, calibrationChipText, detectedPorts, moduleOf, requestPorts, temperatureText, vnaPorts } from "./calibration";
+import type { SchemaJson } from "./panel";
+
+const parameter = (id: string, tag: string, extra = {}) => ({ id, tag, ...extra });
+const vna: SchemaJson = {
+  parameters: [
+    ...["vna.calibration", "spectrum.start", "spectrum.stop", "spectrum.points", "vna.if_bandwidth", "generator.level"].map((tag) => parameter(tag, tag)),
+    parameter("select", "vna.parameters", { choices: [{ id: "f", tag_value: "s11,s21" }, { id: "full", tag_value: "s11,s21,s12,s22" }] }),
+  ],
+} as SchemaJson;
+const module: SchemaJson = {
+  parameters: [
+    parameter("port[1].standard", "ecal.port_standard"),
+    parameter("port[2].standard", "ecal.port_standard"),
+    parameter("coefficients.set", "ecal.coefficient_set"),
+    parameter("coefficients.p1_open", "ecal.coefficients"),
+    parameter("temperature.stable", "ecal.stable"),
+  ],
+} as SchemaJson;
+
+describe("calibration", () => {
+  it("tells a VNA and a module by their tags", () => {
+    expect(vnaPorts(vna)).toBe(2);
+    expect(vnaPorts(module)).toBe(0);
+    expect(vnaPorts({ parameters: vna.parameters!.filter((entry) => entry.tag !== "vna.if_bandwidth") })).toBe(0);
+    expect(moduleOf(module)?.ports).toBe(2);
+    expect(moduleOf(module)?.stable?.id).toBe("temperature.stable");
+    expect(moduleOf(vna)).toBeNull();
+    expect(moduleOf(null)).toBeNull();
+  });
+
+  it("refuses a port assigned twice and nothing assigned", () => {
+    expect(assignmentProblem(["auto", "auto"])).toBeNull();
+    expect(assignmentProblem(["2", "auto"])).toBeNull();
+    expect(assignmentProblem(["unused", "1"])).toBeNull();
+    expect(assignmentProblem(["2", "2"])).toBe("Module port 2 is assigned to more than one VNA port.");
+    expect(assignmentProblem(["unused", "unused"])).toMatch(/at least one/);
+    expect(requestPorts(["3", "unused", "auto"])).toEqual({ "1": 3, "2": "unused", "3": "auto" });
+  });
+
+  it("shortens the chip to type and ports, or says uncalibrated", () => {
+    expect(calibrationChipText("None", true)).toEqual({ text: "None", active: false });
+    expect(calibrationChipText(undefined, false)).toEqual({ text: "None", active: false });
+    expect(calibrationChipText("SOLT 1,2 · 100 kHz–6 GHz · level differs from -20 dBm", false)).toEqual({ text: "SOLT 1,2", active: true });
+    expect(calibrationChipText("SOL 1 · 1 GHz–2 GHz", true)).toEqual({ text: "uncalibrated", active: true });
+  });
+
+  it("words the temperature and the detected ports", () => {
+    expect(temperatureText(true, 35)).toBe("Stable, 35 °C");
+    expect(temperatureText(false, undefined)).toBe("Not stable (heating up)");
+    expect(temperatureText(undefined, undefined)).toBe("Unknown");
+    expect(detectedPorts({ ports: [{ port: 1, ecal_port: 2 }, { port: 2, ecal_port: null }] })).toEqual(["VNA port 1: module port 2", "VNA port 2: unused"]);
+    expect(detectedPorts(undefined)).toEqual([]);
+  });
+});

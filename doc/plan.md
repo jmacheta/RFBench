@@ -57,7 +57,7 @@ Compare with the FSH's own transducer on the bench. Needs the FSH.
 
 ### Q9j — Port extension and de-embedding
 
-Port extension, de-embedding/embedding with Touchstone, auto extension. Depends on Q8.
+Port extension, de-embedding/embedding with Touchstone, auto extension.
 
 ### Q9k — Phase noise, SEM and spurious
 
@@ -71,12 +71,6 @@ demodulation), IQ recording and playback, and the RSA's DPX spectrum and spectro
 persistence views — and the RSA when it can be attached. The export step delivers no recording: there is no
 recording yet — IQ recording and playback are this step's. The RSA probe sources are in
 `~/Dokumenty/strata/rsa_probes/`, their logs in `~/Dokumenty/strata/agents`. Last but one.
-
-### Q8 — VNA calibration with the LibreCAL, web UI
-
-A calibration dialog opened from the calibration chip of a VNA card, over the server's `calibration.*` methods
-([protocol.md](protocol.md#calibration)): the module, its coefficient set, one selector per VNA port (`Unused`, `Auto`,
-`Port 1..4`), the temperature state, start, abort, progress, the detected ports, clear, save and load.
 
 ### Q7b — tinySA generator
 

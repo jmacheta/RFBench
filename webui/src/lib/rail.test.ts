@@ -43,8 +43,8 @@ describe("stateChips", () => {
   });
   it("names the calibration of a vna.calibration parameter and says no correction without one", () => {
     const schema: SchemaJson = { parameters: [{ id: "calibration.active", tag: "vna.calibration" }] };
-    expect(stateChips(schema, { "calibration.active": "SOLT" })).toEqual([{ id: "correction", label: "cal SOLT", cal: true }]);
-    expect(stateChips(schema, { "calibration.active": "None" })).toEqual([{ id: "correction", label: "no correction", cal: false }]);
+    expect(stateChips(schema, { "calibration.active": "SOLT" })).toEqual([{ id: "correction", label: "SOLT", cal: true, title: "SOLT" }]);
+    expect(stateChips(schema, { "calibration.active": "None" })).toEqual([{ id: "correction", label: "None", cal: false, title: "No calibration" }]);
   });
   it("reads the transducer states for a device without vna.calibration", () => {
     const schema: SchemaJson = {
