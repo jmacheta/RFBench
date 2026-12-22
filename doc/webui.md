@@ -313,9 +313,8 @@ Nothing is device-specific: it works on every trace stream.
   places the active marker at the clicked x — an already-fixed marker (`x` or `noise`) keeps its kind and moves its x, a
   tracking marker (`peak`, `min`, `next_peak`, `peak_left`, `peak_right`) becomes a fixed `x` marker there (a placed
   marker stops tracking), or a new `x` marker is added when the stream has none; dragging a marker along the trace moves
-  it (its x follows the pointer, still fixed). A marker is easy to grab: the pointer within 8 px of its drawn point (and
-  from 16 px above to 8 px below it on the trace view, where the triangle and the name sit above the point; a VNA marker
-  is a vertical line and grabs within 8 px in x at any height) drags it, the cursor shows `grab` over it and `grabbing`
+  it (its x follows the pointer, still fixed). A marker is easy to grab: the pointer within 8 px of it in x, at any
+  height of the plot, drags it (of markers at one x the one nearest in y), the cursor shows `grab` over it and `grabbing`
   during the drag, and a drag that starts on a marker moves it instead of zooming. The click and drag work on every
   trace view, the VNA views included: a
   trace view's click keeps the marker's channel and trace number, and a new marker sits on the stream's default trace —
@@ -666,7 +665,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `markers.spec.ts`, on its own server (port 18650, `sim:analyzer` and `sim:vna`) — three added markers chain onto
   three different peaks (detector `sample`) and Clear all empties them, a marker section carries its kind, trace, delta
   reference, track and peak functions, a click places the active marker and
-  a drag moves it (fixed, out of window in a narrower window), a drag grabs a tracking marker within 8 px and turns its
+  a drag moves it (fixed, out of window in a narrower window), a drag grabs a tracking marker far below its point and turns its
   tracking off, the → Center write moves the sim's centre, the
   keyboard moves the marker one point and `p` places it at the peak, the readout corner lists every marker one aligned
   line each and shows nothing without one, the noise marker reads about
