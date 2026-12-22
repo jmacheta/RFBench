@@ -17,10 +17,12 @@ plugins/<name>/
     conformance.cpp       the fixture of the conformance suite (below), label "conformance"
     hw_<name>.cpp         hardware tests, label "hardware"
     data/*.jsonl          recorded sessions
+  fuzz/                   fuzz targets and seeds of the plugin's parsers (development/building_and_testing.md#fuzzing)
 doc/plugins/<name>.md     the device: identity, connection, schema table, quirks, coverage, tests
 ```
 
-`plugins/CMakeLists.txt` lists the plugin directories; a plugin is added there and nowhere else.
+`plugins/CMakeLists.txt` lists the plugin directories; a plugin is added there and nowhere else. A plugin on a library that is not on every build
+machine is added there only when `find_package` finds it, as `soapy` is.
 
 Every source except `src/plugin.cpp` is in the static library `rfbench_<name>` (`POSITION_INDEPENDENT_CODE ON`, hidden
 visibility, PUBLIC `rfbench_device` and `src/include` as the public include path, PRIVATE `src/include_private`); the
@@ -37,13 +39,13 @@ pass `transport::replay(file)`.
    connection, the command set, and the quirks known so far. Ask the device itself where it can tell (`help`, `*IDN?`,
    `SYST:HELP:HEAD?`); never send commands from the document's "never send" list.
 2. **Schema.** List every function of the device in the schema table of the document: id, type, unit, range, access,
-   `shapes_data`, tag, the command that reads it and the one that sets it. Mark what is not implemented yet with `—`.
+   `shapes_data`, tag, the command that reads it and the one that sets it. The Status column marks what is not implemented yet.
    A parameter without a tag that should sit in one of the web UI's chips (doc/webui.md#screens) names that chip's id
    — `frequency`, `bandwidth`, `amplitude`, `sweep`, `trigger`, `position`, `setup`, `traces`, `markers`, `measure`,
    `generator` — as its group, and the group must be declared in `schema.groups`; everything else lands in Setup.
 3. **Driver.** `discover` from the `DiscoveryContext` without opening anything that does not match; `open` parses the address
-   with `parse_address`, wraps the stream with `record` when the `record` option is given, brings the device into a known
-   state and reads all values. When `host.log_level()` is `Level::trace` it wraps the stream with `traced`, outside the
+   with `parse_address`, wraps the stream with `record` when the `record` option is given and reads all values. Open changes
+   nothing on the device (device model §4). When `host.log_level()` is `Level::trace` it wraps the stream with `traced`, outside the
    recording, and logs its lines at `trace` through `host.log`.
 4. **Device.** `schema`, `read`, `write` (with read-back and `changed`), `run`, `acquire` (one frame per sweep or block with
    all its channels, provenance and the settings sequence; `busy_until` while the device is deaf; status values with
@@ -92,7 +94,7 @@ ctest label `conformance`.
 | 1 | Schema | §3, §5 | `schema()`, which sends nothing; `read` of the `unit.power` choice | ids unique; `min ≤ max` and `step ≥ 0` on ranges; `ranges` and `allowed` only on integer and real; `choices` only on choice, non-empty, with unique ids; `columns` only on table; tags only from §5, each with an id §5 names for it, the unit §5 gives that id, and the `shapes_data` §5 gives its tag, except the fixture's `shapes_data_deviations`; an action's tag is checked for its id the same way; `group` and `parent` name existing groups, and so do the `group` of streams and actions. The unit of `spectrum.ref_level` is the `tag_value` of the choice `read` returns for `unit.power`, or else the fixture's `level_unit` (§5: dBm for the analyzers, dBFS for the SDRs) |
 | 2 | Open and close change nothing | §4 | `open`, `close` | every command in `sent` is in the fixture's `read_only` list |
 | 3 | Read | §2, §3, §4.2 | `read({})`, then `read` of one id | every readable id reads a value of its type inside its `ranges` (edges with the fixture's `tolerance`), in `allowed` when `allowed` is non-empty, or among the choices; no value (`std::monostate`, §2) is allowed on any id |
-| 4 | Write | §4.2, §6.1 | per safe id: a one-entry `write` of the safe value; then, per id, a one-entry `write` of the out-of-range value and one of the unknown id | an applied write's `changed` carries the read-back; the settings sequence after a safe write is strictly greater than the previous one (baseline: 1 after `open`, §6.1) when a `shapes_data` value changed, and unchanged otherwise; the safe value differs from the value read after `open`; an out-of-range value is `coerced` and the read-back equals the nearest range limit, or `rejected`; during the out-of-range writes answered `rejected` and the unknown-id write, `sent` grows only by `read_only` commands or by the `rejected_after_send` command for that id; an unknown id and a choice's unknown option are `rejected` and send nothing |
+| 4 | Write | §4.2, §6.1 | per safe id: a one-entry `write` of the safe value; then, per id, a one-entry `write` of the out-of-range value and one of the unknown id | an applied write's `changed` carries the read-back; the settings sequence after a safe write is strictly greater than the previous one (baseline: 1 after `open`, §6.1) when a `shapes_data` value changed, and unchanged otherwise; the safe value differs from the value read after `open`; an out-of-range value is `coerced` and the read-back equals the nearest range limit, or `rejected`; during the out-of-range writes answered `rejected`, `sent` grows only by `read_only` commands or by the `rejected_after_send` command for that id; an unknown id and a choice's unknown option are `rejected` and send nothing |
 | 5 | Acquire | §4.5, §6 | `write` of the `running` values, then `run` of its `action` if it names one, then `acquire` until the first frame, then `idle` | frames carry the stream ids of the schema; each channel holds `x.count` values (`x.count × y.count` for 2-D data); the `x` unit is the fixture's unit for the stream; a frame's `settings_sequence` is at most the latest sequence the suite saw (from `WriteReport` or `changed`, 1 when none) |
 | 6 | Stop | §4.1, §4.4, §4.5 | `write` and `run` as check 5, `acquire`, then the stop after the first frame (for `cancel`: `run` of `cancel_action`, the stop after its first progress report) | `idle`, `pause` and `close` end `acquire`; after `pause` the next `acquire` delivers a frame; `cancel` ends the action with `Code::cancelled`; each within `stop_limit`; a stop with no frame within `first_frame_limit`, or for `cancel` no progress report within it, fails |
 | 7 | Errors | §4, §4.1, §4.6 | `schema()`, `read({})`, `write` of `no.such.parameter`, `run` of `no.such.action` | no exception leaves a call; the unknown action returns an error |
@@ -119,7 +121,7 @@ RFBENCH_CONFORMANCE_SUITE(fixtures)
 | --- | --- |
 | `label`, `name`, `module` | the device's label (its gtest name: `sim_analyzer`), the plugin name, the built module (`RFBENCH_UT_MODULE_<P>`) |
 | `open(Check)` | opens the device for that check, with the suite's `Host` and `Progress` |
-| `sent` | `std::function<std::vector<std::string>()>`: the commands sent, with their arguments; absent for a device without a call log |
+| `sent` | `std::function<std::vector<std::string>()>`: the commands sent, with their arguments; absent for a device without a call log, which opts out of check 2 |
 | `read_only` | `{command, doc}` pairs: the commands that only read or change no user-visible state |
 | `safe_writes` | per id: the value to write and an out-of-range value if the type has one; one plugin-document reference per entry |
 | `rejected_after_send` | list of `{id, command, doc}`, one per id the device answers with its own error to an out-of-range value |

@@ -10,7 +10,8 @@ device-specific: it reads the frame, the schema's tags and the provenance.
 ## Rules that are fixed
 
 - Inputs are frames with provenance (`device_model.md` §6). A function that needs a parameter value takes it from the frame's
-  provenance through its tag, never from the current device values.
+  provenance through its tag, never from the current device values. The [input warning](#input-warning) is outside this
+  rule: it reads the device's current `max_input_level`, which shapes no data.
 - Only complete frames whose settings sequence is at least the one of the last write are used.
 - Trace averaging is done in power: convert the level to linear power in the frame's unit, average, convert back.
 - Max/min hold detects missed sweeps from `device_sweep_count` when the device has one, otherwise from a jump in `sequence`
@@ -434,13 +435,13 @@ it:
   infinite or NaN value, carried as it is in the frame's float32 data.
 - **A plain unit**: the plain difference of the values, in the channel's unit (the marker Delta rule of
   [Markers](#markers)).
-- **A power sum** (a trace's `+T<n>` math): the result is `10·log10(to_power(data) + to_power(target))` in `dB` for a
-  dB, `W` or `V` scale and the plain sum of the values for a plain unit, in the channel's unit.
+- **A power sum** (a trace's `+T<n>` math): the two values are added as powers and the result is a level in the
+  channel's unit: −10 dBm + −10 dBm is −6.99 dBm, 1 W + 2 W is 3 W, 3 V + 4 V is 5 V. A plain unit gives the plain sum.
 
 The result frame keeps the live frame's x axis and provenance — the math is a display transform, not a new
 measurement; the memory's own provenance and time travel with the memory trace. The result frame's channels carry the
-unit `dB` (a real channel with a dB, `W` or `V` scale), `""` (a complex channel) or the channel's own unit (a plain
-one), and a marker readout's `unit` follows the trace it was evaluated on — the result frame for a marker on the live
+unit `dB` (a difference of real channels with a dB, `W` or `V` scale), `""` (a complex channel) or the channel's own
+unit (a power sum, a plain unit), and a marker readout's `unit` follows the trace it was evaluated on — the result frame for a marker on the live
 trace, the memory's channel for one on a memory — so the marker table and the plot's axis show the difference. Markers
 evaluate on the result like on any processed trace.
 
@@ -483,7 +484,7 @@ time), `gate` (the mean, peak and minimum power inside a time gate), `am` (the A
 delivered channel of the lowest-numbered non-blank trace — before the trace math, and it needs a channel in a power
 unit: a dB, `W` or `V` scale ([Units](#trace-processing)). A complex channel carries the warning `not a real channel`,
 a plain one `not a power unit`, a stream without a channel `the stream has no channel`, one that holds no point
-`the channel holds no points`. It needs the RBW of the
+`the channel holds no points`. Every measurement but `cable_loss` needs the RBW of the
 provenance (`spectrum.rbw`) too; without one it carries `no RBW in the provenance` and no result — a reason, never a
 wrong number. The result travels in the frame's `measure` header as `measurement` (doc/protocol.md#layer-2) and the web
 UI shows it in its Measure chip and the readout corner.

@@ -83,7 +83,7 @@ Ultras, ZS407 when the first line of `info` contains `ZS407`. Any other reply is
 | other Ultra | 0–6 GHz | 450 | as above |
 | Basic | 0.1–350 MHz (low input) | 290 | 3, 10, 30, 100, 300, 600 |
 
-The RBW values are the plugin's `allowed` list; the device rounds other values. Ranges are those of the low input; the
+The RBW values are the plugin's `allowed` list: a written RBW goes out as the nearest of them and is reported `coerced` when it differs. Ranges are those of the low input; the
 plugin does not offer the Basic's high input.
 
 ## 2b. Open and acquire
@@ -133,6 +133,13 @@ the span and the RBW (recorded bench session, 2026-12-12: 98.0–98.1 MHz at aut
 holds 100 kHz and 192 ms; `rbw 100` by hand at 98.0–98.1 sets 192 ms). A write that sent the window, `rbw` or `rbw.auto`
 reads `rbw` and `sweeptime` back once per write (§2c); an attenuation write recomputes neither (measured the same day),
 so it reads back `attenuate` only.
+
+A write applies all its window entries first, then the other entries in request order: a window change makes the device raise a sweep time below the new
+span's minimum, so a sweep time in the same write holds for the final window.
+
+A `read` queries the device again for `rbw`, `attenuation`, `sweep_time`, `ref_level`, `display.range`, `ext_gain`, `trace[1].mode`, `battery` and
+`status`; the window, the points and the mode answer the plugin's copies. When the `rbw`, `attenuation`, `sweep_time`, `ext_gain` or `trace[1].mode`
+it held has changed on the device (front panel), the settings sequence rises.
 
 Acquire repeats `scanraw <start> <stop> <points>` (once per `single_sweep` when `continuous` is false; while stopped,
 `acquire` sends `vbat` and `trace` when 10 s have passed since the last one, reports the values that differ with `changed`, and returns). Before a scan it sends
@@ -272,7 +279,7 @@ order within a chip.
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `mode` | choice | `analyzer` (low input); `generator` (low output) | rw | yes | `device.mode` | no value until the plugin knows it — the device prints none (§2b); a write sends `mode low input` / `mode low output`, answers the plugin copy and changes the schema (device model §5); the high input is not offered: the bench Ultra rejects `mode high input` and `mode input` is the low input (§2), the Basic's high input is unverified (no Basic on the bench) | |
+| `mode` | choice | `analyzer` (low input); `generator` (low output) | rw | yes | `device.mode` | no value until the plugin knows it — the device prints none (§2b); a write sends `mode low input` / `mode low output`, answers the plugin copy and reports `schema_changed` (device model §5; the parameters are the same in both modes); the high input is not offered: the bench Ultra rejects `mode high input` and `mode input` is the low input (§2), the Basic's high input is unverified (no Basic on the bench) | |
 | `sweep.start`, `sweep.stop` | real, Hz | model range (§2a) | rw | yes | `spectrum.start`/`stop` | plugin copy / `sweep start <f>`, `sweep stop <f>` | |
 | `sweep.center`, `sweep.span` | real, Hz | center: the model range; span: 0 to the model's width | rw | yes | `spectrum.center`/`span` | derived; a write sets start and stop | |
 | `sweep.points` | integer | 2 to the model's points (§2a) | rw | yes | `spectrum.points` | plugin copy, `scanraw` argument | |
@@ -308,6 +315,7 @@ Every later row stays in this table until implemented.
 
 ## 5. Tests
 
+- `plugins/tinysa/tests/` holds `ut_tinysa.cpp`, `hw_tinysa.cpp` and `conformance.cpp` (the SDK's suite, label `conformance`).
 - Unit tests replay recordings in `plugins/tinysa/tests/data/`. `ATinySaWritesAndReadsBackTheDisplayValues` writes
   `ref_level` −30 and `display.range` 80, reads back −30 and 100 (the device rounds the scale 8 up to 10, §2), restores
   what it read at the start and reads the restored values back; `ATinySaCoercesAWindowWithStartAboveStop` writes

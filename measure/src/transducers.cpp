@@ -156,6 +156,23 @@ std::string kind_text(TransducerKind kind) {
   return "antenna";
 }
 
+/**
+ * The provenance entry of a chain: the enabled factors as `name (kind), …`.
+ *
+ * @param chain the factors
+ *
+ * @return the text
+ */
+std::string names_of(std::vector<TransducerSpec> const &chain) {
+  std::string names;
+  for (auto const &factor : chain) {
+    if (factor.enabled) {
+      names += (names.empty() ? "" : ", ") + factor.name + " (" + kind_text(factor.kind) + ")";
+    }
+  }
+  return names;
+}
+
 } // namespace
 
 std::optional<std::string> check_transducers(std::vector<TransducerSpec> const &chain) {
@@ -199,14 +216,9 @@ Corrected apply_transducers(std::shared_ptr<device::Frame const> const &frame, d
   if (zero_span && !centre.has_value()) {
     out.warnings.emplace_back("no center frequency in the provenance");
   }
-  bool antenna = false;
-  std::string names;
-  for (auto const &factor : chain) {
-    if (factor.enabled) {
-      antenna = antenna || factor.kind == TransducerKind::antenna;
-      names += (names.empty() ? "" : ", ") + factor.name + " (" + kind_text(factor.kind) + ")";
-    }
-  }
+  bool const antenna = std::ranges::any_of(chain, [](TransducerSpec const &factor) {
+    return factor.enabled && factor.kind == TransducerKind::antenna;
+  });
   TransducerSum local;
   TransducerSum &kept = sum != nullptr ? *sum : local;
   bool outside = false;
@@ -235,7 +247,7 @@ Corrected apply_transducers(std::shared_ptr<device::Frame const> const &frame, d
   if (outside && (!zero_span || centre.has_value())) {
     out.warnings.emplace_back("points outside the transducer tables have no value");
   }
-  corrected->provenance.emplace_back("transducers", device::Value{names});
+  corrected->provenance.emplace_back("transducers", device::Value{names_of(chain)});
   out.applied = true;
   out.frame = std::move(corrected);
   return out;

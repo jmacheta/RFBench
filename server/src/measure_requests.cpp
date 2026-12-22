@@ -859,8 +859,9 @@ std::optional<std::vector<measure::TransducerSpec>> parse_transducer_file(
 nlohmann::json transducers_json(std::vector<measure::TransducerSpec> const &chain,
                                 std::vector<std::string> const &warnings) {
   nlohmann::json factors = nlohmann::json::array();
+  constexpr std::size_t hash_step = 31;
   std::size_t revision = 0;
-  auto const mix = [&revision](double value) { revision = (revision * 31) + std::hash<double>{}(value); };
+  auto const mix = [&revision](double value) { revision = (revision * hash_step) + std::hash<double>{}(value); };
   for (auto const &factor : chain) {
     if (factor.enabled) {
       factors.push_back(nlohmann::json{{"name", factor.name}, {"kind", kind_name(factor.kind)}});

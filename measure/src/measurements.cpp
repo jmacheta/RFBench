@@ -225,6 +225,35 @@ bool reads_gap(Prepared const &prepared, MeasurementSpec const &spec) {
 }
 
 /**
+ * What a transducer chain can rule out: a power in 50 ohm of a field strength and a window holding a point without a
+ * value are refused, the searches that pass over such points say so.
+ *
+ * @param out the result the warning goes to
+ * @param unit the channel's unit
+ * @param prepared the prepared channel
+ * @param spec the measurement
+ *
+ * @return true when the measurement is refused
+ */
+bool refused_for_chain(MeasurementResult &out, std::string const &unit, Prepared const &prepared,
+                       MeasurementSpec const &spec) {
+  if (unit == "dBµV/m" && (spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr" || spec.id == "toi" ||
+                           spec.id == "gate")) {
+    out.warnings.emplace_back("a power in 50 ohm is not defined for a field strength in dBµV/m");
+    return true;
+  }
+  if (reads_gap(prepared, spec)) {
+    out.warnings.emplace_back("the trace has points without a value");
+    return true;
+  }
+  if ((spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table") &&
+      std::ranges::any_of(prepared.power, [](double power) { return std::isnan(power); })) {
+    out.warnings.emplace_back("points without a value are skipped");
+  }
+  return false;
+}
+
+/**
  * The channel power: the power of the window's points and the density per Hz.
  *
  * @param out the result to fill
@@ -504,12 +533,12 @@ void run_toi(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
         out.warnings.emplace_back(std::format("the tone at {} is outside span", frequency));
         return;
       }
-      auto const at = search_at(prepared, frequency, spec.window);
-      if (!at.has_value()) {
+      auto const found = search_at(prepared, frequency, spec.window);
+      if (!found.has_value()) {
         out.warnings.emplace_back(std::format("the trace has no value at the tone at {}", frequency));
         return;
       }
-      std::size_t const point = at.value();
+      std::size_t const point = found.value();
       tones[static_cast<std::size_t>(position)] = Tone{.x = prepared.x[point], .level = prepared.level[point]};
     }
   } else {
@@ -1247,11 +1276,6 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
     out.warnings.emplace_back("not a real channel");
     return out;
   }
-  if (channel.unit == "dBµV/m" && (spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr" ||
-                                  spec.id == "toi" || spec.id == "gate")) {
-    out.warnings.emplace_back("a power in 50 ohm is not defined for a field strength in dBµV/m");
-    return out;
-  }
   Prepared prepared;
   prepared.scale = scale_of(channel.unit);
   if (prepared.scale == Scale::plain) {
@@ -1273,8 +1297,7 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
   auto const [low, high] = std::ranges::minmax(prepared.x);
   prepared.x_min = low;
   prepared.x_max = high;
-  if (reads_gap(prepared, spec)) {
-    out.warnings.emplace_back("the trace has points without a value");
+  if (refused_for_chain(out, channel.unit, prepared, spec)) {
     return out;
   }
   Provenance prov = provenance_inputs(frame, schema);
@@ -1289,10 +1312,6 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
       out.warnings.emplace_back("not a zero span");
       return out;
     }
-  }
-  if ((spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table") &&
-      std::ranges::any_of(prepared.power, [](double power) { return std::isnan(power); })) {
-    out.warnings.emplace_back("points without a value are skipped");
   }
   if (spec.id == "channel_power") {
     run_channel_power(out, prepared, spec);

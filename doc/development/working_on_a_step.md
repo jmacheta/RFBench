@@ -23,7 +23,8 @@ says how to work.
   removed; check this once per important test by breaking the code temporarily, and restore it.
 - Hardware: follow [the bench rules](hardware_bench.md) exactly. Every hardware test has a time limit and switches outputs
   off in teardown.
-- Do not run clang-format, cmake-format, cspell or clang-tidy ([conventions](conventions.md)).
+- Do not run clang-format, cmake-format or cspell. Run clang-tidy on the changed C++ files: no new warnings
+  ([conventions](conventions.md)).
 - Do not commit; the reviewer commits after review.
 
 ## Finishing

@@ -45,14 +45,6 @@ so one LO write serves both — has no source on this machine and stays unverifi
 open questions from the review: a failed stream rebuild while `rf.mimo` is toggled leaves the flag set without a
 rollback, and the CS16 wire format with MIMO reads only the first buffer.
 
-### Documentation against the code
-
-A check of the documents against the implementation (2026-12-18) found 76 defects — 26 wrong, 32 missing, 13 stale,
-5 unclear — in device_model.md, measurement.md, protocol.md, webui.md, analyzer_features.md and the plugin documents
-fsh.md, rsa.md, soapy.md and librevna.md; the list, one line per defect with the document line and the code location, is
-in `~/Dokumenty/strata/v2/reviews/DOCV-report.md`. Fix each one that holds when checked against the code. Not yet
-checked: librevna.md lines 1–405, tinysa.md, sim.md, plugin_guide.md, TEMPLATE.md and the development documents.
-
 ### FSH remote port hangs
 
 The FSH's SCPI server stopped answering three times on 2026-12-18 (the connection accepted, no reply, then refused;
@@ -88,36 +80,6 @@ Drag panels to rearrange, tab groups in the tile workspace. Only when asked for.
 
 Compare with the FSH's own transducer on the bench. Needs the FSH.
 
-### Q9e — EMI scan on peak
-
-Scan table (ranges, step, RBW, preview detector), standard limit lines (CISPR 32 A/B, CISPR 11, FCC 15), peak search
-with margin, suspect list, report (JSON, CSV, HTML) on traces the devices already deliver, corrected by the
-[transducer chain](measurement.md#transducers); uses the tile export. Open question: the limit and report file formats — our own JSON/CSV or an import of vendor files (R&S `.abslim`,
-`.rellim`, Keysight `.lim`/CSV) — is undecided. Open question: which standard sets come first (CISPR 32 class B and FCC
-15 conducted and radiated, or CISPR 11/25 too); the limit tables would be encoded from the standard text, which the
-owner must have or accept from memory (unverified in the research).
-
-### Q9g — EMI final measurement from IQ
-
-Qp, CISPR-AV, RMS-AV from IQ in the server (CISPR filters, charge/discharge/meter model), parallel channels from one IQ
-capture; checked against the FSH K43. Depends on Q10 (the IQ stream) and Q9e. Open question: EMI depth — is a
-pre-compliance scan (peak preview, suspects, final values with the QP/AV of the FSH K43, or computed by us) enough, or
-must the server compute CISPR QP and RMS-average itself from IQ (needs a pulse-generator calibration and still gives no
-compliance claim)? The step runs only if a QP result from SDR or RSA data is wanted.
-
-### Q9h — FSH receiver mode (K43)
-
-The FSH receiver mode as the final-measurement source: dwell, Qp and Av from the device; plus an FSH-vs-server
-comparison table. Depends on Q9e and Q7l (FSH other modes). Open question: whether the final measurement runs in the FSH
-(K43) or in the server — should the server drive the FSH in receiver mode (native QP, needs plugin control during a
-scan) as the reference, with the SDR/RSA path later as the cross-check?
-
-### Q9l — LISN control and EMI hardware
-
-LISN control plugin (phase switch), ambient subtraction as memory trace compare, overload flag per device. Depends on
-the owner's choice of hardware. The bench has no other equipment (no LISN, pulse generator, antenna factor file): a
-function that needs it is built and marked unverified in its document.
-
 ### Q9j — Port extension and de-embedding
 
 Port extension, de-embedding/embedding with Touchstone, auto extension. Depends on Q8.
@@ -138,7 +100,8 @@ recording yet — IQ recording and playback are this step's. The RSA probe sourc
 ### Q8 — VNA calibration with the LibreCAL
 
 A LibreCAL plugin (USB serial: its stored coefficients, the standard switch), SOLT one- and two-port from raw data;
-LibreVNA first. Checked against the device's own calibration. The FSH's factory correction is real and usable as a
+LibreVNA first. Which LibreCAL port sits on which VNA port is detected automatically, the way the LibreVNA GUI does it.
+The FSH's factory correction is real and usable as a
 ratio, so the FSH's network-analyzer mode needs no server correction on the bench unit.
 
 ### Q7b — tinySA generator
