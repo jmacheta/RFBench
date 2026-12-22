@@ -101,6 +101,17 @@ std::optional<Clock::duration> acquire_until_stop(Session &session, Fixture cons
   }
 }
 
+// An iq frame's provenance holds the values of the parameters tagged iq.center and iq.sample_rate.
+void check_iq_provenance(Frame const &frame, Schema const &schema) {
+  for (auto const *tag : {"iq.center", "iq.sample_rate"}) {
+    auto const parameter = std::ranges::find(schema.parameters, tag, &device::Parameter::tag);
+    EXPECT_TRUE(parameter != schema.parameters.end() &&
+                std::ranges::find(frame.provenance, parameter->id, &std::pair<device::Id, device::Value>::first) !=
+                    frame.provenance.end())
+        << frame.stream << ": an iq frame's provenance has no value of " << tag;
+  }
+}
+
 /**
  * Checks one frame against the schema: its stream, channels, value counts, x unit and settings sequence.
  *
@@ -130,13 +141,7 @@ void check_frame(Frame const &frame, Schema const &schema, Fixture const &fixtur
     EXPECT_EQ(size, per_channel) << frame.stream << " " << channel.id << " holds " << size << " values";
   }
   if (stream->kind == device::StreamKind::iq) {
-    for (auto const *tag : {"iq.center", "iq.sample_rate"}) {
-      auto const parameter = std::ranges::find(schema.parameters, tag, &device::Parameter::tag);
-      EXPECT_TRUE(parameter != schema.parameters.end() &&
-                  std::ranges::find(frame.provenance, parameter->id, &std::pair<device::Id, device::Value>::first) !=
-                      frame.provenance.end())
-          << frame.stream << ": an iq frame's provenance has no value of " << tag;
-    }
+    check_iq_provenance(frame, schema);
   }
   auto const unit = std::ranges::find(fixture.x_units, frame.stream, &StreamUnit::stream);
   if (unit == fixture.x_units.end()) {

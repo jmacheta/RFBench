@@ -31,24 +31,26 @@ constexpr double volts_to_dbm_offset = 10;     // a complex amplitude A in V at 
 constexpr std::string_view stream_suffix = ".spectrum";
 
 // The cosine-sum coefficients of the periodic windows, in the order of SpectrumWindow: w = sum (-1)^k a_k cos(2 pi k n / N).
+constexpr std::size_t window_terms = 5;
 struct WindowRow {
   std::string_view name;
-  std::array<double, 5> a;
+  std::array<double, window_terms> coefficients;
 };
 constexpr std::array<WindowRow, 4> windows{{
-    {"rectangle", {1, 0, 0, 0, 0}},
-    {"hann", {0.5, 0.5, 0, 0, 0}},
-    {"blackman_harris", {0.35875, 0.48829, 0.14128, 0.01168, 0}},
-    {"flat_top", {0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368}},
+    {.name = "rectangle", .coefficients = {1, 0, 0, 0, 0}},
+    {.name = "hann", .coefficients = {0.5, 0.5, 0, 0, 0}},
+    {.name = "blackman_harris", .coefficients = {0.35875, 0.48829, 0.14128, 0.01168, 0}},
+    {.name = "flat_top", .coefficients = {0.21557895, 0.41663158, 0.277263158, 0.083578947, 0.006947368}},
 }};
 
 // The equivalent noise bandwidth of a cosine-sum window in bins: (a0^2 + sum a_k^2 / 2) / a0^2.
-double enbw_bins(std::array<double, 5> const &a) {
-  double squares = a[0] * a[0];
-  for (std::size_t const k : iota(std::size_t{1}, a.size())) {
-    squares += a[k] * a[k] / 2;
+double enbw_bins(std::array<double, window_terms> const &coefficients) {
+  double const mean_square = coefficients[0] * coefficients[0];
+  double squares = mean_square;
+  for (std::size_t const term : iota(std::size_t{1}, window_terms)) {
+    squares += coefficients[term] * coefficients[term] / 2;
   }
-  return squares / (a[0] * a[0]);
+  return squares / mean_square;
 }
 
 device::Parameter tag_parameter(char const *id, char const *tag, device::Type type) {
@@ -144,18 +146,20 @@ struct IqSpectrum::State {
 
   void build(double new_rate, std::size_t channels) {
     auto const &row = windows[static_cast<std::size_t>(spec.window)];
-    double const wanted = spec.rbw > 0 ? enbw_bins(row.a) * new_rate / spec.rbw : static_cast<double>(auto_points);
+    double const wanted = spec.rbw > 0 ? enbw_bins(row.coefficients) * new_rate / spec.rbw : static_cast<double>(auto_points);
     size = pocketfft::detail::util::good_size_cmplx(
         static_cast<std::size_t>(std::llround(std::clamp(wanted, min_points, max_points))));
     window.resize(size);
     window_sum = 0;
-    for (std::size_t const n : iota(std::size_t{0}, size)) {
-      double const phase = 2.0 * std::numbers::pi * static_cast<double>(n) / static_cast<double>(size);
+    for (std::size_t const index : iota(std::size_t{0}, size)) {
+      double const phase = 2.0 * std::numbers::pi * static_cast<double>(index) / static_cast<double>(size);
       double value = 0;
-      for (std::size_t const k : iota(std::size_t{0}, row.a.size())) {
-        value += (k % 2 == 0 ? row.a[k] : -row.a[k]) * std::cos(static_cast<double>(k) * phase);
+      double sign = 1;
+      for (std::size_t const term : iota(std::size_t{0}, window_terms)) {
+        value += sign * row.coefficients[term] * std::cos(static_cast<double>(term) * phase);
+        sign = -sign;
       }
-      window[n] = static_cast<float>(value);
+      window[index] = static_cast<float>(value);
       window_sum += value;
     }
     plan = std::make_unique<pocketfft::detail::pocketfft_c<float>>(size);
@@ -169,15 +173,16 @@ struct IqSpectrum::State {
 
   // Windows, transforms and combines the FFT of `size` samples.
   void transform(std::size_t channel, std::complex<float> const *samples) {
-    for (std::size_t const n : iota(std::size_t{0}, size)) {
-      buffer[n] = samples[n] * window[n];
+    for (std::size_t const index : iota(std::size_t{0}, size)) {
+      buffer[index] = samples[index] * window[index];
     }
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): pocketfft's complex has the layout of std::complex
     plan->exec(reinterpret_cast<pocketfft::detail::cmplx<float> *>(buffer.data()), 1.0F, true);
     auto *const bins = power[channel].data();
     bool const peak = spec.detector == SpectrumDetector::peak;
-    for (std::size_t const k : iota(std::size_t{0}, size)) {
-      double const value = std::norm(buffer[k]);
-      bins[k] = peak ? std::max(bins[k], value) : bins[k] + value;
+    for (std::size_t const bin : iota(std::size_t{0}, size)) {
+      double const value = std::norm(buffer[bin]);
+      bins[bin] = peak ? std::max(bins[bin], value) : bins[bin] + value;
     }
   }
 
@@ -189,9 +194,10 @@ struct IqSpectrum::State {
     frame->time_start = started;
     frame->time = block.time;
     double const spacing = rate / static_cast<double>(size);
-    double const start = center - static_cast<double>(size / 2) * spacing;
+    std::size_t const below = size / 2; // bins under the center
+    double const start = center - (static_cast<double>(below) * spacing);
     frame->x = device::Axis{.points = device::Grid{.start = start,
-                                                   .stop = start + static_cast<double>(size - 1) * spacing,
+                                                   .stop = start + (static_cast<double>(size - 1) * spacing),
                                                    .count = static_cast<std::uint32_t>(size)},
                             .unit = "Hz"};
     frame->gap = lost;
@@ -202,12 +208,12 @@ struct IqSpectrum::State {
     for (std::size_t const channel : iota(std::size_t{0}, channel_count)) {
       auto const &input = block.channels[channel];
       bool const volts = input.unit == "V";
-      double const reference = 20.0 * std::log10(window_sum) - (volts ? volts_to_dbm_offset : 0.0);
+      double const reference = (20.0 * std::log10(window_sum)) - (volts ? volts_to_dbm_offset : 0.0);
       std::vector<float> levels(size);
       for (std::size_t const index : iota(std::size_t{0}, size)) {
         // the negative frequencies are the upper half of the transform
-        double const value = power[channel][(index + (size - size / 2)) % size] / combined;
-        levels[index] = static_cast<float>(10.0 * std::log10(std::max(value, power_floor)) - reference);
+        double const value = power[channel][(index + (size - below)) % size] / combined;
+        levels[index] = static_cast<float>((10.0 * std::log10(std::max(value, power_floor))) - reference);
       }
       frame->channels.push_back(
           device::Channel{.id = input.id, .unit = volts ? "dBm" : "dBFS", .data = std::move(levels)});
@@ -218,7 +224,7 @@ struct IqSpectrum::State {
       }
     }
     auto const &row = windows[static_cast<std::size_t>(spec.window)];
-    frame->provenance.emplace_back("fft.rbw", enbw_bins(row.a) * spacing);
+    frame->provenance.emplace_back("fft.rbw", enbw_bins(row.coefficients) * spacing);
     frame->provenance.emplace_back("fft.enbw_ratio", 1.0);
     frame->provenance.emplace_back(
         "fft.detector", std::string{spec.detector == SpectrumDetector::peak ? "peak" : "average"});
@@ -252,7 +258,7 @@ void IqSpectrum::drop() {
 
 std::vector<std::shared_ptr<device::Frame const>> IqSpectrum::add(device::Frame const &block,
                                                                   device::Schema const &schema) {
-  auto &s = *state;
+  auto &run = *state;
   auto const rate = number_of(block, schema, "iq.sample_rate");
   auto const center = number_of(block, schema, "iq.center");
   if (!rate || !center || !(*rate > 0) || block.channels.empty() ||
@@ -263,46 +269,46 @@ std::vector<std::shared_ptr<device::Frame const>> IqSpectrum::add(device::Frame 
     return {};
   }
   auto const *const grid = std::get_if<device::Grid>(&block.x.points);
-  if (*rate != s.rate || block.channels.size() != s.channel_count) {
-    s.build(*rate, block.channels.size());
-  } else if (block.gap || block.sequence != s.last_sequence + 1 || block.settings_sequence != s.settings_sequence ||
-             *center != s.center || (grid != nullptr && std::abs(grid->start - s.next_x) > 0.5 / s.rate)) {
-    s.clear();
+  if (*rate != run.rate || block.channels.size() != run.channel_count) {
+    run.build(*rate, block.channels.size());
+  } else if (block.gap || block.sequence != run.last_sequence + 1 || block.settings_sequence != run.settings_sequence ||
+             *center != run.center || (grid != nullptr && std::abs(grid->start - run.next_x) > 0.5 / run.rate)) {
+    run.clear();
   }
-  s.lost = s.lost || block.gap;
-  s.center = *center;
-  s.settings_sequence = block.settings_sequence;
-  s.last_sequence = block.sequence;
-  s.next_x = grid != nullptr ? grid->stop : 0;
+  run.lost = run.lost || block.gap;
+  run.center = *center;
+  run.settings_sequence = block.settings_sequence;
+  run.last_sequence = block.sequence;
+  run.next_x = grid != nullptr ? grid->stop : 0;
 
   std::size_t const count = std::get<std::vector<std::complex<float>>>(block.channels[0].data).size();
-  auto const per_update = static_cast<std::size_t>(s.rate / updates_per_second);
+  auto const per_update = static_cast<std::size_t>(run.rate / updates_per_second);
   std::vector<std::shared_ptr<device::Frame const>> out;
   std::size_t offset = 0;
   while (offset < count) {
-    if (s.ffts == 0 && s.pending[0].empty()) {
-      s.started = block.time - std::chrono::duration_cast<std::chrono::system_clock::duration>(
-                                   std::chrono::duration<double>(static_cast<double>(count - offset) / s.rate));
+    if (run.ffts == 0 && run.pending[0].empty()) {
+      run.started = block.time - std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                                   std::chrono::duration<double>(static_cast<double>(count - offset) / run.rate));
     }
-    s.overload = s.overload || block.overload;
-    s.uncalibrated = s.uncalibrated || block.uncalibrated;
-    std::size_t const held = s.pending[0].size();
-    std::size_t const take = std::min(s.size - held, count - offset);
-    for (std::size_t const channel : iota(std::size_t{0}, s.channel_count)) {
+    run.overload = run.overload || block.overload;
+    run.uncalibrated = run.uncalibrated || block.uncalibrated;
+    std::size_t const held = run.pending[0].size();
+    std::size_t const take = std::min(run.size - held, count - offset);
+    for (std::size_t const channel : iota(std::size_t{0}, run.channel_count)) {
       auto const *const samples = std::get<std::vector<std::complex<float>>>(block.channels[channel].data).data() + offset;
-      if (held == 0 && take == s.size) { // a whole FFT inside the block: no copy
-        s.transform(channel, samples);
+      if (held == 0 && take == run.size) { // a whole FFT inside the block: no copy
+        run.transform(channel, samples);
         continue;
       }
-      s.pending[channel].insert(s.pending[channel].end(), samples, samples + take);
-      if (s.pending[channel].size() == s.size) {
-        s.transform(channel, s.pending[channel].data());
-        s.pending[channel].clear();
+      run.pending[channel].insert(run.pending[channel].end(), samples, samples + take);
+      if (run.pending[channel].size() == run.size) {
+        run.transform(channel, run.pending[channel].data());
+        run.pending[channel].clear();
       }
     }
     offset += take;
-    if (held + take == s.size && ++s.ffts * s.size >= per_update) {
-      out.push_back(s.finish(block, schema));
+    if (held + take == run.size && ++run.ffts * run.size >= per_update) {
+      out.push_back(run.finish(block, schema));
     }
   }
   return out;
