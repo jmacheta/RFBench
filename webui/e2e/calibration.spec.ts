@@ -64,7 +64,7 @@ async function takeControlAndStart(page: Page): Promise<void> {
 
 test("a run detects the ports, calibrates, and the chip says so until the sweep leaves the span", async ({ page }) => {
   const { vnaCard, chip } = await openDialog(page);
-  await expect(chip).toHaveText("None");
+  await expect(chip).toHaveText("no calibration");
   await expect(dialog(page).getByTestId("cal-temperature")).toHaveText("Stable");
   await expect(dialog(page).getByTestId("cal-sweep")).toContainText("1.5 GHz – 3.5 GHz, 501 points");
   await expect(dialog(page).getByRole("button", { name: "Start" })).toBeDisabled(); // no control yet
@@ -129,7 +129,7 @@ test("closing keeps the run going, reopening shows it, and Abort ends it", async
   await expect(dialog(page).getByRole("alert")).toHaveText("Aborted. The previous calibration stays.");
   await expect(dialog(page).getByRole("button", { name: "Start" })).toBeEnabled();
   await page.keyboard.press("Escape");
-  await expect(chip).toHaveText("None");
+  await expect(chip).toHaveText("no calibration");
 });
 
 test("a port assigned twice, nothing assigned and a server problem show in the dialog", async ({ page }) => {

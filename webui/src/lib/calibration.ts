@@ -83,9 +83,9 @@ export function requestPorts(choices: PortChoice[]): Record<string, string | num
 export function calibrationChipText(label: JsonValue | undefined, uncalibrated: boolean): { text: string; active: boolean } {
   const full = typeof label === "string" ? label.trim() : "";
   if (full === "" || full === "None") {
-    return { text: "None", active: false };
+    return { text: "no calibration", active: false };
   }
-  return { text: uncalibrated ? "uncalibrated" : full.split(" · ")[0], active: true };
+  return { text: uncalibrated ? "uncalibrated" : full.split(" · ")[0], active: !uncalibrated };
 }
 
 /**

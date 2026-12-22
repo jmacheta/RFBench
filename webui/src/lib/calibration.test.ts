@@ -40,10 +40,10 @@ describe("calibration", () => {
   });
 
   it("shortens the chip to type and ports, or says uncalibrated", () => {
-    expect(calibrationChipText("None", true)).toEqual({ text: "None", active: false });
-    expect(calibrationChipText(undefined, false)).toEqual({ text: "None", active: false });
+    expect(calibrationChipText("None", true)).toEqual({ text: "no calibration", active: false });
+    expect(calibrationChipText(undefined, false)).toEqual({ text: "no calibration", active: false });
     expect(calibrationChipText("SOLT 1,2 · 100 kHz–6 GHz · level differs from -20 dBm", false)).toEqual({ text: "SOLT 1,2", active: true });
-    expect(calibrationChipText("SOL 1 · 1 GHz–2 GHz", true)).toEqual({ text: "uncalibrated", active: true });
+    expect(calibrationChipText("SOL 1 · 1 GHz–2 GHz", true)).toEqual({ text: "uncalibrated", active: false });
   });
 
   it("words the temperature and the detected ports", () => {

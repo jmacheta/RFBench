@@ -532,7 +532,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   and bands join the axis ranges, and a line or band whose format no view shows still gives its verdict on the badge —
   and, for a line, in the readout corner (doc/measurement.md#limit-lines, #ripple-limits).
 - The card's Bandwidth chip holds `vna.if_bandwidth` with the analyzers' RBW.
-- Calibration: the card's state chip shows the type and ports of `vna.calibration` (`SOLT 1,2`, `None` without one,
+- Calibration: the card's state chip shows the type and ports of `vna.calibration` (`SOLT 1,2`, `no calibration` without one,
   `uncalibrated` while the last frame has that flag set) with the whole label as its tooltip, and `calibrating…`
   during a run of this window; the header of every tile whose last frame has `uncalibrated` set shows an
   `uncalibrated` chip.

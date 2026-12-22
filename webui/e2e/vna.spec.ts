@@ -120,7 +120,7 @@ test("a window write reaches every tile", async ({ page }) => {
 test("the calibration state shows on the card and on every tile of an uncalibrated device", async ({ page }) => {
   await openVna(page);
   await showRail(page); // the rail is hidden by default; the chips live in the card
-  await expect(card(page, "sim:vna?speed=5").locator(".chip").first()).toHaveText("None");
+  await expect(card(page, "sim:vna?speed=5").locator(".chip").first()).toHaveText("no calibration");
   await expect(page.locator(".tile .uncal")).toHaveCount(4);
   await page.goto("about:blank");
   await openVna(page, "sim:vna?speed=5&calibrated=1");
