@@ -10,7 +10,7 @@
   import { cornerRows, mayWrite, measureOfFrame, placeMarker, sameAxis, writableParameter } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
-  import { formatQuantity } from "./lib/format";
+  import { commaNumber, commaQuantity } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -64,7 +64,10 @@
   // the nearest trace point.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId), smith ? "smith" : "polar"));
+  // What a marker reads on the Smith chart; the tile keeps the choice.
+  const smith_readouts = { smith: "R + jX", smith_z_mag: "|Z|", smith_y: "G + jB", smith_y_mag: "|Y|" };
+  const smithReadout = $derived(typeof settings.readout === "string" && settings.readout in smith_readouts ? settings.readout : "smith");
+  const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId), smith ? smithReadout : "polar"));
   // The full provenance of the shown frame behind its own toggle in the caption.
   let showProvenance = $state(false);
   let markerDots: { re: number; im: number }[] = [];
@@ -236,7 +239,7 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
       for (const r of [0.2, 0.4, 0.6, 0.8]) {
-        ctx.fillText(String(+(r * top).toPrecision(3)), cx + r * radius - 8, cy - 2);
+        ctx.fillText(commaNumber(+(r * top).toPrecision(3)), cx + r * radius - 8, cy - 2);
       }
       ctx.textBaseline = "middle";
       for (let angle = -150; angle <= 180; angle += 30) {
@@ -489,12 +492,12 @@
     }
     const re = values[2 * index];
     const im = values[2 * index + 1];
-    const frequency = frequencies[index] === undefined ? "" : formatQuantity(frequencies[index], frame?.header.x.unit ?? "", 6);
+    const frequency = frequencies[index] === undefined ? "" : commaQuantity(frequencies[index], frame?.header.x.unit ?? "", 6);
     if (smith) {
       const z = impedance(re, im);
-      return `${frequency}  Z ${z.r.toFixed(2)} ${z.x < 0 ? "−" : "+"} j${Math.abs(z.x).toFixed(2)} Ω`;
+      return `${frequency}  Z ${commaNumber(z.r.toFixed(2))} ${z.x < 0 ? "−" : "+"} j${commaNumber(Math.abs(z.x).toFixed(2))} Ω`;
     }
-    return `${frequency}  |${channel.toUpperCase()}| ${Math.hypot(re, im).toFixed(4)} ∠ ${((Math.atan2(im, re) * 180) / Math.PI).toFixed(1)}°`;
+    return `${frequency}  |${channel.toUpperCase()}| ${commaNumber(Math.hypot(re, im).toFixed(4))} ∠ ${commaNumber(((Math.atan2(im, re) * 180) / Math.PI).toFixed(1))}°`;
   }
 </script>
 
@@ -505,7 +508,14 @@
         <option value={id}>{id.toUpperCase()}</option>
       {/each}
     </select>
-    {#if smith}<span class="note">Z0 50 Ω</span>{/if}
+    {#if smith}
+      <span class="note">Z0 50 Ω</span>
+      <select aria-label="Marker readout" title="What a marker reads on this chart" value={smithReadout} onchange={(event) => onSettings({ readout: event.currentTarget.value })}>
+        {#each Object.entries(smith_readouts) as [id, label] (id)}
+          <option value={id}>{label}</option>
+        {/each}
+      </select>
+    {/if}
     <button class="provenance-toggle" aria-pressed={showProvenance} title="Show the full provenance of the shown frame" onclick={() => (showProvenance = !showProvenance)}>
       Provenance
     </button>
@@ -567,6 +577,7 @@
     padding: 0 0.2rem;
   }
   .note {
+    white-space: nowrap;
     color: var(--text-dim);
   }
   .chart-box {

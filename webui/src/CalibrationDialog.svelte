@@ -1,8 +1,8 @@
 <script lang="ts">
   import { getContext } from "svelte";
-  import { assignmentProblem, detectedPorts, isModule, moduleOf, requestPorts, temperatureText, vnaPorts } from "./lib/calibration";
+  import { assignmentProblem, detectedPorts, deviationLines, isModule, moduleOf, requestPorts, temperatureText, vnaPorts } from "./lib/calibration";
   import { downloadBlob } from "./lib/download";
-  import { errorMessage, formatQuantity } from "./lib/format";
+  import { commaDecimals, errorMessage, commaQuantity } from "./lib/format";
   import { decodeBytes, encodeFile } from "./lib/measure";
   import { controllerName, displayName } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
@@ -45,7 +45,7 @@
   const outcome = $derived(session.calibration?.done ?? null);
   const label = $derived.by(() => {
     const value = tagged("vna.calibration");
-    return typeof value === "string" && value !== "None" ? value : "";
+    return typeof value === "string" && value !== "None" ? commaDecimals(value) : "";
   });
   const stimulusProblem = $derived(stimulus.trim() !== "" && !Number.isFinite(Number(stimulus.replace(",", "."))) ? "The stimulus level is not a number." : null);
   const controlled = $derived(module === null ? [session] : [session, module]);
@@ -60,7 +60,7 @@
   function sweepText(tag: string): string {
     const value = tagged(tag);
     const unit = session.schema?.parameters?.find((entry) => entry.tag === tag)?.unit ?? "";
-    return typeof value === "number" ? formatQuantity(value, unit) : "—";
+    return typeof value === "number" ? commaQuantity(value, unit) : "—";
   }
 
   export async function open(): Promise<void> {
@@ -119,18 +119,19 @@
     }
   }
 
-  function start(): void {
+  function start(detect = false): void {
     if (module === null || ecal === null) {
       return;
     }
-    const set = setChoice ?? module.values[ecal.set.id];
+    // Detection measures no standard, so it takes no coefficient set.
+    const set = detect ? undefined : (setChoice ?? module.values[ecal.set.id]);
     void attempt(() =>
       session.startCalibration(module.deviceId, {
         ports: requestPorts(choices),
         ...(typeof set === "string" ? { set } : {}),
         ...(stimulus.trim() === "" ? {} : { stimulus_dbm: Number(stimulus.replace(",", ".")) }),
         ...(unstable ? { allow_unstable: allowUnstable } : {}),
-      }),
+      }, detect),
     );
   }
 
@@ -249,7 +250,7 @@
           {outcome.error.code === "cancelled" ? "Aborted. The previous calibration stays." : outcome.error.message || outcome.error.code}
         </p>
       {:else if outcome.restore_problem === undefined}
-        <p role="status">Calibration done.</p>
+        <p role="status">{outcome.result?.calibration === undefined ? "Ports detected." : "Calibration done."}</p>
       {/if}
       {#if outcome.restore_problem !== undefined}
         <p role="alert">{outcome.error === undefined ? "The calibration is done, but the" : "The"} devices were not put back: {outcome.restore_problem}</p>
@@ -260,6 +261,12 @@
             <li>{line}</li>
           {/each}
         </ul>
+        {#each deviationLines(outcome.result) as line (line)}
+          <p class="deviation">{line}</p>
+        {/each}
+        {#if typeof outcome.result?.problem === "string"}
+          <p role="alert">{outcome.result.problem}</p>
+        {/if}
       {/if}
     {/if}
     {#if problem !== null && module !== null}
@@ -279,7 +286,8 @@
       {#if running !== null}
         <button onclick={() => session.cancelOperation(session.calibration!.operation!)}>Abort</button>
       {:else}
-        <button class="primary" disabled={module === null || !held || !idle || problem !== null || stimulusProblem !== null || (unstable && !allowUnstable)} onclick={start}>Start</button>
+        <button class="primary" disabled={module === null || !held || !idle || problem !== null || stimulusProblem !== null || (unstable && !allowUnstable)} onclick={() => start()}>Start</button>
+        <button title="Only find which module port each Auto VNA port is on" disabled={module === null || !held || !idle || problem !== null || stimulusProblem !== null || (unstable && !allowUnstable)} onclick={() => start(true)}>Detect ports</button>
       {/if}
     </div>
     <div class="bar">
@@ -336,6 +344,10 @@
     gap: 0.25rem 0.6rem;
     align-items: center;
     margin: 0.4rem 0;
+  }
+  .deviation {
+    color: var(--text-dim);
+    font-size: 0.85em;
   }
   .override {
     display: block;

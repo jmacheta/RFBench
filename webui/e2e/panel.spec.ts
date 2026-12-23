@@ -202,7 +202,7 @@ test("a second context sees the first's changes, is read-only and cannot take co
   await expect(pageB.getByRole("button", { name: "Take control" })).toBeVisible();
   await pageB.getByRole("button", { name: "Take control" }).click();
   // The busy error names the holder while the first context holds control.
-  await expect(pageB.getByRole("alert")).toContainText(/controlled by/);
+  await expect(pageB.getByRole("alert")).toContainText(/controlled by another client/);
 
   // A change made by the first context reaches the second within 5 s.
   await openGroup(pageA, "Setup");

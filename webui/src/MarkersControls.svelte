@@ -20,11 +20,11 @@
     type MarkerSetting,
     type MeasureHeader,
   } from "./lib/measure";
-  import { commaNumber, parseQuantity } from "./lib/format";
+  import { commaNumber, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
   import { markerActions as actionsOf, markerArguments, traceStreams } from "./lib/rendered";
-  import type { JsonValue, SchemaAction, SchemaParameter } from "./lib/panel";
+  import { actionModel, type JsonValue, type SchemaAction, type SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
   // The Markers chip of a device card: "+ Add marker" with the chain rule the server applies, "Clear all", one
@@ -64,6 +64,12 @@
   const centerParameter = $derived(writableParameter(schema, "spectrum.center"));
   const refLevelParameter = $derived(writableParameter(schema, "spectrum.ref_level"));
   let writeError = $state("");
+  let positionError = $state("");
+
+  /** A marker position's box and unit column, as the schema fields show an x. */
+  function positionParts(x: number, unit: string): { mantissa: string; unit: string } {
+    return unit === "Hz" || unit === "s" ? formatSI(x, unit) : formatParts(x, unit);
+  }
 
   /** Writes the active marker's x to the centre, or its level to the reference level; a refusal is shown. */
   async function writeTo(parameter: SchemaParameter | undefined, value: number | undefined): Promise<void> {
@@ -145,17 +151,7 @@
   /** Runs one of the schema's marker actions with the marker's position; the N dB down action takes its distance. */
   async function runMarkerAction(action: SchemaAction, marker: MarkerSetting): Promise<void> {
     const arguments_ = markerArguments(action, readoutX(marker) ?? windowCentre(schema ?? { parameters: [] }, session.values) ?? 0, marker.db ?? 3);
-    await session.runAction(
-      {
-        id: action.id,
-        label: action.label ?? action.id,
-        description: action.description ?? "",
-        prompt: action.prompt ?? "",
-        longRunning: action.long_running ?? false,
-        cancellable: action.cancellable ?? false,
-      },
-      arguments_,
-    );
+    await session.runAction(actionModel(action), arguments_);
   }
 </script>
 
@@ -250,7 +246,6 @@
                 <option value={entry}>{markerKindLabel(entry)}</option>
               {/each}
             </select>
-            <span class="unitcol"></span>
             <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-trace`}>Trace</label></div>
             <select
               class="box wide"
@@ -271,7 +266,27 @@
                 <option value={slot}>{slot}</option>
               {/each}
             </select>
-            <span class="unitcol"></span>
+            {#if marker.kind === "x" || marker.kind === "noise"}
+              {@const unit = frameXUnit || "Hz"}
+              {@const at = marker.x === undefined ? { mantissa: "", unit } : positionParts(marker.x, unit)}
+              <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-x`}>Position</label></div>
+              <input
+                class="box"
+                type="text"
+                inputmode="decimal"
+                id={`${session.deviceId}-marker-${marker.id}-x`}
+                aria-label={`Position of ${marker.id}`}
+                value={at.mantissa}
+                onchange={(event) => {
+                  const parsed = parseQuantity(event.currentTarget.value, unit, at.unit);
+                  positionError = parsed.ok ? "" : parsed.reason;
+                  if (parsed.ok) {
+                    patchMarker(marker.id, { x: parsed.value });
+                  }
+                }}
+              />
+              <span class="unitcol">{at.unit}</span>
+            {/if}
             {#if channels.length > 1}
               <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-channel`}>Channel</label></div>
               <select
@@ -286,7 +301,6 @@
                   <option value={channel}>{channel}</option>
                 {/each}
               </select>
-              <span class="unitcol"></span>
             {/if}
             {#if marker.kind === "next_peak" || marker.kind === "peak_left" || marker.kind === "peak_right" || marker.kind === "ndb"}
               <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-of`}>Searches from</label></div>
@@ -302,7 +316,6 @@
                   <option value={other.id}>{other.id}</option>
                 {/each}
               </select>
-              <span class="unitcol"></span>
             {/if}
             <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-ref`}>Delta reference</label></div>
             <select
@@ -317,7 +330,6 @@
                 <option value={earlier.id}>Δ {earlier.id}</option>
               {/each}
             </select>
-            <span class="unitcol"></span>
             {#if tracks(marker)}
               <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-track`}>Track</label></div>
               <input
@@ -384,6 +396,9 @@
   {/each}
   {#if measure.error !== null}
     <p role="alert">{measure.error}</p>
+  {/if}
+  {#if positionError !== ""}
+    <p role="alert">{positionError}</p>
   {/if}
   {#if writeError !== ""}
     <p role="alert">{writeError}</p>

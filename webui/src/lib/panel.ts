@@ -3,7 +3,7 @@
  * plus the text → value conversion of an edited field. Pure functions, no Svelte.
  */
 
-import { formatQuantity, parseQuantity } from "./format";
+import { commaQuantity, formatQuantity, parseQuantity } from "./format";
 
 /** A JSON value as the protocol encodes a device value. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -177,6 +177,7 @@ export interface ParameterModel {
   auto: ParameterModel | null;
   readOnly: boolean;
   columns: string[]; // a table's column ids
+  range: string; // what the parameter permits, "" when the schema does not say
 }
 
 /** A table value as the protocol encodes it. */
@@ -198,6 +199,7 @@ export interface ActionModel {
   prompt: string;
   longRunning: boolean;
   cancellable: boolean;
+  results?: SchemaParameter[];
 }
 
 /** One section of the panel: a group, its parameters and actions, and the groups nested in it by `parent`. */
@@ -275,6 +277,20 @@ export function decadeStops(range: { min?: number; max?: number }): number[] {
 }
 
 /**
+ * @return the values a writable number permits, as `100 kHz to 6 GHz` or the list of its `allowed` values; "" else
+ */
+export function rangeText(parameter: SchemaParameter): string {
+  const unit = parameter.unit ?? "";
+  if (parameter.access === "read") {
+    return "";
+  }
+  if ((parameter.allowed ?? []).length > 1) {
+    return (parameter.allowed ?? []).map((value) => commaQuantity(value, unit)).join(", ");
+  }
+  return (parameter.ranges ?? []).map((range) => `${commaQuantity(range.min ?? 0, unit)} to ${commaQuantity(range.max ?? 0, unit)}`).join(", ");
+}
+
+/**
  * Builds the model of one schema parameter: its kind, the slider of a single-entry range, the select options from
  * `choices` or from `allowed`, and the read-only flag of `read` access.
  *
@@ -297,6 +313,7 @@ function parameterModel(parameter: SchemaParameter): ParameterModel {
     auto: null,
     readOnly: parameter.access === "read",
     columns: parameter.columns ?? [],
+    range: rangeText(parameter),
   };
   if (kind === "number") {
     const ranges = parameter.ranges ?? [];
@@ -338,7 +355,7 @@ function parameterModel(parameter: SchemaParameter): ParameterModel {
  *
  * @return the action model
  */
-function actionModel(action: SchemaAction): ActionModel {
+export function actionModel(action: SchemaAction): ActionModel {
   return {
     id: action.id,
     label: action.label === undefined || action.label === "" ? action.id : action.label,
@@ -346,6 +363,7 @@ function actionModel(action: SchemaAction): ActionModel {
     prompt: action.prompt ?? "",
     longRunning: action.long_running ?? false,
     cancellable: action.cancellable ?? false,
+    results: action.results ?? [],
   };
 }
 

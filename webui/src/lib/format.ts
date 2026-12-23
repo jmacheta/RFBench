@@ -157,6 +157,16 @@ export function formatReadonly(value: unknown, unit: string): string {
   return typeof value === "number" ? formatQuantity(value, unit, display_digits) : formatValue(value);
 }
 
+/** A text from the server, such as a calibration's label, with decimal commas in its numbers. */
+export function commaDecimals(text: string): string {
+  return text.replace(/(\d)\.(?=\d)/g, "$1,");
+}
+
+/** {@link formatQuantity} with the decimal comma of the readouts. */
+export function commaQuantity(value: number, unit: string, digits?: number): string {
+  return commaNumber(formatQuantity(value, unit, digits));
+}
+
 /** A number as the chip grid shows it: the mantissa in the value box, the unit in the unit column. */
 export interface ValueParts {
   mantissa: string;
@@ -260,7 +270,7 @@ export function formatParts(value: number, unit: string, digits = field_digits):
  */
 export function outcomeText(outcome: string, value: unknown, message: string, unit: string): string {
   if (outcome === "coerced" && typeof value === "number") {
-    return `coerced to ${formatQuantity(value, unit, display_digits)}`;
+    return `coerced to ${commaQuantity(value, unit, display_digits)}`;
   }
   return message === "" ? outcome : `${outcome}: ${message}`;
 }

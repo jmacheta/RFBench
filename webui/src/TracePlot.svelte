@@ -6,9 +6,9 @@
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
   import { cornerRows, frameX, type LimitCorner, type MarkerSetting, type MeasurementHeadline } from "./lib/measure";
-  import { formatQuantity } from "./lib/format";
+  import { commaQuantity } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
-  import type { PlotUnit } from "./lib/plot";
+  import { drawFailing, failingPoints, tickTexts, type PlotUnit } from "./lib/plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";
   import type { Underlay } from "./lib/spectral2d";
@@ -204,9 +204,10 @@
     }
     const grid = plotColor("--uplot-grid", "#c9ccd2");
     const axis_color = plotColor("--uplot-axis", "#5a6068");
+    const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
     const hooks: { drawAxes?: ((u: uPlot) => void)[]; draw?: ((u: uPlot) => void)[]; setScale?: ((u: uPlot, key: string) => void)[] } = {
       drawAxes: [(u) => underlay?.draw(u, plotXUnit)],
-      draw: [drawArt, drawMarkers, drawClip],
+      draw: [drawArt, drawLimits, drawMarkers, drawClip],
     };
     if (onScale !== undefined) {
       // The split plots share the x scale: a zoom of one moves the others, and the window attributes follow the zoom.
@@ -240,10 +241,28 @@
         })),
       ],
       axes: [
-        { label: data.xUnit, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
-        { label: data.series[0]?.unit ?? "", size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
+        { label: data.xUnit, values: ticks, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
+        { label: data.series[0]?.unit ?? "", values: ticks, size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
       ],
     };
+  }
+
+  /** The failing parts of the drawn limit lines, over the lines themselves. */
+  function drawLimits(u: uPlot): void {
+    const failed = unit.data.series.filter((series) => series.failing !== undefined);
+    if (container !== null) {
+      container.dataset.failing = failed.map((series) => series.id).join(",");
+    }
+    const ctx = u.ctx;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
+    ctx.clip();
+    for (const series of failed) {
+      const at = (index: number): [number, number] => [u.valToPos(unit.data.x[index], "x", true), u.valToPos(series.values[index], "y", true)];
+      drawFailing(ctx, at, failingPoints(unit.data.x, series.values, series.failing!), window.devicePixelRatio || 1);
+    }
+    ctx.restore();
   }
 
   /**
@@ -377,7 +396,7 @@
       ctx.fillText(marker.id, cx, cy - 4 * ratio - 1.6 * size);
       // A noise marker carries its density under the point.
       if (marker.noise !== undefined) {
-        ctx.fillText(formatQuantity(marker.noise, `${marker.unit ?? ""}/Hz`, 4), cx, cy + 12 * ratio);
+        ctx.fillText(commaQuantity(marker.noise, `${marker.unit ?? ""}/Hz`, 4), cx, cy + 12 * ratio);
       }
     }
     ctx.restore();

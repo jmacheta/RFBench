@@ -50,3 +50,9 @@ describe("controllerName", () => {
     expect(controllerName(undefined, "c1")).toBe("—");
   });
 });
+
+describe("displayName of a serial cut inside a separator", () => {
+  it("does not start the short serial with the separator", () => {
+    expect(displayName("Simulated VNA", "sim-vna-1", "sim:vna")).toBe("Simulated VNA · vna-1");
+  });
+});

@@ -45,7 +45,7 @@ import type {
 /** The methods of the protocol. */
 export const protocol_methods = {
   "calibration.clear": "CalibrationDialog.svelte",
-  "calibration.detect": null,
+  "calibration.detect": "lib/session.svelte.ts",
   "calibration.load": "CalibrationDialog.svelte",
   "calibration.run": "lib/session.svelte.ts",
   "calibration.save": "CalibrationDialog.svelte",
@@ -83,7 +83,7 @@ export const protocol_events = {
   "device.busy": "lib/session.svelte.ts",
   "device.closed": "lib/session.svelte.ts",
   "device.control": "lib/session.svelte.ts",
-  "device.log": null,
+  "device.log": "lib/session.svelte.ts",
   "device.opening": "Devices.svelte",
   "device.progress": "lib/session.svelte.ts",
   "device.schema": "lib/session.svelte.ts",
@@ -277,11 +277,11 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "limits.lines.id": "MarkersControls.svelte",
   "limits.lines.name": "MeasureControls.svelte",
   "limits.lines.passed": "MeasureControls.svelte",
-  "limits.lines.ranges": null,
+  "limits.lines.ranges": "lib/measure.ts",
   "limits.lines.reason": "MarkersControls.svelte",
   "limits.lines.unit": "MarkersControls.svelte",
   "limits.lines.worst_margin": "lib/measure.ts",
-  "limits.lines.worst_x": null,
+  "limits.lines.worst_x": "lib/measure.ts",
   "limits.passed": "MeasureControls.svelte",
   markers: "MarkersControls.svelte",
   "markers.bandwidth": "MeasureControls.svelte",
@@ -289,9 +289,9 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "markers.dx": "lib/measure.ts",
   "markers.dy": "lib/measure.ts",
   "markers.formats": "lib/measure.ts",
-  "markers.formats.b": null,
+  "markers.formats.b": "lib/measure.ts",
   "markers.formats.delay": "MeasureControls.svelte",
-  "markers.formats.g": null,
+  "markers.formats.g": "lib/measure.ts",
   "markers.formats.im": "lib/measure.ts",
   "markers.formats.logmag": "MeasureControls.svelte",
   "markers.formats.mag": "lib/measure.ts",
@@ -300,8 +300,8 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "markers.formats.rl": "lib/measure.ts",
   "markers.formats.swr": "VnaPlot.svelte",
   "markers.formats.unwrap": "VnaPlot.svelte",
-  "markers.formats.y_mag": null,
-  "markers.formats.z_mag": null,
+  "markers.formats.y_mag": "lib/measure.ts",
+  "markers.formats.z_mag": "lib/measure.ts",
   "markers.formats.z_r": "lib/measure.ts",
   "markers.formats.z_x": "lib/measure.ts",
   "markers.found": "MarkersControls.svelte",
@@ -461,7 +461,8 @@ export class ProtocolError extends Error {
    * @param target the parameter id the error names, when it has one
    */
   constructor(code: string, message: string, target?: string) {
-    super(message);
+    // The server names a controlling client by its id, which means nothing to a user.
+    super(message.replace(/(controlled by )c\d+\b/, "$1another client"));
     this.name = "ProtocolError";
     this.code = code;
     this.target = target;

@@ -4,7 +4,7 @@
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
   import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, overlaySelection, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { mayWrite, measureOfFrame, measurementArt, measurementHeadline, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
+  import { mayWrite, measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
   import PlotMenu from "./PlotMenu.svelte";
@@ -215,7 +215,8 @@
         }
         const entry = header?.limits?.lines.find((candidate) => candidate.id === line.id);
         const stroke = entry?.passed === true ? "#2f9e44" : entry?.passed === false ? "#e03131" : "#5a6068";
-        return [{ id: `line:${line.id}`, unit: data.series[0]?.unit ?? "", values: Float64Array.from(sampleLimitLine(line, data.x, data.xUnit, shift.x, shift.y)), dashed: true, stroke }];
+        const failing = failingOf(entry, data.xUnit);
+        return [{ id: `line:${line.id}`, unit: data.series[0]?.unit ?? "", values: Float64Array.from(sampleLimitLine(line, data.x, data.xUnit, shift.x, shift.y)), dashed: true, stroke, failing }];
       });
 
     /** The drawn memories' names at their line's last point of a unit's data; a memory without a line has none. */

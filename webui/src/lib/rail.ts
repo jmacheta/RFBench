@@ -3,6 +3,7 @@
  * calibration state and the run state). Pure functions, no Svelte.
  */
 
+import { commaDecimals } from "./format";
 import type { OpenDevice } from "./devices";
 import type { Tile } from "./layout";
 import { calibrationChipText } from "./calibration";
@@ -90,7 +91,7 @@ export function stateChips(schema: SchemaJson | null, values: Record<string, Jso
   if (calibration !== undefined) {
     const value = values[calibration.id];
     const { text, active } = calibrationChipText(value, uncalibrated);
-    chips.push({ id: "correction", label: text, cal: active, title: typeof value === "string" && value !== "None" ? value : "No calibration" });
+    chips.push({ id: "correction", label: text, cal: active, title: typeof value === "string" && value !== "None" ? commaDecimals(value) : "No calibration" });
   } else if (transducerState !== undefined) {
     const on = parameters.some((parameter: SchemaParameter) => parameter.tag === "correction.transducer" && parameter.id.endsWith(".state") && values[parameter.id] === true);
     chips.push({ id: "correction", label: on ? "correction on" : "no correction", cal: on });

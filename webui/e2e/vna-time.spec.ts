@@ -114,9 +114,9 @@ async function centreDb(page: Page): Promise<number> {
   expect(box).not.toBeNull();
   await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
   const text = (await tile(page, 1).locator("[data-readout]").textContent()) ?? "";
-  // The readout line writes a value with `toFixed(2)`, so its decimal point is a point, not the corner's comma.
-  const found = /(-?\d+(?:\.\d+)?) dB/.exec(text);
-  return found === null ? Number.NaN : Number(found[1]);
+  // The readout writes a decimal comma and U+2212 for a minus.
+  const found = /([−-]?\d+(?:,\d+)?) dB/.exec(text);
+  return found === null ? Number.NaN : Number(found[1].replace(",", ".").replace("−", "-"));
 }
 
 test("the band-pass time domain of a harmonic grid peaks at the DUT's delay and a gate around it leaves the pass band", async ({ page }) => {

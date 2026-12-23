@@ -4,16 +4,16 @@
   import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { axisScale, axisValues, isStale, plotProvenance, scaleFrequency } from "./lib/plot";
+  import { axisScale, axisValues, drawFailing, failingPoints, isStale, plotProvenance, scaleFrequency, tickTexts, type Failing } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
-  import { cornerRows, frameX, mayWrite, measureOfFrame, placeMarker, plotX, sampleLimitLine, sameAxis, speed_of_light, timeDomainNotice, worstLimit, writableParameter, type MeasureHeader, type TimeDomainReadout } from "./lib/measure";
+  import { cornerRows, failingOf, frameX, mayWrite, measureOfFrame, placeMarker, plotX, sampleLimitLine, sameAxis, speed_of_light, timeDomainNotice, worstLimit, writableParameter, type MeasureHeader, type TimeDomainReadout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
-  import { commaNumber, formatQuantity } from "./lib/format";
+  import { commaNumber, commaQuantity } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -102,7 +102,7 @@
   let showProvenance = $state(false);
   let markerPoints: { id: string; x: number }[] = [];
   // The drawn limit lines and ripple brackets of the view's format, rebuilt with every frame.
-  let limitArt: { id: string; values: number[]; color: string }[] = [];
+  let limitArt: { id: string; values: number[]; color: string; failing?: Failing }[] = [];
   let rippleArt: { id: string; label: string; bands: { from: number; to: number; passed: boolean | null }[] }[] = [];
   // The time domain view's gate interval and fault marks, rebuilt with every frame.
   let gateArt: GateArt | null = null;
@@ -546,7 +546,7 @@
       const rule = (vf * speed_of_light) / (isTransmission(id) ? 1 : 2);
       for (const fault of list) {
         const x = timeDistance ? fault.distance : fault.distance / rule;
-        marks.push({ x, label: formatQuantity(x, xUnit, 4) });
+        marks.push({ x, label: commaQuantity(x, xUnit, 4) });
       }
     }
     return marks;
@@ -694,13 +694,13 @@
    *
    * @return the lines
    */
-  function limitArtOf(current: DecodedFrame): { id: string; values: number[]; color: string }[] {
+  function limitArtOf(current: DecodedFrame): typeof limitArt {
     const wanted = limitFormatOf(format);
     if (wanted === "") {
       return [];
     }
     const header = measureOfFrame(current);
-    const out: { id: string; values: number[]; color: string }[] = [];
+    const out: typeof limitArt = [];
     for (const line of measure.of(streamId).limits ?? []) {
       if (line.relative === true || (line.format ?? "logmag") !== wanted || !measure.lineShown(streamId, line.id)) {
         continue;
@@ -713,6 +713,7 @@
       const entry = header?.limits?.lines.find((candidate) => candidate.id === line.id);
       out.push({
         id: line.id,
+        failing: failingOf(entry, xUnit),
         values: format === "delay" ? values.map((value) => value * 1e9) : values,
         color: entry?.passed === true ? "#2f9e44" : entry?.passed === false ? "#e03131" : "#5a6068",
       });
@@ -788,19 +789,20 @@
     };
     const yUnit = lines.find((line) => line.scale === "y")?.unit ?? "";
     // The time domain view labels its x axis with the display prefix and renders the ticks in it; every other view
-    // labels it with the frame's unit and lets uPlot format the ticks.
-    const xAxis: uPlot.Axis = { label: format === "time" ? timeAxisScale.unit : xUnit, grid: { stroke: grid }, ticks: { stroke: axisColor }, stroke: axisColor };
+    // labels it with the frame's unit and ticks in it.
+    const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
+    const xAxis: uPlot.Axis = { label: format === "time" ? timeAxisScale.unit : xUnit, grid: { stroke: grid }, ticks: { stroke: axisColor }, stroke: axisColor, values: ticks };
     if (format === "time") {
       xAxis.values = (_u: uPlot, splits: number[]) => splits.map((value) => timeTick(value));
     }
     const axes: uPlot.Axis[] = [
       xAxis,
-      { scale: "y", label: format === "vswr" ? "VSWR" : yUnit, size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axisColor }, stroke: axisColor },
+      { scale: "y", values: ticks, label: format === "vswr" ? "VSWR" : yUnit, size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axisColor }, stroke: axisColor },
     ];
     const scales: uPlot.Scales = { x: { time: false }, y: { range: rangeOf("y") } };
     if (format === "magphase") {
       scales.y2 = { range: rangeOf("y2") };
-      axes.push({ scale: "y2", side: 1, label: "°", size: plot_axis_size, labelSize: plot_label_size, grid: { show: false }, ticks: { stroke: axisColor }, stroke: axisColor });
+      axes.push({ scale: "y2", values: ticks, side: 1, label: "°", size: plot_axis_size, labelSize: plot_label_size, grid: { show: false }, ticks: { stroke: axisColor }, stroke: axisColor });
     }
     const drawn = [...lines, ...memoryLines];
     return {
@@ -879,6 +881,10 @@
         }
       }
       ctx.stroke();
+      if (line.failing !== undefined) {
+        const at = (index: number): [number, number] => [u.valToPos(xValues[index], "x", true), u.valToPos(line.values[index], "y", true)];
+        drawFailing(ctx, at, failingPoints(xValues, line.values, line.failing), ratio);
+      }
     }
     ctx.restore();
   }
@@ -1009,9 +1015,9 @@
     }
     const parts = lines.map((line) => {
       const value = line.values[index];
-      return `${line.label} ${Number.isFinite(value) ? value.toFixed(2) : "∞"}${line.unit === "" ? "" : ` ${line.unit}`}`;
+      return `${line.label} ${Number.isFinite(value) ? commaNumber(value.toFixed(2)) : "∞"}${line.unit === "" ? "" : ` ${line.unit}`}`;
     });
-    return [formatQuantity(xValues[index], xUnit, 6), ...parts].join("  ");
+    return [commaQuantity(xValues[index], xUnit, 6), ...parts].join("  ");
   }
 </script>
 

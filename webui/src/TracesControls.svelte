@@ -799,7 +799,6 @@
                     <option value={choice.id}>{choice.label || choice.id}</option>
                   {/each}
                 </select>
-                <span class="unitcol"></span>
               {/if}
               {@const detector = inForce(own.detector, session.values, schema?.parameters ?? []) ? own.detector : undefined}
               {#if detector !== undefined}
@@ -817,7 +816,6 @@
                     <option value={choice.id}>{choice.label || choice.id}</option>
                   {/each}
                 </select>
-                <span class="unitcol"></span>
               {/if}
               {@const count = inForce(own.count, session.values, schema?.parameters ?? []) ? own.count : undefined}
               {#if count !== undefined}
@@ -863,7 +861,6 @@
                   <option value={mode.id}>{mode.label}</option>
                 {/each}
               </select>
-              <span class="unitcol"></span>
               {#if trace.mode === "average"}
                 <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-count`}>Average count</label></div>
                 <input
@@ -889,7 +886,6 @@
                   <option value={channel}>{channel}</option>
                 {/each}
               </select>
-              <span class="unitcol"></span>
               {#if processing}
               <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-math`}>Math</label></div>
               <select
@@ -907,7 +903,6 @@
                   <option value={option.value}>{option.label}</option>
                 {/each}
               </select>
-              <span class="unitcol"></span>
               {#if mathKind(trace.math ?? "") === "sub" || mathKind(trace.math ?? "") === "add"}
                 <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-target`}>Target</label></div>
                 <select
@@ -923,7 +918,6 @@
                     {/if}
                   {/each}
                 </select>
-                <span class="unitcol"></span>
               {:else if mathKind(trace.math ?? "") === "mem"}
                 <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-slot`}>Memory</label></div>
                 <select
@@ -937,7 +931,6 @@
                     <option value={slot}>{slot}</option>
                   {/each}
                 </select>
-                <span class="unitcol"></span>
               {/if}
               {/if}
             {/if}

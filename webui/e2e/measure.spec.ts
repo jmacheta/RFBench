@@ -238,7 +238,7 @@ test("the Measure chip computes the channel power and its value is visible", asy
   await expect(page.getByLabel("Stop of the measurement")).toBeVisible();
   // The result: a number in the channel's unit, not a dash, once a frame has arrived.
   const value = page.locator('[data-testid="measurement-value"]');
-  await expect(value).not.toHaveText("—");
+  await expect(value).not.toHaveText(/^(—|waiting for a sweep)$/);
   const shown = Number.parseFloat(((((await value.textContent()) ?? "").replaceAll(",", "."))).replaceAll("−", "-"));
   expect(Number.isFinite(shown)).toBe(true);
   expect(shown).toBeLessThan(-20); // the window's power: the tone dominates, but it is nowhere near 0 dBm

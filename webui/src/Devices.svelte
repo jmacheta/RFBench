@@ -33,7 +33,9 @@
 
   let discovered = $state<FoundDevice[] | null>(null);
   let openDevices = $state<OpenDevice[]>([]);
+  // A refused open or close; it stays until the next open or close, unlike the error of a discovery round.
   let error = $state<string | null>(null);
+  let discoveryError = $state<string | null>(null);
   let busy = $state(false);
   // An open request in flight; the Open buttons stay disabled until it answers so a double click sends one open.
   let opening = $state(false);
@@ -52,13 +54,14 @@
     openDevices = result.devices;
   };
 
-  /** One discovery round; the server gives it a 5 s deadline. */
+  /** One discovery round; the server gives it a 5 s deadline. The open devices and who controls them are read with it. */
   const discoverOnce = async (): Promise<void> => {
     busy = true;
-    error = null;
     try {
       const result = await client.request<{ devices: FoundDevice[] }>("devices.discover");
       discovered = result.devices;
+      await listOpen();
+      discoveryError = null;
     } finally {
       busy = false;
     }
@@ -98,13 +101,17 @@
   const controllerOf = (address: string): string =>
     controllerName(openDevices.find((entry) => entry.address === address)?.controller, clientId);
 
+  /** The other addresses discovery found for the same instrument, one over the network and one over USB. */
+  const alsoAt = (found: FoundDevice): string[] =>
+    (discovered ?? []).filter((other) => found.serial && other.serial === found.serial && other.label === found.label && other.address !== found.address).map((other) => other.address);
+
   // `devices.list` carries the label and serial of each open device, so a row needs no discovery round to be named.
   const nameOf = (entry: OpenDevice): string => displayName(entry.label, entry.serial, entry.address);
 
   onMount(() => {
     // The open devices are listed whatever discovery does, so a failed round still shows them.
     listOpen().catch((reason: unknown) => {
-      error = errorMessage(reason);
+      discoveryError = errorMessage(reason);
     });
     // Discovery runs on its own while the list is shown; leaving the page stops it.
     const stop = scheduleDiscovery(
@@ -113,7 +120,7 @@
         updatedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
       },
       (reason) => {
-        error = errorMessage(reason);
+        discoveryError = errorMessage(reason);
       },
     );
     const offClosed = client.on("device.closed", (params) => {
@@ -145,6 +152,9 @@
   <h2>Devices</h2>
   {#if error !== null}
     <p role="alert">{error}</p>
+  {/if}
+  {#if discoveryError !== null}
+    <p role="alert">{discoveryError}</p>
   {/if}
   {#if closedNotice !== ""}
     <p role="alert">{closedNotice}</p>
@@ -195,6 +205,9 @@
           <td>
             <span class="device-name">{displayName(device.label, device.serial, device.address)}</span>
             <span class="device-detail">{device.address}</span>
+            {#if alsoAt(device).length > 0}
+              <span class="device-detail">same device as {alsoAt(device).join(", ")}</span>
+            {/if}
           </td>
           <td>{device.in_use ? "yes" : "no"}</td>
           <td>{controllerOf(device.address)}</td>

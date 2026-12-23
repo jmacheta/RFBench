@@ -397,6 +397,7 @@
 
 <style>
   .tile {
+    container-type: inline-size;
     flex: 1;
     min-width: 0;
     min-height: 0;
@@ -491,7 +492,7 @@
   .thead select {
     padding: 0.05rem 0.2rem;
     font-size: 0.9em;
-    min-width: 0;
+    min-width: 6.5rem;
     max-width: 11rem;
   }
   /* The device list: a button wide enough for the instrument name, an ellipsis for a longer one and its full name on
@@ -560,6 +561,12 @@
   }
   .spacer {
     margin-left: auto;
+  }
+  /* A narrow tile: the header takes a second line instead of squeezing the view select to its arrow. */
+  @container (max-width: 30rem) {
+    .thead {
+      flex-wrap: wrap;
+    }
   }
   .tile-body {
     flex: 1;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { axisScale, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
+import { axisScale, failingPoints, tickTexts, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
@@ -228,5 +228,26 @@ describe("axisScale", () => {
 
   it("passes any other unit through unscaled", () => {
     expect(axisScale(Float64Array.from([0, 2.45e9]), "Hz")).toEqual({ factor: 1, unit: "Hz" });
+  });
+});
+
+describe("tickTexts", () => {
+  it("shows the decimals the step needs, so neighbouring ticks differ", () => {
+    expect(tickTexts([0.998, 0.9985, 0.999], 0.0005)).toEqual(["0,9980", "0,9985", "0,9990"]);
+    expect(tickTexts([-100, -80], 20)).toEqual(["-100", "-80"].map((text) => text.replace("-", "−")));
+    expect(tickTexts([0, 0.25], 0.25)).toEqual(["0,00", "0,25"]);
+  });
+});
+
+describe("failingPoints", () => {
+  const xs = [0, 1, 2, 3, 4];
+  const line = [NaN, -10, -10, -10, -10];
+
+  it("takes the points of each failing range and the point at the worst margin", () => {
+    expect(failingPoints(xs, line, { ranges: [[2, 3]], worst: 3.2 })).toEqual({ runs: [[2, 3]], worst: 3 });
+  });
+
+  it("marks the nearest drawn point of a range that holds none", () => {
+    expect(failingPoints(xs, line, { ranges: [[1.4, 1.4], [0, 0]], worst: null })).toEqual({ runs: [[1], [1]], worst: null });
   });
 });

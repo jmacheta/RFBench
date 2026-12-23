@@ -568,7 +568,7 @@
       "choices": [
         {
           "id": "off",
-          "label": "Off",
+          "label": "Clear/write",
           "tag_value": ""
         },
         {

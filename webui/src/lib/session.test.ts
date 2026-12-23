@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ProtocolClient } from "./protocol";
+import { actionModel } from "./panel";
 import { SessionPool } from "./session.svelte";
 
 /** A client that records its requests and lets a test send events. */
@@ -207,5 +208,27 @@ describe("SessionPool", () => {
     const running = session.calibration!.operation!;
     emit("operation.done", { operation: running, error: { code: "cancelled", message: "" }, restore_problem: "no answer" });
     expect(session.operationStatus?.text).toBe("cancelled; the devices were not put back: no answer");
+  });
+});
+
+describe("an action's result", () => {
+  it("is named by the action's labels and units", async () => {
+    const { client, emit } = fakeClient();
+    const session = new SessionPool(client, "me").acquire("d1");
+    const action = actionModel({ id: "count", label: "Counter", results: [{ id: "frequency", label: "Frequency", unit: "Hz" }] });
+    await session.runAction(action);
+    emit("operation.done", { operation: "o1", result: { frequency: 100e6 } });
+    expect(session.operationStatus).toEqual({ label: "Counter", text: "Frequency: 100 MHz", error: false });
+  });
+
+  it("keeps the device's last log lines", () => {
+    const { client, emit } = fakeClient();
+    const session = new SessionPool(client, "me").acquire("d1");
+    for (let line = 0; line < 25; ++line) {
+      emit("device.log", { device: "d1", level: "info", message: `line ${line}` });
+    }
+    emit("device.log", { device: "d2", level: "info", message: "other" });
+    expect(session.log).toHaveLength(20);
+    expect(session.log.at(-1)?.message).toBe("line 24");
   });
 });

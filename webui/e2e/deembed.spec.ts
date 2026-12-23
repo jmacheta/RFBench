@@ -56,7 +56,7 @@ test("a fixture and a port extension are applied to the VNA's data and named in 
   await delay.fill("100 ps");
   await delay.press("Enter");
   await page.getByTestId("deembed").getByText("Port extension").click();
-  await expect(page.getByLabel("Port 1 length")).toHaveValue("0.0299792");
+  await expect(page.getByLabel("Port 1 length")).toHaveValue("0,0299792");
   const button = page.getByRole("button", { name: /Export Touchstone/ }).first();
   await expect(button).toHaveText("S2P");
   await expect

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { traceStreams } from "./lib/rendered";
   import { commaNumber, formatParts, formatSI, parseQuantity } from "./lib/format";
-  import { distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
+  import { addLimitPoint, distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
   import {
     defaultMeasurement,
     limitSummary,
@@ -331,7 +331,7 @@
   function extensionText(port: 1 | 2, key: (typeof extension_fields)[number]["key"], unit: string): string {
     const value = extension.ports[port - 1][key] ?? (key === "loss_hz" ? 1e9 : 0);
     if (unit === "dB") {
-      return `${value} dB`;
+      return `${commaNumber(value)} dB`;
     }
     const parts = formatSI(value, unit);
     return `${parts.mantissa} ${parts.unit}`;
@@ -541,7 +541,7 @@
         {/if}
       {/if}
       <div class="lab"><span>{chosen.label}</span></div>
-      <span class="box roval rowval" data-testid="measurement-value">{measurementValue(result)}</span>
+      <span class="box roval rowval" data-testid="measurement-value">{result === null ? "waiting for a sweep" : measurementValue(result)}</span>
       {#if result !== null && result.warnings.length > 0}
         <span class="message">{result.warnings.join("; ")}</span>
       {/if}
@@ -746,8 +746,7 @@
                     class="full"
                     aria-label={`Add a point to ${line.id}`}
                     onclick={() => {
-                      const last = line.points[line.points.length - 1];
-                      measure.patchLimitLine(stream, line.id, { points: [...line.points, { x: (last?.x ?? 0) + 1, y: last?.y ?? 0 }] });
+                      measure.patchLimitLine(stream, line.id, { points: addLimitPoint(line.points, ...windowEdges()) });
                     }}
                   >
                     + Add point
@@ -817,7 +816,7 @@
                 inputmode="decimal"
                 id={`${session.deviceId}-ext-${port}-length`}
                 aria-label={`Port ${port} length`}
-                value={String(Number(distanceOfSeconds(delay, vf, false).toPrecision(6)))}
+                value={commaNumber(Number(distanceOfSeconds(delay, vf, false).toPrecision(6)))}
                 onchange={(event) => commitLength(port, event.currentTarget.value, String(vf))}
               />
               <div class="lab"><label for={`${session.deviceId}-ext-${port}-vf`}>P{port} vel. factor</label></div>
@@ -827,7 +826,7 @@
                 inputmode="decimal"
                 id={`${session.deviceId}-ext-${port}-vf`}
                 aria-label={`Port ${port} velocity factor`}
-                value={String(vf)}
+                value={commaNumber(vf)}
                 onchange={(event) => {
                   const next = Number(event.currentTarget.value.replace(",", "."));
                   if (next > 0 && next <= 1) {
@@ -843,7 +842,7 @@
             </div>
           {/each}
           {#if maxDelay !== null}
-            <p class="twarn" data-testid="max-delay">The fit is unambiguous up to a delay of {formatSI(maxDelay, "s")} at this point spacing.</p>
+            <p class="twarn" data-testid="max-delay">The fit is unambiguous up to a delay of {formatSI(maxDelay, "s").mantissa} {formatSI(maxDelay, "s").unit} at this point spacing.</p>
           {/if}
           {#each port_numbers as port (port)}
             {#each fixtures as fixture, index (index)}

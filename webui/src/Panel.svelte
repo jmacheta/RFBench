@@ -1,6 +1,6 @@
 <script lang="ts">
   import Parameter from "./Parameter.svelte";
-  import { chips } from "./lib/groups";
+  import { chips, chipSections } from "./lib/groups";
   import { inForce } from "./lib/rendered";
   import { buildPanel, type ActionModel, type JsonValue, type ParameterModel, type SchemaJson, type SectionModel } from "./lib/panel";
   import type { ProtocolClient } from "./lib/protocol";
@@ -58,10 +58,17 @@
 
   // The schema parameter of one id, for the transducer sub-heading.
   const schemaParams = $derived(new Map((schema?.parameters ?? []).map((parameter) => [parameter.id, parameter])));
+  // An auto switch has no model of its own: its target draws it.
+  const drawn = $derived(
+    (open?.parameterIds ?? []).filter((id) => models.parameters.has(id) && inForce(schemaParams.get(id), values, schema?.parameters ?? [])),
+  );
+  const sections = $derived(schema === null || openGroup === null ? [] : chipSections(schema, openGroup, drawn));
   // The Transducers parameters sit in the Amplitude chip under their own sub-heading.
   const transducerSubhead = $derived(
-    open?.parameterIds.find((id) => (schemaParams.get(id)?.tag ?? "").startsWith("correction.transducer")) ?? null,
+    drawn.find((id) => (schemaParams.get(id)?.tag ?? "").startsWith("correction.transducer")) ?? null,
   );
+  // The table a group of many tables shows.
+  let pickedTable = $state("");
 
   let dialogEl = $state<HTMLDialogElement | null>(null);
   let pendingAction = $state<ActionModel | null>(null);
@@ -81,24 +88,42 @@
   }
 </script>
 
+{#snippet row(id: string)}
+  {@const parameter = models.parameters.get(id)!}
+  <Parameter
+    {client}
+    deviceId={deviceId}
+    {parameter}
+    value={values[parameter.id]}
+    autoValue={parameter.auto === null ? undefined : values[parameter.auto.id]}
+    writable={hasControl}
+    onSettingsSequence={onSettingsSequence}
+  />
+{/snippet}
+
 {#if open !== null}
   <div class="chip-panel">
-    {#each open.parameterIds as id (id)}
-      <!-- An auto switch has no model of its own: its target draws it. -->
-      {@const parameter = models.parameters.get(id)}
-      {#if parameter !== undefined && inForce(schemaParams.get(id), values, schema?.parameters ?? [])}
-        {#if id === transducerSubhead}
-          <div class="subhead">Transducers</div>
-        {/if}
-        <Parameter
-          {client}
-          deviceId={deviceId}
-          {parameter}
-          value={values[parameter.id]}
-          autoValue={parameter.auto === null ? undefined : values[parameter.auto.id]}
-          writable={hasControl}
-          onSettingsSequence={onSettingsSequence}
-        />
+    {#each sections as section, at (at)}
+      {#if section.label !== ""}
+        <div class="subhead">{section.label}</div>
+      {/if}
+      {#if section.tables}
+        {@const picked = section.ids.includes(pickedTable) ? pickedTable : section.ids[0]}
+        <select class="pick" aria-label="{section.label || "Table"} shown" value={picked} onchange={(event) => (pickedTable = event.currentTarget.value)}>
+          {#each section.ids as id (id)}
+            <option value={id}>{models.parameters.get(id)?.label}</option>
+          {/each}
+        </select>
+        {#key picked}
+          {@render row(picked)}
+        {/key}
+      {:else}
+        {#each section.ids as id (id)}
+          {#if id === transducerSubhead}
+            <div class="subhead">Transducers</div>
+          {/if}
+          {@render row(id)}
+        {/each}
       {/if}
     {/each}
     {#each open.actionIds as id (id)}
@@ -134,6 +159,9 @@
     display: flex;
     flex-direction: column;
     gap: 0.1rem;
+  }
+  .pick {
+    align-self: start;
   }
   .subhead {
     font-size: 0.76em;

@@ -5,7 +5,7 @@
  */
 
 import { levelRange, niceRange, type Range } from "./axis";
-import { formatQuantity, formatValue } from "./format";
+import { commaNumber, formatQuantity, formatValue } from "./format";
 import type { MeasureHeader, MeasurementArt, Readout } from "./measure";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
@@ -19,6 +19,13 @@ export interface PlotSeries {
   dashed?: boolean;
   color?: number; // the trace colour slot, 1–6; unset cycles the colours by position
   stroke?: string; // an explicit stroke colour, for the limit lines whose colour is their verdict
+  failing?: Failing; // where the trace fails a limit line
+}
+
+/** Where a trace fails a limit line, in the plot's x unit: the failing x ranges and the x of the worst margin. */
+export interface Failing {
+  ranges: [number, number][];
+  worst: number | null;
 }
 
 /** The plot data of one frame: the x values with their unit, and one series per channel. */
@@ -378,4 +385,79 @@ export function defaultLevelAxis(data: PlotData): Range | null {
   // A spectrum's first sweep may hold only noise: it stands near the bottom, the room above is for the signals.
   const range = levelRange(min, max, 0);
   return { min: range.min, max: Math.max(range.max, range.min + 100) };
+}
+
+/**
+ * The failing parts of a drawn limit line: per failing range the indices of the line's points in it — the one nearest
+ * to the range when the grid has none inside — and the index of the point at the worst margin.
+ *
+ * @param xs the line's x values, ascending
+ * @param values the line's y values, NaN where it does not reach
+ * @param failing the server's ranges and worst x, in the unit of `xs`
+ *
+ * @return the runs of point indices and the worst point's index, null without one
+ */
+export function failingPoints(xs: ArrayLike<number>, values: ArrayLike<number>, failing: Failing): { runs: number[][]; worst: number | null } {
+  const drawn = Array.from({ length: xs.length }, (_, index) => index).filter((index) => Number.isFinite(values[index]));
+  const nearest = (x: number): number | null =>
+    drawn.reduce<number | null>((best, index) => (best === null || Math.abs(xs[index] - x) < Math.abs(xs[best] - x) ? index : best), null);
+  const runs = failing.ranges.map(([from, to]) => {
+    const inside = drawn.filter((index) => xs[index] >= from && xs[index] <= to);
+    const fallback = nearest((from + to) / 2);
+    return inside.length > 0 || fallback === null ? inside : [fallback];
+  });
+  return { runs, worst: failing.worst === null ? null : nearest(failing.worst) };
+}
+
+/**
+ * Paints the failing parts of a limit line thick over it, and a diamond at the worst margin.
+ *
+ * @param ctx the plot's canvas context, already clipped to the plot area or not
+ * @param at the canvas point of one line point
+ * @param points what {@link failingPoints} returns
+ * @param ratio the device pixel ratio
+ */
+export function drawFailing(ctx: CanvasRenderingContext2D, at: (index: number) => [number, number], points: { runs: number[][]; worst: number | null }, ratio: number): void {
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = ctx.fillStyle = "#e03131";
+  ctx.lineWidth = 4 * ratio;
+  ctx.lineCap = "round";
+  for (const run of points.runs) {
+    if (run.length === 0) {
+      continue;
+    }
+    ctx.beginPath();
+    ctx.moveTo(...at(run[0]));
+    run.forEach((index) => ctx.lineTo(...at(index)));
+    ctx.stroke();
+  }
+  if (points.worst !== null) {
+    const [x, y] = at(points.worst);
+    const size = 6 * ratio;
+    ctx.beginPath();
+    ctx.moveTo(x, y - size);
+    ctx.lineTo(x + size, y);
+    ctx.lineTo(x, y + size);
+    ctx.lineTo(x - size, y);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * The tick labels of an axis with the decimals its step needs, so neighbouring ticks never read the same.
+ *
+ * @param splits the tick values
+ * @param step the distance between two ticks
+ *
+ * @return the labels, with the decimal comma
+ */
+export function tickTexts(splits: number[], step: number): string[] {
+  let decimals = 0;
+  // A step such as 0.25 needs two decimals; the tolerance absorbs the binary rounding of 0.1.
+  while (decimals < 12 && Math.abs(step * 10 ** decimals - Math.round(step * 10 ** decimals)) > 1e-6) {
+    ++decimals;
+  }
+  return splits.map((value) => commaNumber(value.toFixed(decimals)));
 }

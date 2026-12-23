@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { chip_order, chips } from "./groups";
+import { chip_order, chipSections, chips } from "./groups";
 import type { SchemaJson } from "./panel";
 
 /**
@@ -191,5 +191,25 @@ describe("trace parameters of a stream without trace channels", () => {
       streams: [{ id: "s_parameters", channels: ["s11", "s21"] }],
     } as unknown as SchemaJson;
     expect(chips(schema).find((chip) => chip.id === "sweep")?.parameterIds).toEqual(["trace[1].average_count"]);
+  });
+});
+
+describe("chipSections", () => {
+  const table = (id: string) => ({ id, group: "coefficients", type: "table", access: "read" });
+  const schema: SchemaJson = {
+    groups: [{ id: "setup", label: "Setup" }, { id: "ports", label: "Ports" }, { id: "coefficients", label: "Coefficients" }],
+    parameters: [{ id: "a", group: "setup" }, { id: "p1", group: "ports" }, { id: "b" }, { id: "p2", group: "ports" }, table("t1"), table("t2"), table("t3")],
+  };
+
+  it("puts the chip's own parameters first and every other group under its label", () => {
+    expect(chipSections(schema, "setup", ["a", "p1", "b", "p2"])).toEqual([
+      { label: "", ids: ["a", "b"], tables: false },
+      { label: "Ports", ids: ["p1", "p2"], tables: false },
+    ]);
+  });
+
+  it("draws more than two tables of a group as one selectable table", () => {
+    expect(chipSections(schema, "setup", ["t1", "t2", "t3"])).toEqual([{ label: "Coefficients", ids: ["t1", "t2", "t3"], tables: true }]);
+    expect(chipSections(schema, "setup", ["t1", "t2"])[0].tables).toBe(false);
   });
 });
