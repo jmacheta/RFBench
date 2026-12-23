@@ -151,6 +151,7 @@ words:
 - dlsym
 - docdir
 - dokumenty
+- dpkg
 - dref
 - drogon
 - duam
@@ -175,6 +176,7 @@ words:
 - flipx
 - flipy
 - fmax
+- fpass
 - fprofile
 - framereceived
 - framesent
@@ -207,6 +209,7 @@ words:
 - gpson
 - gpspoll
 - graphviz
+- grecord
 - hann
 - hdevinfo
 - hdlc

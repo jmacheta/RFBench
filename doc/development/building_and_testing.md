@@ -69,6 +69,33 @@ then `gcovr -r . --object-directory build/native-linux-coverage --exclude 'build
 The test preset leaves out the frame-rate test of measure, whose limit an instrumented build misses.
 The HTML report lands in `build/coverage/index.html`; the web UI is measured by `npx vitest run --coverage --coverage.include='src/**'` from `webui/` (every source file counts, not only the loaded ones); the report lands in `webui/coverage/` (git-ignored).
 
+## Mutation testing
+
+A run changes the code (a comparison, a boundary, an arithmetic operator, a removed call) and reports the changes no test
+notices. It takes minutes, so it is run by hand when the tests of a covered file change, or before a release, not on each push.
+
+C++ (`measure/src`, `sdk/device/src`; `mull.yml`) uses [Mull](https://github.com/mull-project/mull/releases) for LLVM 21: the
+packages `Mull-21-*` and `Mull-*` of one release, installed or unpacked (`dpkg-deb -x`) with `MULL` naming the `usr` directory.
+All mutants are built into the binary once:
+
+```sh
+cmake --preset native-linux -B build/mull -DCMAKE_CXX_COMPILER=clang++-21 -DCMAKE_C_COMPILER=clang-21 -DRFBENCH_WEBUI=OFF \
+  "-DCMAKE_CXX_FLAGS=-g -O0 -grecord-command-line -fpass-plugin=$MULL/lib/mull-ir-frontend-21"
+cmake --build build/mull --config Debug --target rfbench_ut_measure rfbench_ut_codec
+GTEST_FAIL_FAST=1 GTEST_FILTER='-*IsTimed*:*FrameRate*' $MULL/bin/mull-runner --timeout 30000 --workers 6 build/mull/Debug/rfbench_ut_measure
+$MULL/bin/mull-runner --workers 6 build/mull/Debug/rfbench_ut_codec
+```
+
+The filter leaves out the timing tests, which the unoptimised build misses. A removed call reported on a line that builds a
+temporary (`x.push_back(T{...})`) is usually the temporary's destructor, which no test can notice.
+
+The web UI (`webui/stryker.config.json`: `measure.ts`, `format.ts`, `panel.ts`) uses StrykerJS, which `package.json` does not
+list; `npm ci` removes it again:
+
+```sh
+cd webui && npm install --no-save @stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0 && npx stryker run
+```
+
 ## Benchmark
 
 `bench/` measures the data path and is neither part of the default build nor a test:
