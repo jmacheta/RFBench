@@ -31,7 +31,7 @@ method is ever sent, layer 2 runs in the local server.
 | `read` | `device.read` with `refresh: true` |
 | `write` | `device.write`, inside a `device.watch` with every stream `none` when the device is not watched |
 | `run`, cancel | `device.run`, `operation.cancel`; `operation.progress` and `operation.done` |
-| `acquire` | `device.watch` with `latest` for trace streams and `all` for `iq` streams; `device.unwatch` when the runner goes idle |
+| `acquire` | `device.watch` with `latest` for trace streams and `all` for `iq` streams (the spectra the other server computes are not in the mirrored schema: the local server computes its own); `device.unwatch` when the runner goes idle |
 | close | `device.close` when this connection's `device.open` opened it, else `device.release_control`; the connection's end releases the watch |
 
 - **Control** is taken at open when it is free and asked for again before every write and action; it is never taken

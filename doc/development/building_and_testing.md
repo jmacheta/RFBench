@@ -77,7 +77,7 @@ build/native-linux/Release/rfbench_bench --seconds 3
 ```
 
 It runs three cases — IQ blocks and a large trace replayed by the bench's own device (a prepared block, so no signal
-generator limits the rate) and the sim's `iq` stream — and prints MB/s, MS/s, frames/s, CPU time and C++ allocations per
+generator limits the rate), the sim's `iq` stream and the spectrum of IQ at 4096 points on one core — and prints MB/s, MS/s, frames/s, CPU time and C++ allocations per
 frame for each stage: the `DeviceRunner` with a consumer in the process, the frame encoder, `SendQueue`, and one and two
 WebSocket clients, the second time with one of them reading slowly. The WebSocket lines count the CPU time and
 allocations of the whole process, the clients included. `dropped` counts the frames missing by `sequence`.

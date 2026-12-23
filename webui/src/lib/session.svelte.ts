@@ -153,6 +153,7 @@ export class DeviceSession {
   private sawControlEvent = false;
   // The server queues an operation's `done` event before its `device.run` answer, so a fast operation can finish before
   // its answer arrives; the ids seen done must not register afterwards.
+  private readonly shownSpectra = new Map<string, number>(); // computed stream id → tiles showing it
   private readonly finished = new Set<string>();
   private readonly frameListeners = new Map<string, Set<(frame: DecodedFrame) => void>>();
   private subscriptions: (() => void)[] = [];
@@ -205,6 +206,47 @@ export class DeviceSession {
     this.openKey = null;
   };
 
+  /**
+   * Sends the delivery mode of every stream: each trace stream of the device "latest", a spectrum the server computes
+   * from IQ only while a tile shows it, every other stream none.
+   */
+  private watchStreams(): void {
+    // A closed device: the session no longer has it open, and the server would refuse the watch.
+    if (this.closed || this.schema === null) {
+      return;
+    }
+    const streams: Record<string, string> = {};
+    for (const stream of this.schema.streams ?? []) {
+      const wanted = stream.source === undefined || (this.shownSpectra.get(stream.id) ?? 0) > 0;
+      streams[stream.id] = (stream.kind ?? "trace") === "trace" && wanted ? "latest" : "none";
+    }
+    this.client.request("device.watch", { device: this.deviceId, streams }).catch((reason: unknown) => {
+      console.error("device.watch failed", reason);
+    });
+  }
+
+  /**
+   * Asks for a computed spectrum while a tile shows it.
+   *
+   * @param stream the computed stream's id
+   *
+   * @return gives the request up again
+   */
+  showSpectrum(stream: string): () => void {
+    const count = this.shownSpectra.get(stream) ?? 0;
+    this.shownSpectra.set(stream, count + 1);
+    if (count === 0) {
+      this.watchStreams();
+    }
+    return () => {
+      const left = (this.shownSpectra.get(stream) ?? 1) - 1;
+      this.shownSpectra.set(stream, left);
+      if (left === 0) {
+        this.watchStreams();
+      }
+    };
+  }
+
   /** Starts watching: subscribes to the device's events and asks the server for its schema, values and frames. */
   start(): void {
     const client = this.client;
@@ -222,18 +264,7 @@ export class DeviceSession {
         }
         this.units = next;
         this.values = Object.fromEntries(Object.entries(this.values).filter(([valueId]) => valueId in next));
-        // Every trace stream gets its frames ("latest"), every other stream none.
-        const streams: Record<string, string> = {};
-        for (const stream of event.schema.streams ?? []) {
-          streams[stream.id] = (stream.kind ?? "trace") === "trace" ? "latest" : "none";
-        }
-        if (this.closed) {
-          // The device closed: the session no longer has it open, and the server would refuse the watch.
-          return;
-        }
-        client.request("device.watch", { device: deviceId, streams }).catch((reason: unknown) => {
-          console.error("device.watch failed", reason);
-        });
+        this.watchStreams();
       }),
       client.on("device.values", (params) => {
         const event = params as ValuesEvent;

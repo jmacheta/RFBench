@@ -302,6 +302,11 @@ Result<Stream> stream_from_json(nlohmann::json const &json) {
   stream.kind = *kind;
   stream.channels = std::move(*channels);
   stream.group = *group;
+  auto const source = field_string(json, "source");
+  if (!source.has_value()) {
+    return std::unexpected(source.error());
+  }
+  stream.source = *source;
   return stream;
 }
 
@@ -392,6 +397,9 @@ nlohmann::json to_json(Schema const &schema) {
     streams.push_back(
         nlohmann::json{{"id", stream.id}, {"label", stream.label}, {"kind", std::string(enum_name(stream.kind))},
                        {"channels", stream.channels}, {"group", stream.group}});
+    if (!stream.source.empty()) {
+      streams.back()["source"] = stream.source;
+    }
   }
   return nlohmann::json{
       {"device_label", schema.device_label},

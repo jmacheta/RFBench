@@ -1,6 +1,6 @@
 # Layer 2: trace processing and markers on the frames of a trace stream, linked into the server. The sources are split
 # by concern: the processing with its settings check, the markers, the measurements, the limit lines, the ripple tables,
-# the VNA formats, the time domain, the input warning, the VNA calibration and the transducer chain.
+# the VNA formats, the time domain, the input warning, the VNA calibration, the transducer chain and the spectrum of IQ.
 project(measure LANGUAGES CXX)
 
 add_library(rfbench_measure STATIC
@@ -14,6 +14,7 @@ add_library(rfbench_measure STATIC
   src/input_warning.cpp
   src/calibration.cpp
   src/transducers.cpp
+  src/spectrum.cpp
 )
 target_include_directories(
   rfbench_measure
@@ -25,11 +26,11 @@ target_link_libraries(rfbench_measure PUBLIC rfbench_device PRIVATE pocketfft)
 # pocketfft's header-only implementation trips GCC's -Wnull-dereference in its blue transform; the warning is a false
 # positive in a header we do not control, so only this source file relaxes it.
 if (NOT MSVC)
-  set_source_files_properties(src/time_domain.cpp PROPERTIES COMPILE_OPTIONS "-Wno-null-dereference")
+  set_source_files_properties(src/time_domain.cpp src/spectrum.cpp PROPERTIES COMPILE_OPTIONS "-Wno-null-dereference")
 endif ()
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_measure tests/ut_measure.cpp tests/ut_calibration.cpp)
+  add_executable(rfbench_ut_measure tests/ut_measure.cpp tests/ut_calibration.cpp tests/ut_spectrum.cpp)
   target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure GTest::gtest_main)
   gtest_discover_tests(rfbench_ut_measure)
 endif ()

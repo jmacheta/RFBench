@@ -310,6 +310,22 @@ describe("MeasureState", () => {
     await state.update("spectrum", { markers: [{ id: "M2", kind: "x", x: 95e6 }] });
     expect(state.active("spectrum")).toBe("M2");
   });
+  it("keeps a marker set while the answer to an earlier change is under way", async () => {
+    const answers: ((answer: unknown) => void)[] = [];
+    const client = {
+      on: () => () => undefined,
+      request: (method: string) => (method === "measure.set" ? new Promise((resolve) => answers.push(resolve)) : Promise.resolve({ devices: [] })),
+    } as unknown as ProtocolClient;
+    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    const first = state.update("spectrum", { markers: addMarker([], "peak") });
+    const second = state.update("spectrum", { markers: addMarker(state.of("spectrum").markers, "x", 95e6) });
+    answers[0]({ markers: [{ id: "M1", kind: "peak" }] });
+    await first;
+    expect(state.of("spectrum").markers.map((marker) => marker.id)).toEqual(["M1", "M2"]);
+    answers[1]({ markers: [{ id: "M1", kind: "peak" }] });
+    await second;
+    expect(state.of("spectrum").markers.map((marker) => marker.id)).toEqual(["M1"]); // the last answer is the server's list
+  });
   it("shares the chosen stream per session", () => {
     const client = { on: () => () => undefined, request: () => Promise.resolve({ devices: [] }) } as unknown as ProtocolClient;
     const pool = new SessionPool(client, "me");

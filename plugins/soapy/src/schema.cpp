@@ -133,7 +133,7 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
     list.push_back(std::move(param));
   }
   {
-    auto param = make("rf.frequency", "Center frequency", "the centre of the received band: the derived LO.", Type::real, "Hz", true, "");
+    auto param = make("rf.frequency", "Center frequency", "the centre of the received band: the derived LO.", Type::real, "Hz", true, "iq.center");
     for (SoapyRange const &range : frequency_range) {
       param.ranges.push_back(Range{.min = range.min, .max = range.max, .step = range.step});
     }
@@ -141,7 +141,7 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
     list.push_back(std::move(param));
   }
   {
-    auto param = make("rf.sample_rate", "Sample rate", "samples per second of the received stream: the derived rate while the auto is on, the fixed setting while it is off.", Type::real, "Hz", true, "");
+    auto param = make("rf.sample_rate", "Sample rate", "samples per second of the received stream: the derived rate while the auto is on, the fixed setting while it is off.", Type::real, "Hz", true, "iq.sample_rate");
     for (SoapyRange const &range : sample_rate_range) {
       param.ranges.push_back(Range{.min = range.min, .max = range.max, .step = range.step});
     }

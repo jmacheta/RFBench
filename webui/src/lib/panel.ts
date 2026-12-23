@@ -69,6 +69,7 @@ export interface SchemaStream {
   kind?: string;
   channels?: string[];
   group?: string;
+  source?: string; // set on a spectrum the server computes from the `iq` stream of this id
 }
 
 /** A schema as the `device.schema` event carries it. */

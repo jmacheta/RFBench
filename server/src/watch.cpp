@@ -47,6 +47,8 @@ void count_frame(FrameStats &stats, steady_time now) {
   stats.acquire_begin = now; // the next frame of the same acquire measures from here
 }
 
+} // namespace
+
 // The `input_warning` header field of one frame's warning.
 nlohmann::json input_warning_json(measure::InputWarning const &warning) {
   return nlohmann::json{{"input_warning",
@@ -54,8 +56,6 @@ nlohmann::json input_warning_json(measure::InputWarning const &warning) {
                           {"level", warning.level},
                           {"max", warning.max}}}};
 }
-
-} // namespace
 
 // A device.values of the values given.
 nlohmann::json DeviceManager::Impl::values_event(DeviceEntry const &entry, device::Values const &values,
@@ -94,7 +94,9 @@ std::map<device::Id, std::string> DeviceManager::Impl::watch_modes(DeviceEntry c
                                                                    nlohmann::json const &params, std::string &why) {
   std::map<device::Id, std::string> modes;
   for (auto const &stream : entry.cache.schema.streams) {
-    modes.emplace(stream.id, stream.kind == device::StreamKind::iq ? std::string{"none"} : std::string{"latest"});
+    // IQ and the spectra computed from it cost bandwidth or time: only on request
+    bool const on_request = stream.kind == device::StreamKind::iq || !stream.source.empty();
+    modes.emplace(stream.id, on_request ? std::string{"none"} : std::string{"latest"});
   }
   auto const streams = params.find("streams");
   if (streams == params.end()) {
@@ -192,6 +194,9 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
   {
     std::scoped_lock const lock{mutex};
     bool const first_schema = !entry.cache.has_schema;
+    measure::add_spectrum_streams(schema);
+    entry.cache.schema_of_iq = std::make_shared<device::Schema const>(schema);
+    entry.cache.spectrum_schema = std::make_shared<device::Schema const>(measure::spectrum_schema(schema));
     entry.cache.schema = std::move(schema);
     entry.cache.has_schema = true;
     merge_values(entry.cache, values, sequence);
@@ -240,6 +245,7 @@ void DeviceManager::Impl::on_acquire_started(DeviceEntry &entry) {
 // One frame is encoded once and its bytes are shared by every client that receives the stream; a client with layer-2
 // settings on it gets its own processed frame instead.
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
+  std::vector<std::shared_ptr<SpectrumJob>> retired; // destroyed, and so joined, after the lock is released
   std::scoped_lock const lock{mutex};
   auto const frame = calibrate_frame(entry, raw);
   if (entry.watchers.empty()) {
@@ -268,6 +274,7 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
     }
     client->second->queue->push_frame(entry.id, frame->stream, std::move(bytes));
   }
+  feed_spectra(entry, frame, retired);
 }
 
 void DeviceManager::Impl::on_busy(DeviceEntry &entry, std::optional<steady_time> until, std::string note) {

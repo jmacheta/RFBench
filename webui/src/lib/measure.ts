@@ -3,7 +3,7 @@
  * `measure` header of a processed frame. Pure functions, no Svelte.
  */
 
-import { commaNumber, formatParts, formatQuantity, formatValue } from "./format";
+import { commaNumber, formatParts, formatQuantity, formatValue, formatSI } from "./format";
 import { type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
 
@@ -349,6 +349,14 @@ export interface StreamSettings {
   delay_aperture_unit?: "pts" | "hz"; // points either side or a frequency span; `pts` by default
   stop_on_fail?: boolean; // a failing frame stops the device's continuous run
   transducers?: TransducerSetting[]; // the transducer chain applied to the trace; none when unset
+  spectrum?: SpectrumSetting; // a computed spectrum stream's FFT settings; unset: the defaults
+}
+
+/** How a computed spectrum is taken from its IQ stream, as `measure.set` takes it; rbw 0 or unset is automatic. */
+export interface SpectrumSetting {
+  rbw?: number;
+  window?: "rectangle" | "hann" | "blackman_harris" | "flat_top";
+  detector?: "average" | "peak";
 }
 
 export type TransducerKind = "loss" | "gain" | "antenna";
@@ -1986,6 +1994,16 @@ function clockOf(frame: DecodedFrame): string {
   return Number.isNaN(time.getTime()) ? "" : time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 }
 
+/** The bin noise bandwidth of a spectrum the server computed from IQ, "" for a device's trace. */
+function rbwOfFft(frame: DecodedFrame): string {
+  const rbw = frame.header.provenance["fft.rbw"];
+  if (typeof rbw !== "number") {
+    return "";
+  }
+  const parts = formatSI(rbw, "Hz");
+  return `RBW ${parts.mantissa} ${parts.unit}`;
+}
+
 /**
  * The compact provenance line under every trace: device, time, sweep, layer-2 state, each shown memory with its time,
  * calibration.
@@ -2003,7 +2021,7 @@ export function provenanceLine(frame: DecodedFrame, schema: SchemaJson, deviceNa
     const clock = clockOf(memory.frame);
     return clock === "" ? memory.slot : `${memory.slot} · ${clock}`;
   });
-  return [deviceName, clockOf(frame), `sweep ${sweep}`, ...measureSegments(measureOfFrame(frame)), ...shown, ...calibrationText(frame, schema)]
+  return [deviceName, clockOf(frame), `sweep ${sweep}`, rbwOfFft(frame), ...measureSegments(measureOfFrame(frame)), ...shown, ...calibrationText(frame, schema)]
     .filter((part) => part !== "")
     .join(" · ");
 }

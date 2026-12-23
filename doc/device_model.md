@@ -96,6 +96,7 @@ struct Stream {
   StreamKind kind = StreamKind::trace;
   std::vector<Id> channels;          // the channels every frame of the stream carries, in this order (§6)
   std::string group;
+  Id source;                         // set by the server only: the `iq` stream a computed spectrum comes from
 };
 
 struct Group { Id id; std::string label; std::string parent; };   // parent "" = top level; display order = schema order
@@ -321,6 +322,7 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `device.max_input_level` | real, dBm | the device's maximum safe input level — the damage level of its data sheet, read-only; layer 2 warns when a frame's level nears it ([measurement](measurement.md#input-warning)) |
 | `device.mode` | choice | the device's mode; a change changes the schema. Option ids: `analyzer` (spectrum analyzer), `network_analyzer` (VNA), `generator`, `iq`, `other` |
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz, real dBm, boolean | signal generator; in a network analyzer mode `generator.level` is the stimulus level of the sweep (no `generator.output`: the stimulus is on while the sweep runs) |
+| `iq.center`, `iq.sample_rate` | real, Hz | the center frequency and the sample rate of the `iq` streams; a device with an `iq` stream carries both and every block has their values in its provenance; layer 2 computes the [spectrum](measurement.md#spectrum-from-iq) from them |
 | `vna.if_bandwidth` | real, Hz | IF bandwidth of a network analyzer sweep |
 | `vna.parameters` | choice | the S-parameters a sweep measures, which also decide which ports transmit; `tag_value` the channel ids joined by `,` (`s11,s21`, `s11,s21,s12,s22`) |
 | `vna.calibration` | text | the active error correction of a network analyzer (the type the device or its software names), `None` without |
@@ -333,7 +335,7 @@ Detector `tag_value`s describe **what the trace data contains**, not the vendor'
 `average_voltage`, `normal` (alternating max/min, Rosenfell), `auto_peak` (positive and negative peak delivered as two
 channels of one frame). The R&S FSH "Auto Peak"
 trace holds positive peaks only, so it maps to `peak`. An option without an equivalent has `tag_value` `vendor:<name>`, as
-has any `spectrum.trace_mode` option outside the list. New tags (VNA, IQ) are added as they are needed.
+has any `spectrum.trace_mode` option outside the list. New tags are added as they are needed. An SDR's gain, antenna and bandwidth carry no tag: no layer-2 function reads them.
 
 **Device traces.** A device that delivers several detector traces — the RSA's `trace[2]`/`trace[3]` (rsa.md §4), the
 sim's `trace[2]` (sim.md) — carries, per channel `trace[n]` (n ≥ 2), the switch `trace[n].enabled` tagged
@@ -380,6 +382,8 @@ plugin carries yet keeps its definition above only.
 | `generator.frequency` | `generator.frequency` | Frequency | Hz | yes |
 | `generator.level` | `generator.level` | Level | dBm | yes |
 | `generator.output` | `generator.output` | Output | — | yes |
+| `iq.center` | `iq.center`, `rf.frequency` (the SDRs: the derived LO) | Center, Center frequency | Hz | yes |
+| `iq.sample_rate` | `iq.sample_rate`, `rf.sample_rate` (the SDRs) | Sample rate | Hz | yes |
 | `vna.if_bandwidth` | `if_bandwidth` | IF bandwidth | Hz | yes |
 | `vna.parameters` | `s_parameters.select` | S-parameters | — | yes |
 | `vna.calibration` | `calibration.active` | Calibration | — | yes |
@@ -483,7 +487,8 @@ take arguments, and the web UI runs them from the Markers chip (webui.md#screens
 
 **Receiver controls of the SDRs.** The two SDR drivers of the soapy plugin carry these functions on both units
 where the function is the same; the ids, labels and units are fixed once here (the consistency rule above) and are
-untagged — no layer-2 consumer needs them yet. A function one driver does not carry has no
+untagged — no layer-2 consumer needs them yet — except `rf.sample_rate`, tagged `iq.sample_rate` (the SDRs also tag
+their `rf.frequency` `iq.center`). A function one driver does not carry has no
 parameter on that device; the per-device rows, ranges and the device calls behind them are in
 [doc/plugins/soapy.md](plugins/soapy.md).
 
@@ -581,8 +586,12 @@ without a value carrying `std::monostate`.
 
 A stream of kind `iq` delivers consecutive blocks of complex samples (`std::complex<float>`). The channel's unit states the scale: unit `""` is full scale 1.0, `V` is volts at 50 Ω (the RSA). `x` is a `Grid`
 in `s` measured from the start of the stream, so the position of every block is exact; the center frequency and the sample
-rate are `shapes_data` parameters in the provenance (their tags are not defined yet). When the settings sequence
+rate are `shapes_data` parameters in the provenance, tagged `iq.center` and `iq.sample_rate` (§5). When the settings sequence
 changes, the stream restarts and `x` starts again at 0. Clients receive IQ frames only when they ask for them (protocol `device.watch`).
+
+For every `iq` stream `S` of a device that carries both tags the server adds the trace stream `S.spectrum` with
+`source` `S` and the same channels to the schema it gives its clients ([measurement](measurement.md#spectrum-from-iq)). A
+plugin declares no such stream; the relay drops the other server's.
 
 ## 7. Schema changes
 

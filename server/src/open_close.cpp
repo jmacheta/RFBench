@@ -310,6 +310,7 @@ void DeviceManager::Impl::do_close(std::weak_ptr<Client> const &who, nlohmann::j
     post([this, entry] {
       if (entry->runner != nullptr) {
         entry->runner->close(); // sends device.closed to the watchers
+        entry->spectra.clear(); // no frame comes any more; joined without the mutex
       }
       finish_close(entry);
     });
@@ -448,6 +449,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
       // The task holds the entry until close() has returned.
       if (held->runner != nullptr) {
         held->runner->close();
+        held->spectra.clear();
       }
     });
   }

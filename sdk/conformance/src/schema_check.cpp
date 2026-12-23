@@ -41,6 +41,8 @@ struct TagRow {
  */
 std::vector<TagRow> const &tag_table() {
   static std::vector<TagRow> const table{
+      {"iq.center", {{"iq.center", "Hz"}, {"rf.frequency", "Hz"}}, 1},
+      {"iq.sample_rate", {{"iq.sample_rate", "Hz"}, {"rf.sample_rate", "Hz"}}, 1},
       {"spectrum.start", {{"sweep.start", "Hz"}}, 1},
       {"spectrum.stop", {{"sweep.stop", "Hz"}}, 1},
       {"spectrum.center", {{"sweep.center", "Hz"}}, 1},
@@ -215,6 +217,13 @@ void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cogni
   }
   for (auto const &stream : schema.streams) {
     EXPECT_TRUE(stream.group.empty() || groups.contains(stream.group)) << stream.id << " names no group " << stream.group;
+  }
+
+  if (std::ranges::any_of(schema.streams, [](auto const &stream) { return stream.kind == device::StreamKind::iq; })) {
+    for (auto const *tag : {"iq.center", "iq.sample_rate"}) {
+      EXPECT_TRUE(std::ranges::find(schema.parameters, tag, &Parameter::tag) != schema.parameters.end())
+          << "a schema with an iq stream has no parameter tagged " << tag;
+    }
   }
 
   auto const &table = tag_table();

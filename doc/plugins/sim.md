@@ -56,8 +56,8 @@ false; bool calibrated = false; };` holds the options above; `make_sim_vna` with
 | `continuous` | boolean | default true | rw | no | `spectrum.continuous` |
 | `trace[2].enabled` | boolean | default false; adds channel `trace[2]` (detector `sample`) | rw | yes | `spectrum.trace_enabled` (device model §5 Device traces) |
 | stream `spectrum` | trace, channels `trace[1]` and, when enabled, `trace[2]`; in the level unit vs Hz | analyzer mode only | | | |
-| `iq.center` | real, Hz | 0–6 GHz | rw | yes | |
-| `iq.sample_rate` | real, Hz | allowed 1e6, 2e6, 4e6 | rw | yes | |
+| `iq.center` | real, Hz | 0–6 GHz | rw | yes | `iq.center` |
+| `iq.sample_rate` | real, Hz | allowed 1e6, 2e6, 4e6 | rw | yes | `iq.sample_rate` |
 | `iq.overflow_every` | integer | 0–1000 blocks, 0 = never | rw | no | |
 | stream `rx` | iq, channel `rx[1]`, 4096 samples per block | iq mode only | | | |
 

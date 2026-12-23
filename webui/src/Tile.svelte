@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, onDestroy, onMount } from "svelte";
+  import { getContext, onDestroy, onMount, untrack } from "svelte";
   import type { JsonValue } from "./lib/panel";
   import type { Tile } from "./lib/layout";
   import type { TileOps } from "./tile_ops";
@@ -40,6 +40,14 @@
   const accepted = $derived(schema !== null && stream !== undefined && viewsFor(schema, stream).some((view) => view.id === tile.view));
   const offers = $derived(schema === null ? [] : offersOf(schema));
   const streamCount = $derived(schema?.streams?.length ?? 0);
+  const computed = $derived(stream?.source === undefined ? "" : stream.id);
+
+  // The server computes a spectrum of IQ only for who asks; this tile asks while it shows one.
+  $effect(() => {
+    if (computed !== "") {
+      return untrack(() => session.showSpectrum(computed));
+    }
+  });
 
   // A tile whose stream and view its device no longer offers together (a new device, a mode change, a saved layout)
   // takes an offer of its stream, else one with its view, else the first offer.

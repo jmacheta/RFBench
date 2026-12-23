@@ -912,6 +912,33 @@ generator is a network-analyzer subsystem whose commands are undefined in `SAN` 
 2026-12-14) — so on this bench the action is checked for its protocol and its no-value answers, not for its accuracy
 ([fsh.md](plugins/fsh.md) §5).
 
+## Spectrum from IQ
+
+For an `iq` stream layer 2 computes the trace stream `<stream>.spectrum` (`measure::IqSpectrum`). It is a trace like a
+device's: traces, markers, averaging and hold, limits, transducers, measurements, memories and export apply to it.
+
+- **FFT.** Windowed FFTs without overlap, of `N` samples each. The window is `rectangle`, `hann`, `blackman_harris`
+  (default) or `flat_top`; its equivalent noise bandwidth (ENBW) is 1, 1.5, 2.00 or 3.77 bins. The RBW is that noise
+  bandwidth in Hz, ENBW x sample rate / `N`; automatic is `N` = 4096, a requested RBW gives the nearest larger size with
+  prime factors up to 11, within 64–65536, and the frame says the RBW that ran. Without overlap a burst shorter than an
+  FFT that falls on the window's edge reads low.
+- **Updates.** At most 30 per second of stream time; each combines every FFT of its interval, as their power mean
+  (`average`) or the maximum per bin (`peak`).
+- **Level.** A complex tone of amplitude `A` reads `20 log10 A` dBFS (unit `""`, full scale 1), or `20 log10 A + 10` dBm
+  for a unit `V` (power `A^2 / 100` W at 50 Ω). Between two bins it reads low by up to 3.92 (rectangle), 1.42 (Hann),
+  0.83 (Blackman-Harris) or 0.01 dB (flat top). Noise reads its power in the RBW, so the noise density is the level minus
+  `10 log10(RBW)`; the frame carries `fft.enbw_ratio` 1.
+- **Axis.** `x` is absolute frequency in Hz, rising: `center - rate/2 + i x rate / N`. The IQ's DC is the center bin.
+- **Restarts.** A block with `gap`, a jump of its `sequence` or of its stream time, another settings sequence, sample
+  rate or center restart the computation: no FFT spans them. A lost block marks the next frame `gap`.
+- **Provenance.** The IQ block's, without the device's own RBW, detector and trace settings, plus `fft.rbw`,
+  `fft.enbw_ratio`, `fft.detector`, `fft.window`, `fft.size` and `fft.averages`. Layer 2 reads the first three through the
+  tags `spectrum.rbw`, `spectrum.enbw_ratio` and `spectrum.detector` (`average` is `rms`), so the noise marker and the
+  band measurements work.
+- **Cost.** About 135 MS/s on one core at 4096 points (Release,
+  [benchmark](development/building_and_testing.md#benchmark)). Clients with equal settings on a stream share one
+  computation.
+
 ## Results
 
 A client with a [trace](#traces) that processes (`average`, `max_hold`, `min_hold` or `view`), at least one marker, a

@@ -173,11 +173,13 @@ Schema SimDevice::schema_for(Mode mode) const {
     Parameter center = param("iq.center", "Center", Type::real, "Hz", "iq");
     center.description = "Center frequency of the received block.";
     center.ranges = {{0, max_frequency_hz, 0}};
+    center.tag = "iq.center";
     center.shapes_data = true;
     add(center);
     Parameter rate = param("iq.sample_rate", "Sample rate", Type::real, "Hz", "iq");
     rate.description = "Samples per second; requests are coerced to one of the allowed rates.";
     rate.allowed = iq_sample_rates;
+    rate.tag = "iq.sample_rate";
     rate.shapes_data = true;
     add(rate);
     Parameter overflow = param("iq.overflow_every", "Overflow every", Type::integer, "", "iq");

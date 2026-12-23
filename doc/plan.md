@@ -109,12 +109,6 @@ The `IFSTREAM_*` API (a rare use); no step yet.
 Cable and antenna measurement / distance to fault (`CALC:DTF:*`, `CALC:TRAC:CABL:*`, `INP:ANT:*`), the interference
 analyzer (K15/K16: C/N, C/I, maps, geographic data), scan lists (list mode, SEM).
 
-### P8 — Spectrum from IQ in layer 2
-
-The spectrum from IQ frames computed in layer 2; the soapy plugin delivers the IQ streams and computes its trace
-plugin-side. The step also delivers the IQ and sample-rate tags: the IQ stream's center frequency and sample rate, and
-the SDR receiver controls, carry no tags until then.
-
 ### Final — formatting and lint
 
 clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint job. It runs after every other step.

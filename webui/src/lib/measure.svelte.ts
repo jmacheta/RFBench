@@ -47,6 +47,7 @@ export class MeasureState {
   readonly session: DeviceSession;
   streams = $state<Record<string, StreamSettings>>({});
   picked = $state<Record<string, string>>({});
+  private readonly updates: Record<string, number> = {}; // the changes sent per stream
   error = $state<string | null>(null);
   files = $state<Record<string, SlotFiles>>({}); // the slots' files, kept per session and stream
   shown = $state<Record<string, string[]>>({}); // the slots drawn beside the live trace, per stream
@@ -197,8 +198,11 @@ export class MeasureState {
   async update(stream: string, patch: Partial<StreamSettings>): Promise<void> {
     const next = { ...this.of(stream), ...patch };
     this.streams[stream] = this.storedOf(stream, next);
+    const mine = (this.updates[stream] ?? 0) + 1;
+    this.updates[stream] = mine;
     const answer = await this.ask<{ markers?: AnswerMarker[] }>("measure.set", { stream, ...next });
-    if (answer !== null && answer.markers !== undefined) {
+    // The answer to an earlier change does not know the later ones: it would take back a marker set meanwhile.
+    if (answer !== null && answer.markers !== undefined && this.updates[stream] === mine) {
       const held = this.streams[stream] ?? emptySettings();
       this.streams[stream] = { ...held, markers: adoptMarkers(answer.markers) };
     }
