@@ -30,6 +30,8 @@
 #include "rfbench/test_support/posix.hpp"
 #include "sim_internal.hpp"
 
+#include "calibration.hpp"
+
 namespace {
 
 using rfbench::server::ClientId;
@@ -329,6 +331,22 @@ TEST_F(CalibrationTest, OnePortCalibratesThatPortAlone) {
   // One port cannot undo the load match of port 2 behind the filter, but the raw error is far larger.
   EXPECT_LT(distance(*corrected, "s11"), 0.2);
   EXPECT_TRUE(corrected->uncalibrated) << "s21 beside it is raw";
+}
+
+// A power sweep with equal end levels is zero span: its axis is in seconds, its frequency still the stimulus one.
+TEST(CalibrationStimulus, APowerSweepIsCorrectedAtItsStimulusFrequencyWhateverTheAxis) {
+  device::Schema schema;
+  auto &start = schema.parameters.emplace_back();
+  start.id = "sweep.start";
+  start.tag = "spectrum.start";
+  device::Frame zero_span;
+  zero_span.x.unit = "s";
+  zero_span.provenance = {{"sweep.start", device::Value{1e9}},
+                          {"sweep.type", device::Value{std::string{"power"}}},
+                          {"sweep.stimulus_frequency", device::Value{2e9}}};
+  EXPECT_EQ(rfbench::server::fixed_frequency(zero_span, schema), 2e9);
+  zero_span.provenance[1].second = device::Value{std::string{"frequency"}};
+  EXPECT_EQ(rfbench::server::fixed_frequency(zero_span, schema), 1e9);
 }
 
 TEST_F(CalibrationTest, ASweepThatStartedBeforeItsStandardIsNotTaken) {

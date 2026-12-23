@@ -766,7 +766,8 @@ a_ji = L_ij·b_ji; the corrected matrix is B·A⁻¹. Every parameter of the cal
 round) are interpolated linearly. A point outside the calibrated span is not corrected: it stays raw, as does a point
 whose matrix A is singular, and the frame stays `uncalibrated`. The flag is cleared when every point of the calibrated
 parameters is corrected and the frame holds no other, raw S-parameter (s21 beside a one-port calibration's s11). A frame whose x is not a frequency (power sweep, zero span) is corrected at a frequency the
-caller gives.
+caller gives. The server gives the stimulus frequency for a power sweep, whatever its axis (equal end levels make it zero
+span), and the start frequency for any other zero span.
 
 **Port detection.** As the LibreVNA GUI does it: N + 1 measurements of the raw S_pp, first with all N box ports open,
 then with box port k shorted and the others open. For each VNA port, d_k = |S_pp(k) − S_pp(open)|; the port is on the box

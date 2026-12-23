@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "rfbench/device/device.hpp"
@@ -47,6 +48,10 @@ struct ActiveCalibration {
   double level_dbm = 0; // the stimulus level of the calibration sweeps
   std::string file;     // what calibration.save writes
 };
+
+// The frequency of every point of a frame whose x is not one: a power sweep's stimulus frequency, zero span's start
+// frequency. Nothing when the provenance lacks it.
+[[nodiscard]] std::optional<double> fixed_frequency(device::Frame const &raw, device::Schema const &schema);
 
 } // namespace rfbench::server
 

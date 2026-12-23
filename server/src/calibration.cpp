@@ -975,6 +975,16 @@ std::optional<Request> parse_request(nlohmann::json const &params, unsigned vna_
 
 } // namespace
 
+std::optional<double> fixed_frequency(device::Frame const &raw, device::Schema const &schema) {
+  // By the sweep type, not by the axis: a power sweep with equal end levels is zero span, its axis in seconds.
+  auto const *const type = value_in(raw.provenance, "sweep.type");
+  if (auto const *const name = type == nullptr ? nullptr : std::get_if<std::string>(type); name != nullptr && *name == "power") {
+    return number_in(raw.provenance, "sweep.stimulus_frequency");
+  }
+  auto const *const start = tagged(schema, "spectrum.start");
+  return start == nullptr ? std::nullopt : number_in(raw.provenance, start->id);
+}
+
 // The `calibration.active` value of a device: the active calibration's label, or what the plugin last reported. The
 // cache takes it, and `values`, the values about to go out, get it when they hold the parameter or `announce` asks.
 void DeviceManager::Impl::label_calibration(DeviceEntry &entry, device::Values &values, bool announce) {
@@ -1030,11 +1040,7 @@ std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(Device
     auto const *const parameter = tagged(entry.cache.schema, tag);
     return parameter == nullptr ? std::nullopt : number_in(raw->provenance, parameter->id);
   };
-  // A power sweep has the stimulus frequency, zero span the start frequency.
-  std::optional<double> fixed;
-  if (raw->x.unit != "Hz") {
-    fixed = raw->x.unit == "s" ? provenance("spectrum.start") : number_in(raw->provenance, "sweep.stimulus_frequency");
-  }
+  std::optional<double> const fixed = fixed_frequency(*raw, entry.cache.schema);
   auto corrected = std::make_shared<device::Frame>(*raw);
   auto const what = entry.calibration->correction.apply(*corrected, fixed);
   if (auto const *const parameter = tagged(entry.cache.schema, "vna.calibration"); parameter != nullptr) {

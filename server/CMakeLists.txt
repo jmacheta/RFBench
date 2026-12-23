@@ -44,7 +44,7 @@ if (RFBENCH_TESTS)
   target_link_libraries(rfbench_ut_server PRIVATE rfbench_server rfbench_measure rfbench_sim rfbench_test_support GTest::gtest_main
     civetweb-c-library)
   target_include_directories(rfbench_ut_server PRIVATE ${CMAKE_SOURCE_DIR}/plugins/sim/src/include_private
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private ${CMAKE_CURRENT_SOURCE_DIR}/src)
   # The tests reach the sim plugin the way the server does: a module in a plugin directory, never a linked device. The
   # Rfb suite runs the rfb binary as a child process.
   target_compile_definitions(
