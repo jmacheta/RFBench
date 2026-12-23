@@ -75,10 +75,7 @@ if (RFBENCH_TESTS)
   )
   # The advanced tier: the FM band measurements need the setup tinysa_antenna and skips without it
   gtest_discover_tests(
-    rfbench_hw_tinysa
-    TEST_FILTER
-    "TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak"
-    PROPERTIES LABELS hardware_rf
-    TIMEOUT 120
+    rfbench_hw_tinysa TEST_FILTER "TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak"
+    PROPERTIES LABELS hardware_rf TIMEOUT 120
   )
 endif ()
