@@ -220,14 +220,14 @@ export class MeasureState {
   }
 
   /** Imports a file of limit lines, ripple tables or transducer factors; the answer's list replaces the stored one. */
-  private async importList(method: string, stream: string, key: "limits" | "ripple" | "transducers", file: File): Promise<void> {
+  private async importList(method: string, stream: string, key: "limits" | "ripple" | "transducers" | "fixtures", file: File, params: Record<string, unknown> = {}): Promise<void> {
     const base64 = await encodeFile(file);
     let sent: number;
     let answer: Partial<StreamSettings> | null;
     // A change sent while the import was under way replaced the server's list without the file's entries: import again.
     do {
       sent = this.updates[stream] ?? 0;
-      answer = await this.ask<Partial<StreamSettings>>(method, { stream, file: { base64 } });
+      answer = await this.ask<Partial<StreamSettings>>(method, { stream, ...params, file: { base64 } });
     } while (answer !== null && (this.updates[stream] ?? 0) !== sent);
     if (answer?.[key] !== undefined) {
       this.streams[stream] = { ...(this.streams[stream] ?? emptySettings()), [key]: answer[key] };
@@ -406,6 +406,40 @@ export class MeasureState {
     if (answer?.file !== undefined) {
       download(answer.file.base64, `${name}.${format}`);
     }
+  }
+
+  /**
+   * Imports a two-port Touchstone file as a fixture of a port; the answer's effective fixture list replaces the stored
+   * one. A file under a name the port holds replaces that fixture's data.
+   *
+   * @param stream the stream id
+   * @param port the VNA port, 1 or 2
+   * @param file the file the Import input gave
+   *
+   * @return the request's promise
+   */
+  importFixture(stream: string, port: 1 | 2, file: File): Promise<void> {
+    return this.importList("measure.fixture.import", stream, "fixtures", file, { port, name: file.name.replace(/\.s2p$/i, "") });
+  }
+
+  /**
+   * Fits a port's extension to the open or short connected there and switches the extension on with it.
+   *
+   * @param stream the stream id
+   * @param port the VNA port, 1 or 2
+   *
+   * @return the alias-free delay limit of the sweep in s, or null when the fit was refused
+   */
+  async autoExtension(stream: string, port: 1 | 2): Promise<number | null> {
+    const answer = await this.ask<{ delay: number; loss: number; loss_hz: number; dc_loss: number; max_delay: number }>("measure.extension.auto", { stream, port });
+    if (answer === null) {
+      return null;
+    }
+    const { max_delay, ...fit } = answer;
+    const ports = [...(this.of(stream).port_extension?.ports ?? [{}, {}])] as [object, object];
+    ports[port - 1] = { ...ports[port - 1], ...fit };
+    await this.update(stream, { port_extension: { on: true, ports } });
+    return max_delay;
   }
 
   /**

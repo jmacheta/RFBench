@@ -161,17 +161,25 @@ export interface ProcessingSettings {
 }
 
 /**
- * The `!` header lines naming the processing active on a stream: the smoothing, the time gate, the memory math and the
+ * The `!` header lines naming the processing active on a stream: the port extension and fixtures, the smoothing, the time gate, the memory math and the
  * averaging traces. The browser holds each frame after layer 2 — the processor's smoothing, time gate, memory math and
  * averaging may have changed the data — so a Touchstone says what went into it. A line appears exactly when its
  * processing is on.
  *
  * @param settings the stream's settings, as the UI holds and shows them
+ * @param provenance the exported frame's provenance
  *
  * @return the `!` lines, empty when nothing processes
  */
-export function processingLines(settings: ProcessingSettings): string[] {
+export function processingLines(settings: ProcessingSettings, provenance: Record<string, unknown> = {}): string[] {
   const lines: string[] = [];
+  // The port extension and the fixtures are named by the frame: an entry is there only when it went into the data.
+  if (typeof provenance.port_extension === "string") {
+    lines.push(`! port extension ${oneLine(provenance.port_extension)}`);
+  }
+  if (typeof provenance.fixtures === "string") {
+    lines.push(`! fixtures ${oneLine(provenance.fixtures)}`);
+  }
   const smoothing = settings.smoothing ?? 0;
   if (smoothing > 0) {
     lines.push(`! smoothing ${smoothing} %`);
