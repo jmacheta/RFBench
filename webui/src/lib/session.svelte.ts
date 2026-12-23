@@ -306,6 +306,15 @@ export class DeviceSession {
         }
       }),
       client.on("operation.done", (params) => this.onDone(params as DoneEvent)),
+      // Without a connection nothing is held, busy or running; the values and frames stay as last received.
+      client.on("connection.lost", () => {
+        this.controller = null;
+        this.setBusy(null);
+        this.running = {};
+        if (this.calibrating) {
+          this.calibration = null;
+        }
+      }),
       client.on("frame", (params) => {
         const event = params as DecodedFrame;
         if (event.header.device === deviceId) {

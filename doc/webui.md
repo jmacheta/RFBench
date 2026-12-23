@@ -186,6 +186,14 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   factor label the device reports but its catalog does not name (fsh.md §3) — shows as an extra option carrying the raw
   value, for the select would otherwise render blank.
 
+- **Lost connection**: when the connection ends under a page, on either screen, a banner (`role="alert"`) says
+  "Connection to the server lost. The screen shows the last received data." with a **Reconnect** button that reloads
+  the page; there is no automatic reconnect. The screen keeps the last data, greyed and `inert`: no control, chip,
+  tab or plot takes input, no window holds control, nothing shows as busy or running, open dialogs close and the
+  discovery stops. The tiles' CSV, Touchstone and PNG exports keep working. The page notices only a connection the
+  browser reports as closed: a network that goes silent (a pulled cable) leaves the last frame on screen with no banner,
+  because the page has no heartbeat and the server sends no WebSocket pings.
+
 ## Layer 2
 
 Layer 2 runs in the server (doc/measurement.md, doc/protocol.md#layer-2); the web UI sets it and shows its results.
@@ -696,6 +704,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   over a stored memory shows its reason when the memory is cleared, a stored memory is shown and hidden with its
   switch, and the device's second trace joins as a device section whose enable switch writes; the split layout stacks
   the shown traces with the same x window;
+  `lost.spec.ts`, on its own server (port 18900), stops the server under a sweeping `sim:analyzer` and under the
+  devices page: the banner, the frozen screen that still exports, and Reconnect once the server is back;
   `spectrum.spec.ts`, on its own server (port 18700, `sim:analyzer` in iq mode) — the computed spectrum in a tile, its
   window and RBW from the Traces chip, and the waterfall;
   `memory.spec.ts`, on its own server (port 18750, `sim:analyzer`) — the memory sections of the Traces chip:

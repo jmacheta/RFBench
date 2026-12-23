@@ -38,6 +38,7 @@
   // An open request in flight; the Open buttons stay disabled until it answers so a double click sends one open.
   let opening = $state(false);
   let updatedAt = $state<string | null>(null);
+  let lost = $state(false);
 
   /** Loads the open devices and with them who controls each. */
   const listOpen = async (): Promise<void> => {
@@ -112,8 +113,13 @@
       const event = params as ClosedEvent;
       openDevices = openDevices.filter((entry) => entry.device !== event.device);
     });
+    const offLost = client.on("connection.lost", () => {
+      stop();
+      lost = true;
+    });
     return () => {
       stop();
+      offLost();
       offClosed();
     };
   });
@@ -132,7 +138,9 @@
     {#if updatedAt !== null}
       <span class="discovery-updated">last updated {updatedAt}</span>
     {/if}
-    <span class="discovery-interval">every {discover_interval_ms / 1000} s</span>
+    {#if !lost}
+      <span class="discovery-interval">every {discover_interval_ms / 1000} s</span>
+    {/if}
   </p>
 {#if discovered === null}
   <p>Looking for the devices the plugins find…</p>

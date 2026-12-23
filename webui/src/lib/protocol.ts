@@ -201,7 +201,7 @@ function defaultUrl(): string {
 /**
  * One connection to the server: `connect` sends `hello` and resolves with its result, `request` sends one request and
  * resolves with its result or rejects with a {@link ProtocolError}, and events and frames reach the subscribers of
- * {@link on}.
+ * {@link on}. A connection that ends after `hello` without `close` is reported once as `"connection.lost"`.
  */
 export class ProtocolClient {
   #socket: ProtocolSocket | null = null;
@@ -239,17 +239,33 @@ export class ProtocolClient {
     const socket = this.#factory(this.#url);
     socket.binaryType = "arraybuffer";
     this.#socket = socket;
+    let greeted = false;
     return new Promise<HelloResult>((resolve, reject) => {
       const id = this.#nextId++;
-      this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      const answered = (value: unknown): void => {
+        greeted = true;
+        resolve(value as HelloResult);
+      };
+      this.#pending.set(id, { resolve: answered, reject });
       socket.onopen = () => {
         socket.send(JSON.stringify({ id, method: "hello", params: { client: "webui", protocol: 1 } }));
       };
-      socket.onmessage = (event) => this.#onMessage(event);
+      // A message still queued on a socket the client has let go of changes nothing.
+      socket.onmessage = (event) => {
+        if (this.#socket === socket) {
+          this.#onMessage(event);
+        }
+      };
       socket.onerror = () => reject(new Error("the WebSocket could not open"));
       socket.onclose = () => {
+        if (this.#socket !== socket) {
+          return; // `close` let go of it, or its end is known already
+        }
         this.#socket = null;
         this.#failPending(new Error("the connection closed"));
+        if (greeted) {
+          this.#dispatch("connection.lost", undefined);
+        }
       };
     });
   }
@@ -275,9 +291,9 @@ export class ProtocolClient {
   }
 
   /**
-   * Subscribes to one server event, or to `"frame"` for the decoded binary frames.
+   * Subscribes to one server event, to `"frame"` for the decoded binary frames or to `"connection.lost"`.
    *
-   * @param event the event name, or `"frame"`
+   * @param event the event name, `"frame"` or `"connection.lost"`
    * @param handler receives the event's params, or the {@link DecodedFrame}
    *
    * @return the function that removes the handler again
