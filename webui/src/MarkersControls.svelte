@@ -66,7 +66,7 @@
     }
     writeError = "";
     try {
-      await session.client.request("device.write", { device: session.deviceId, changes: [[parameter.id, value]] });
+      await session.write(parameter.id, value);
     } catch (reason) {
       writeError = reason instanceof Error ? reason.message : String(reason);
     }

@@ -101,6 +101,7 @@ struct Fixture {
   std::vector<SafeWrite> safe_writes;
   std::vector<RejectedAfterSend> rejected_after_send;
   std::optional<Running> running;
+  std::uint64_t settings_sequence = 1; // the one the device holds after `open`; above 1 when `open` writes to it
   std::vector<StreamUnit> x_units;
   std::optional<LevelUnit> level_unit;
   Tolerance tolerance;

@@ -287,6 +287,25 @@ TEST(LibreCal, ALibreCalWithFirmwareBeforeTheWholeFileReadIsRefused) {
   EXPECT_TRUE(session.error.contains("0.2.0")) << session.error;
 }
 
+TEST(LibreCal, ALibreCalMalformedOrMissingCoefficientReplyIsAnErrorAndNoValue) {
+  std::string const num = ":COEFF:NUM? FACTORY P1_OPEN";
+  std::string const get = ":COEFF:GET? FACTORY P1_OPEN";
+  std::vector<std::pair<std::vector<Exchange>, std::string>> const cases{
+      {{{num, "many"}}, "point count"},
+      {{{num, "2"}, {get, "ERROR"}}, "does not begin with START"},
+      {{{num, "2"}, {get, "START"}, {"", "ERROR"}}, "cannot be read"},
+      {{{num, "2"}, {get, "START"}}, "no reply within 2 s"}, // the END never comes
+      {{{num, "2"}, {get, "START"}, {"", "END"}}, ""},       // a file without its points
+  };
+  for (auto const &[exchanges, message] : cases) {
+    Session session{scripted(exchanges)};
+    ASSERT_NE(session.device, nullptr) << session.error;
+    auto const values = session.device->read(std::vector<Id>{"coefficients.p1_open"}, session.sink);
+    ASSERT_FALSE(values.has_value()) << message;
+    EXPECT_TRUE(values.error().message.contains(message)) << values.error().message;
+  }
+}
+
 TEST(LibreCal, TheCoefficientParserTakesTheFileTheModuleWrites) {
   auto const table = parse_coefficients("! made\r\n# GHz S RI R 50.0\r\n0.000009 1.0 -0.5\r\n1.5 0 1\r\n", 1, 2);
   ASSERT_TRUE(table.has_value()) << table.error().message;

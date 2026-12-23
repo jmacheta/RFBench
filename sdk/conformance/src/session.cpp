@@ -108,6 +108,7 @@ Session::Session(Fixture const &fixture, Check check) : target{&fixture} {
     return;
   }
   probe.begin(std::chrono::milliseconds{0}, false);
+  latest_sequence = fixture.settings_sequence;
   auto opened = guarded<std::unique_ptr<device::Device>>("open", [&] { return fixture.open(check, host, probe); });
   if (!opened.has_value()) {
     ADD_FAILURE() << "open failed: " << opened.error().message;

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <tuple>
 #include <utility>
 
 namespace rfbench::plugins::librevna {
@@ -349,6 +350,11 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
   }
   if (!generator_indices.empty()) {
     if (auto const done = send_setting_packet(generator_packet(), state, generator_indices); !done.has_value()) {
+      // The device may have taken a switch-on whose Ack was lost: it is not left emitting.
+      if (active().output && !held.output) {
+        std::ignore = set_idle(); // best effort; the write's error is the one to report
+        active() = held;
+      }
       return done;
     }
     if (state.results.at(generator_indices.front()).outcome == Outcome::rejected) {

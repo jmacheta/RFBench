@@ -1362,6 +1362,48 @@ TEST_F(Rsa, ARsaFailedGeneratorLevelSwitchesTheOutputOffAgainAndRejects) {
   EXPECT_FALSE(fake().generator_on);
 }
 
+// A removed device, met at any call of a write, a read or an acquisition: the operation ends in an error or rejects an
+// entry, and never reports success.
+TEST_F(Rsa, ARsaRemovedDeviceAtAnyVendorCallFailsTheOperation) {
+  Values const changes{{Id{"sweep.center"}, Value{1.0e9}},     {Id{"sweep.span"}, Value{10.0e6}},
+                       {Id{"rbw"}, Value{100.0e3}},            {Id{"ref_level"}, Value{-30.0}},
+                       {Id{"attenuation.auto"}, Value{false}}, {Id{"attenuation"}, Value{10.0}},
+                       {Id{"generator.level"}, Value{-25.0}},  {Id{"generator.output"}, Value{true}}};
+  auto const run_one = [&](std::string const &operation) -> bool { // true when it succeeded in full
+    if (operation == "read") {
+      return dev().read(std::vector<Id>{}, probe).has_value();
+    }
+    if (operation == "acquire") {
+      return acquire_until(probe.frames().size() + 1).has_value();
+    }
+    auto const report = write(changes);
+    return report.has_value() && std::ranges::none_of(report->results, [](WriteResult const &result) { return result.outcome == Outcome::rejected; });
+  };
+  for (std::string const operation : {"write", "read", "acquire"}) {
+    device.reset();
+    ASSERT_TRUE(wait_until_released(5s));
+    fake().reset();
+    fake().clock = &clock;
+    open();
+    fake().clear_calls();
+    ASSERT_TRUE(run_one(operation)) << operation;
+    std::set<std::string> functions;
+    for (std::string const &call : fake().calls()) {
+      functions.insert(call.substr(0, call.find('(')));
+    }
+    ASSERT_FALSE(functions.empty()) << operation;
+    for (std::string const &function : functions) {
+      device.reset();
+      ASSERT_TRUE(wait_until_released(5s));
+      fake().reset();
+      fake().clock = &clock;
+      open();
+      fake().fail(function, static_cast<int>(v::errorDisconnectedDeviceRemoved));
+      EXPECT_FALSE(run_one(operation)) << operation << " succeeded although " << function << " found the device removed";
+    }
+  }
+}
+
 TEST_F(Rsa, ARsaGeneratorStaysOnAcrossAWriteOfASpectrumSetting) {
   open();
   written({{Id{"generator.level"}, Value{-25.0}}});
