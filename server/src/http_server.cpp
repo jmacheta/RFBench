@@ -209,14 +209,14 @@ void HttpServer::Impl::send_messages(WsClient &client) {
     }
     if (std::holds_alternative<EncodedFrame>(*message)) {
       auto const &frame = std::get<EncodedFrame>(*message);
-      if (mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_BINARY, frame->data(), frame->size()) <= 0) {
-        break; // the client is gone
+      if (std::cmp_less(mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_BINARY, frame->data(), frame->size()), frame->size())) {
+        break; // the client is gone, or took only a part: nothing may follow a cut message
       }
       continue;
     }
     auto const &text_message = std::get<nlohmann::json>(*message);
     std::string const text = text_message.dump();
-    if (mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size()) <= 0) {
+    if (std::cmp_less(mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size()), text.size())) {
       break;
     }
   }
@@ -229,11 +229,13 @@ device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string
   std::string const ping_ms = std::to_string(ping.count());
   // tcp_nodelay: without it a small request or answer waits up to the peer's delayed ACK (~40 ms measured), which
   // would put every command behind frames on the wire.
-  // The pings find a client whose network went silent; without them it would hold control for hours.
+  // The pings find a client whose network went silent; without them it would hold control for hours. The request
+  // timeout ends a send that makes no progress, behind which the pings of a client that stopped reading would wait.
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays): mg_start takes a null-terminated C array
   const char *options[] = {"listening_ports", listening.c_str(), "num_threads", "8", "document_root",
                            root.c_str(),      "enable_directory_listing", "no", "tcp_nodelay", "1",
-                           "websocket_timeout_ms", ping_ms.c_str(), "enable_websocket_ping_pong", "yes", nullptr};
+                           "websocket_timeout_ms", ping_ms.c_str(), "enable_websocket_ping_pong", "yes",
+                           "request_timeout_ms", "10000", nullptr};
   mg_context *ctx = mg_start(nullptr, nullptr, options);
   if (ctx == nullptr) {
     return std::unexpected(

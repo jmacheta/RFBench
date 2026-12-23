@@ -73,7 +73,11 @@ A client id (`c1`, `c2`, ...) is assigned when the WebSocket connection is accep
 in `device.control` events.
 
 A client silent for 5 s gets a WebSocket ping, and one that answers none of six (about 35 s) is disconnected, which
-releases what it controls. Browsers and most libraries answer pings by themselves.
+releases what it controls. Browsers and most libraries answer pings by themselves. A send that makes no progress for
+10 s ends the connection too, as the pings of a client that stopped reading wait behind it: during a stream that fills
+the connection, its control is free after about 27 s (26.6 s measured over localhost). A stream so slow that it fills
+the send buffers only shortly before the sixth ping can add up to 20 s to the 35 s. A client that reads slowly stays
+connected while it takes some data every 10 s.
 
 - Opening does not take control and does not watch. A device stays open until `device.close` by its controller, a
   `disconnected` error, or server exit; a device without a controller may be closed by any client.

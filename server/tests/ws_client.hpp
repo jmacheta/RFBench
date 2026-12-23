@@ -59,6 +59,10 @@ public:
   // Whether the client answers the server's pings; without it, it looks like one whose network went silent.
   std::atomic_bool answers_pings{true};
 
+  // false: nothing more is read from the socket, as with a client that stopped taking the stream. Set it back to true
+  // before the client is destroyed.
+  std::atomic_bool reads{true};
+
   /**
    * Waits for the server to end the connection.
    *
@@ -158,6 +162,9 @@ public:
 private:
   static int on_data(struct mg_connection *from, int bits, char *data, size_t data_len, void *user) {
     auto *self = static_cast<WsClient *>(user);
+    while (!self->reads) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     std::string const payload(data, data_len);
     if ((bits & 0xF) == MG_WEBSOCKET_OPCODE_PING && self->answers_pings) {
       mg_websocket_client_write(from, MG_WEBSOCKET_OPCODE_PONG, data, data_len);
