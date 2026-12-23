@@ -20,6 +20,7 @@ namespace rfbench::server {
 namespace {
 
 // One argument of one action of a schema, or null.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the action comes before its argument, as in the request
 device::Parameter const *find_argument(device::Schema const &schema, std::string const &action, std::string const &id) {
   auto const held = std::ranges::find_if(schema.actions, [&](device::Action const &one) { return one.id == action; });
   if(held == schema.actions.end()) {

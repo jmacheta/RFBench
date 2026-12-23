@@ -172,46 +172,46 @@ WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan c
     // The negative span rejects every window entry of the write.
     return rejected(id, "the window must end above its start");
   }
-  auto const wanted = as_number(value);
+  double const wanted = as_number(value).value_or(0.0); // the entry check let only numbers through
   if(id == "rbw") {
-    double const coerced = nearest_on_log_scale(*wanted, rbw_ladder());
+    double const coerced = nearest_on_log_scale(wanted, rbw_ladder());
     rbw_hz = coerced;
     rbw_auto = false;
-    return WriteResult{.id = id, .outcome = *wanted == coerced ? Outcome::applied : Outcome::coerced, .value = Value{coerced}, .message = ""};
+    return WriteResult{.id = id, .outcome = wanted == coerced ? Outcome::applied : Outcome::coerced, .value = Value{coerced}, .message = ""};
   }
   if(id == "iq.sample_rate") {
-    double const coerced = nearest_on_log_scale(*wanted, iq_sample_rates);
+    double const coerced = nearest_on_log_scale(wanted, iq_sample_rates);
     iq_sample_rate_hz = coerced;
-    return WriteResult{.id = id, .outcome = *wanted == coerced ? Outcome::applied : Outcome::coerced, .value = Value{coerced}, .message = ""};
+    return WriteResult{.id = id, .outcome = wanted == coerced ? Outcome::applied : Outcome::coerced, .value = Value{coerced}, .message = ""};
   }
   if(id == "tone.frequency" || id == "generator.frequency" || id == "iq.center") {
-    return write_frequency(id, value, *wanted);
+    return write_frequency(id, value, wanted);
   }
   if(is_window_id(id)) {
-    return write_window(id, *wanted, window);
+    return write_window(id, wanted, window);
   }
   if(id == "ref_level") {
-    ref_level = *wanted;
+    ref_level = wanted;
     return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
   }
   if(id == "display.range") {
-    double const clamped = std::clamp(*wanted, min_display_range_db, max_display_range_db);
+    double const clamped = std::clamp(wanted, min_display_range_db, max_display_range_db);
     display_range_db = clamped;
-    return clamped == *wanted ? WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{clamped}, .message = ""}
-                              : WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{clamped}, .message = "outside 10-200, clamped"};
+    return clamped == wanted ? WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{clamped}, .message = ""}
+                             : WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{clamped}, .message = "outside 10-200, clamped"};
   }
   if(id == "sweep_time") {
-    double const clamped = std::clamp(*wanted, min_sweep_time_s, max_sweep_time_s);
+    double const clamped = std::clamp(wanted, min_sweep_time_s, max_sweep_time_s);
     sweep_time_s = clamped;
     sweep_time_auto = false;
-    return clamped == *wanted ? WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{clamped}, .message = ""}
-                              : WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{clamped}, .message = "outside 0.01-600 s, clamped"};
+    return clamped == wanted ? WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{clamped}, .message = ""}
+                             : WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{clamped}, .message = "outside 0.01-600 s, clamped"};
   }
   if(id == "tone.level" || id == "generator.level") {
     if(id == "tone.level") {
-      tone_dbm = *wanted;
+      tone_dbm = wanted;
     } else {
-      generator_dbm = *wanted;
+      generator_dbm = wanted;
     }
     return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
   }
