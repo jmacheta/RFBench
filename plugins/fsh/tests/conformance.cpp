@@ -80,6 +80,27 @@ std::vector<Fixture> fixtures() {
     options.status_interval = 1h; // the hardware tests' value, so that open does not poll the status
     return open_fsh(std::make_unique<SpyStream>(std::move(*replayed), harness->log), host, progress, options);
   };
+  fixture.golden = "fsh";
+  // The network analyzer's schema on the recording of the switch
+  fixture.open_mode = [open =
+                           fixture.open](std::string const &mode, rfbench::device::Host &host,
+                                         rfbench::device::Progress &progress) -> rfbench::device::Result<std::unique_ptr<rfbench::device::Device>> {
+    if(mode == "analyzer") {
+      return open(Check::schema, host, progress);
+    }
+    auto replayed = transport::replay(recording("AFshSwitchesToTheNetworkAnalyzerAndBack"));
+    if(!replayed.has_value()) {
+      return std::unexpected(rfbench::device::to_device_error(replayed.error()));
+    }
+    FshOptions options;
+    options.status_interval = 1h;
+    auto device = open_fsh(std::move(*replayed), host, progress, options);
+    if(device.has_value()) {
+      EXPECT_TRUE((*device)->write({{"mode", Value{mode}}}, progress).has_value());
+    }
+    return device;
+  };
+  fixture.unreachable_modes = {{"other", "the mode cannot be entered"}};
   fixture.sent = [harness] { return harness->log == nullptr ? std::vector<std::string>{} : commands_of(*harness->log); };
   // The open's queries; *CLS, the directory changes of the transducer read and the error queue change no setting
   fixture.read_only = {

@@ -100,14 +100,15 @@ void Probe::fire(device::StopReason reason) {
   stop_at = std::chrono::steady_clock::now();
 }
 
-Session::Session(Fixture const &fixture, Check check) : target{&fixture} {
+Session::Session(Fixture const &fixture, Check check, std::string const &mode) : target{&fixture} {
   if(!fixture.open) {
     ADD_FAILURE() << "the fixture " << fixture.label << " has no open";
     return;
   }
   probe.begin(std::chrono::milliseconds{0}, false);
   latest_sequence = fixture.settings_sequence;
-  auto opened = guarded<std::unique_ptr<device::Device>>("open", [&] { return fixture.open(check, host, probe); });
+  auto opened = guarded<std::unique_ptr<device::Device>>(
+      "open", [&] { return !mode.empty() && fixture.open_mode ? fixture.open_mode(mode, host, probe) : fixture.open(check, host, probe); });
   if(!opened.has_value()) {
     ADD_FAILURE() << "open failed: " << opened.error().message;
     return;

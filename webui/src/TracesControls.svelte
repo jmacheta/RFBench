@@ -1,9 +1,7 @@
 <script lang="ts">
-  import { isImage } from "./lib/spectral2d";
   import { commaNumber, formatSI, parseQuantity } from "./lib/format";
   import {
     offTraceSwitches,
-    detectorParameter,
     distanceOfSeconds,
     memorySummary,
     memory_slots,
@@ -18,6 +16,7 @@
   } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { applies, dataKind } from "./lib/data_kind";
+  import { deviceTraceParameters, inForce, traceStreams } from "./lib/rendered";
   import type { SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import type { Tile } from "./lib/layout";
@@ -31,7 +30,7 @@
 
   const measure = $derived(measureOf(session));
   const schema = $derived(session.schema);
-  const streams = $derived((schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0 && !isImage(stream)));
+  const streams = $derived(traceStreams(schema));
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
   const channels = $derived(streams.find((candidate) => candidate.id === stream)?.channels ?? []);
@@ -783,7 +782,8 @@
         <div class="sbody">
           <div class="pgrid">
             {#if section.kind === "dev"}
-              {@const mode = (schema?.parameters ?? []).find((parameter) => parameter.id === `trace[${trace.id}].mode`)}
+              {@const own = deviceTraceParameters(schema, trace.source ?? "")}
+              {@const mode = inForce(own.mode, session.values, schema?.parameters ?? []) ? own.mode : undefined}
               {#if mode !== undefined}
                 <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-mode`}>{mode.label || mode.id}</label></div>
                 <select
@@ -801,7 +801,7 @@
                 </select>
                 <span class="unitcol"></span>
               {/if}
-              {@const detector = detectorParameter(schema, trace.source || (channels[0] ?? ""))}
+              {@const detector = inForce(own.detector, session.values, schema?.parameters ?? []) ? own.detector : undefined}
               {#if detector !== undefined}
                 <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-det`}>{detector.label || detector.id}</label></div>
                 <select
@@ -819,7 +819,7 @@
                 </select>
                 <span class="unitcol"></span>
               {/if}
-              {@const count = (schema?.parameters ?? []).find((parameter) => parameter.id === `trace[${trace.id}].average_count`)}
+              {@const count = inForce(own.count, session.values, schema?.parameters ?? []) ? own.count : undefined}
               {#if count !== undefined}
                 <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-count`}>{count.label || count.id}</label></div>
                 <input
@@ -835,7 +835,7 @@
                 />
                 <span class="unitcol"></span>
               {/if}
-              {@const enable = (schema?.parameters ?? []).find((parameter) => parameter.tag === "spectrum.trace_enabled" && parameter.id === `${trace.source}.enabled`)}
+              {@const enable = own.enable}
               {#if enable !== undefined}
                 <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-enable`}>{enable.label || enable.id}</label></div>
                 <input

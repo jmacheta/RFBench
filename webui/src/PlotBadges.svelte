@@ -29,7 +29,7 @@
   const hasLines = $derived((measure.of(streamId).limits?.length ?? 0) > 0);
   const hasRipple = $derived((measure.of(streamId).ripple?.length ?? 0) > 0);
   const showing = $derived(
-    badges.overload || badges.input !== null || (badges.limits !== null && hasLines) || (badges.ripple !== null && hasRipple) || badges.gated !== null,
+    badges.overload || badges.partial || badges.gap || badges.input !== null || (badges.limits !== null && hasLines) || (badges.ripple !== null && hasRipple) || badges.gated !== null,
   );
   $effect(() => {
     onVisible?.(showing);
@@ -51,6 +51,12 @@
       <span class="badge ovld" data-testid="ovld-badge" title={`${session.deviceName} reports an overloaded input`}>
         OVLD
       </span>
+    {/if}
+    {#if badges.partial}
+      <span class="badge" data-testid="partial-badge" title="The frame holds only a part of the sweep">PARTIAL</span>
+    {/if}
+    {#if badges.gap}
+      <span class="badge ovld" data-testid="gap-badge" title="Data was lost before this frame">GAP</span>
     {/if}
     {#if badges.input !== null}
       <span

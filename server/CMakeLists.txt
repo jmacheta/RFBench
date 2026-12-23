@@ -43,7 +43,14 @@ if (RFBENCH_TESTS)
   add_executable(rfbench_ut_server tests/ut_rfb.cpp tests/ut_server.cpp tests/ut_server_calibration.cpp)
   # The calibration tests compare corrected frames with the simulated device under test, so they link its model.
   target_link_libraries(
-    rfbench_ut_server PRIVATE rfbench_server rfbench_measure rfbench_sim rfbench_test_support GTest::gtest_main civetweb-c-library
+    rfbench_ut_server
+    PRIVATE rfbench_server
+            rfbench_measure
+            rfbench_sim
+            rfbench_conformance
+            rfbench_test_support
+            GTest::gtest_main
+            civetweb-c-library
   )
   target_include_directories(
     rfbench_ut_server PRIVATE ${CMAKE_SOURCE_DIR}/plugins/sim/src/include_private ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private
@@ -58,8 +65,7 @@ if (RFBENCH_TESTS)
             RFBENCH_UT_SERVER_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
             RFBENCH_RFB="$<TARGET_FILE:rfb>"
             RFBENCH_VERSION="${RFBench_VERSION}"
-            # The drift check compares the names the sources dispatch and emit to doc/protocol.md (server/tests/ut_server.cpp).
-            RFBENCH_SERVER_SRC="${CMAKE_CURRENT_SOURCE_DIR}/src"
+            # The drift check compares the server's method and event names to doc/protocol.md (server/tests/ut_server.cpp).
             RFBENCH_PROJECT_DOC="${CMAKE_CURRENT_SOURCE_DIR}/../doc"
   )
   add_dependencies(rfbench_ut_server rfbench_plugin_sim rfbench_plugin_evtest rfb)

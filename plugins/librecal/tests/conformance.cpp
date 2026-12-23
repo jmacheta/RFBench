@@ -25,6 +25,7 @@ std::vector<Fixture> fixtures() {
   Fixture fixture;
   fixture.label = "librecal";
   fixture.name = "librecal";
+  fixture.golden = "librecal";
   fixture.module = RFBENCH_UT_MODULE_LIBRECAL;
   fixture.open = [sent](Check check, rfbench::device::Host &host,
                         rfbench::device::Progress &progress) -> rfbench::device::Result<std::unique_ptr<rfbench::device::Device>> {

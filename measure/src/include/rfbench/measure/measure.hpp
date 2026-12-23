@@ -97,6 +97,10 @@ struct AclrBandSpec {
   bool operator==(AclrBandSpec const &other) const = default;
 };
 
+// The measurement ids of the protocol.
+inline constexpr std::array<std::string_view, 11> measurement_ids{"channel_power", "aclr",  "obw",  "cnr", "harmonics", "toi",
+                                                                  "peak_table",    "burst", "gate", "am",  "cable_loss"};
+
 // The measurement of one client and stream; each kind reads the fields its id names.
 struct MeasurementSpec {
   std::string id;   // "channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table", "burst", "gate", "am", "cable_loss"

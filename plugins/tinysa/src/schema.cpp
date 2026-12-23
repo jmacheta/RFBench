@@ -254,12 +254,16 @@ Schema TinySaDevice::build_schema() const {
                    basic ? std::span<std::string_view const>{basic_modulations} : std::span<std::string_view const>{ultra_modulations});
   generator_real("generator.modulation.frequency", "Modulation frequency", "the frequency of the modulating tone.", "Hz",
                  Range{.min = min_modulation_hz, .max = max_modulation_hz, .step = 1});
+  schema.parameters.back().applies_when = AppliesWhen{
+      .id = "generator.modulation", .values = basic ? std::vector<std::string>{"am", "nfm", "wfm"} : std::vector<std::string>{"am", "fm"}};
   if(!basic) {
     generator_real("generator.modulation.depth", "AM depth", "the depth of the amplitude modulation.", "%",
                    Range{.min = 0, .max = max_depth_percent, .step = 1});
+    schema.parameters.back().applies_when = AppliesWhen{.id = "generator.modulation", .values = {"am"}};
     // ponytail: the 100 kHz bound is the plugin's own, to be replaced by the device's once measured
     generator_real("generator.modulation.deviation", "FM deviation", "the deviation of the frequency modulation.", "Hz",
                    Range{.min = min_deviation_hz, .max = max_deviation_hz, .step = 1});
+    schema.parameters.back().applies_when = AppliesWhen{.id = "generator.modulation", .values = {"fm"}};
   }
   Range const output_range{.min = generator_min_hz, .max = model.generator_f_max_hz, .step = 0};
   generator_real("generator.sweep.start", "Sweep start", "the low edge of the generator's frequency sweep.", "Hz", output_range);
@@ -288,12 +292,14 @@ Schema TinySaDevice::build_schema() const {
   auto width = real("measurement.channel_width", "Channel width", "the width of each of the three channels.", "Hz", "", false);
   width.ranges = {Range{.min = min_channel_width_hz, .max = model.f_max_hz / 3, .step = 0}};
   width.group = "setup";
+  width.applies_when = AppliesWhen{.id = "measurement", .values = {"channel_power"}};
   schema.parameters.push_back(std::move(width));
   for(auto const &[id, label] : {std::pair{"measurement.lower_power", "Lower channel power"}, std::pair{"measurement.channel_power", "Channel power"},
                                  std::pair{"measurement.upper_power", "Upper channel power"}}) {
     auto power = real(id, label, "as the device measured it; a read waits for one sweep of the device.", "dBm", "", false);
     power.access = Access::read;
     power.group = "setup";
+    power.applies_when = AppliesWhen{.id = "measurement", .values = {"channel_power"}};
     schema.parameters.push_back(std::move(power));
   }
 
@@ -471,6 +477,7 @@ Schema TinySaDevice::build_schema() const {
   schema.parameters.push_back(std::move(trigger_mode));
 
   auto trigger_level = real("trigger.level", "Trigger level", "the threshold the zero-span trigger waits for.", "dBm", "spectrum.trigger", true);
+  trigger_level.applies_when = AppliesWhen{.id = "trigger.mode", .values = {"normal", "single"}};
   schema.parameters.push_back(std::move(trigger_level)); // no range: the device takes any number
 
   Action single;

@@ -15,7 +15,7 @@
 namespace rfbench::device {
 
 // The version of these types; the server refuses a module built against another one.
-inline constexpr std::uint32_t abi_version = 2;
+inline constexpr std::uint32_t abi_version = 3;
 
 // The standard library a module and the server are built with, and the export of the module's entry point.
 #ifdef _MSVC_STL_VERSION

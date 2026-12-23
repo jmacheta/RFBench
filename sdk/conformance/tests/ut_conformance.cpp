@@ -179,6 +179,14 @@ private:
       mode.choices[1].id = "a";
     } else if(is("choices on a number")) {
       level.choices = mode.choices;
+    } else if(is("applies with no parameter")) {
+      level.applies_when = device::AppliesWhen{.id = "colour", .values = {"a"}};
+    } else if(is("applies with itself")) {
+      mode.applies_when = device::AppliesWhen{.id = "mode", .values = {"a"}};
+    } else if(is("applies without values")) {
+      level.applies_when = device::AppliesWhen{.id = "mode", .values = {}};
+    } else if(is("applies with an unknown value")) {
+      level.applies_when = device::AppliesWhen{.id = "mode", .values = {"z"}};
     } else if(is("columns on a number")) {
       level.columns = {"x"};
     } else if(is("two groups share an id")) {
@@ -341,6 +349,10 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::schema, "two choices share an id", "two choices share an id"},
       {Check::schema, "choices on a number", "choices on a non-choice parameter"},
       {Check::schema, "columns on a number", "columns on a non-table parameter"},
+      {Check::schema, "applies with no parameter", "applies_when names no other parameter: colour"},
+      {Check::schema, "applies with itself", "applies_when names no other parameter: mode"},
+      {Check::schema, "applies without values", "applies_when without values"},
+      {Check::schema, "applies with an unknown value", "applies_when value z is not one mode can hold"},
       {Check::schema, "two groups share an id", "group id g is not unique"},
       {Check::schema, "a group without its parent", "group h has no parent nowhere"},
       {Check::schema, "names of no group", "s names no group nowhere"},

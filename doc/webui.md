@@ -33,7 +33,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   card of the device rail (Workspace below). Auto follows the system's `prefers-color-scheme` and is the default;
   a choice the user made is kept in `localStorage`.
   The `?scheme=` URL parameter overrides the choice for one page load and is not stored.
-- **Devices**: the result of discovery and the open devices; open and close a device; shows who controls each as "this window" or "another client", never a client id.
+- **Devices**: the result of discovery and the open devices; open and close a device (a slow open shows the note of
+  `device.opening`); shows who controls each as "this window" or "another client", never a client id.
   - Discovery runs on its own while this screen is shown and stops when it is left: one `devices.discover` at a time, the
     next one `discover_interval_ms` (2 s, `webui/src/lib/discovery.ts`) after the previous one ended. The measured time of
     one `devices.discover` on the bench (2026-12-11, `rfb devices --log-level debug`, one plugin per run and every plugin
@@ -60,7 +61,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     dialog below, or the transducer states), the run
     state (continuous or armed, streaming for a device with only iq streams) and the position chip when the schema
     carries a parameter tagged `device.position` (the label of the `position.fix` value with the satellite count —
-    `Low · 8`; no chip while no fix is valid) — and Run/Stop and Single; then the chips (for a VNA a **Calibration**
+    `Low · 8`; no chip while no fix is valid), a `not responding` chip while the server reports `device.unresponsive` — and Run/Stop and Single; then the chips (for a VNA a **Calibration**
     key first, which opens the calibration dialog) — the schema's chips as keys that open
     their fields inside the card, any number of chips open at once, the rail scrolling when the cards need more room than it has.
     There is no Details key and no values list: every parameter of the schema sits in a chip;
@@ -82,7 +83,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     `single_sweep` in Sweep, `spectrum.trigger` in Trigger, `device.position` in Position, `device.mode` in Setup,
     `spectrum.detector`/`trace_mode`/`average_count`/`average_domain`/`trace_enabled` in Traces, `generator.*` in
     Generator); an `auto_of` switch belongs to its target's chip, and everything a tag and a group do not name goes
-    into Setup — the More group is dissolved. A chip toggles its fields inside the card and leaves the others
+    into Setup — the More group is dissolved. A parameter that is not in force (`applies_when`, doc/device_model.md#3-schema:
+    AM depth with a CW waveform) is hidden. A chip toggles its fields inside the card and leaves the others
     as they are; Escape closes the chip opened last and, with none open, hides an unpinned rail. For a schema with a trace stream the card adds the
     layer-2 Traces, Markers and Measure chips of Layer 2 below into that order. The three chips render their own controls (`TracesControls`, `MarkersControls`, `MeasureControls`); a plugin's
     `markers` group — the FSH's marker actions today — shows its actions in the Markers chip.
@@ -157,7 +159,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   newest frame's `measure` header carries `time_gate` (doc/protocol.md#layer-2), its tooltip naming the gate's two edges
   in their SI seconds, and clears with the frame that carries none — the server writes `time_gate` only for a gate that
   validated and was applied, so a refused gate shows no badge, and the gate is a setting the server reports per frame,
-  not a verdict. The
+  not a verdict. Amber `PARTIAL` (a sweep still arriving, `complete` false) and `GAP` (samples or sweeps were lost)
+  follow the frame's flags with the 1 s hold. The
   badges belong to the plot's
   own device's frames: a tile of another device shows none, and the split layout shows them on every plot of the tile.
 - **Waterfall**: a view (below) that draws a spectrogram of a trace stream from the frames of its own subscription
@@ -345,7 +348,8 @@ Nothing is device-specific: it works on every trace stream.
   earlier marker or none), the track switch for the searching kinds, the distance of an N dB down marker, and the peak
   functions **Set to peak**, **Set to next peak** (of the marker before it) and **Set to minimum**. The schema's
   `markers` group actions — the FSH's frequency counter, noise marker and N dB down — sit in the chip as buttons, run
-  with the marker's position. **+ Add marker** adds a tracking peak on the active marker's trace and leaves the
+  with the marker's position. With more than one channel a marker names its channel, and a next-peak, side-peak or
+  N dB down marker the marker it searches from. **+ Add marker** adds a tracking peak on the active marker's trace and leaves the
   placement to the server's peak chain (doc/measurement.md#markers): the first marker on a trace stays a peak, each
   further one becomes the next peak below it, so two tracking peak markers never sit on the same peak. The active marker
   is the one whose section was opened, or the newest one. Markers are named `M1`, `M2`, … in the order they were added;
@@ -736,8 +740,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   readout's text),
   `groups.test.ts` the
   chip mapping (the schema group id wins over the tag, an `auto_of` switch follows its target, the residual goes to
-  Setup, a chip the schema leaves empty is left out, the chip order) and, walking every plugin's schema fixture in
-  `lib/fixtures/`, that every parameter and action lands in exactly one chip; `name.test.ts` the display name (label with the
+  Setup, a chip the schema leaves empty is left out, the chip order, and the chips of the plugins' golden schemas),
+  `coverage.test.ts` that everything in the golden files of `lib/fixtures/` has a control or a reason
+  ([conventions](development/conventions.md#the-core-and-the-web-ui)), `rendered.test.ts` which parameters are in force
+  (`applies_when`), `name.test.ts` the display name (label with the
   short serial, a label alone, a serial alone, the fallback), `discovery.test.ts` the discovery schedule on fake
   timers (one call at a time, the next one an interval after the previous ended, a failed call keeps the schedule, and
   nothing runs once the list page is left), `panel.test.ts` the schema-to-panel-model mapping (one section per group in

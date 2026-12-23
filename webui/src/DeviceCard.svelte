@@ -127,6 +127,9 @@
         <span class="chip" class:cal={chip.cal} class:warn={chip.warn} title={chip.title}>{chip.label}</span>
       {/if}
     {/each}
+    {#if session.unresponsive !== null}
+      <span class="chip warn" title="No answer since {session.unresponsive}">not responding</span>
+    {/if}
     <span class="spacer"></span>
     {#if session.runParameter !== null}
       <!-- The title sits on a span: a disabled button shows none in every browser. -->

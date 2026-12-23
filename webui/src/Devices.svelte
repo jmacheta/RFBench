@@ -37,6 +37,8 @@
   let busy = $state(false);
   // An open request in flight; the Open buttons stay disabled until it answers so a double click sends one open.
   let opening = $state(false);
+  // What the driver says it is doing while the open runs (`device.opening`).
+  let openingNote = $state("");
   let updatedAt = $state<string | null>(null);
   let lost = $state(false);
   // Why the server closed a device; it stays, unlike the error of a discovery round.
@@ -65,6 +67,7 @@
   /** Opens a device and goes to its screen; an address that is open returns its id. */
   const open = async (address: string): Promise<void> => {
     opening = true;
+    openingNote = "";
     error = null;
     try {
       const result = await client.request<{ device: string }>("device.open", { address });
@@ -121,6 +124,9 @@
       }
       openDevices = openDevices.filter((entry) => entry.device !== event.device);
     });
+    const offOpening = client.on("device.opening", (params) => {
+      openingNote = (params as { note?: string }).note ?? "";
+    });
     const offLost = client.on("connection.lost", () => {
       stop();
       lost = true;
@@ -129,6 +135,7 @@
       stop();
       offLost();
       offClosed();
+      offOpening();
     };
   });
 </script>
@@ -154,6 +161,9 @@
     <label for="device-address">Address</label>
     <input id="device-address" type="text" bind:value={address} placeholder="plugin:address" />
     <button type="submit" disabled={opening || address.trim() === ""}>Open address</button>
+    {#if opening}
+      <span class="opening" role="status">Opening… {openingNote}</span>
+    {/if}
   </form>
   <p class="discovery-state" role="status">
     {#if busy}

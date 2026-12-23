@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isImage } from "./lib/spectral2d";
+  import { traceStreams } from "./lib/rendered";
   import { commaNumber, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
   import {
@@ -37,7 +37,8 @@
 
   const measure = $derived(measureOf(session));
   const schema = $derived(session.schema);
-  const streams = $derived((schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0 && !isImage(stream)));
+  const streams = $derived(traceStreams(schema));
+  const channels = $derived(streams.find((candidate) => candidate.id === stream)?.channels ?? []);
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
   // The unit of the measurement's Hz fields: the schema's start parameter's unit, Hz when it carries none.
@@ -627,6 +628,21 @@
                       <option value={String(number)}>T{number}</option>
                     {/each}
                   </select>
+                  {#if channels.length > 1}
+                    <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-channel`}>Channel</label></div>
+                    <select
+                      class="box wide"
+                      id={`${session.deviceId}-limit-${line.id}-channel`}
+                      aria-label={`Channel of ${line.id}`}
+                      value={line.channel ?? ""}
+                      onchange={(event) => measure.patchLimitLine(stream, line.id, { channel: event.currentTarget.value === "" ? undefined : event.currentTarget.value })}
+                    >
+                      <option value="">The trace's</option>
+                      {#each channels as channel (channel)}
+                        <option value={channel}>{channel}</option>
+                      {/each}
+                    </select>
+                  {/if}
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-interp`}>Interp</label></div>
                   <select
                     class="box wide"

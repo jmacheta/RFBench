@@ -69,6 +69,7 @@ std::vector<Fixture> fixtures() {
   Fixture fixture;
   fixture.label = "soapy_lime";
   fixture.name = "soapy";
+  fixture.golden = "soapy_lime";
   fixture.module = RFBENCH_UT_MODULE_SOAPY;
   fixture.open = [](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
     fake().reset();
@@ -91,7 +92,18 @@ std::vector<Fixture> fixtures() {
       {"ref_level", Value{-25.0}, std::nullopt, "a plugin-side display value"},
   };
   fixture.opt_outs = {{Check::stop, "cancel", "calibrate_rx is not cancellable and returns no values"}};
-  return {fixture};
+  // The Pluto's schema differs from the Lime's: the fake with what its module lacks turned off
+  Fixture pluto = fixture;
+  pluto.label = "soapy_pluto";
+  pluto.golden = "soapy_pluto";
+  pluto.opt_outs.push_back(
+      {rfbench::conformance::Check::open_close, "", "opening a plutosdr device switches off what a killed process left transmitting"});
+  pluto.open = [](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
+    fake().reset();
+    fake().set_pluto();
+    return rfbench::plugins::soapy::open_soapy(rfbench::plugins::soapy::fake::make(), host, progress, clock);
+  };
+  return {fixture, pluto};
 }
 
 } // namespace

@@ -42,6 +42,7 @@ std::vector<Fixture> fixtures() {
   Fixture fixture;
   fixture.label = "librevna";
   fixture.name = "librevna";
+  fixture.golden = "librevna";
   fixture.module = RFBENCH_UT_MODULE_LIBREVNA;
   fixture.open = [harness](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
     harness->fake = std::make_shared<FakeDevice>();

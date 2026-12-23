@@ -202,88 +202,107 @@ void DeviceManager::Impl::request(ClientId const &client, nlohmann::json const &
     write_answer(refused); // the line goes outside the manager mutex
     return;
   }
-  if(method == "hello") {
-    do_hello(client, who, id, params, log);
-    return;
-  }
   dispatch(client, who, id, method, params, log);
+}
+
+std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
+  static constexpr auto measure =
+      +[](Impl &impl, MethodCall const &call) { impl.do_measure(call.client, call.who, call.id, call.method, call.device, call.params, call.log); };
+  static constexpr auto calibration = +[](Impl &impl, MethodCall const &call) {
+    impl.do_calibration(call.client, call.who, call.id, call.method, call.device, call.params, call.log);
+  };
+  static constexpr std::array table{
+      Method{.name = "hello",
+             .names_device = false,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_hello(call.client, call.who, call.id, call.params, call.log); }},
+      Method{.name = "devices.discover",
+             .names_device = false,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_discover(call.who, call.id, call.log); }},
+      Method{.name = "devices.list",
+             .names_device = false,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_list(call.who, call.id, call.log); }},
+      Method{.name = "device.open",
+             .names_device = false,
+             .handle =
+                 +[](Impl &impl, MethodCall const &call) {
+                   auto const address = call.params.find("address");
+                   if(address == call.params.end() || !address->is_string()) {
+                     Impl::reply_error(call.who, call.id, "bad_request", "there is no address", "", call.log);
+                     return;
+                   }
+                   impl.do_open(call.who, call.id, address->get<std::string>(), call.log);
+                 }},
+      Method{.name = "device.close",
+             .names_device = true,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_close(call.who, call.id, call.device, call.log); }},
+      Method{.name = "device.watch",
+             .names_device = true,
+             .handle =
+                 +[](Impl &impl, MethodCall const &call) { impl.do_watch(call.client, call.who, call.id, call.device, call.params, call.log); }},
+      Method{.name = "device.unwatch",
+             .names_device = true,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_unwatch(call.client, call.who, call.id, call.device, call.log); }},
+      Method{.name = "device.take_control",
+             .names_device = true,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_take_control(call.client, call.who, call.id, call.device, call.log); }},
+      Method{.name = "device.release_control",
+             .names_device = true,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_release_control(call.client, call.who, call.id, call.device, call.log); }},
+      Method{.name = "device.read",
+             .names_device = true,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_read(call.who, call.id, call.device, call.params, call.log); }},
+      Method{.name = "device.write",
+             .names_device = true,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_write(call.who, call.id, call.device, call.params, call.log); }},
+      Method{.name = "device.run",
+             .names_device = true,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_run(call.client, call.who, call.id, call.device, call.params, call.log); }},
+      Method{.name = "operation.cancel",
+             .names_device = false,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_cancel(call.who, call.id, call.params, call.log); }},
+      Method{.name = "measure.set", .names_device = true, .handle = measure},
+      Method{.name = "measure.reset", .names_device = true, .handle = measure},
+      Method{.name = "measure.store", .names_device = true, .handle = measure},
+      Method{.name = "measure.clear", .names_device = true, .handle = measure},
+      Method{.name = "measure.save", .names_device = true, .handle = measure},
+      Method{.name = "measure.load", .names_device = true, .handle = measure},
+      Method{.name = "measure.limit.import", .names_device = true, .handle = measure},
+      Method{.name = "measure.limit.export", .names_device = true, .handle = measure},
+      Method{.name = "measure.ripple.import", .names_device = true, .handle = measure},
+      Method{.name = "measure.ripple.export", .names_device = true, .handle = measure},
+      Method{.name = "measure.transducer.import", .names_device = true, .handle = measure},
+      Method{.name = "measure.transducer.export", .names_device = true, .handle = measure},
+      Method{.name = "measure.fixture.import", .names_device = true, .handle = measure},
+      Method{.name = "measure.extension.auto", .names_device = true, .handle = measure},
+      Method{.name = "calibration.detect", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.run", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.clear", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.save", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.load", .names_device = true, .handle = calibration},
+  };
+  return table;
 }
 
 // One method of the protocol; anything else is bad_request.
 void DeviceManager::Impl::dispatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                                    nlohmann::json const &params, RequestLog const &log) {
-  if(method == "devices.discover") {
-    do_discover(who, id, log);
-    return;
-  }
-  if(method == "devices.list") {
-    do_list(who, id, log);
-    return;
-  }
-  if(method == "device.open") {
-    auto const address = params.find("address");
-    if(address == params.end() || !address->is_string()) {
-      reply_error(who, id, "bad_request", "there is no address", "", log);
+  auto const entry = std::ranges::find(methods(), method, &Method::name);
+  // An unknown method without a device is told that the device is missing, as any method of a device is.
+  bool const names_device = entry == methods().end() || entry->names_device;
+  std::string device_id;
+  if(names_device) {
+    auto const device = params.find("device");
+    if(device == params.end() || !device->is_string()) {
+      reply_error(who, id, "bad_request", "there is no device", "", log);
       return;
     }
-    do_open(who, id, address->get<std::string>(), log);
+    device_id = device->get<std::string>();
+  }
+  if(entry == methods().end()) {
+    reply_error(who, id, "bad_request", "there is no method " + method, "", log);
     return;
   }
-  if(method == "operation.cancel") {
-    do_cancel(who, id, params, log);
-    return;
-  }
-  auto const device = params.find("device");
-  if(device == params.end() || !device->is_string()) {
-    reply_error(who, id, "bad_request", "there is no device", "", log);
-    return;
-  }
-  std::string const device_id = device->get<std::string>();
-  if(method == "device.close") {
-    do_close(who, id, device_id, log);
-    return;
-  }
-  if(method == "device.watch") {
-    do_watch(client, who, id, device_id, params, log);
-    return;
-  }
-  if(method == "device.unwatch") {
-    do_unwatch(client, who, id, device_id, log);
-    return;
-  }
-  if(method == "device.take_control") {
-    do_take_control(client, who, id, device_id, log);
-    return;
-  }
-  if(method == "device.release_control") {
-    do_release_control(client, who, id, device_id, log);
-    return;
-  }
-  if(method == "device.read") {
-    do_read(who, id, device_id, params, log);
-    return;
-  }
-  if(method == "device.write") {
-    do_write(who, id, device_id, params, log);
-    return;
-  }
-  if(method == "measure.set" || method == "measure.reset" || method == "measure.store" || method == "measure.clear" || method == "measure.save" ||
-     method == "measure.load" || method == "measure.limit.import" || method == "measure.limit.export" || method == "measure.ripple.import" ||
-     method == "measure.ripple.export" || method == "measure.transducer.import" || method == "measure.transducer.export" ||
-     method == "measure.fixture.import" || method == "measure.extension.auto") {
-    do_measure(client, who, id, method, device_id, params, log);
-    return;
-  }
-  if(method == "calibration.detect" || method == "calibration.run" || method == "calibration.clear" || method == "calibration.save" ||
-     method == "calibration.load") {
-    do_calibration(client, who, id, method, device_id, params, log);
-    return;
-  }
-  if(method == "device.run") {
-    do_run(client, who, id, device_id, params, log);
-    return;
-  }
-  reply_error(who, id, "bad_request", "there is no method " + method, "", log);
+  entry->handle(*this, MethodCall{.client = client, .who = who, .id = id, .method = method, .device = device_id, .params = params, .log = log});
 }
 
 // hello: the first request of a connection; it answers with the client id, the protocol and the loaded plugins.
@@ -351,6 +370,16 @@ DeviceManager::DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std
 DeviceManager::~DeviceManager() = default;
 
 std::vector<std::string> DeviceManager::plugins() const { return impl->plugins(); }
+
+std::vector<std::string> DeviceManager::methods() {
+  std::vector<std::string> names;
+  for(auto const &method : Impl::methods()) {
+    names.emplace_back(method.name);
+  }
+  return names;
+}
+
+std::vector<std::string> DeviceManager::events() { return {event_names.begin(), event_names.end()}; }
 
 ClientId DeviceManager::connect() { return impl->connect(); }
 

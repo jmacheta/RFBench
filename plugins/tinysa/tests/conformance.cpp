@@ -74,6 +74,25 @@ std::vector<Fixture> fixtures() {
     auto spy = std::make_unique<SpyStream>(std::move(*replayed), harness->writes);
     return rfbench::plugins::tinysa::open_tinysa(std::move(spy), host, progress);
   };
+  fixture.golden = "tinysa";
+  // The generator's schema on the recording that enters the mode as the bench session does
+  fixture.open_mode = [open =
+                           fixture.open](std::string const &mode, rfbench::device::Host &host,
+                                         rfbench::device::Progress &progress) -> rfbench::device::Result<std::unique_ptr<rfbench::device::Device>> {
+    if(mode == "analyzer") {
+      return open(Check::schema, host, progress);
+    }
+    auto replayed = transport::replay(recording("ATinySaGeneratesWithEverySetting"));
+    if(!replayed.has_value()) {
+      return std::unexpected(rfbench::device::to_device_error(replayed.error()));
+    }
+    auto device = rfbench::plugins::tinysa::open_tinysa(std::move(*replayed), host, progress);
+    if(device.has_value()) {
+      EXPECT_TRUE((*device)->read({rfbench::device::Id{"sweep.start"}, rfbench::device::Id{"sweep.stop"}}, progress).has_value());
+      EXPECT_TRUE((*device)->write({{"mode", Value{mode}}}, progress).has_value());
+    }
+    return device;
+  };
   fixture.sent = [harness] { return commands_of(*harness->writes); };
   // The open's commands: every one a read, and the bare line end that syncs the shell
   fixture.read_only = {

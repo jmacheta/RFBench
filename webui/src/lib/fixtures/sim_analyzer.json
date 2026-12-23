@@ -76,6 +76,11 @@
           "id": "iq",
           "label": "IQ",
           "tag_value": ""
+        },
+        {
+          "id": "dpx",
+          "label": "DPX",
+          "tag_value": ""
         }
       ],
       "columns": [],
@@ -259,17 +264,17 @@
       "choices": [
         {
           "id": "peak",
-          "label": "peak",
+          "label": "Peak",
           "tag_value": "peak"
         },
         {
           "id": "sample",
-          "label": "sample",
+          "label": "Sample",
           "tag_value": "sample"
         },
         {
           "id": "rms",
-          "label": "rms",
+          "label": "RMS",
           "tag_value": "rms"
         }
       ],
@@ -292,17 +297,17 @@
       "choices": [
         {
           "id": "clear_write",
-          "label": "clear_write",
+          "label": "Clear/write",
           "tag_value": "clear_write"
         },
         {
           "id": "max_hold",
-          "label": "max_hold",
+          "label": "Max hold",
           "tag_value": "max_hold"
         },
         {
           "id": "average",
-          "label": "average",
+          "label": "Average",
           "tag_value": "average"
         }
       ],

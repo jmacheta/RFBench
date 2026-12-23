@@ -64,6 +64,11 @@
           "id": "iq",
           "label": "IQ",
           "tag_value": ""
+        },
+        {
+          "id": "dpx",
+          "label": "DPX",
+          "tag_value": ""
         }
       ],
       "columns": [],

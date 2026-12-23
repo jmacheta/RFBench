@@ -20,6 +20,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "measure_json.hpp"
 #include "server_internal.hpp"
 
 namespace rfbench::server {
@@ -125,6 +126,33 @@ std::string kind_name(measure::MarkerKind kind) {
   return std::string{found == marker_kinds.end() ? std::string_view{"peak"} : found->first};
 }
 
+// Where the keys of a measure.set are recorded; null unless the protocol's golden file is being built.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the golden test sets it around one call
+thread_local std::set<std::string> *seen_keys = nullptr;
+
+// One object of a measure.set request. Every parser reads through it, so that the golden file lists each key the server
+// looks up and the web UI's test sees a new one.
+struct Fields {
+  nlohmann::json const &json; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): a view for one call
+  std::string_view scope;     // the path of the object in the request, "" at the top, else ending in a dot
+
+  void record(char const *key) const {
+    if(seen_keys != nullptr) {
+      seen_keys->insert(std::string{scope} + key);
+    }
+  }
+  [[nodiscard]] auto find(char const *key) const {
+    record(key);
+    return json.find(key);
+  }
+  [[nodiscard]] bool contains(char const *key) const {
+    record(key);
+    return json.contains(key);
+  }
+  [[nodiscard]] auto end() const { return json.end(); }
+  [[nodiscard]] bool is_object() const { return json.is_object(); }
+};
+
 /**
  * Reads an optional string field.
  *
@@ -134,7 +162,7 @@ std::string kind_name(measure::MarkerKind kind) {
  *
  * @return false when the field is there but not a string
  */
-bool read_string(nlohmann::json const &object, char const *key, std::string &out) {
+bool read_string(Fields const &object, char const *key, std::string &out) {
   auto const found = object.find(key);
   if(found == object.end()) {
     return true;
@@ -155,7 +183,7 @@ bool read_string(nlohmann::json const &object, char const *key, std::string &out
  *
  * @return false when the field is there but not a number
  */
-bool read_number(nlohmann::json const &object, char const *key, double &out) {
+bool read_number(Fields const &object, char const *key, double &out) {
   auto const found = object.find(key);
   if(found == object.end()) {
     return true;
@@ -176,7 +204,7 @@ bool read_number(nlohmann::json const &object, char const *key, double &out) {
  *
  * @return false when the field is there but not a boolean
  */
-bool read_bool(nlohmann::json const &object, char const *key, bool &out) {
+bool read_bool(Fields const &object, char const *key, bool &out) {
   auto const found = object.find(key);
   if(found == object.end()) {
     return true;
@@ -196,7 +224,7 @@ bool read_bool(nlohmann::json const &object, char const *key, bool &out) {
  *
  * @return the marker, or nullopt with why set
  */
-std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std::string &why) {
+std::optional<measure::MarkerSpec> parse_marker(Fields const &json, std::string &why) {
   measure::MarkerSpec marker;
   std::string kind;
   if(!json.is_object() || !read_string(json, "id", marker.id) || !read_string(json, "kind", kind) || !read_string(json, "channel", marker.channel) ||
@@ -235,7 +263,7 @@ std::optional<measure::MarkerSpec> parse_marker(nlohmann::json const &json, std:
  *
  * @return the line, or nullopt with why set
  */
-std::optional<measure::LimitSpec> parse_limit(nlohmann::json const &json, std::string &why) {
+std::optional<measure::LimitSpec> parse_limit(Fields const &json, std::string &why) {
   measure::LimitSpec line;
   std::string kind;
   std::string interp = "lin";    // the absent field reads as its default
@@ -272,8 +300,9 @@ std::optional<measure::LimitSpec> parse_limit(nlohmann::json const &json, std::s
     for(auto const &point : *points) {
       double point_x = 0;
       double point_y = 0;
-      if(!point.is_object() || !point.contains("x") || !point.contains("y") || !read_number(point, "x", point_x) ||
-         !read_number(point, "y", point_y)) {
+      Fields const nested{.json = point, .scope = "limits.points."};
+      if(!nested.is_object() || !nested.contains("x") || !nested.contains("y") || !read_number(nested, "x", point_x) ||
+         !read_number(nested, "y", point_y)) {
         why = "limit " + line.id + ": points are not {x, y} numbers";
         return std::nullopt;
       }
@@ -450,14 +479,14 @@ std::optional<std::vector<measure::LimitSpec>> parse_limit_file(std::string cons
       return std::nullopt;
     }
     if(json.is_object()) {
-      auto line = parse_limit(json, why);
+      auto line = parse_limit({.json = json, .scope = "limits."}, why);
       if(!line.has_value()) {
         return std::nullopt;
       }
       imported.push_back(std::move(line.value()));
     } else if(json.is_array()) {
       for(auto const &entry : json) {
-        auto line = parse_limit(entry, why);
+        auto line = parse_limit({.json = entry, .scope = "limits."}, why);
         if(!line.has_value()) {
           return std::nullopt;
         }
@@ -483,7 +512,7 @@ std::optional<std::vector<measure::LimitSpec>> parse_limit_file(std::string cons
  *
  * @return the table, or nullopt with why set
  */
-std::optional<measure::RippleTableSpec> parse_ripple(nlohmann::json const &json, std::string &why) {
+std::optional<measure::RippleTableSpec> parse_ripple(Fields const &json, std::string &why) {
   measure::RippleTableSpec table;
   std::string format = "logmag"; // the absent field reads as its default
   if(!json.is_object() || !read_string(json, "id", table.id) || !read_string(json, "name", table.name) || !read_string(json, "format", format)) {
@@ -513,8 +542,9 @@ std::optional<measure::RippleTableSpec> parse_ripple(nlohmann::json const &json,
       double band_from = 0;
       double band_to = 0;
       double max = 0;
-      if(!band.is_object() || !band.contains("f1") || !band.contains("f2") || !band.contains("max") || !read_number(band, "f1", band_from) ||
-         !read_number(band, "f2", band_to) || !read_number(band, "max", max)) {
+      Fields const nested{.json = band, .scope = "ripple.bands."};
+      if(!nested.is_object() || !nested.contains("f1") || !nested.contains("f2") || !nested.contains("max") ||
+         !read_number(nested, "f1", band_from) || !read_number(nested, "f2", band_to) || !read_number(nested, "max", max)) {
         why = "ripple " + table.id + ": bands are not {f1, f2, max} numbers";
         return std::nullopt;
       }
@@ -625,14 +655,14 @@ std::optional<std::vector<measure::RippleTableSpec>> parse_ripple_file(std::stri
       return std::nullopt;
     }
     if(json.is_object()) {
-      auto table = parse_ripple(json, why);
+      auto table = parse_ripple({.json = json, .scope = "ripple."}, why);
       if(!table.has_value()) {
         return std::nullopt;
       }
       imported.push_back(std::move(table.value()));
     } else if(json.is_array()) {
       for(auto const &entry : json) {
-        auto table = parse_ripple(entry, why);
+        auto table = parse_ripple({.json = entry, .scope = "ripple."}, why);
         if(!table.has_value()) {
           return std::nullopt;
         }
@@ -680,7 +710,7 @@ std::string kind_name(measure::TransducerKind kind) {
  *
  * @return the factor, or nullopt with why set
  */
-std::optional<measure::TransducerSpec> parse_transducer(nlohmann::json const &json, std::string &why) {
+std::optional<measure::TransducerSpec> parse_transducer(Fields const &json, std::string &why) {
   measure::TransducerSpec factor;
   std::string kind;
   if(!json.is_object() || !read_string(json, "name", factor.name) || !read_string(json, "kind", kind) ||
@@ -812,7 +842,7 @@ std::optional<std::vector<measure::TransducerSpec>> parse_transducer_file(std::s
       return std::nullopt;
     }
     for(auto const &entry : json.is_array() ? json : nlohmann::json::array({json})) {
-      auto factor = parse_transducer(entry, why);
+      auto factor = parse_transducer({.json = entry, .scope = "transducers."}, why);
       if(!factor.has_value()) {
         return std::nullopt;
       }
@@ -874,7 +904,7 @@ nlohmann::json transducers_json(std::vector<measure::TransducerSpec> const &chai
  *
  * @return the extension, or nullopt with why set
  */
-std::optional<measure::ExtensionSpec> parse_extension(nlohmann::json const &json, std::string &why) {
+std::optional<measure::ExtensionSpec> parse_extension(Fields const &json, std::string &why) {
   measure::ExtensionSpec extension;
   why = "port_extension is not {on, ports: [port 1, port 2]} with numbers";
   if(!json.is_object() || !read_bool(json, "on", extension.on)) {
@@ -886,8 +916,9 @@ std::optional<measure::ExtensionSpec> parse_extension(nlohmann::json const &json
     }
     for(auto [index, port] : enumerate(extension.ports)) {
       auto const &entry = (*ports)[static_cast<std::size_t>(index)];
-      if(!entry.is_object() || !read_number(entry, "delay", port.delay) || !read_number(entry, "loss", port.loss) ||
-         !read_number(entry, "loss_hz", port.loss_hz) || !read_number(entry, "dc_loss", port.dc_loss)) {
+      Fields const nested{.json = entry, .scope = "port_extension.ports."};
+      if(!nested.is_object() || !read_number(nested, "delay", port.delay) || !read_number(nested, "loss", port.loss) ||
+         !read_number(nested, "loss_hz", port.loss_hz) || !read_number(nested, "dc_loss", port.dc_loss)) {
         return std::nullopt;
       }
     }
@@ -904,7 +935,7 @@ std::optional<measure::ExtensionSpec> parse_extension(nlohmann::json const &json
  *
  * @return the fixture, or nullopt with why set
  */
-std::optional<measure::FixtureSpec> parse_fixture(nlohmann::json const &json, std::string &why) {
+std::optional<measure::FixtureSpec> parse_fixture(Fields const &json, std::string &why) {
   measure::FixtureSpec fixture;
   std::string mode = "deembed";
   double port = 1;
@@ -1085,7 +1116,7 @@ std::string limit_csv(measure::LimitSpec const &line) {
  *
  * @return the trace, or nullopt with why set
  */
-std::optional<measure::TraceSpec> parse_trace(nlohmann::json const &json, std::uint32_t number, std::string &why) {
+std::optional<measure::TraceSpec> parse_trace(Fields const &json, std::uint32_t number, std::string &why) {
   measure::TraceSpec spec;
   std::string const prefix = "trace " + std::to_string(number);
   if(auto const source = json.find("source"); source != json.end()) {
@@ -1128,7 +1159,7 @@ std::optional<measure::TraceSpec> parse_trace(nlohmann::json const &json, std::u
  * @return the measurement, or nullopt with why set
  */
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): one parser per field keeps every refusal naming its field
-std::optional<measure::MeasurementSpec> parse_measurement(nlohmann::json const &json, std::string &why) {
+std::optional<measure::MeasurementSpec> parse_measurement(Fields const &json, std::string &why) {
   measure::MeasurementSpec spec;
   constexpr std::string_view no_measurement =
       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss";
@@ -1181,7 +1212,8 @@ std::optional<measure::MeasurementSpec> parse_measurement(nlohmann::json const &
     for(auto const &entry : *adjacent) {
       double offset = 0;
       double bandwidth = 0;
-      if(!entry.is_object() || !read_number(entry, "offset", offset) || !read_number(entry, "bandwidth", bandwidth)) {
+      Fields const nested{.json = entry, .scope = "measurement.adjacent."};
+      if(!nested.is_object() || !read_number(nested, "offset", offset) || !read_number(nested, "bandwidth", bandwidth)) {
         why = "measurement: an adjacent channel is not {offset, bandwidth} numbers";
         return std::nullopt;
       }
@@ -1435,7 +1467,7 @@ std::optional<std::pair<double, double>> last_window(std::map<device::Id, std::s
 }
 
 // The `spectrum` object of a measure.set on a computed spectrum stream; every field has a default.
-std::optional<measure::SpectrumSpec> parse_spectrum(nlohmann::json const &json, std::string &why) {
+std::optional<measure::SpectrumSpec> parse_spectrum(Fields const &json, std::string &why) {
   static constexpr std::array<std::pair<std::string_view, measure::SpectrumWindow>, 4> window_names{{
       {"rectangle", measure::SpectrumWindow::rectangle},
       {"hann", measure::SpectrumWindow::hann},
@@ -1487,7 +1519,7 @@ std::optional<measure::SpectrumSpec> parse_spectrum(nlohmann::json const &json, 
  *
  * @return the time domain, or nullopt with why set
  */
-std::optional<measure::TimeDomainSpec> parse_time_domain(nlohmann::json const &json, std::string &why) {
+std::optional<measure::TimeDomainSpec> parse_time_domain(Fields const &json, std::string &why) {
   measure::TimeDomainSpec spec;
   if(!json.is_object()) {
     why = "time_domain is not an object";
@@ -1535,8 +1567,10 @@ std::optional<measure::TimeDomainSpec> parse_time_domain(nlohmann::json const &j
       return std::nullopt;
     }
     measure::TimeGateSpec parsed_gate;
-    if(!read_bool(*gate, "on", parsed_gate.on) || !read_number(*gate, "start", parsed_gate.start) || !read_number(*gate, "stop", parsed_gate.stop) ||
-       !read_string(*gate, "shape", parsed_gate.shape) || !read_string(*gate, "type", parsed_gate.type)) {
+    Fields const nested{.json = *gate, .scope = "time_domain.gate."};
+    if(!read_bool(nested, "on", parsed_gate.on) || !read_number(nested, "start", parsed_gate.start) ||
+       !read_number(nested, "stop", parsed_gate.stop) || !read_string(nested, "shape", parsed_gate.shape) ||
+       !read_string(nested, "type", parsed_gate.type)) {
       why = "a time_domain gate must be an object with the gate fields";
       return std::nullopt;
     }
@@ -1554,7 +1588,7 @@ std::optional<measure::TimeDomainSpec> parse_time_domain(nlohmann::json const &j
  * @return the settings, or nullopt with why set
  */
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): the settings parser keeps every field's check in one place, so a refusal names its field
-std::optional<measure::Settings> parse_settings(nlohmann::json const &params, std::string &why) {
+std::optional<measure::Settings> parse_settings(Fields const &params, std::string &why) {
   measure::Settings settings{.traces = measure::default_traces(),
                              .markers = {},
                              .excursion = default_excursion,
@@ -1576,14 +1610,15 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
     }
     std::array<bool, static_cast<std::size_t>(last_trace)> seen{};
     for(auto const &entry : *traces) {
-      auto const id = entry.is_object() ? entry.find("id") : entry.end();
+      Fields const nested{.json = entry, .scope = "traces."};
+      auto const id = nested.is_object() ? nested.find("id") : nested.end();
       std::int64_t const number = id != entry.end() && id->is_number_integer() ? id->get<std::int64_t>() : 0;
       if(number < 1 || number > last_trace || seen[static_cast<std::size_t>(number - 1)]) {
         why = "a trace id is not within 1-6 or used twice";
         return std::nullopt;
       }
       seen[static_cast<std::size_t>(number - 1)] = true;
-      auto const spec = parse_trace(entry, static_cast<std::uint32_t>(number), why);
+      auto const spec = parse_trace({.json = entry, .scope = "traces."}, static_cast<std::uint32_t>(number), why);
       if(!spec.has_value()) {
         return std::nullopt;
       }
@@ -1625,7 +1660,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
   }
   if(auto const measurement = params.find("measurement"); measurement != params.end() && !measurement->is_null()) {
     // The measurement of the stream; check() refuses the value rules.
-    auto const spec = parse_measurement(*measurement, why);
+    auto const spec = parse_measurement({.json = *measurement, .scope = "measurement."}, why);
     if(!spec.has_value()) {
       return std::nullopt;
     }
@@ -1638,7 +1673,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
       return std::nullopt;
     }
     for(auto const &entry : *limits) {
-      auto line = parse_limit(entry, why);
+      auto line = parse_limit({.json = entry, .scope = "limits."}, why);
       if(!line.has_value()) {
         return std::nullopt;
       }
@@ -1668,7 +1703,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
       return std::nullopt;
     }
     for(auto const &entry : *ripple) {
-      auto table = parse_ripple(entry, why);
+      auto table = parse_ripple({.json = entry, .scope = "ripple."}, why);
       if(!table.has_value()) {
         return std::nullopt;
       }
@@ -1676,7 +1711,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
     }
   }
   if(auto const time_domain = params.find("time_domain"); time_domain != params.end() && !time_domain->is_null()) {
-    auto const spec = parse_time_domain(*time_domain, why);
+    auto const spec = parse_time_domain({.json = *time_domain, .scope = "time_domain."}, why);
     if(!spec.has_value()) {
       return std::nullopt;
     }
@@ -1689,7 +1724,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
       return std::nullopt;
     }
     for(auto const &entry : *chain) {
-      auto factor = parse_transducer(entry, why);
+      auto factor = parse_transducer({.json = entry, .scope = "transducers."}, why);
       if(!factor.has_value()) {
         return std::nullopt;
       }
@@ -1697,7 +1732,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
     }
   }
   if(auto const extension = params.find("port_extension"); extension != params.end()) {
-    auto const spec = parse_extension(*extension, why);
+    auto const spec = parse_extension({.json = *extension, .scope = "port_extension."}, why);
     if(!spec.has_value()) {
       return std::nullopt;
     }
@@ -1710,7 +1745,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
       return std::nullopt;
     }
     for(auto const &entry : *fixtures) {
-      auto fixture = parse_fixture(entry, why);
+      auto fixture = parse_fixture({.json = entry, .scope = "fixtures."}, why);
       if(!fixture.has_value()) {
         return std::nullopt;
       }
@@ -1718,7 +1753,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
     }
   }
   if(auto const spectrum = params.find("spectrum"); spectrum != params.end() && !spectrum->is_null()) {
-    settings.spectrum = parse_spectrum(*spectrum, why);
+    settings.spectrum = parse_spectrum({.json = *spectrum, .scope = "spectrum."}, why);
     if(!settings.spectrum.has_value()) {
       return std::nullopt;
     }
@@ -1736,7 +1771,7 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
     return std::nullopt;
   }
   for(auto const &json : *markers) {
-    auto marker = parse_marker(json, why);
+    auto marker = parse_marker({.json = json, .scope = "markers."}, why);
     if(!marker.has_value()) {
       return std::nullopt;
     }
@@ -2301,6 +2336,37 @@ std::optional<std::string> check_memory_file(device::Frame const &file, device::
 
 } // namespace
 
+std::set<std::string> settings_keys_read(nlohmann::json const &params, std::string &why) {
+  std::set<std::string> keys;
+  seen_keys = &keys;
+  static_cast<void>(parse_settings({.json = params, .scope = ""}, why));
+  seen_keys = nullptr;
+  return keys;
+}
+
+nlohmann::json measure_result_json(measure::Result const &result) {
+  auto header = measure_header(result);
+  // The correction's field is one of two: the transducer chain's or, with a port extension or a fixture, deembed.
+  measure::Settings settings{};
+  settings.transducers = {measure::TransducerSpec{}};
+  add_correction(settings, result.correction_warnings, header["measure"]);
+  settings.extension.on = true;
+  add_correction(settings, result.correction_warnings, header["measure"]);
+  return header;
+}
+
+nlohmann::json protocol_names() {
+  nlohmann::json out;
+  for(auto const &[name, mode] : trace_modes) {
+    out["trace_modes"].push_back(name);
+  }
+  for(auto const &[name, kind] : marker_kinds) {
+    out["marker_kinds"].push_back(name);
+  }
+  out["measurement_modes"] = measure::measurement_ids;
+  return out;
+}
+
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): cohesive measure handler; extracting it risks changing the answer order
 void DeviceManager::Impl::do_measure(
     ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
@@ -2437,7 +2503,7 @@ void DeviceManager::Impl::do_measure(
             std::string format = "json";
             if(found == settings.limits.end()) {
               why = "the stream has no limit line " + id;
-            } else if(!read_string(params, "format", format) || (format != "json" && format != "csv")) {
+            } else if(!read_string({.json = params, .scope = ""}, "format", format) || (format != "json" && format != "csv")) {
               why = "format is not json or csv";
             } else {
               std::string const file = format == "json" ? limit_answer_json(*found).dump() : limit_csv(*found);
@@ -2493,7 +2559,7 @@ void DeviceManager::Impl::do_measure(
             std::string format = "json";
             if(found == settings.ripple.end()) {
               why = "the stream has no ripple table " + id;
-            } else if(!read_string(params, "format", format) || (format != "json" && format != "csv")) {
+            } else if(!read_string({.json = params, .scope = ""}, "format", format) || (format != "json" && format != "csv")) {
               why = "format is not json or csv";
             } else {
               std::string const file = format == "json" ? ripple_answer_json(*found).dump() : ripple_csv(*found);
@@ -2541,11 +2607,12 @@ void DeviceManager::Impl::do_measure(
         } else {
           std::string name;
           std::string format = "json";
-          auto const found = read_string(params, "name", name) ? std::ranges::find(settings.transducers, name, &measure::TransducerSpec::name)
-                                                               : settings.transducers.end();
+          auto const found = read_string({.json = params, .scope = ""}, "name", name)
+                                 ? std::ranges::find(settings.transducers, name, &measure::TransducerSpec::name)
+                                 : settings.transducers.end();
           if(found == settings.transducers.end()) {
             why = "the stream has no transducer " + name;
-          } else if(!read_string(params, "format", format) || (format != "json" && format != "csv")) {
+          } else if(!read_string({.json = params, .scope = ""}, "format", format) || (format != "json" && format != "csv")) {
             why = "format is not json or csv";
           } else {
             std::string const file = format == "json" ? transducer_answer_json(*found).dump() : transducer_csv(*found);
@@ -2558,7 +2625,7 @@ void DeviceManager::Impl::do_measure(
         double port = 1;
         if(!s_parameter_stream(entry.cache.schema, stream->channels)) {
           why = "port extension and fixtures apply only to an S-parameter stream";
-        } else if(!read_number(params, "port", port) || (port != 1 && port != 2)) {
+        } else if(!read_number({.json = params, .scope = ""}, "port", port) || (port != 1 && port != 2)) {
           why = "port is not 1 or 2";
         } else if(method == "measure.extension.auto") {
           auto const last = entry.last_frames.find(stream->id);
@@ -2577,7 +2644,7 @@ void DeviceManager::Impl::do_measure(
           measure::FixtureSpec fixture;
           fixture.port = static_cast<std::uint8_t>(port);
           auto const bytes = file_bytes(params, why);
-          if(!read_string(params, "name", fixture.name) || fixture.name.empty()) {
+          if(!read_string({.json = params, .scope = ""}, "name", fixture.name) || fixture.name.empty()) {
             why = "name is not a non-empty string";
           } else if(bytes.has_value() && bytes->size() > max_fixture_file_bytes) {
             why = "the file is too large";
@@ -2615,7 +2682,7 @@ void DeviceManager::Impl::do_measure(
             }
           }
         }
-      } else if(auto settings = parse_settings(params, why); settings.has_value()) {
+      } else if(auto settings = parse_settings({.json = params, .scope = ""}, why); settings.has_value()) {
         measure::chain_markers(settings.value()); // the peak chain rule
         if(settings->spectrum.has_value() && stream->source.empty()) {
           why = "spectrum applies only to a computed spectrum stream";

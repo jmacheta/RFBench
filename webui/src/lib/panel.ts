@@ -39,6 +39,7 @@ export interface SchemaParameter {
   group?: string;
   auto_of?: string;
   log_scale?: boolean;
+  applies_when?: { id: string; values: string[] }; // in force only while the parameter `id` holds one of `values`
 }
 
 /** An action of a schema; the panel renders one button each and does not edit its arguments. */

@@ -48,6 +48,20 @@
 - Hardware tests follow [the bench rules](hardware_bench.md).
 - A test name says what is expected: `ATinySaScanOfTwoMinutesReportsBusyUntilItsEnd`.
 
+### The core and the web UI
+
+Everything the core offers has a control in the web UI, and the UI offers nothing else. Two kinds of test hold this:
+
+- **Golden files** in `webui/src/lib/fixtures/`, written by C++ tests and compared as parsed JSON: one schema per plugin
+  and mode (the conformance suite, [plugin guide](../plugin_guide.md#fixture)) and `protocol.json` (`ut_server`: methods,
+  events, `measure.set` keys, measurement result and frame header fields, the server's enumerations). After a deliberate
+  change, rewrite them with `RFBENCH_UPDATE_GOLDEN=1 ctest --test-dir build/native-linux -C Debug -R 'ConformanceSchema|ProtocolGolden'`
+  and commit them with the change.
+- **`webui/src/lib/coverage.test.ts`** reads those files. Every method, event and field has an entry in
+  `lib/protocol.ts` naming the file that takes it up; every parameter and action is drawn by a component
+  (`renderedIn` of `lib/rendered.ts`, whose functions the components themselves use). What has no control stands in
+  `lib/coverage_exceptions.ts` with its reason; an exception without a gap fails too.
+
 ## Style checks
 
 - clang-tidy: no warnings under the repository's `.clang-tidy` (what clangd shows in the editor). A `NOLINT(check-name)`

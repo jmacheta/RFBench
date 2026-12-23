@@ -840,6 +840,23 @@
       "unit": ""
     },
     {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the maximum permissible CW input level of the data sheet; it follows the attenuation.",
+      "group": "",
+      "id": "max_input_level",
+      "label": "Max input level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.max_input_level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
       "access": "read_write",
       "allowed": [],
       "auto_of": "",
@@ -1513,6 +1530,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "trigger.source",
+        "values": [
+          "video"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -1536,6 +1559,14 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "trigger.source",
+        "values": [
+          "external",
+          "internal",
+          "video"
+        ]
+      },
       "auto_of": "",
       "choices": [
         {

@@ -227,6 +227,7 @@ TEST(Codec, ASchemaWithEveryFieldRoundTrips) {
   choice_param.group = "settings";
   choice_param.auto_of = "rbw.auto";
   choice_param.log_scale = true;
+  choice_param.applies_when = AppliesWhen{.id = "points", .values = {"on"}};
 
   Parameter int_param;
   int_param.id = "points";
@@ -293,7 +294,7 @@ TEST(Codec, ASchemaWithEveryFieldRoundTrips) {
   EXPECT_EQ(parsed["parameters"][0]["type"], "choice");
   EXPECT_EQ(parsed["parameters"][0]["access"], "write");
   EXPECT_EQ(parsed["streams"][0]["kind"], "iq");
-  EXPECT_EQ(parsed["parameters"][0].size(), 15); // every field written, none omitted
+  EXPECT_EQ(parsed["parameters"][0].size(), 16); // every field written, none omitted
   EXPECT_EQ(parsed["actions"][0].size(), 10);
   EXPECT_EQ(parsed["streams"][0].size(), 5);
   EXPECT_EQ(parsed["groups"][0].size(), 3);
@@ -348,7 +349,8 @@ TEST(Codec, ASchemaWithAnyFieldOfAnotherKindIsRefused) {
     "groups": [{"id": "g", "label": "G", "parent": ""}],
     "parameters": [{"id": "p", "label": "P", "description": "", "type": "choice", "access": "read", "unit": "Hz",
       "ranges": [{"min": 0, "max": 1, "step": 0}], "allowed": [1], "choices": [{"id": "a", "label": "A", "tag_value": ""}],
-      "columns": ["x"], "shapes_data": true, "tag": "", "group": "g", "auto_of": "", "log_scale": false}],
+      "columns": ["x"], "shapes_data": true, "tag": "", "group": "g", "auto_of": "", "log_scale": false,
+      "applies_when": {"id": "x", "values": ["a"]}}],
     "actions": [{"id": "a", "label": "A", "description": "", "arguments": [{"id": "x"}], "results": [{"id": "y"}],
       "prompt": "", "long_running": true, "cancellable": true, "tag": "", "group": "g"}],
     "streams": [{"id": "s", "label": "S", "kind": "trace", "channels": ["c"], "group": "g"}]
