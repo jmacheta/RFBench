@@ -83,6 +83,8 @@ constexpr std::array<std::pair<std::string_view, measure::LimitInterp>, 2> limit
     {"log", measure::LimitInterp::log},
 }};
 constexpr std::size_t max_limit_file_bytes = 65536;
+// A Touchstone file of the 2001 points a fixture holds, at up to 260 bytes a line.
+constexpr std::size_t max_fixture_file_bytes = 524288;
 
 /**
  * Looks a protocol name up in a table.
@@ -2614,7 +2616,7 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
           auto const bytes = file_bytes(params, why);
           if (!read_string(params, "name", fixture.name) || fixture.name.empty()) {
             why = "name is not a non-empty string";
-          } else if (bytes.has_value() && bytes->size() > max_limit_file_bytes) {
+          } else if (bytes.has_value() && bytes->size() > max_fixture_file_bytes) {
             why = "the file is too large";
           } else if (bytes.has_value()) {
             auto points = measure::parse_s2p(to_string(bytes.value()));

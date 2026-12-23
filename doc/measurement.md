@@ -190,7 +190,7 @@ what the data was before it.
 **Files.** Touchstone 1.1 two-port (`.s2p`): option line `# <Hz|kHz|MHz|GHz> S <MA|DB|RI> R 50` (defaults GHz, MA),
 `!` comments, one line per frequency with the frequency and S11, S21, S12, S22 as pairs, frequencies ascending; noise
 data after the network data is ignored. Refused with the line number: another parameter kind, a reference impedance
-other than 50 Ω, Touchstone 2, a malformed line. A fixture holds 2–1024 points.
+other than 50 Ω, Touchstone 2, a malformed line. A fixture holds 2–2001 points.
 
 **Changing** what is on — a value of the extension, a fixture's points, action, side or order — restarts the averages
 and holds as a changed transducer chain does; a `view` trace and the memory traces keep what they were computed with.

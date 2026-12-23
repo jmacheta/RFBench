@@ -30,7 +30,7 @@ namespace {
 using Complex = std::complex<double>;
 
 constexpr std::size_t max_fixtures = 8;
-constexpr std::size_t max_fixture_points = 1024;
+constexpr std::size_t max_fixture_points = 2001;
 // The rounding a grid's computed x may carry past a file's edge.
 constexpr double edge_tolerance = 1e-9;
 constexpr std::size_t min_auto_points = 3;
@@ -335,7 +335,7 @@ std::optional<std::string> check_deembed(ExtensionSpec const &extension, std::ve
     }
     std::string const prefix = "fixture " + fixture.name + ": ";
     if (fixture.points.size() < 2 || fixture.points.size() > max_fixture_points) {
-      return prefix + "a fixture holds 2-1024 points";
+      return prefix + "a fixture holds 2-2001 points";
     }
     double last = -1;
     for (auto const &point : fixture.points) {

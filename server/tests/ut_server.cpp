@@ -1739,6 +1739,20 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
   EXPECT_EQ((*header)["measure"]["deembed"]["warnings"], nlohmann::json::array());
   EXPECT_EQ((*header)["provenance"]["fixtures"], "port 1: de-embed pad");
 
+  // A file as a VNA exports it, 2001 points with full numbers, takes the place of the held one; one point more does not.
+  std::string wide = "# HZ S RI R 50\n";
+  for (int index = 0; index < 2001; ++index) {
+    wide += std::to_string(1000000 + (index * 3000000LL));
+    wide += " 1.2345678901234e-01 -1.2345678901234e-01 9.8765432109876e-01 -1.2345678901234e-02 9.8765432109876e-01 "
+            "-1.2345678901234e-02 1.2345678901234e-01 -1.2345678901234e-01\n";
+  }
+  auto const replaced = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", limit_file(wide)}});
+  ASSERT_TRUE(replaced.contains("result")) << replaced.dump();
+  EXPECT_EQ(replaced["result"]["fixtures"][0]["points"].size(), 2001U);
+  auto const more = ask("measure.fixture.import",
+                        {{"port", 1}, {"name", "pad"}, {"file", limit_file(wide + "9e9 0 0 1 0 1 0 0 0\n")}});
+  EXPECT_EQ(more["error"]["message"], "fixture pad: a fixture holds 2-2001 points");
+
   // The list sent back by measure.set, with the extension beside it, is accepted and both are named.
   nlohmann::json const extension{{"on", true}, {"ports", {{{"delay", 1e-10}}, {{"loss", 0.5}, {"loss_hz", 1e9}}}}};
   auto const set = ask("measure.set", {{"fixtures", fixtures}, {"port_extension", extension}});

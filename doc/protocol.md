@@ -273,7 +273,7 @@ dropped. All `measure.*` methods apply to it as to a device's trace stream.
 | `stop_on_fail` | boolean, default false: a failing frame stops the device's continuous run — the server writes the parameter tagged `spectrum.continuous` to `false`, the way the Stop button does, when the schema carries it, it is writable and its value is true ([measurement](measurement.md#limit-lines)) |
 | `transducers` | array, default empty: the stream's [transducer chain](measurement.md#transducers), up to 8; each `{"name", "enabled", "kind", "points"}`: `name` a non-empty string, unique in the list; `enabled` a boolean, default true; `kind` `loss`, `gain` or `antenna` (at most one enabled); `points` 2–1024 `[Hz, dB]` pairs, the frequencies ascending above 0. Refused on an S-parameter stream |
 | `port_extension` | object, default off: `{"on", "ports": [port 1, port 2]}`, each port `{"delay", "loss", "loss_hz", "dc_loss"}` — s, dB, Hz above 0 (default 1e9), dB; every number default 0 but `loss_hz`; other fields are ignored ([measurement](measurement.md#port-extension-and-fixtures)). `on` only on an S-parameter stream |
-| `fixtures` | array, default empty: the stream's [fixtures](measurement.md#port-extension-and-fixtures), up to 8, each port's in the order they apply; each `{"name", "port", "mode", "vna_side", "enabled", "points"}`: `name` non-empty, unique per port; `port` 1 or 2; `mode` `deembed` (default) or `embed`; `vna_side` 1 (default) or 2, the file port that faces the VNA; `enabled` default true; `points` 2–1024 rows `[Hz, re S11, im S11, re S21, im S21, re S12, im S12, re S22, im S22]`, ascending from 0 Hz. Only on an S-parameter stream |
+| `fixtures` | array, default empty: the stream's [fixtures](measurement.md#port-extension-and-fixtures), up to 8, each port's in the order they apply; each `{"name", "port", "mode", "vna_side", "enabled", "points"}`: `name` non-empty, unique per port; `port` 1 or 2; `mode` `deembed` (default) or `embed`; `vna_side` 1 (default) or 2, the file port that faces the VNA; `enabled` default true; `points` 2–2001 rows `[Hz, re S11, im S11, re S21, im S21, re S12, im S12, re S22, im S22]`, ascending from 0 Hz. Only on an S-parameter stream |
 | `spectrum` | object, only for a computed spectrum stream, absent or `null`: the defaults; `{"rbw", "window", "detector"}`, every field optional: `rbw` a number of at least 0, the noise bandwidth of a bin in Hz, 0 (default) automatic (4096 points over the sample rate), met as closely as an FFT size of 64–65536 points allows; `window` `rectangle`, `hann`, `blackman_harris` (default) or `flat_top`; `detector` `average` (default) or `peak`. Refused: `spectrum is not an object`, `spectrum.rbw is not a number of at least 0`, `spectrum.window is not rectangle, hann, blackman_harris or flat_top`, `spectrum.detector is not average or peak`, `spectrum applies only to a computed spectrum stream` |
 | `memory_math` | a slot name `MEM1`–`MEM4`, or absent/`null` for none — any other value is refused with `bad_request`: the trace math ([measurement](measurement.md#trace-math)) — data − memory in dB on real channels, data / memory on complex ones — replacing the displayed live trace |
 
@@ -291,7 +291,7 @@ While the port extension or a fixture is on, the `measure` header of an S-parame
 applied (`port_extension`, `fixtures`). The refusals read `port_extension is not {on, ports: [port 1, port 2]} with
 numbers`, `port_extension: delay, loss and dc_loss are numbers and loss_hz is above 0`, `fixtures is not an array`,
 `a fixture must be an object with the fixture fields`, `fixture X: points are not [Hz, 8 numbers] rows`,
-`fixture X: a fixture holds 2-1024 points`, `fixture X: the points are not ascending frequencies from 0 with numbers`,
+`fixture X: a fixture holds 2-2001 points`, `fixture X: the points are not ascending frequencies from 0 with numbers`,
 `a fixture name is empty or used twice on a port`, `a fixture's port and vna_side are 1 or 2`, `more than 8 fixtures`
 and `port extension and fixtures apply only to an S-parameter stream`.
 
@@ -432,7 +432,7 @@ chain that breaks a rule with that rule's refusal.
 ### Fixture files
 
 `measure.fixture.import` carries a Touchstone 1.1 `.s2p` file ([measurement](measurement.md#port-extension-and-fixtures)),
-base64-encoded in `file`, under the 65536-byte cap of the limit files; `name` names the fixture and `port` its VNA port.
+base64-encoded in `file`, at most 524288 bytes; `name` names the fixture and `port` its VNA port.
 A file under a name the port holds replaces that fixture's points and keeps its `mode`, `vna_side` and `enabled`;
 another appends a `deembed` entry with `vna_side` 1. There is no export: the client holds the points.
 
