@@ -93,6 +93,11 @@ Result<std::shared_ptr<PluginLibrary>> PluginLibrary::load(std::filesystem::path
   return std::shared_ptr<PluginLibrary>(new PluginLibrary(handle, driver, record->destroy));
 }
 
+std::shared_ptr<PluginLibrary> PluginLibrary::adopt(std::unique_ptr<Driver> driver) {
+  return std::shared_ptr<PluginLibrary>(
+      new PluginLibrary(nullptr, driver.release(), [](Driver *owned) { delete owned; })); // NOLINT(cppcoreguidelines-owning-memory): the pair of the release
+}
+
 PluginLibrary::PluginLibrary(void *handle, Driver *driver, void (*destroy)(Driver *))
     : handle(handle), plugin_driver(driver, destroy) {}
 

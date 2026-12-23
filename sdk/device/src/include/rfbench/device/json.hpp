@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "rfbench/device/device.hpp"
 
@@ -64,6 +65,26 @@ nlohmann::json to_json(Values const &values);
  * @return the values in key order, or Code::invalid_argument when an entry does not decode
  */
 Result<Values> values_from_json(nlohmann::json const &json);
+
+/**
+ * Decodes values by the types of the parameters they belong to; an id the parameters do not hold decodes by its form.
+ *
+ * @param json a JSON object {id: value}
+ * @param parameters the parameters that give the types
+ *
+ * @return the values in key order, or Code::invalid_argument naming the value that does not decode
+ */
+Result<Values> values_from_json(nlohmann::json const &json, std::vector<Parameter> const &parameters);
+
+/**
+ * Tells whether a JSON text is nested deeper than any message of RFBench, so deep that a recursive walk of the parsed
+ * value would overflow the stack.
+ *
+ * @param text the text, not yet parsed
+ *
+ * @return true when it is
+ */
+bool nested_too_deep(std::string_view text);
 
 /**
  * Converts a schema into JSON: objects with the C++ field names, enums as their names, every field written.

@@ -109,18 +109,13 @@ The `IFSTREAM_*` API (a rare use); no step yet.
 Cable and antenna measurement / distance to fault (`CALC:DTF:*`, `CALC:TRAC:CABL:*`, `INP:ANT:*`), the interference
 analyzer (K15/K16: C/N, C/I, maps, geographic data), scan lists (list mode, SEM).
 
-### P10b — Process host
-
-`rfb-plugin-host` loads one plugin module in a process of its own per device, runs its discovery, open and device there,
-and speaks the protocol to the server; used for vendor libraries (Tektronix RSA) that may hang or allow one connection
-per process. Plugin code does not change; the `rsa` plugin moves into it unchanged.
-
 ### Final — formatting and lint
 
 clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint job. It runs after every other step.
 
 ## Open gaps
 
+- The `rsa` plugin in its plugin host is unverified on the instrument.
 - The Windows build is tested under Wine only. On a Windows machine with instruments: the serial port and the USB lists
   (COM names, VID, PID, serial number and product from SetupAPI), the LibreVNA through WinUSB, the RSA with `RSA_API.dll`,
   and the console control events.
