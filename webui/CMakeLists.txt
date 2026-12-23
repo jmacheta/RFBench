@@ -10,7 +10,8 @@ set(RFBENCH_WEBUI_OUT "${CMAKE_BINARY_DIR}/$<CONFIG>/webui")
 
 set(webui_node_ok OFF)
 if (RFBENCH_WEBUI)
-  find_program(npm NAMES npm)
+  # Windows: npm.cmd first; the plain npm beside it is a shell script, which does not start there
+  find_program(npm NAMES npm.cmd npm)
   if (npm)
     execute_process(
       COMMAND node --version
