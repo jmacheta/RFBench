@@ -181,7 +181,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   thing shown changes: the view or format, the channels, the x window, the unit, an applied memory math or the
   transducers. While only partial sweeps (`complete` false) have arrived, the fit of the first one stands in, so the axis
   settles once. The fits:
-  - a level in dBm, dBµV, dBFS, …: whole 10 dB steps, at least 5 dB above the highest value and at least 100 dB high; a
+  - a level in dBm, dBµV, dBFS, …: whole 10 dB steps, at least 5 dB above the highest value and at least 100 dB high, counted up from the noise; a
     ratio in dB (memory math) at least 40 dB; any other unit of a spectrum its values in 1-2-5 steps;
   - log magnitude and return loss: as above, at least 40 dB high;
   - wrapped phase ±180°; unwrapped phase the points within 30 dB of the channel's peak in 90° steps, at least 180°;

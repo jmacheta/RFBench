@@ -26,10 +26,13 @@ describe("holdRange", () => {
 
 describe("default ranges", () => {
   it("gives a noise spectrum in dBm 100 dB with headroom, a ratio 40 dB, other units their values", () => {
-    expect(defaultLevelAxis(data("dBm", [-90, -80]))).toEqual({ min: -170, max: -70 });
+    expect(defaultLevelAxis(data("dBm", [-90, -80]))).toEqual({ min: -90, max: 10 });
     expect(defaultLevelAxis(data("dB", [-0.1, 0.1]))).toEqual({ min: -30, max: 10 });
     expect(defaultLevelAxis(data("V", [0, 0.0009]))).toEqual({ min: 0, max: 0.001 });
     expect(defaultLevelAxis(data("dBm", [NaN]))).toBeNull();
+  });
+  it("leaves the room above the noise of a spectrum's first sweep", () => {
+    expect(defaultLevelAxis(data("dBm", [-97, -78]))).toEqual({ min: -100, max: 0 });
   });
   it("reaches down to data lower than the span and rounds in 1-2-5 steps", () => {
     expect(levelRange(-130, -12, 100)).toEqual({ min: -130, max: 0 });

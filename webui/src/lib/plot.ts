@@ -369,5 +369,13 @@ export function defaultLevelAxis(data: PlotData): Range | null {
     return null;
   }
   const unit = data.series[0]?.unit ?? "";
-  return unit.startsWith("dB") ? levelRange(min, max, unit === "dB" ? 40 : 100) : niceRange({ min, max });
+  if (!unit.startsWith("dB")) {
+    return niceRange({ min, max });
+  }
+  if (unit === "dB") {
+    return levelRange(min, max, 40);
+  }
+  // A spectrum's first sweep may hold only noise: it stands near the bottom, the room above is for the signals.
+  const range = levelRange(min, max, 0);
+  return { min: range.min, max: Math.max(range.max, range.min + 100) };
 }
