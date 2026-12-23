@@ -285,6 +285,9 @@ std::map<std::string, std::string> open_answers() {
           {"status", "status\r\nready\r\n"}};
 }
 
+// A silent command of a scripted device is given up after this, not after the product's 2 s.
+constexpr TinySaOptions quick{.command_timeout = 200ms};
+
 // A device opened over the scripted stream, which the test keeps a handle of to change its answers.
 struct ScriptedSession {
   QuietHost host;
@@ -292,11 +295,11 @@ struct ScriptedSession {
   ScriptedStream *stream = nullptr;
   std::unique_ptr<Device> device;
 
-  explicit ScriptedSession(std::chrono::steady_clock::duration scan_limit = 10min) {
+  explicit ScriptedSession(TinySaOptions options = quick) {
     auto owned = std::make_unique<ScriptedStream>();
     owned->answers = open_answers();
     stream = owned.get();
-    auto opened = open_tinysa(std::move(owned), host, progress, scan_limit);
+    auto opened = open_tinysa(std::move(owned), host, progress, options);
     EXPECT_TRUE(opened.has_value()) << (opened.has_value() ? "" : opened.error().message);
     if(opened.has_value()) {
       device = std::move(*opened);
@@ -539,30 +542,12 @@ TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
   ASSERT_TRUE(session->ok());
   auto const schema = session->device().schema();
   EXPECT_EQ(schema.device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347-gb87432b)"); // the firmware answers its build's git hash
-  for(auto const *id : {"mode",
-                        "sweep.start",
-                        "sweep.stop",
-                        "sweep.center",
-                        "sweep.span",
-                        "sweep.points",
-                        "rbw",
-                        "rbw.auto",
-                        "attenuation",
-                        "attenuation.auto",
-                        "sweep_time",
-                        "preamp",
-                        "spur_removal",
-                        "ref_level",
-                        "display.range",
-                        "enbw_ratio",
-                        "battery",
-                        "status",
-                        "continuous",
-                        "generator.frequency",
-                        "generator.level",
-                        "generator.output"}) {
+  for(auto const *id : {"mode",          "sweep.start", "sweep.stop",       "sweep.center", "sweep.span", "sweep.points",      "rbw",
+                        "rbw.auto",      "attenuation", "attenuation.auto", "sweep_time",   "preamp",     "spur_removal",      "ref_level",
+                        "display.range", "enbw_ratio",  "battery",          "status",       "continuous", "calibration.output"}) {
     EXPECT_TRUE(std::ranges::any_of(schema.parameters, [&](Parameter const &parameter) { return parameter.id == id; })) << "no parameter " << id;
   }
+  EXPECT_TRUE(std::ranges::none_of(schema.parameters, [](Parameter const &parameter) { return parameter.id.starts_with("generator."); }));
   auto const &mode = *std::ranges::find(schema.parameters, Id{"mode"}, &Parameter::id);
   ASSERT_EQ(mode.choices.size(), 2U);
   EXPECT_EQ(mode.choices[0].id, "analyzer");
@@ -661,7 +646,7 @@ TEST(TinySa, ATinySaSwitchOnWhoseReplyIsLostSwitchesTheOutputOffAgain) {
   ScriptedStream *const spy = stream.get();
   QuietHost host;
   TestProgress progress;
-  auto device = open_tinysa(std::move(stream), host, progress);
+  auto device = open_tinysa(std::move(stream), host, progress, quick);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
   ASSERT_TRUE((*device)->write({{Id{"mode"}, Value{std::string{"generator"}}}}, progress).has_value());
   auto const report = (*device)->write({{Id{"generator.output"}, Value{true}}}, progress);
@@ -677,7 +662,7 @@ TEST(TinySa, ATinySaLostSwitchOnWhoseOffFailsReadsOn) {
   stream->answers.insert({{"mode low output", "mode low output\r\n"}}); // no answer to output on, none to output off
   QuietHost host;
   TestProgress progress;
-  auto device = open_tinysa(std::move(stream), host, progress);
+  auto device = open_tinysa(std::move(stream), host, progress, quick);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
   ASSERT_TRUE((*device)->write({{Id{"mode"}, Value{std::string{"generator"}}}}, progress).has_value());
   ASSERT_FALSE((*device)->write({{Id{"generator.output"}, Value{true}}}, progress).has_value());
@@ -761,7 +746,7 @@ TEST(TinySa, ATinySaGeneratorModeWrites) {
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   EXPECT_TRUE(progress.frames().empty());
   EXPECT_TRUE(std::all_of(spy->writes.begin() + static_cast<std::ptrdiff_t>(sent_before), spy->writes.end(), [](std::string const &write) {
-    return write == "vbat\r" || write == "trace\r";
+    return write == "vbat\r";
   })) << "the acquisition sent a command that changes the device";
 }
 
@@ -817,7 +802,6 @@ TEST(TinySa, ATinySaGeneratorSettingsSendTheirCommands) {
   EXPECT_EQ(session.set("generator.sweep.start", Value{100e6}).outcome, Outcome::applied);
   EXPECT_EQ(session.set("generator.sweep.stop", Value{200e6}).outcome, Outcome::applied);
   EXPECT_EQ(std::get<double>(session.value("generator.sweep.span")), 100e6);
-  EXPECT_EQ(std::get<double>(session.value("sweep.start")), 88e6) << "the analyzer's window moved";
   session.stream->answers["sweep"] = "sweep\r\n150000000 150000000 450\r\n";
   EXPECT_EQ(session.set("generator.sweep.span", Value{0.0}).outcome, Outcome::applied);
   EXPECT_EQ(std::get<double>(session.value("generator.sweep.stop")), 150e6) << "the window as the device reports it";
@@ -826,6 +810,7 @@ TEST(TinySa, ATinySaGeneratorSettingsSendTheirCommands) {
 
   // A mode change resets the device's generator settings; the copies go with them.
   session.set("mode", Value{std::string{"analyzer"}});
+  EXPECT_EQ(std::get<double>(session.value("sweep.start")), 88e6) << "the analyzer's window moved";
   session.set("mode", Value{std::string{"generator"}});
   EXPECT_EQ(session.value("generator.modulation").index(), 0U);
   EXPECT_EQ(session.value("generator.level_change").index(), 0U);
@@ -1684,15 +1669,15 @@ TEST(TinySa, ATinySaRejectsTheControlWritesWithoutSendingAnything) {
     Value value;
     char const *message;
   };
-  std::vector<Case> const cases = {{Id{"ext_gain"}, Value{std::string{"x"}}, "not a number"},
-                                   {Id{"ext_gain"}, Value{std::nan("")}, "not a number"},
-                                   {Id{"lna2"}, Value{std::string{"8"}}, "not an allowed value"},
-                                   {Id{"agc"}, Value{true}, "not an allowed value"},
-                                   {Id{"avoid"}, Value{std::string{"maybe"}}, "not an allowed value"},
-                                   {Id{"ultra"}, Value{std::string{"start"}}, "not an allowed value"},
-                                   {Id{"trace[1].mode"}, Value{std::string{"bogus"}}, "not one of the trace modes"},
-                                   {Id{"trigger.mode"}, Value{std::string{"bogus"}}, "not an allowed value"},
-                                   {Id{"trigger.level"}, Value{std::nan("")}, "not a number"}};
+  std::vector<Case> const cases = {{Id{"ext_gain"}, Value{std::string{"x"}}, "a finite number is required"},
+                                   {Id{"ext_gain"}, Value{std::nan("")}, "a finite number is required"},
+                                   {Id{"lna2"}, Value{std::string{"8"}}, "not one of the choices"},
+                                   {Id{"agc"}, Value{true}, "not one of the choices"},
+                                   {Id{"avoid"}, Value{std::string{"maybe"}}, "not one of the choices"},
+                                   {Id{"ultra"}, Value{std::string{"start"}}, "not one of the choices"},
+                                   {Id{"trace[1].mode"}, Value{std::string{"bogus"}}, "not one of the choices"},
+                                   {Id{"trigger.mode"}, Value{std::string{"bogus"}}, "not one of the choices"},
+                                   {Id{"trigger.level"}, Value{std::nan("")}, "a finite number is required"}};
   for(auto const &item : cases) {
     auto report = (*device)->write({{item.id, item.value}}, progress);
     ASSERT_TRUE(report.has_value()) << report.error().message;
@@ -2118,7 +2103,7 @@ TEST(TinySa, ATinySaMalformedScanOutputIsADeviceErrorAndTheNextScanRuns) {
 // A scan whose output never comes is given up after the limit, or three of its estimates when that is longer, and the
 // next one starts.
 TEST(TinySa, ATinySaScanThatNeverAnswersIsGivenUpAndTheNextOneRuns) {
-  ScriptedSession session{100ms};
+  ScriptedSession session{TinySaOptions{.command_timeout = 200ms, .scan_limit = 100ms}};
   ASSERT_NE(session.device, nullptr);
   session.stream->answers["mode low input"] = "mode low input\r\n";
   auto const failed = session.device->acquire(session.progress);
@@ -2188,15 +2173,14 @@ TEST(TinySa, ATinySaRefusedMeasureCommandRejectsTheChannelWidth) {
   EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), 200e3);
 }
 
-// Takes the 10 s of the poll's period.
 TEST(TinySa, ATinySaStoppedReportsWhatTheFrontPanelChanged) {
-  ScriptedSession session;
+  ScriptedSession session{TinySaOptions{.vbat_every = 100ms}};
   ASSERT_NE(session.device, nullptr);
   auto const stopped = session.device->write({{Id{"continuous"}, Value{false}}}, session.progress);
   ASSERT_TRUE(stopped.has_value()) << stopped.error().message;
   session.stream->answers["vbat"] = "vbat\r\n4100 mV\r\n";
   session.stream->answers["trace"] = "trace\r\n1: dBm -30.000000000 5.000000000 \r\n";
-  std::this_thread::sleep_for(10100ms);
+  std::this_thread::sleep_for(150ms);
   auto const acquired = session.device->acquire(session.progress);
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const changes = session.progress.changes();
@@ -2208,6 +2192,97 @@ TEST(TinySa, ATinySaStoppedReportsWhatTheFrontPanelChanged) {
   EXPECT_DOUBLE_EQ(std::get<double>(*battery), 4.1);
   EXPECT_DOUBLE_EQ(std::get<double>(*level), -30.0);
   EXPECT_DOUBLE_EQ(std::get<double>(*range), 50.0);
+}
+
+// The generator mode has no display values, so its poll reads the battery alone.
+TEST(TinySa, ATinySaPollInTheGeneratorModeReportsTheBatteryAlone) {
+  ScriptedSession session{TinySaOptions{.command_timeout = 200ms, .vbat_every = 100ms}};
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["mode low output"] = "mode low output\r\n";
+  ASSERT_TRUE(session.device->write({{Id{"mode"}, Value{std::string{"generator"}}}}, session.progress).has_value());
+  session.stream->answers["vbat"] = "vbat\r\n4100 mV\r\n";
+  session.stream->answers["trace"] = "trace\r\n1: dBm -30.000000000 5.000000000 \r\n";
+  std::this_thread::sleep_for(150ms);
+  ASSERT_TRUE(session.device->acquire(session.progress).has_value());
+  auto const changes = session.progress.changes();
+  ASSERT_EQ(changes.size(), 1U);
+  ASSERT_EQ(changes[0].size(), 1U);
+  EXPECT_EQ(changes[0][0].first, "battery");
+}
+
+std::vector<Id> parameter_ids(Device &device) {
+  std::vector<Id> ids;
+  for(auto const &parameter : device.schema().parameters) {
+    ids.push_back(parameter.id);
+  }
+  return ids;
+}
+
+// Each mode's schema holds what the mode has, and only a switch between them is a schema change.
+TEST(TinySa, ATinySaSchemaHoldsOnlyWhatItsModeHas) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  auto const analyzer = parameter_ids(*session.device);
+  auto const same = session.device->write({{Id{"mode"}, Value{std::string{"analyzer"}}}}, session.progress);
+  ASSERT_TRUE(same.has_value()) << same.error().message;
+  EXPECT_FALSE(same->schema_changed) << "the schema of an unknown mode is the analyzer's";
+  auto const report = session.device->write({{Id{"mode"}, Value{std::string{"generator"}}}}, session.progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_TRUE(report->schema_changed);
+  EXPECT_EQ(parameter_ids(*session.device),
+            (std::vector<Id>{"mode", "generator.frequency", "generator.level", "generator.output", "generator.modulation",
+                             "generator.modulation.frequency", "generator.modulation.depth", "generator.modulation.deviation",
+                             "generator.sweep.start", "generator.sweep.stop", "generator.sweep.span", "generator.sweep.time",
+                             "generator.level_change", "calibration.output", "max_input_level", "battery", "status"}));
+  EXPECT_TRUE(session.device->schema().actions.empty());
+  EXPECT_TRUE(session.device->schema().streams.empty());
+  auto const ran = session.device->run("single_sweep", {}, session.progress);
+  ASSERT_FALSE(ran.has_value());
+  EXPECT_EQ(ran.error().code, Code::invalid_argument);
+  EXPECT_FALSE(session.device->read({Id{"rbw"}}, session.progress).has_value());
+  auto const back = session.device->write({{Id{"mode"}, Value{std::string{"analyzer"}}}}, session.progress);
+  ASSERT_TRUE(back.has_value()) << back.error().message;
+  EXPECT_TRUE(back->schema_changed);
+  EXPECT_EQ(parameter_ids(*session.device), analyzer);
+}
+
+// A rejected entry says why in the shared words and carries the value the device holds, none for an unknown parameter.
+TEST(TinySa, ATinySaRejectedEntryCarriesTheHeldValue) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  auto const report = session.device->write(
+      {{Id{"attenuation"}, Value{std::string{"x"}}}, {Id{"enbw_ratio"}, Value{2.0}}, {Id{"generator.level"}, Value{-20.0}}}, session.progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  ASSERT_EQ(report->results.size(), 3U);
+  EXPECT_EQ(std::get<double>(report->results[0].value), 30.0);
+  EXPECT_EQ(report->results[1].message, "read-only");
+  EXPECT_EQ(std::get<double>(report->results[1].value), 1.065);
+  EXPECT_EQ(report->results[2].message, "unknown parameter");
+  EXPECT_EQ(report->results[2].value.index(), 0U);
+}
+
+// The window belongs to the analyzer: a mode written ahead of it in the same write is switched first.
+TEST(TinySa, ATinySaWindowFollowsTheModeWrittenBeforeIt) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["sweep start 90000000"] = "sweep start 90000000\r\n";
+  session.stream->answers["sweep stop 108000000"] = "sweep stop 108000000\r\n";
+  session.set("mode", Value{std::string{"generator"}});
+  EXPECT_EQ(session.set("sweep.start", Value{90e6}).message, "unknown parameter");
+  EXPECT_EQ(session.sent("sweep start 90000000"), 0U);
+  auto const report = session.device->write({{Id{"mode"}, Value{std::string{"analyzer"}}}, {Id{"sweep.start"}, Value{90e6}}}, session.progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(report->results.at(1).outcome, Outcome::applied);
+  EXPECT_EQ(session.sent("sweep start 90000000"), 1U);
+}
+
+// The generator's sweep time is the device's one sweep time: a read of it asks the device.
+TEST(TinySa, ATinySaReadOfTheGeneratorSweepTimeAsksTheDevice) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.set("mode", Value{std::string{"generator"}});
+  session.stream->answers["sweeptime"] = "sweeptime\r\n3s\r\n";
+  EXPECT_EQ(std::get<double>(session.value("generator.sweep.time")), 3.0);
 }
 
 } // namespace
