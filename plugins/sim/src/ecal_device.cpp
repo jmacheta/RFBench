@@ -131,7 +131,7 @@ public:
         result = WriteResult{.id = id, .outcome = Outcome::rejected, .value = value_of(id), .message = *reason};
       } else if(std::size_t const port = port_of(id); port != 0) {
         // A through sets both ends; either end leaving it frees the other. coefficients.set has the one value it holds.
-        std::string const &wanted = std::get<std::string>(value);
+        auto const &wanted = std::get<std::string>(value);
         std::string &held = switches.at(port - 1);
         if(held.starts_with("through")) {
           switches.at(static_cast<std::size_t>(held.back() - '1')) = "none";
