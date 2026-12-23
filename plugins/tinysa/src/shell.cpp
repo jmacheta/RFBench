@@ -135,6 +135,21 @@ std::optional<std::array<double, 3>> parse_window(std::string_view text) {
   return values;
 }
 
+std::optional<std::pair<double, double>> parse_range(std::string_view text) {
+  text = trim(text);
+  auto const dots = text.find("..");
+  auto const blank = text.rfind(' ', dots);
+  if (dots == std::string_view::npos || blank == std::string_view::npos) {
+    return std::nullopt;
+  }
+  auto const low = parse_number(text.substr(blank + 1, dots - blank - 1));
+  auto const high = parse_number(text.substr(dots + 2));
+  if (!low.has_value() || !high.has_value() || *low >= *high) {
+    return std::nullopt;
+  }
+  return std::pair{*low, *high};
+}
+
 std::optional<std::array<double, 3>> parse_channels(std::string_view text) {
   std::array<double, 3> values{};
   for (double &slot : values) {

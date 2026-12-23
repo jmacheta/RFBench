@@ -1,7 +1,8 @@
 // The hardware tests: the tinySA on this bench, found by discovery, with recordings for the unit tests. They skip
 // unless RFBENCH_HARDWARE=1, and a test whose tinySA is not found skips with a message naming it; with
-// RFBENCH_RECORD_DIR set, each records to <dir>/<test>.jsonl. The RF port has an antenna: the generator stays off and
-// nothing here transmits (no test enters the generator mode or writes the calibration output); ATinySaSweepsTheFmBand (advanced, label hardware_rf) skips unless RFBENCH_RF_SETUP names the
+// RFBENCH_RECORD_DIR set, each records to <dir>/<test>.jsonl. The tests that
+// enter the generator mode leave every output off and the analyzer mode on. ATinySaSweepsTheFmBand (advanced, label
+// hardware_rf) skips unless RFBENCH_RF_SETUP names the
 // setup tinysa_antenna.
 
 #include <print>
@@ -805,6 +806,44 @@ TEST_F(TinySaHardware, ATinySaMeasuresChannelPower) {
     EXPECT_GT(std::get<double>(value), -200.0) << id;
   }
   expect_write_ok({{Id{"measurement"}, Value{std::string{"off"}}}}, "channel power off");
+}
+
+// Every generator setting and both RF outputs, on the device: each entry is taken, and the outputs end off. The unit test
+// of the same name replays this session.
+TEST_F(TinySaHardware, ATinySaGeneratesWithEverySetting) {
+  open();
+  auto const before = device->read(std::vector<Id>{"sweep.start", "sweep.stop"}, progress);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  restore_settings = {{Id{"calibration.output"}, Value{std::string{"off"}}}, {Id{"mode"}, Value{std::string{"analyzer"}}}};
+  restore_settings.insert(restore_settings.end(), before->begin(), before->end());
+  expect_write_ok({{Id{"mode"}, Value{std::string{"generator"}}}}, "the generator mode");
+  auto const off = device->read({Id{"generator.output"}}, progress);
+  ASSERT_TRUE(off.has_value()) << off.error().message;
+  EXPECT_FALSE(std::get<bool>(off->at(0).second)) << "entering the mode switches nothing on";
+  expect_write_ok({{Id{"generator.frequency"}, Value{433.92e6}}}, "the frequency");
+  expect_write_ok({{Id{"generator.level"}, Value{-30.0}}}, "the level");
+  expect_write_ok({{Id{"generator.output"}, Value{true}}}, "the output on");
+  for (auto const &entry : Values{{Id{"generator.modulation"}, Value{std::string{"am"}}},
+                                  {Id{"generator.modulation.frequency"}, Value{1000.0}},
+                                  {Id{"generator.modulation.depth"}, Value{50.0}},
+                                  {Id{"generator.modulation"}, Value{std::string{"fm"}}},
+                                  {Id{"generator.modulation.deviation"}, Value{5000.0}},
+                                  {Id{"generator.modulation"}, Value{std::string{"off"}}},
+                                  {Id{"generator.level_change"}, Value{10.0}},
+                                  {Id{"generator.level_change"}, Value{0.0}},
+                                  {Id{"generator.sweep.start"}, Value{433e6}},
+                                  {Id{"generator.sweep.stop"}, Value{434e6}},
+                                  {Id{"generator.sweep.time"}, Value{1.0}}}) {
+    expect_write_ok({entry}, entry.first.c_str());
+  }
+  auto const sweep = device->read(std::vector<Id>{"generator.sweep.start", "generator.sweep.stop", "generator.sweep.time"}, progress);
+  ASSERT_TRUE(sweep.has_value()) << sweep.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(sweep->at(0).second), 433e6);
+  EXPECT_DOUBLE_EQ(std::get<double>(sweep->at(1).second), 434e6);
+  EXPECT_DOUBLE_EQ(std::get<double>(sweep->at(2).second), 1.0);
+  expect_write_ok({{Id{"generator.output"}, Value{false}}}, "the output off");
+  expect_write_ok({{Id{"calibration.output"}, Value{std::string{"30"}}}}, "the calibration output on");
+  expect_write_ok({{Id{"calibration.output"}, Value{std::string{"off"}}}}, "the calibration output off");
 }
 
 // A window entry that would leave start above stop is coerced onto the written edge with span 0. The unit test of the

@@ -11,6 +11,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -126,6 +128,8 @@ inline ModelInfo model_info(Model model) {
 [[nodiscard]] std::optional<double> parse_with_unit(std::string_view text);
 [[nodiscard]] std::string_view value_line(std::string_view body);
 [[nodiscard]] std::optional<std::array<double, 3>> parse_window(std::string_view text);
+// The two numbers of a usage line such as `usage: level -76..-6`.
+[[nodiscard]] std::optional<std::pair<double, double>> parse_range(std::string_view text);
 [[nodiscard]] std::string format_hz(double frequency_hz);
 [[nodiscard]] std::string format_khz(double rbw_hz);
 [[nodiscard]] std::string format_seconds(double seconds);
@@ -253,7 +257,14 @@ private:
   [[nodiscard]] device::Value value_of_generator(device::Id const &id) const;
   [[nodiscard]] device::Values provenance_now() const; // every readable shapes_data value now
   [[nodiscard]] device::Schema build_schema() const;
-  [[nodiscard]] ModelInfo info() const { return model_info(model); }
+  // The model's table, with the generator's level range as the device printed it.
+  [[nodiscard]] ModelInfo info() const {
+    ModelInfo table = model_info(model);
+    if (level_range_dbm.has_value()) {
+      std::tie(table.generator_level_min_dbm, table.generator_level_max_dbm) = *level_range_dbm;
+    }
+    return table;
+  }
 
   device::Result<void> refresh_rbw(device::Progress &);
   device::Result<void> refresh_attenuation(device::Progress &);
@@ -354,6 +365,7 @@ private:
   std::optional<double> generator_frequency_hz; // the generator's values the plugin writes; the device reports none
   std::optional<double> generator_level_dbm;
   bool generator_output = false;
+  std::optional<std::pair<double, double>> level_range_dbm; // from the usage of `level`, which only the generator mode prints
   std::optional<std::string> modulation; // no value until a write, as the other generator settings below
   std::optional<double> modulation_hz;
   std::optional<double> modulation_depth;

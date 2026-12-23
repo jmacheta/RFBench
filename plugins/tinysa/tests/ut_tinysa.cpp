@@ -373,15 +373,8 @@ bool is_never_send(std::string_view command) {
   if (std::ranges::find(whole, tokens[0]) != whole.end()) {
     return true;
   }
-  bool const has_argument = tokens.size() > 1;
-  if (has_argument && (tokens[0] == "if" || tokens[0] == "correction" || tokens[0] == "leveloffset" ||
-                       tokens[0] == "caloutput")) {
-    return true; // these are never-send only with values
-  }
-  if (tokens[0] == "output" && has_argument && tokens[1] == "on") {
-    return true;
-  }
-  return tokens[0] == "mode" && !tokens.back().empty() && tokens.back() == "output"; // mode ... output
+  // These are never-send only with values.
+  return tokens.size() > 1 && (tokens[0] == "if" || tokens[0] == "correction" || tokens[0] == "leveloffset");
 }
 
 // The write of every parameter as the FM-band hardware session performs it; the unit tests replay that session.
@@ -897,6 +890,23 @@ TEST(TinySa, ATinySaSettingsAndTheModeSwitchNoOutputOn) {
   }
 }
 
+// The generator's level range is the one the device prints in the generator mode, not the model table's.
+TEST(TinySa, ATinySaTakesTheGeneratorLevelRangeFromTheDevice) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["level"] = "level\r\nusage: level -76..-6\r\n";
+  session.stream->answers["level -6"] = "level -6\r\n";
+  session.set("mode", Value{std::string{"generator"}});
+  auto const schema = session.device->schema();
+  auto const level = std::ranges::find(schema.parameters, Id{"generator.level"}, &Parameter::id);
+  ASSERT_NE(level, schema.parameters.end());
+  EXPECT_DOUBLE_EQ(level->ranges.at(0).min, -76.0);
+  EXPECT_DOUBLE_EQ(level->ranges.at(0).max, -6.0);
+  auto const result = session.set("generator.level", Value{3.0});
+  EXPECT_EQ(result.outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(result.value), -6.0);
+}
+
 // The channel powers come from a sweep of the device's own: each read runs one, reads and resumes.
 TEST(TinySa, ATinySaChannelPowerIsReadAfterOneSweepOfTheDevice) {
   GeneratorSession session;
@@ -926,6 +936,24 @@ TEST(TinySa, ATinySaChannelPowerIsReadAfterOneSweepOfTheDevice) {
   EXPECT_EQ(session.set("measurement", Value{std::string{"off"}}).outcome, Outcome::applied);
   EXPECT_EQ(session.sent("sweep start 88000000"), 1U);
   EXPECT_EQ(session.value("measurement.channel_power").index(), 0U);
+}
+
+// The bench session of the generator up to its output on: the device's own replies to the mode, the range and the switch.
+TEST(TinySa, ATinySaGeneratesWithEverySetting) {
+  auto const session = open_session("ATinySaGeneratesWithEverySetting");
+  ASSERT_TRUE(session->ok());
+  Device &device = session->device();
+  Progress &progress = session->progress();
+  ASSERT_TRUE(device.read(std::vector<Id>{"sweep.start", "sweep.stop"}, progress).has_value());
+  ASSERT_TRUE(device.write({{Id{"mode"}, Value{std::string{"generator"}}}}, progress).has_value());
+  auto const off = device.read({Id{"generator.output"}}, progress);
+  ASSERT_TRUE(off.has_value()) << off.error().message;
+  EXPECT_FALSE(std::get<bool>(off->at(0).second));
+  ASSERT_TRUE(device.write({{Id{"generator.frequency"}, Value{433.92e6}}}, progress).has_value());
+  ASSERT_TRUE(device.write({{Id{"generator.level"}, Value{-30.0}}}, progress).has_value());
+  auto const switched_on = device.write({{Id{"generator.output"}, Value{true}}}, progress);
+  ASSERT_TRUE(switched_on.has_value()) << switched_on.error().message;
+  EXPECT_EQ(switched_on->results.at(0).outcome, Outcome::applied);
 }
 
 // The bench unit's session: the replies of `measure` and `channel` as it sent them.

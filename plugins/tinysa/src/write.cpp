@@ -412,6 +412,13 @@ Result<WriteResult> TinySaDevice::write_mode(Value const &value, std::size_t ind
   mode = *wanted; // the copy answers: the device prints no mode
   forget_generator_settings();
   measurement.reset();
+  if (in_generator_mode()) {
+    // A device that prints no range keeps the model's.
+    if (auto const usage = ask("level", state.progress); usage.has_value()) {
+      level_range_dbm = parse_range(*usage);
+      current_schema = build_schema();
+    }
+  }
   state.schema_changed = true;
   return WriteResult{.id = "mode", .outcome = Outcome::applied, .value = value_of("mode"), .message = ""};
 }
