@@ -13,6 +13,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rfbench/host/hosted.hpp"
 #include "server_internal.hpp"
 
 namespace rfbench::server {
@@ -26,7 +27,7 @@ constexpr std::string_view module_suffix = ".so";
 } // namespace
 
 DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured,
-                          device::WatchdogTiming watchdog)
+                          device::WatchdogTiming watchdog, PluginHosting const &hosting)
   : steady_base(clock.now()), system_base(std::chrono::system_clock::now()), watchdog(watchdog),
     configured(std::move(configured)) {
   std::vector<std::filesystem::path> dirs = std::move(plugin_dirs);
@@ -42,6 +43,19 @@ DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::v
     }
     std::ranges::sort(modules);
     for (std::filesystem::path const &module : modules) {
+      // a hosted module is named by its file and never loaded here
+      std::string const hosted_name = module.stem().string().substr(std::string_view{"rfbench_plugin_"}.size());
+      auto const override_of = hosting.overrides.find(hosted_name);
+      std::error_code missing;
+      bool const hosted = override_of != hosting.overrides.end()
+                              ? override_of->second
+                              : std::filesystem::exists(std::filesystem::path{module}.replace_extension(".host"), missing);
+      if (hosted && !hosting.program.empty()) {
+        loaded_plugins.emplace(hosted_name, device::PluginLibrary::adopt(
+                                                std::make_unique<host::HostedDriver>(hosted_name, module, hosting.program)));
+        plugin_order.push_back(hosted_name);
+        continue;
+      }
       auto library = device::PluginLibrary::load(module);
       if (!library) {
         logging::server_log(device::Level::warning, library.error().message); // a module that fails to load is skipped
@@ -335,8 +349,8 @@ void DeviceManager::Impl::disconnect(ClientId const &client) {
 }
 
 DeviceManager::DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured,
-                             device::WatchdogTiming watchdog)
-  : impl(std::make_unique<Impl>(std::move(plugin_dirs), std::move(configured), watchdog)) {}
+                             device::WatchdogTiming watchdog, PluginHosting const &hosting)
+  : impl(std::make_unique<Impl>(std::move(plugin_dirs), std::move(configured), watchdog, hosting)) {}
 
 DeviceManager::~DeviceManager() = default;
 

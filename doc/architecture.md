@@ -14,7 +14,7 @@ It has two layers:
  other server ───────┘          │ (in-process C++ interface, one thread per device)
    (plugin remote)              ├── plugin tinysa  ── USB serial ── tinySA
                                 ├── plugin fsh     ── TCP SCPI   ── R&S FSH
-                                ├── plugin rsa     ── vendor lib ── Tektronix RSA
+                                ├── plugin rsa     ── (in rfb-plugin-host) ── vendor lib ── Tektronix RSA
                                 ├── plugin librevna ── USB (libusb) ── LibreVNA
                                 ├── plugin librecal ── USB serial ── LibreCAL
                                 ├── plugin soapy   ── SoapySDR   ── SDRs
@@ -28,8 +28,9 @@ It has two layers:
 | --- | --- | --- | --- |
 | `sdk/transport` | byte streams: serial, TCP, SCPI, USB enumeration, child processes, session recording and replay | — | [plugin guide](plugin_guide.md#transport) |
 | `sdk/device` | device model types, `Device`/`Driver` interfaces, `DeviceRunner`, plugin loader | `sdk/transport` (USB enumeration) | [device model](device_model.md) |
+| `sdk/host` | a plugin module in a process of its own: `HostedDriver` and the program `rfb-plugin-host` | `sdk/device`, `sdk/transport` | [server internals](server.md#process-host) |
 | `plugins/<name>` | one device family | `sdk/device`, `sdk/transport` | `doc/plugins/<name>.md` |
-| `server` | device manager, control token, protocol, layer 2 per client, `rfb` command line | `sdk/device`, `measure`, civetweb | [protocol](protocol.md), [server internals](server.md) |
+| `server` | device manager, control token, protocol, layer 2 per client, `rfb` command line | `sdk/device`, `sdk/host`, `measure`, civetweb | [protocol](protocol.md), [server internals](server.md) |
 | `webui` | browser application | the protocol only | [web UI](webui.md) |
 | `measure` | layer 2: trace processing, markers, measurements; runs in the server | `sdk/device` | [measurement](measurement.md) |
 
@@ -124,8 +125,8 @@ plugin notices a change by itself, and on "Refresh" ([device model §4.3](device
 
 The plugin [`remote`](plugins/remote.md) presents the devices of another RFBench server as local ones.
 
-## Later stages
+## Process host
 
-- **Process host**: `rfb-plugin-host` loads one plugin module in a process of its own per device, runs its discovery, open
-  and device there, and speaks the protocol to the server; used for vendor libraries (Tektronix RSA) that may hang or allow
-  one connection per process. Plugin code does not change.
+A plugin whose vendor library may hang, crash or allow one connection per process (the Tektronix `rsa`) runs outside the
+server, in `rfb-plugin-host`: one process per open device and one per discovery. The plugin's code is the same either way,
+and clients see no difference ([server internals](server.md#process-host)).

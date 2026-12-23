@@ -110,6 +110,13 @@ private:
   bool closed = false;
 };
 
+// Which plugins run in a process of their own: those whose module has a file rfbench_plugin_<name>.host beside it, the
+// overrides (name -> in a host or not) before that. Without a host program every module loads into the server.
+struct PluginHosting {
+  std::filesystem::path program; // rfb-plugin-host
+  std::map<std::string, bool> overrides;
+};
+
 // Loads the plugins, runs one DeviceRunner per open device and speaks the protocol to its clients.
 class DeviceManager {
 public:
@@ -120,9 +127,10 @@ public:
    * @param configured the addresses discovery is given (DiscoveryContext::configured)
    * @param watchdog the watchdog spans of every device's runner; a test lowers them so that an unresponsive device
    * reports within milliseconds
+   * @param hosting which plugins run in a host process of their own
    */
   DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured,
-                device::WatchdogTiming watchdog = {});
+                device::WatchdogTiming watchdog = {}, PluginHosting const &hosting = {});
 
   /** Stops the worker pool, then closes and drops every device. */
   ~DeviceManager();

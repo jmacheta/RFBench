@@ -13,6 +13,9 @@ Facts come from three sources, cited in short form: **SoapyRSA**
 - **Discovery uses sysfs only** and never loads or calls the vendor library. It lists every entry of `DiscoveryContext::usb` that is an RSA, in the order given, one per serial: `Found{address "rsa:<serial>", label "Tektronix <product> <serial>", serial <USB serial>, in_use}`. `in_use` is true when the address is in `DiscoveryContext::open` or
   when this process holds the claim of §2d for that serial (in any phase). A configured `rsa:<serial>` is listed only when sysfs shows that serial as an RSA, and is not listed twice. A unit held by another process is listed with `in_use` false. The vendor `DEVICE_Search` is not known to be safe while a connection exists (SoapyRSA `Holder`), so only `open_rsa` calls it, only while the process holds no connection.
 - Address: `rsa:<serial>`, e.g. `rsa:B010676`. The plugin defines no address options; `open` returns `Error{Code::invalid_argument}` naming the first option of an address that has any.
+- The server runs the plugin in a process of its own per open analyzer and per discovery
+  ([server internals](../server.md#process-host)), so a library that hangs or crashes ends with its host. The host path is
+  tested with the offline fake only.
 - One analyzer per process: the library has one global connection (header: `DEVICE_Connect` has no handle). A second `open` in the process, for any serial, returns `Error{Code::busy}` naming the open
   serial. Another process that holds the unit gets "Failure to claim Tektronix USB interface" (SoapyRSA `user_guide.md`).
 - Vendor prerequisites (notes; present on the bench): `/etc/cyusb.conf` and a udev rule for vendor `0699` (`MODE="0666"`, `power/autosuspend` -1), a USB 3.0 port.

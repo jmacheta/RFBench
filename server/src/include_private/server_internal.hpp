@@ -361,7 +361,8 @@ public:
   Impl(Impl const &) = delete;
   Impl &operator=(Impl const &) = delete;
 
-  Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog);
+  Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog,
+       PluginHosting const &hosting);
   ~Impl();
 
   // The clients and the request dispatch (device_manager.cpp).

@@ -134,6 +134,7 @@ struct CommandLine {
   std::vector<std::string> configured;
   Level log_level = Level::info;
   std::filesystem::path log_file;
+  rfbench::server::PluginHosting hosting;
 };
 
 // The log level a --log-level value names.
@@ -174,12 +175,18 @@ std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string
   std::vector<std::string> address_texts;
   std::string level_text = "info";
   std::filesystem::path log_file;
+  std::vector<std::string> hosting_texts;
   auto add_shared = [&](argparse::ArgumentParser &parser) {
     parser.add_argument("--plugins")
         .metavar("<dir>")
         .append()
         .help("a directory of plugin modules (default: plugins/ next to the executable)")
         .store_into(plugin_texts);
+    parser.add_argument("--plugin-host")
+        .metavar("<name>=<on|off>")
+        .append()
+        .help("run a plugin in a host process of its own, or in the server, whatever its installation says")
+        .store_into(hosting_texts);
     parser.add_argument("--address")
         .metavar("<a>")
         .append()
@@ -253,6 +260,16 @@ std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string
     cmd.plugin_dirs.emplace_back(dir);
   }
   cmd.configured = address_texts;
+  for (std::string const &text : hosting_texts) {
+    auto const split = text.find('=');
+    std::string const choice = split == std::string::npos ? "" : text.substr(split + 1);
+    if (choice != "on" && choice != "off") {
+      error = "--plugin-host expects <name>=on or <name>=off, not " + text;
+      usage_text = program.usage();
+      return std::nullopt;
+    }
+    cmd.hosting.overrides[text.substr(0, split)] = choice == "on";
+  }
   return cmd;
 }
 
@@ -289,7 +306,7 @@ std::optional<nlohmann::json> wait_answer(std::shared_ptr<SendQueue> const &queu
  * @return the exit code: 0, or 1 when the round did not answer
  */
 int run_devices(CommandLine const &cmd) {
-  DeviceManager manager{cmd.plugin_dirs, cmd.configured};
+  DeviceManager manager{cmd.plugin_dirs, cmd.configured, {}, cmd.hosting};
   ClientId const client = manager.connect();
   auto const queue = manager.queue(client);
   manager.request(client, {{"id", 1}, {"method", "hello"}, {"params", {{"client", "rfb"}, {"protocol", 1}}}});
@@ -329,7 +346,7 @@ int run_serve(CommandLine const &cmd) {
   }
 
   {
-    DeviceManager manager{cmd.plugin_dirs, cmd.configured};
+    DeviceManager manager{cmd.plugin_dirs, cmd.configured, {}, cmd.hosting};
     auto started = HttpServer::start(manager, cmd.bind, cmd.port, cmd.webui);
     if (!started.has_value()) {
       rfbench::server::logging::server_log(Level::error, "civetweb could not listen: " + started.error().message);
@@ -374,6 +391,11 @@ int main(int argc, char **argv) {
   if (options.webui.empty()) {
     options.webui = executable_dir(argv[0]) / "webui";
   }
+#ifdef _WIN32
+  options.hosting.program = executable_dir(argv[0]) / "rfb-plugin-host.exe";
+#else
+  options.hosting.program = executable_dir(argv[0]) / "rfb-plugin-host";
+#endif
   rfbench::server::logging::start(options.log_level, options.log_file);
   if (options.subcommand == "devices") {
     return run_devices(options);

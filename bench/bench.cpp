@@ -5,6 +5,7 @@
 //   ws N      device -> DeviceManager -> HttpServer -> N WebSocket clients (and one client that reads slowly)
 //
 // rfbench_bench [--seconds S] [--mode latest|all] [--block SAMPLES] [--points N] [--rate VALUES_PER_S]
+// --host on: the device runs in a plugin host, as a hosted plugin does.
 // rfbench_bench --device ADDRESS --stream ID [--write ID=VALUE]... [--plugins DIR]   (any device, e.g. soapy:driver=lime)
 
 #include <algorithm>
@@ -30,6 +31,7 @@
 #include "civetweb.h"
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/host/hosted.hpp"
 #include "rfbench/measure/spectrum.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
@@ -70,6 +72,7 @@ struct Options {
   std::string stream;
   std::vector<std::pair<std::string, std::string>> writes;
   std::vector<std::filesystem::path> plugins;
+  bool hosted = false;
 };
 
 struct Case {
@@ -159,7 +162,9 @@ public:
 
 std::shared_ptr<device::Frame const> runner_stage(Case const &one, Options const &options) {
   auto const driver_name = one.address.substr(0, one.address.find(':'));
-  auto library = device::PluginLibrary::load(one.plugins / ("rfbench_plugin_" + driver_name + ".so"));
+  auto const module = one.plugins / ("rfbench_plugin_" + driver_name + ".so");
+  auto library = options.hosted ? device::PluginLibrary::adopt(std::make_unique<host::HostedDriver>(driver_name, module, RFBENCH_BENCH_HOST))
+                                : device::PluginLibrary::load(module);
   if (!library.has_value()) {
     std::fprintf(stderr, "%s\n", library.error().message.c_str());
     return nullptr;
@@ -307,7 +312,9 @@ struct Client {
 // N clients watch the stream; the last one sleeps `slow` in every frame. CPU and allocations are the whole process's per
 // frame received, the clients included.
 void server_stage(Case const &one, Options const &options, int clients, std::chrono::milliseconds slow) {
-  server::DeviceManager manager({one.plugins}, {});
+  server::PluginHosting const hosting{.program = options.hosted ? RFBENCH_BENCH_HOST : "",
+                                      .overrides = {{one.address.substr(0, one.address.find(':')), true}}};
+  server::DeviceManager manager({one.plugins}, {}, {}, hosting);
   auto http = server::HttpServer::start(manager, "127.0.0.1", 0, std::filesystem::temp_directory_path());
   if (!http.has_value()) {
     std::fprintf(stderr, "%s\n", http.error().message.c_str());
@@ -444,6 +451,8 @@ int main(int argc, char **argv) {
       options.device = value;
     } else if (key == "--stream") {
       options.stream = value;
+    } else if (key == "--host") {
+      options.hosted = value == "on";
     } else if (key == "--plugins") {
       options.plugins.emplace_back(value);
     } else if (key == "--write") {

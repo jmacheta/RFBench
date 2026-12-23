@@ -75,6 +75,15 @@ public:
    */
   [[nodiscard]] static Result<std::shared_ptr<PluginLibrary>> load(std::filesystem::path const &path);
 
+  /**
+   * A library around a driver that no module was loaded for: one that runs its module in another process.
+   *
+   * @param driver the driver
+   *
+   * @return the library that owns it
+   */
+  [[nodiscard]] static std::shared_ptr<PluginLibrary> adopt(std::unique_ptr<Driver> driver);
+
   // The driver, created when the module loaded and destroyed with this object.
   [[nodiscard]] Driver &driver() const;
 
