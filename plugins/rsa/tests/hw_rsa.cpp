@@ -1535,6 +1535,108 @@ TEST_F(RsaHardware, ARsaModeSwitchesBetweenTheSpectrumAndTheIqStream) {
   EXPECT_DOUBLE_EQ(real_of(current_values(*device, {"sweep.span"}), "sweep.span"), 10e6);
 }
 
+// The next frame of each of the DPX mode's three streams with the given settings.
+std::vector<Frame> dpx_set(Device &device, BenchSink &sink, std::uint64_t min_sequence) {
+  auto const have = sink.frames().size();
+  auto const end = std::chrono::steady_clock::now() + 30s;
+  std::vector<Frame> set;
+  sink.script([&] {
+    set.clear();
+    for(auto const *stream : {"spectrum", "persistence", "spectrogram"}) {
+      auto frames = sink.frames();
+      for(auto &frame : frames | std::views::drop(have) | std::views::reverse) {
+        if(frame.stream == stream && frame.settings_sequence >= min_sequence) {
+          set.push_back(std::move(frame));
+          break;
+        }
+      }
+    }
+    return set.size() == 3 || std::chrono::steady_clock::now() > end ? StopReason::pause : StopReason::none;
+  });
+  auto const result = device.acquire(sink);
+  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  sink.script({});
+  return set;
+}
+
+// The basic tier asserts shapes only: what is on the input is not named by any setup.
+TEST_F(RsaHardware, ARsaDpxDeliversTheThreeStreamsAtEveryBitmapSize) {
+  open();
+  auto report =
+      write_ok({{Id{"mode"}, Value{std::string{"dpx"}}}, {Id{"sweep.center"}, Value{1e9}}, {Id{"dpx.spectrogram"}, Value{true}}}, "dpx mode");
+  ASSERT_TRUE(report.has_value());
+  EXPECT_TRUE(report->schema_changed);
+  for(std::int64_t const width : {201, 401, 801, 1001, 3001, 5001}) {
+    for(std::int64_t const per_pixel : {1, 3, 5}) {
+      report = write_ok({{Id{"sweep.points"}, Value{width}}, {Id{"dpx.points_per_pixel"}, Value{per_pixel}}}, "size");
+      ASSERT_TRUE(report.has_value());
+      auto const set = dpx_set(*device, sink, report->settings_sequence);
+      ASSERT_EQ(set.size(), 3U) << width << " x " << per_pixel;
+      auto const points = static_cast<std::size_t>(width * per_pixel);
+      EXPECT_EQ(std::get<std::vector<float>>(set[0].channels.at(0).data).size(), points) << width << " x " << per_pixel;
+      EXPECT_EQ(std::get<std::vector<float>>(set[1].channels.at(0).data).size(), static_cast<std::size_t>(width) * 201);
+      auto const &times = std::get<std::vector<double>>(set[2].y.value().points);
+      auto const columns = std::get<Grid>(set[2].x.points).count;
+      EXPECT_EQ(std::get<std::vector<float>>(set[2].channels.at(0).data).size(), times.size() * columns);
+      std::println("[dpx] width {} x {}: spectrogram {} columns, {} lines, newest to oldest {:.3f} s, gap {} overload {}", width, per_pixel, columns,
+                   times.size(), times.empty() ? 0.0 : times.back(), set[0].gap, set[0].overload);
+    }
+  }
+  report = write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "back");
+  ASSERT_TRUE(report.has_value());
+  auto const spectrum = next_frame(report->settings_sequence);
+  ASSERT_TRUE(spectrum.has_value());
+  EXPECT_EQ(spectrum->stream, "spectrum");
+}
+
+TEST_F(RsaHardware, ARsaDpxOfTheTrackingToneIsAtItsLevelAtTheCenter) {
+  auto const loopback = test_support::rf_setup_parameter("rsa_loopback_", "db");
+  if(!loopback.has_value() || *loopback < 20.0) {
+    GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db with at least 20 dB: the test switches the generator on";
+  }
+  open();
+  GeneratorOff const off{*device};
+  auto const report = write_ok({{Id{"mode"}, Value{std::string{"dpx"}}},
+                                {Id{"sweep.center"}, Value{1e9}},
+                                {Id{"sweep.span"}, Value{10e6}},
+                                {Id{"rbw"}, Value{100e3}},
+                                {Id{"sweep.points"}, Value{std::int64_t{801}}},
+                                {Id{"ref_level"}, Value{-30.0}},
+                                {Id{"dpx.level_top"}, Value{0.0}},
+                                {Id{"dpx.level_bottom"}, Value{-100.0}},
+                                {Id{"dpx.spectrogram"}, Value{true}},
+                                {Id{"generator.level"}, Value{-20.0}},
+                                {Id{"generator.output"}, Value{true}}},
+                               "dpx tone");
+  ASSERT_TRUE(report.has_value());
+  std::this_thread::sleep_for(1s);
+  auto const set = dpx_set(*device, sink, report->settings_sequence);
+  ASSERT_EQ(set.size(), 3U);
+  double const level = -20.0 - *loopback;
+  auto const trace = stats_of(set[0]); // trace 1 is max hold
+  std::println("[dpx] tone: max {:.2f} dBm at point {} of 801, median {:.2f}", trace.max, trace.argmax, trace.median);
+  EXPECT_NEAR(trace.max, level, 6.0);
+  EXPECT_NEAR(static_cast<double>(trace.argmax), 400.0, 4.0);
+
+  // the bitmap's hits in the tone's column lie in the row of its level (row 0 is 0 dBm, 0.5 dB a row)
+  auto const &bitmap = std::get<std::vector<float>>(set[1].channels.at(0).data);
+  ASSERT_EQ(bitmap.size(), 801U * 201U);
+  std::size_t best = 0;
+  for(std::size_t row = 0; row < 201; ++row) {
+    if(bitmap[(row * 801) + trace.argmax] > bitmap[(best * 801) + trace.argmax]) {
+      best = row;
+    }
+  }
+  std::println("[dpx] bitmap: the most hit row of the tone's column is {} = {:.1f} dBm", best, -0.5 * static_cast<double>(best));
+  EXPECT_NEAR(-0.5 * static_cast<double>(best), level, 6.0);
+
+  auto const lines = stats_of(set[2]);
+  auto const columns = std::get<Grid>(set[2].x.points).count;
+  std::println("[dpx] spectrogram: max {:.2f} dBm at column {} of {}", lines.max, lines.argmax % columns, columns);
+  EXPECT_NEAR(lines.max, level, 6.0);
+  EXPECT_NEAR(static_cast<double>(lines.argmax % columns), static_cast<double>(columns) / 2, 4.0);
+}
+
 TEST_F(RsaHardware, ARsaIqStreamSustainsEveryRateWithoutADroppedBlock) {
   open();
   EXPECT_TRUE(write_ok({{Id{"mode"}, Value{std::string{"iq"}}}, {Id{"iq.center"}, Value{1e9}}, {Id{"trigger.mode"}, Value{"auto"}}}).has_value());

@@ -189,11 +189,13 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     dwell.ranges = {Range{.min = 0, .max = static_cast<double>(info.max_dwell_time_us) / 1e6, .step = 0}};
     add(dwell);
   } else if(target == Mode::sa) {
-    Parameter rbw =
-        described(param("rbw", "RBW", Type::real, "Hz", "spectrum.rbw", true), "Resolution bandwidth; the analyzer has no automatic RBW.");
+    Parameter rbw = described(param("rbw", "RBW", Type::real, "Hz", "spectrum.rbw", true), "Resolution bandwidth; the device rounds it.");
     rbw.ranges = {Range{.min = static_cast<double>(info.min_rbw_hz), .max = static_cast<double>(info.max_rbw_hz), .step = 0}};
     rbw.log_scale = true;
     add(rbw);
+    Parameter rbw_auto = described(param("rbw.auto", "RBW auto", Type::boolean, "", "", true), "The RBW follows the span: a hundredth of it.");
+    rbw_auto.auto_of = "rbw";
+    add(rbw_auto);
     Parameter detector = described(param("detector", "Detector", Type::choice, "", "spectrum.detector", true),
                                    "What each point of the trace holds; the device computes it.");
     detector.choices = choices_of(detectors);
@@ -201,10 +203,6 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     Parameter window = described(param("dft_window", "DFT window", Type::choice, "", "", true), "The window of the analyzer's DFT.");
     window.choices = choices_of(dft_windows);
     add(window);
-    Parameter trace_mode = described(param("trace[1].mode", "Trace mode", Type::choice, "", "spectrum.trace_mode", true),
-                                     "How the plugin holds the trace across sweeps.");
-    trace_mode.choices = choices_of(trace_modes);
-    add(trace_mode);
     // The analyzer settings: the signal ID and DFT defaults are the GUI's, the two correction bits the GUI's ARC and
     // ASC, and the PORT2 trace off until asked.
     add(described(param("signal_id", "Signal ID", Type::boolean, "", "", true),
@@ -219,6 +217,10 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
                   "The stream carries the port 2 level of the same results as trace[2]."));
   }
   if(target != Mode::gen) {
+    Parameter trace_mode = described(param("trace[1].mode", "Trace mode", Type::choice, "", "spectrum.trace_mode", true),
+                                     "How the plugin holds the traces across sweeps.");
+    trace_mode.choices = choices_of(trace_modes);
+    add(trace_mode);
     Parameter average = described(param("trace[1].average_count", "Sweep count", Type::integer, "", "spectrum.average_count", true),
                                   "Sweeps the plugin averages into one frame; one count for every trace.");
     average.ranges = {Range{.min = 1, .max = static_cast<double>(max_average_count), .step = 1}};
@@ -333,6 +335,9 @@ Value LibreVnaDevice::shape_value(Id const &id) const {
   }
   if(id == "detector") {
     return held.detector;
+  }
+  if(id == "rbw.auto") {
+    return held.rbw_auto;
   }
   if(id == "dft_window") {
     return held.dft_window;

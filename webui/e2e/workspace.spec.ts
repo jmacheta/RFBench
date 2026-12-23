@@ -89,7 +89,7 @@ test("dragging a divider changes the tile sizes and stops at the minimum", async
   await page.setViewportSize({ width: 1600, height: 900 });
   await openAndTakeControl(page);
   await preset(page, "2 side by side");
-  const divider = page.getByRole("separator", { name: "Resize" });
+  const divider = page.getByRole("separator", { name: "Resize", exact: true });
   const before = await widthOf(page, 0);
   const box = (await divider.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -111,7 +111,7 @@ test("a focused divider moves with the arrow keys", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await openAndTakeControl(page);
   await preset(page, "2 stacked");
-  const divider = page.getByRole("separator", { name: "Resize" });
+  const divider = page.getByRole("separator", { name: "Resize", exact: true });
   await expect(divider).toHaveAttribute("aria-orientation", "horizontal");
   const heightOf = async (index: number) => (await tiles(page).nth(index).boundingBox())!.height;
   const before = await heightOf(0);
@@ -157,7 +157,7 @@ test("a reload keeps the layout, its sizes and the tabs", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await openAndTakeControl(page);
   await preset(page, "2 side by side");
-  const divider = page.getByRole("separator", { name: "Resize" });
+  const divider = page.getByRole("separator", { name: "Resize", exact: true });
   await divider.focus();
   for (let press = 0; press < 5; ++press) {
     await page.keyboard.press("ArrowLeft");

@@ -70,6 +70,7 @@ export interface SchemaStream {
   channels?: string[];
   group?: string;
   source?: string; // set on a spectrum the server computes from the `iq` stream of this id
+  y_unit?: string; // two-dimensional frames: the unit of their y axis, "s" when the rows are time
 }
 
 /** A schema as the `device.schema` event carries it. */
@@ -82,7 +83,7 @@ export interface SchemaJson {
 }
 
 /** The control a parameter gets. */
-export type ControlKind = "switch" | "number" | "select" | "text" | "readonly";
+export type ControlKind = "switch" | "number" | "select" | "text" | "table" | "readonly";
 
 /**
  * The slider of a number parameter: over its `allowed` values when it has two or more (one position per value), else
@@ -174,6 +175,13 @@ export interface ParameterModel {
   allowed: number[]; // the parameter's own `allowed` list; a committed value snaps to its nearest entry
   auto: ParameterModel | null;
   readOnly: boolean;
+  columns: string[]; // a table's column ids
+}
+
+/** A table value as the protocol encodes it. */
+export interface TableValue {
+  columns: string[];
+  rows: (number | string | boolean | null)[][];
 }
 
 /** Whether a unit is an SI one whose field shows the value in its shortest exact unit. */
@@ -206,11 +214,11 @@ export interface PanelModel {
 }
 
 // The parameter types the panel shows read-only: it has no editor for them.
-const readonly_types = new Set(["table", "real_array", "integer_array", "bytes"]);
+const readonly_types = new Set(["real_array", "integer_array", "bytes"]);
 
 /**
  * The control kind of one schema parameter: a switch for boolean, a select for choice, a number field for integer and
- * real, a text field for text, and a read-only view for table, arrays, bytes and `read` access.
+ * real, a text field for text, a table for table, and a read-only view for arrays, bytes and `read` access.
  *
  * @param parameter the schema parameter
  *
@@ -218,6 +226,9 @@ const readonly_types = new Set(["table", "real_array", "integer_array", "bytes"]
  */
 function controlKind(parameter: SchemaParameter): ControlKind {
   const type = parameter.type ?? "real";
+  if (type === "table") {
+    return "table"; // drawn as rows and columns, editable when the parameter is writable
+  }
   if (parameter.access === "read" || readonly_types.has(type)) {
     return "readonly";
   }
@@ -284,6 +295,7 @@ function parameterModel(parameter: SchemaParameter): ParameterModel {
     allowed: [...(parameter.allowed ?? [])],
     auto: null,
     readOnly: parameter.access === "read",
+    columns: parameter.columns ?? [],
   };
   if (kind === "number") {
     const ranges = parameter.ranges ?? [];
@@ -458,6 +470,7 @@ export function convertText(parameter: ParameterModel, text: string): TextResult
     case "select":
     case "text":
       return trimmed === "" ? { ok: false, reason: "empty" } : { ok: true, value: trimmed };
+    case "table":
     case "readonly":
       return { ok: false, reason: "read-only" };
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isImage } from "./lib/spectral2d";
   import {
     deleteMarker,
     markerKindLabel,
@@ -20,6 +21,7 @@
     type MeasureHeader,
   } from "./lib/measure";
   import { commaNumber } from "./lib/format";
+  import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
   import type { JsonValue, SchemaAction, SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -31,12 +33,10 @@
 
   const measure = $derived(measureOf(session));
   const schema = $derived(session.schema);
-  const streams = $derived((schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0));
+  const streams = $derived((schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0 && !isImage(stream)));
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
   const active = $derived(measure.active(stream));
-  // The marker actions of the schema's `markers` group, run with the marker's position.
-  const markerActions = $derived((schema?.actions ?? []).filter((action) => action.group === "markers"));
   let openSects = $state<Record<string, boolean>>({});
 
   // The newest frame of the chosen stream, for the actions' frequency, the kind changes' x and the marker writes.
@@ -54,6 +54,10 @@
       frameXUnit = frame.header.x.unit ?? "";
     });
   });
+  // What the stream delivers decides the marker kinds and functions (lib/data_kind.ts).
+  const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), frameXUnit));
+  // The marker actions of the schema's `markers` group, run with the marker's position.
+  const markerActions = $derived(applies.marker_actions.includes(kind) ? (schema?.actions ?? []).filter((action) => action.group === "markers") : []);
   const activeReadout = $derived(header?.markers.find((marker) => marker.id === active) ?? null);
   const centerParameter = $derived(writableParameter(schema, "spectrum.center"));
   const refLevelParameter = $derived(writableParameter(schema, "spectrum.ref_level"));
@@ -74,6 +78,8 @@
 
   /** The marker kinds the section's kind select offers. */
   const kinds: MarkerKind[] = ["peak", "min", "next_peak", "peak_left", "peak_right", "x", "noise", "ndb"];
+
+  const offered = $derived(kinds.filter((entry) => entry !== "noise" || applies.noise_marker.includes(kind)));
 
   /** The searching kinds: the ones a track switch applies to. */
   function tracks(marker: MarkerSetting): boolean {
@@ -245,8 +251,8 @@
               value={marker.kind}
               onchange={(event) => setKind(marker, event.currentTarget.value as MarkerKind)}
             >
-              {#each kinds as kind (kind)}
-                <option value={kind}>{markerKindLabel(kind)}</option>
+              {#each offered as entry (entry)}
+                <option value={entry}>{markerKindLabel(entry)}</option>
               {/each}
             </select>
             <span class="unitcol"></span>

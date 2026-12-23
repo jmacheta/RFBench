@@ -6,6 +6,7 @@
 
 import type { Offer } from "./layout";
 import type { SchemaJson, SchemaStream } from "./panel";
+import { isImage } from "./spectral2d";
 import { isSParameterStream } from "./vna";
 
 /** One view: its id (kept in layout files), its label and the test for a stream it can show. */
@@ -17,7 +18,7 @@ export interface ViewDef {
 
 /**
  * Whether a stream is a trace stream with something to draw: kind `trace` (the default) and not a channel list that is
- * empty.
+ * empty. Its frames may be one- or two-dimensional.
  *
  * @param _schema the schema the stream belongs to
  * @param stream the stream
@@ -28,14 +29,16 @@ function isTrace(_schema: SchemaJson, stream: SchemaStream): boolean {
   return (stream.kind ?? "trace") === "trace" && (stream.channels === undefined || stream.channels.length > 0);
 }
 
-/** A trace stream that is no S-parameter stream: the S-parameter views show those. */
-const isSpectrum = (schema: SchemaJson, stream: SchemaStream): boolean => isTrace(schema, stream) && !isSParameterStream(schema, stream);
+/** A one-dimensional trace stream that is no S-parameter stream: the S-parameter views show those. */
+const isSpectrum = (schema: SchemaJson, stream: SchemaStream): boolean => isTrace(schema, stream) && !isImage(stream) && !isSParameterStream(schema, stream);
 
 /**
  * The views, in the order a preset fills its tiles with them; for an S-parameter stream the 2×2 preset gives S11 log
  * magnitude, S11 Smith, S21 magnitude and phase and S11 VSWR.
  */
 export const views: ViewDef[] = [
+  { id: "persistence", label: "Persistence", accepts: (schema, stream) => isTrace(schema, stream) && isImage(stream) && stream.y_unit !== "s" },
+  { id: "spectrogram", label: "Spectrogram", accepts: (schema, stream) => isTrace(schema, stream) && stream.y_unit === "s" },
   { id: "trace", label: "Trace", accepts: isSpectrum },
   { id: "waterfall", label: "Waterfall", accepts: isSpectrum },
   { id: "vna_logmag", label: "Log mag", accepts: isSParameterStream },
@@ -76,18 +79,23 @@ export function offersOf(schema: SchemaJson): Offer[] {
 
 /**
  * The preset a device kind with no saved default starts from: 2×2 when the schema has an S-parameter stream, so a
- * network analyzer opens on S11 log mag, S11 Smith, S21 mag + phase and S11 VSWR; one tile otherwise.
+ * network analyzer opens on S11 log mag, S11 Smith, S21 mag + phase and S11 VSWR; two stacked when it has a stream of
+ * rows over time, which then stands under the persistence or the trace; one tile otherwise.
  *
  * @param schema the device schema
  *
  * @return the preset id
  */
 export function startPreset(schema: SchemaJson): string {
-  return (schema.streams ?? []).some((stream) => isSParameterStream(schema, stream)) ? "2x2" : "1";
+  const streams = schema.streams ?? [];
+  if (streams.some((stream) => isSParameterStream(schema, stream))) {
+    return "2x2";
+  }
+  return streams.some((stream) => stream.y_unit === "s") ? "2v" : "1";
 }
 
 /**
- * The kind of a device: its capability signature, the stream kinds and the tag namespaces of its schema
+ * The kind of a device: its capability signature, the stream kinds (`image` for two-dimensional frames) and the tag namespaces of its schema
  * (`trace:correction+spectrum`). Devices with equal signatures share a saved default layout.
  *
  * @param schema the device schema
@@ -95,7 +103,7 @@ export function startPreset(schema: SchemaJson): string {
  * @return the signature
  */
 export function kindSignature(schema: SchemaJson): string {
-  const kinds = new Set((schema.streams ?? []).map((stream) => stream.kind ?? "trace"));
+  const kinds = new Set((schema.streams ?? []).map((stream) => isImage(stream) ? "image" : (stream.kind ?? "trace")));
   const spaces = new Set<string>();
   for (const entry of [...(schema.parameters ?? []), ...(schema.actions ?? [])]) {
     const tag = (entry as { tag?: string }).tag;
@@ -105,4 +113,28 @@ export function kindSignature(schema: SchemaJson): string {
   }
   const sorted = (set: Set<string>): string => [...set].sort().join("+");
   return `${sorted(kinds) || "none"}:${sorted(spaces) || "none"}`;
+}
+
+/**
+ * Why a plot shows no current data: the run state, the sweep's progress or what the device waits for.
+ *
+ * @param shown whether an outdated frame stands in the plot; false when the plot is empty
+ * @param continuous whether the device sweeps on its own, null when it has no such switch
+ * @param progress the running sweep's progress, or null
+ * @param waiting the note of a wait with no end in sight (a trigger), or ""
+ *
+ * @return the text
+ */
+export function noDataText(shown: boolean, continuous: boolean | null, progress: { fraction: number | null; note: string } | null, waiting: string): string {
+  if (progress !== null) {
+    const percent = progress.fraction === null ? "" : ` ${Math.round(progress.fraction * 100)} %`;
+    return `Sweeping…${percent}${progress.note === "" ? "" : ` — ${progress.note}`}`;
+  }
+  if (waiting !== "") {
+    return waiting;
+  }
+  if (continuous === false) {
+    return shown ? "Stopped: the plot shows data from before the last change." : "Stopped: press Run or Single for a sweep.";
+  }
+  return shown ? "Waiting for a sweep with the new settings…" : "Waiting for the first sweep…";
 }

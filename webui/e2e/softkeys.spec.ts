@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { card, openAndTakeControl, openGroup, showRail } from "./helpers";
 
 // The device rail and the chips: the rail is hidden by default and the one ☰ brings it as an overlay over the plots; a
-// chip's fields open inside its card, one chip at a time, and the card scrolls instead of the page. The viewport is the
+// chips' fields open inside their card, and the card scrolls instead of the page. The viewport is the
 // 1280×800 of the requirement; every wait stays within 10 s (playwright.config.ts).
 
 test.use({ viewport: { width: 1280, height: 800 } });
@@ -31,17 +31,16 @@ test("an outside click and Escape hide the rail again", async ({ page }) => {
   await expect(page.locator(".rail")).toHaveCount(0);
 });
 
-test("a chip opens its fields and another chip replaces them with its own", async ({ page }) => {
+test("several chips of a card stay open side by side", async ({ page }) => {
   await openAndTakeControl(page);
   await openGroup(page, "Frequency");
   await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
   // The fields of the closed chips are not rendered.
   await expect(page.getByLabel("RBW", { exact: true })).toHaveCount(0);
-  await expect(page.getByLabel("Sweep time", { exact: true })).toHaveCount(0);
   await openGroup(page, "Bandwidth");
   await expect(page.getByLabel("RBW", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Frequency", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Frequency", exact: true })).toHaveAttribute("aria-expanded", "true");
 });
 
 test("the same chip again and Escape close the open fields", async ({ page }) => {
@@ -52,30 +51,30 @@ test("the same chip again and Escape close the open fields", async ({ page }) =>
   await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
   await openGroup(page, "Sweep");
   await openGroup(page, "Frequency");
+  // Escape closes the chip opened last, then the next one.
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Sweep time", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByLabel("Sweep time", { exact: true })).toHaveCount(0);
-  await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
-  // Escape closed the chip first; the rail still stands over the plots.
+  // Escape closed the chips first; the rail still stands over the plots.
   await expect(page.locator(".rail")).toBeVisible();
 });
 
-test("one chip of a card is open at a time: schema chips, Measure and Traces replace each other", async ({ page }) => {
+test("schema chips, Measure and Traces open together and close one by one", async ({ page }) => {
   await openAndTakeControl(page);
   const key = (name: string) => card(page, "sim:analyzer").getByRole("button", { name, exact: true });
   await openGroup(page, "Frequency");
   await key("Measure").click();
-  await expect(page.getByRole("group", { name: "Measure" })).toBeVisible();
-  await expect(page.getByLabel("Center", { exact: true })).toHaveCount(0);
-  await expect(key("Frequency")).toHaveAttribute("aria-expanded", "false");
   await key("Traces").click();
+  await expect(page.getByRole("group", { name: "Measure" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Traces" })).toBeVisible();
-  await expect(page.getByRole("group", { name: "Measure" })).toHaveCount(0);
-  await expect(key("Measure")).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(key("Traces")).toHaveAttribute("aria-expanded", "false");
-  await key("Traces").click();
-  await key("Traces").click();
-  await expect(page.getByRole("group", { name: "Traces" })).toHaveCount(0);
+  await expect(key("Measure")).toHaveAttribute("aria-expanded", "true");
+  await key("Measure").click();
+  await expect(page.getByRole("group", { name: "Measure" })).toHaveCount(0);
 });
 
 test("the Details chip is gone", async ({ page }) => {

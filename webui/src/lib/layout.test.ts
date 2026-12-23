@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  followMode,
+  replaceTile,
   addTab,
   applyPreset,
   closeTile,
@@ -103,6 +105,10 @@ describe("resizeSizes", () => {
     expect(resizeSizes([1, 1], 0, 5, 0.1)[1]).toBeCloseTo(0.2);
     expect(resizeSizes([1, 1], 0, -5, 0.1)[0]).toBeCloseTo(0.2);
   });
+  it("clamps each side at its own minimum, as beside a nested split", () => {
+    expect(resizeSizes([1, 1], 0, 5, 0.1, 0.4)[1]).toBeCloseTo(0.8);
+    expect(resizeSizes([1, 1], 0, -5, 0.3, 0.1)[0]).toBeCloseTo(0.6);
+  });
   it("keeps the sum and the other children", () => {
     const next = resizeSizes([1, 2, 1], 1, 0.1, 0.05);
     expect(next[0]).toBe(1);
@@ -176,6 +182,34 @@ describe("retarget", () => {
       ["b", "new", "trace"],
       ["b", "new", "waterfall"],
     ]);
+  });
+});
+
+describe("followMode", () => {
+  const vna = [{ stream: "s_parameters", view: "vna_logmag" }, { stream: "s_parameters", view: "vna_smith" }];
+  const spectrum = [{ stream: "spectrum", view: "trace" }];
+  const one = () => makeTile("a", "spectrum", "trace");
+
+  it("shows one spectrum plot for four VNA plots, leaves another device and brings each mode's layout back", () => {
+    const other = makeTile("b", "rx", "trace");
+    const four = applyPreset("2x2", "a", vna);
+    const start = { name: "", root: replaceTile(four, tilesOf(four)[3].id, other) };
+    const first = followMode(start, "a", vna, one)!;
+    expect(first.root).toBe(start.root);
+    expect(followMode(first, "a", vna, one)).toBeNull();
+    const sa = followMode(first, "a", spectrum, one)!;
+    expect(tilesOf(sa.root).map((tile) => [tile.device, tile.stream])).toEqual([["a", "spectrum"], ["b", "rx"]]);
+    // A reload gives every tile a new id; the arrangement still comes back.
+    const reloaded = parseWorkspace(serialiseWorkspace({ version: layout_version, tabs: [sa], active: 0, defaults: {} }))!.tabs[0];
+    const back = followMode(reloaded, "a", vna, one)!;
+    expect(tilesOf(back.root).map((tile) => [tile.device, tile.view])).toEqual(tilesOf(start.root).map((tile) => [tile.device, tile.view]));
+    expect(tilesOf(back.root)[3].id).toBe(tilesOf(reloaded.root)[1].id);
+  });
+
+  it("replaces a stored tree of another mode that has no record, and records a fitting one", () => {
+    const stored = { name: "", root: applyPreset("2x2", "a", vna) };
+    expect(tilesOf(followMode(stored, "a", spectrum, one)!.root)).toHaveLength(1);
+    expect(followMode(stored, "c", spectrum, one)).toBeNull();
   });
 });
 

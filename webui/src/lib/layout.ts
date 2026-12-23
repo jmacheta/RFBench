@@ -40,6 +40,8 @@ export type LayoutNode = Tile | Split;
 export interface Layout {
   name: string;
   root: LayoutNode;
+  shown?: Record<string, string>; // device address → what it offered when the tree was last laid out for it
+  modes?: Record<string, LayoutNode>; // the tree as arranged for an earlier offer of a device, by `modeKey`
 }
 
 /** Everything kept in the browser: the tabs, the active one and the saved default tree per device kind. */
@@ -203,28 +205,39 @@ export function updateTile(root: LayoutNode, id: string, patch: Partial<Omit<Til
 
 /**
  * Moves the divider after child `index` of a split by `delta` (a fraction of the split's whole size): the child before it
- * grows and the one after it shrinks, and neither goes below `min` (a fraction). A move that cannot keep both above `min`
- * is cut back to the limit; a pair too small for two minimums stays unchanged.
+ * grows and the one after it shrinks, and neither goes below its minimum (a fraction). A move that cannot keep both above
+ * them is cut back to the limit; a pair too small for both minimums stays unchanged.
  *
  * @param sizes the split's weights
  * @param index the child before the divider
  * @param delta the move as a fraction of the whole
- * @param min the smallest share of a child as a fraction of the whole
+ * @param min the smallest share of the child before the divider as a fraction of the whole
+ * @param minAfter the smallest share of the child after it
  *
  * @return the new weights, with the same sum
  */
-export function resizeSizes(sizes: number[], index: number, delta: number, min: number): number[] {
+export function resizeSizes(sizes: number[], index: number, delta: number, min: number, minAfter = min): number[] {
   const total = sizes.reduce((sum, size) => sum + size, 0);
   const pair = sizes[index] + sizes[index + 1];
   const floor = min * total;
-  if (pair < 2 * floor) {
+  const ceiling = pair - minAfter * total;
+  if (ceiling < floor) {
     return sizes;
   }
-  const before = Math.min(pair - floor, Math.max(floor, sizes[index] + delta * total));
+  const before = Math.min(ceiling, Math.max(floor, sizes[index] + delta * total));
   const next = [...sizes];
   next[index] = before;
   next[index + 1] = pair - before;
   return next;
+}
+
+/**
+ * The stored weights of `count` parts a view stacks, from the tile's `sizes` setting; equal when it holds none or
+ * another number of parts.
+ */
+export function partSizes(setting: JsonValue | undefined, count: number): number[] {
+  const fits = Array.isArray(setting) && setting.length === count && setting.every((size) => typeof size === "number" && size > 0);
+  return fits ? (setting as number[]) : Array.from({ length: count }, () => 1);
 }
 
 /**
@@ -387,6 +400,58 @@ export function addTab(ws: Workspace, root: LayoutNode): Workspace {
   return { ...ws, tabs: [...ws.tabs, { name: "", root }], active: ws.tabs.length };
 }
 
+/** The tree without the tiles that do not show `device`, or null when none does. */
+function onlyOf(root: LayoutNode, device: string): LayoutNode | null {
+  const all = tilesOf(root);
+  return all.some((tile) => tile.device === device) ? all.filter((tile) => tile.device !== device).reduce((tree, tile) => closeTile(tree, tile.id), root) : null;
+}
+
+/** The tree with the device's tiles replaced by those of `saved`, or of `start`; other devices' tiles stay as they are. */
+function swapDevice(root: LayoutNode, device: string, saved: LayoutNode | undefined, start: () => LayoutNode): LayoutNode {
+  const others = tilesOf(root).filter((tile) => tile.device !== device);
+  if (saved !== undefined && others.length > 0) {
+    // With the same other tiles as then, the whole arrangement comes back, holding the other tiles as they are now.
+    const then = tilesOf(saved).filter((tile) => tile.device !== device);
+    if (then.length === others.length && then.every((tile, at) => tile.device === others[at].device)) {
+      return then.reduce((tree, tile, at) => replaceTile(tree, tile.id, others[at]), saved);
+    }
+  }
+  const mine = (saved === undefined ? null : onlyOf(saved, device)) ?? start();
+  if (others.length === 0) {
+    return mine;
+  }
+  const [first, ...rest] = tilesOf(root).filter((tile) => tile.device === device);
+  return replaceTile(rest.reduce((tree, tile) => closeTile(tree, tile.id), root), first.id, mine);
+}
+
+/**
+ * Follows a change of what a device offers (a mode switch): the tab keeps its tree for the old offer, and the device's
+ * tiles become those of the new one — as arranged the last time, else the start layout.
+ *
+ * @param layout the tab
+ * @param device the device address
+ * @param offers what the device offers now
+ * @param start builds the start layout of the device as it is now
+ *
+ * @return the tab, with the same `root` when no tile had to move; null when the offer is the one already recorded
+ */
+export function followMode(layout: Layout, device: string, offers: Offer[], start: () => LayoutNode): Layout | null {
+  const before = layout.shown?.[device];
+  const now = offers.map((offer) => `${offer.stream}|${offer.view}`).join(",");
+  const mine = tilesOf(layout.root).filter((tile) => tile.device === device);
+  if (before === now || mine.length === 0) {
+    return null;
+  }
+  const shown = { ...layout.shown, [device]: now };
+  // A tab with no record holds a tree of another mode when several tiles show nothing the device offers.
+  const foreign = mine.length > 1 && !mine.some((tile) => offers.some((offer) => offer.stream === tile.stream && offer.view === tile.view));
+  if (before === undefined && !foreign) {
+    return { ...layout, shown };
+  }
+  const modes = before === undefined ? layout.modes : { ...layout.modes, [`${device}\n${before}`]: layout.root };
+  return { ...layout, shown, modes, root: swapDevice(layout.root, device, modes?.[`${device}\n${now}`], start) };
+}
+
 /**
  * The first tab that shows a device.
  *
@@ -476,10 +541,22 @@ export function parseWorkspace(text: string): Workspace | null {
     current = migrations[version](current);
   }
   const tabs: Layout[] = [];
+  const texts = (value: unknown): value is Record<string, string> => isRecord(value) && Object.values(value).every((entry) => typeof entry === "string");
   for (const tab of Array.isArray(current.tabs) ? current.tabs : []) {
     const root = isRecord(tab) ? readNode(tab.root) : null;
     if (root !== null) {
-      tabs.push({ name: typeof (tab as Record<string, unknown>).name === "string" ? ((tab as Record<string, unknown>).name as string) : "", root });
+      const { name, shown, modes } = tab as Record<string, unknown>;
+      const layout: Layout = { name: typeof name === "string" ? name : "", root };
+      if (texts(shown)) {
+        layout.shown = shown;
+      }
+      for (const [key, tree] of Object.entries(isRecord(modes) ? modes : {})) {
+        const saved = readNode(tree);
+        if (saved !== null) {
+          layout.modes = { ...layout.modes, [key]: saved };
+        }
+      }
+      tabs.push(layout);
     }
   }
   const defaults: Record<string, LayoutNode> = {};

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isImage } from "./lib/spectral2d";
   import { commaNumber, formatSI, parseQuantity } from "./lib/format";
   import {
     detectorParameter,
@@ -15,6 +16,7 @@
     type SpectrumSetting,
   } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
+  import { applies, dataKind } from "./lib/data_kind";
   import type { SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import type { Tile } from "./lib/layout";
@@ -28,7 +30,7 @@
 
   const measure = $derived(measureOf(session));
   const schema = $derived(session.schema);
-  const streams = $derived((schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0));
+  const streams = $derived((schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0 && !isImage(stream)));
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
   const channels = $derived(streams.find((candidate) => candidate.id === stream)?.channels ?? []);
@@ -115,6 +117,10 @@
   // A stream of complex channels (the VNA's) takes the stream's data / memory math instead of the per-trace math; its
   // reason comes from the same header.
   let complex = $state(false);
+  let xUnit = $state("");
+  // What the stream delivers decides the trace functions (lib/data_kind.ts); a complex channel passes trace processing.
+  const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), xUnit));
+  const processing = $derived(applies.trace_processing.includes(kind));
   let memoryReason = $state("");
   // The transform's time grid and the time of its highest peak, from the newest frame that computed one: the time
   // boxes' placeholders read the grid's ends and the gate's first tick seeds around the peak.
@@ -126,6 +132,7 @@
     if (current === "") {
       reasons = {};
       complex = false;
+      xUnit = "";
       memoryReason = "";
       timeGrid = null;
       freqStep = 0;
@@ -147,6 +154,7 @@
       }
       reasons = next;
       complex = frame.channels.some((channel) => channel.complex);
+      xUnit = frame.header.x.unit ?? "";
       memoryReason = header?.memory_math?.reason ?? "";
       const axis = frame.header.x;
       freqStep =
@@ -520,7 +528,7 @@
       </div>
     </div>
   {/if}
-  {#if complex}
+  {#if applies.complex_processing.includes(kind)}
     {@const math = settings.memory_math ?? ""}
     {@const open = openSects["data"] === true}
     <div class="sect" data-trace-data>
@@ -899,7 +907,7 @@
                 value={trace.mode}
                 onchange={(event) => void measure.updateTrace(stream, trace.id, { mode: event.currentTarget.value as TraceSetting["mode"] })}
               >
-                {#each trace_modes.filter((mode) => mode.id !== "blank") as mode (mode.id)}
+                {#each trace_modes.filter((mode) => mode.id !== "blank" && (processing || mode.id === "clear_write" || mode.id === "view")) as mode (mode.id)}
                   <option value={mode.id}>{mode.label}</option>
                 {/each}
               </select>
@@ -934,6 +942,7 @@
                 {/each}
               </select>
               <span class="unitcol"></span>
+              {#if processing}
               <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-math`}>Math</label></div>
               <select
                 class="box wide"
@@ -981,6 +990,7 @@
                   {/each}
                 </select>
                 <span class="unitcol"></span>
+              {/if}
               {/if}
             {/if}
           </div>

@@ -163,7 +163,7 @@ export function resampleMax(values: ArrayLike<number>, out: Float64Array): void 
  * @param max the axis top
  * @param colors the palette; turbo by default
  */
-export function colorRow(levels: Float64Array, row: Uint32Array, min: number, max: number, colors: Uint32Array = palette): void {
+export function colorRow(levels: ArrayLike<number>, row: Uint32Array, min: number, max: number, colors: Uint32Array = palette): void {
   for (let pixel = 0; pixel < levels.length; ++pixel) {
     row[pixel] = colors[colorIndex(levels[pixel], min, max)];
   }

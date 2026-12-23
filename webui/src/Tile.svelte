@@ -1,14 +1,18 @@
 <script lang="ts">
-  import { getContext, onDestroy, onMount, untrack } from "svelte";
+  import { getContext, onDestroy, onMount, setContext, untrack } from "svelte";
   import type { JsonValue } from "./lib/panel";
   import type { Tile } from "./lib/layout";
-  import type { TileOps } from "./tile_ops";
+  import type { TileExports, TileOps } from "./tile_ops";
   import { deviceColor } from "./lib/name";
-  import type { SessionPool } from "./lib/session.svelte";
-  import { offersOf, views, viewsFor } from "./lib/views";
+  import type { DeviceSession, SessionPool } from "./lib/session.svelte";
+  import DeviceCard from "./DeviceCard.svelte";
+  import { noDataText, offersOf, views, viewsFor } from "./lib/views";
+  import { isStale } from "./lib/plot";
   import { viewComponents } from "./view_components";
   import type { DecodedFrame } from "./lib/protocol";
   import { measureOf } from "./lib/measure.svelte";
+  import { unsuited } from "./lib/measure";
+  import { dataKind } from "./lib/data_kind";
   import { csvPlan, exportFileName, processingLines, tileCsvText, touchstonePlan, touchstoneText, type CsvInput, type TouchstonePlan } from "./lib/export";
   import { downloadBlob } from "./lib/download";
   import { tilePngBlob } from "./lib/screenshot";
@@ -39,6 +43,8 @@
   const View = $derived(viewComponents[tile.view]);
   const accepted = $derived(schema !== null && stream !== undefined && viewsFor(schema, stream).some((view) => view.id === tile.view));
   const offers = $derived(schema === null ? [] : offersOf(schema));
+  // A device with nothing to plot (a calibration module, a generator mode) shows its controls instead of a view.
+  const plotless = $derived(schema !== null && offers.length === 0);
   const streamCount = $derived(schema?.streams?.length ?? 0);
   const computed = $derived(stream?.source === undefined ? "" : stream.id);
 
@@ -51,7 +57,12 @@
 
   // A tile whose stream and view its device no longer offers together (a new device, a mode change, a saved layout)
   // takes an offer of its stream, else one with its view, else the first offer.
+  // A changed offer of the whole device first moves the tiles of the tab, so the tiles do not all take the same view.
   $effect(() => {
+    const now = schema;
+    if (now !== null && untrack(() => ops.onSchema(now))) {
+      return;
+    }
     if (schema !== null && !accepted && offers.length > 0) {
       const next = offers.find((offer) => offer.stream === tile.stream) ?? offers.find((offer) => offer.view === tile.view) ?? offers[0];
       ops.onPatch({ stream: next.stream, view: next.view });
@@ -85,8 +96,18 @@
     return session.onFrame(id, (next) => {
       uncalibrated = next.header.uncalibrated;
       frame = next;
+      dropUnsuited(id, next);
     });
   });
+
+  /** Drops the measurement or marker kind the stream's data can no longer answer, as after a change to a zero span. */
+  function dropUnsuited(id: string, next: DecodedFrame): void {
+    const measure = measureOf(session);
+    const patch = unsuited(measure.of(id), dataKind(schema, stream, next.header.x.unit ?? ""));
+    if (patch !== null) {
+      void measure.update(id, patch);
+    }
+  }
 
   const isVna = $derived(tile.view.startsWith("vna_"));
   const csvTile = $derived(tile.view === "trace" || isVna);
@@ -168,6 +189,20 @@
     }
   }
 
+  // No current data on the plot: nothing yet, or only what was swept before the last write.
+  const outdated = $derived(frame === null || isStale(frame.header.settings_sequence, session.lastWriteSequence));
+
+  // The views key their held axis ranges by their tile, so a remount (maximize, another tab) keeps them.
+  // svelte-ignore state_referenced_locally
+  setContext("tileId", tile.id);
+
+  setContext<TileExports>("exports", {
+    items: () => [
+      ...(csvTile ? [{ label: "Export CSV", reason: csvDisabled ? csvReason : undefined, run: exportCsv }] : []),
+      { label: "Save PNG", run: () => void exportPng() },
+    ],
+  });
+
   const onSettings = (patch: Record<string, JsonValue>): void => ops.onPatch({ settings: { ...tile.settings, ...patch } });
 
   // The device list of the header: a button with the readable name (ellipsized, the full name on hover) whose popup
@@ -193,6 +228,23 @@
     window.addEventListener("mousedown", onDocMousedown);
     window.addEventListener("keydown", onDocKeydown);
   });
+  // While the popup is open the other devices' sessions are held, to leave out those with nothing to plot.
+  let listedSessions = $state<Record<string, DeviceSession>>({});
+  $effect(() => {
+    if (!devPop) {
+      return;
+    }
+    const ids = ops.devices.map((device) => device.id);
+    untrack(() => (listedSessions = Object.fromEntries(ids.map((id) => [id, pool.acquire(id)]))));
+    return () => ids.forEach((id) => pool.release(id));
+  });
+  const offered = $derived(
+    ops.devices.filter((device) => {
+      const listed = listedSessions[device.id]?.schema;
+      return listed === undefined || listed === null || offersOf(listed).length > 0;
+    }),
+  );
+
   onDestroy(() => {
     window.removeEventListener("mousedown", onDocMousedown);
     window.removeEventListener("keydown", onDocKeydown);
@@ -226,7 +278,7 @@
       </button>
       {#if devPop}
         <span class="devpop" role="listbox" aria-label="Devices of tile {ops.index}">
-          {#each ops.devices as device (device.id)}
+          {#each offered as device (device.id)}
             <button
               role="option"
               data-address={device.address}
@@ -248,6 +300,7 @@
         </span>
       {/if}
     </span>
+    {#if !plotless}
     <select
       aria-label="View of tile {ops.index}"
       value={`${tile.stream}|${tile.view}`}
@@ -263,6 +316,7 @@
         <option value={`${offer.stream}|${offer.view}`}>{offerLabel(offer)}</option>
       {/each}
     </select>
+    {/if}
     {#if uncalibrated}
       <span class="uncal" title="The shown frame was measured without error correction">uncalibrated</span>
     {/if}
@@ -296,6 +350,7 @@
         </button>
       </span>
     {/if}
+    {#if !plotless}
     <button data-offline aria-label={`Save PNG of tile ${ops.index}`} title="Save PNG" onclick={() => void exportPng()}>PNG</button>
     <button aria-label="Split tile {ops.index} side by side" title="Split side by side" onclick={() => ops.onSplit("row")}>⬌</button>
     <button aria-label="Split tile {ops.index} stacked" title="Split top and bottom" onclick={() => ops.onSplit("col")}>⬍</button>
@@ -305,6 +360,7 @@
       aria-pressed={ops.maximized}
       onclick={ops.onMaximize}>⤢</button
     >
+    {/if}
     <button aria-label="Close tile {ops.index}" title="Close tile" disabled={!ops.canClose} onclick={ops.onClose}>×</button>
   </header>
   <div class="tile-body">
@@ -312,12 +368,25 @@
       <p role="alert">{session.error}</p>
     {:else if schema === null}
       <p>Waiting for the device schema…</p>
+    {:else if plotless}
+      <div class="panel-only">
+        <DeviceCard deviceId={session.deviceId} address={tile.device} rung={false} expanded />
+      </div>
     {:else if stream === undefined}
       <p>No trace streams.</p>
     {:else if !accepted || View === undefined}
       <p>The view {tile.view} does not show the stream {stream.id}.</p>
     {:else}
       <View {session} {stream} settings={tile.settings} {onSettings} {scheme} view={tile.view} />
+      {#if outdated}
+        <!-- Appears after a second: a fast sweep shows no flicker. -->
+        <div class="nodata" role="status" data-testid="no-data">
+          <span>{noDataText(frame !== null, session.continuous, session.progress, session.busy !== null && session.busy.until === null ? session.busy.note : "")}</span>
+          {#if session.progress !== null}
+            <progress value={session.progress.fraction ?? undefined} max={1}></progress>
+          {/if}
+        </div>
+      {/if}
     {/if}
   </div>
 </section>
@@ -333,6 +402,45 @@
     border: var(--border-w) solid var(--border);
     border-radius: var(--radius);
     overflow: hidden;
+  }
+  .tile-body {
+    position: relative;
+  }
+  .nodata {
+    position: absolute;
+    top: 45%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.3rem;
+    max-width: 90%;
+    padding: 0.3rem 0.6rem;
+    background: var(--surface-2);
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text-dim);
+    pointer-events: none;
+    z-index: 5;
+    animation: appear 0s linear 1s backwards;
+  }
+  @keyframes appear {
+    from {
+      visibility: hidden;
+    }
+  }
+  .panel-only {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0.5rem;
+  }
+  .panel-only > :global(.card) {
+    width: min(40rem, 100%);
   }
   .tile.focused {
     border-color: var(--accent);

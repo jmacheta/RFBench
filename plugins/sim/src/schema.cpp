@@ -38,12 +38,12 @@ Schema SimDevice::schema_for(Mode mode) const {
   Schema schema{};
   schema.device_label = "Simulated analyzer (sim)";
   auto add = [&](Parameter parameter) { schema.parameters.push_back(std::move(parameter)); };
-  if(mode == Mode::analyzer) {
-    schema.groups.push_back(Group{.id = "spectrum", .label = "Spectrum", .parent = ""});
-  } else if(mode == Mode::generator) {
+  if(mode == Mode::generator) {
     schema.groups.push_back(Group{.id = "generator", .label = "Generator", .parent = ""});
-  } else {
+  } else if(mode == Mode::iq) {
     schema.groups.push_back(Group{.id = "iq", .label = "IQ", .parent = ""});
+  } else { // analyzer and dpx
+    schema.groups.push_back(Group{.id = "spectrum", .label = "Spectrum", .parent = ""});
   }
   schema.groups.push_back(Group{.id = "tone", .label = "Tone", .parent = ""});
   {
@@ -52,7 +52,8 @@ Schema SimDevice::schema_for(Mode mode) const {
     parameter.tag = "device.mode";
     parameter.shapes_data = true;
     parameter.choices = {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""},
-                         Choice{.id = "generator", .label = "Generator", .tag_value = ""}, Choice{.id = "iq", .label = "IQ", .tag_value = ""}};
+                         Choice{.id = "generator", .label = "Generator", .tag_value = ""}, Choice{.id = "iq", .label = "IQ", .tag_value = ""},
+                         Choice{.id = "dpx", .label = "DPX", .tag_value = ""}};
     add(parameter);
   }
   if(mode == Mode::analyzer) {
@@ -165,6 +166,26 @@ Schema SimDevice::schema_for(Mode mode) const {
     output.tag = "generator.output";
     output.shapes_data = true;
     add(output);
+  } else if(mode == Mode::dpx) {
+    for(auto const &[id, label, tag] : {std::tuple{"sweep.center", "Center", "spectrum.center"}, std::tuple{"sweep.span", "Span", "spectrum.span"}}) {
+      Parameter parameter = param(id, label, Type::real, "Hz", "spectrum");
+      parameter.description = "Part of the DPX window, in Hz.";
+      parameter.ranges = {{0, max_frequency_hz, 0}};
+      parameter.tag = tag;
+      parameter.shapes_data = true;
+      add(parameter);
+    }
+    for(auto const &[id, label, y_unit] :
+        {std::tuple{"spectrum", "Spectrum", ""}, std::tuple{"persistence", "Persistence", "dBm"}, std::tuple{"spectrogram", "Spectrogram", "s"}}) {
+      Stream stream{};
+      stream.id = id;
+      stream.label = label;
+      stream.kind = StreamKind::trace;
+      stream.group = "spectrum";
+      stream.channels = {Id{std::string_view{id} == "spectrum" ? "trace[1]" : id}};
+      stream.y_unit = y_unit;
+      schema.streams.push_back(stream);
+    }
   } else {
     Parameter center = param("iq.center", "Center", Type::real, "Hz", "iq");
     center.description = "Center frequency of the received block.";

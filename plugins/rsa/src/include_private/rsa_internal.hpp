@@ -214,6 +214,52 @@ constexpr int stream_rate_steps = 13;
 constexpr double stream_bandwidth_ratio = 5.0 / 7.0;
 constexpr double stream_tick_hz = 112e6;
 
+// The DPX mode: the span, width and time ranges the plugin offers (the library reports the RBW range only), the fixed
+// height of the bitmap, the longest rate of the two 2-D frames and the resolution of the spectrogram's lines. The
+// traces come in W whatever the bitmap's unit is; the plugin asks for dBm.
+constexpr double dpx_max_span_hz = 40e6;
+constexpr std::array<double, 6> dpx_widths = {201, 401, 801, 1001, 3001, 5001};
+constexpr std::array<double, 3> dpx_points_per_pixel = {1, 3, 5};
+constexpr double dpx_min_level_dbm = -200.0;
+constexpr double dpx_max_level_dbm = 50.0;
+constexpr double dpx_min_level_range_db = 1.0;
+constexpr double dpx_min_persistence_s = 0.05;
+constexpr double dpx_max_persistence_s = 60.0;
+constexpr double dpx_min_line_time_s = 0.001; // also the time resolution of the spectrogram
+constexpr double dpx_max_line_time_s = 10.0;
+constexpr auto dpx_image_every = std::chrono::milliseconds(100);
+constexpr int dpx_trace_count = 3;
+constexpr double sogram_steps = 254.0; // a spectrogram byte: 0 is the bottom level, 254 the top
+constexpr std::array<Named, 5> dpx_trace_types = {{{.id = "average", .label = "Average", .value = v::TraceTypeAverage, .tag_value = "average"},
+                                                   {.id = "max", .label = "Max", .value = v::TraceTypeMax, .tag_value = "vendor:max"},
+                                                   {.id = "max_hold", .label = "Max hold", .value = v::TraceTypeMaxHold, .tag_value = "max_hold"},
+                                                   {.id = "min", .label = "Min", .value = v::TraceTypeMin, .tag_value = "vendor:min"},
+                                                   {.id = "min_hold", .label = "Min hold", .value = v::TraceTypeMinHold, .tag_value = "min_hold"}}};
+// The spectrogram keeps no holds (header: DPX_SetSogramTraceType refuses them).
+constexpr std::array<Named, 3> sogram_trace_types = {{{.id = "average", .label = "Average", .value = v::TraceTypeAverage},
+                                                      {.id = "max", .label = "Max", .value = v::TraceTypeMax},
+                                                      {.id = "min", .label = "Min", .value = v::TraceTypeMin}}};
+
+// The DPX settings: the plugin holds them (the library reports back the actual RBW only) and sends all of them before
+// every run of the DPX.
+struct DpxSettings {
+  double span_hz = 10e6;
+  double rbw_hz = 100e3; // after a configuration: the library's actual RBW
+  double width = 801;    // the bitmap's columns
+  double points_per_pixel = 1;
+  double top_dbm = 0;
+  double bottom_dbm = -100;
+  double persistence_s = 1;
+  bool infinite_persistence = false;
+  std::array<v::TraceType, dpx_trace_count> traces = {v::TraceTypeMaxHold, v::TraceTypeMin, v::TraceTypeAverage};
+  bool spectrogram = false;
+  double line_time_s = 0.1;
+  v::TraceType spectrogram_trace = v::TraceTypeMax;
+};
+
+// What the device does.
+enum class Mode : std::uint8_t { analyzer, iq, dpx };
+
 // The vendor status sets (library.cpp).
 enum class Kind : std::uint8_t { disconnected, unsupported, timeout, transfer, rejecting, unavailable, other };
 
@@ -471,6 +517,7 @@ enum class WriteCallKind : std::uint8_t {
   gnss_time_align,
   iq_config,
   iq_stream,
+  dpx, // the whole DPX configuration
   no_call
 };
 
@@ -526,6 +573,10 @@ struct WriteState {
   double stream_bandwidth_hz = 0;
   bool stream_call = false;
   std::size_t stream_call_index = 0;
+  // The DPX mode's working settings and the one configuration call of its entries.
+  DpxSettings dpx;
+  bool dpx_call = false;
+  std::size_t dpx_call_index = 0;
 };
 
 // One open analyzer. Every method runs on the runner's one thread; the only thread besides it is the detached close of
@@ -604,6 +655,15 @@ private:
   [[nodiscard]] device::Schema build_schema() const;
   [[nodiscard]] device::Schema build_iq_schema(device::Schema schema) const;
 
+  // The DPX mode (dpx.cpp).
+  [[nodiscard]] device::Schema build_dpx_schema(device::Schema schema) const;
+  [[nodiscard]] std::optional<device::Value> dpx_value_of(device::Id const &id) const;
+  [[nodiscard]] static std::string check_dpx_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  int configure_dpx(DpxSettings settings, char const *&function);
+  device::Result<void> start_dpx();
+  device::Result<void> acquire_dpx(device::Sink &sink);
+  device::Result<void> take_dpx_frame(device::Sink &sink, device::Values const &provenance);
+
   // The write (write.cpp): the validation, the calls and their read-back.
   void validate_entries(device::Values const &changes, WriteState &state) const;
   [[nodiscard]] std::string check_sweep_entry(device::Id const &id, device::Value const &value, WriteState &state) const;
@@ -662,9 +722,15 @@ private:
   std::optional<double> generator_level_copy; // the level the library cannot report while the output is off
   double display_range_db = 100;              // the plugin-side display range; the library has none
   bool continuous = true;
-  bool iq_mode = false;           // the mode is iq: the IQ stream, no spectrum
-  bool streaming = false;         // IQSTREAM_Start is in effect
-  bool stream_origin_set = false; // the timestamp of the settings sequence's first block
+  Mode mode = Mode::analyzer;
+  DpxSettings dpx;           // the settings of the DPX mode
+  double dpx_min_rbw_hz = 0; // the RBW range of the DPX span, from the last configuration
+  double dpx_max_rbw_hz = 0;
+  bool dpx_enabled = false;                 // DPX_SetEnable(true) is in effect
+  std::optional<SteadyTime> dpx_image_time; // when the last 2-D frames went out
+  std::array<WallTime, 3> dpx_frame_time{}; // the end of the last frame of the trace, persistence and spectrogram streams
+  bool streaming = false;                   // IQSTREAM_Start is in effect
+  bool stream_origin_set = false;           // the timestamp of the settings sequence's first block
   std::uint64_t stream_origin_ticks = 0;
   std::uint64_t stream_origin_sequence = 0;
   bool zero_span = false;                     // the span is 0: the acquisitions are IQ blocks

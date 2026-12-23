@@ -394,7 +394,7 @@ TEST(LibreVna, ADerivedBitsGoOutAsTheGuiDerivesThem) {
   EXPECT_TRUE(session.fake->sa_signal_id); // the GUI's default is on
   EXPECT_TRUE(session.fake->sa_arc);
   EXPECT_FALSE(session.fake->sa_asc);
-  EXPECT_FALSE(session.fake->sa_use_dft); // the analyzer's 10 kHz RBW is above the 3 kHz limit
+  EXPECT_FALSE(session.fake->sa_use_dft); // the default span's automatic RBW is above the 3 kHz limit
   write_ok(session, {{"rbw", 1e3}}, "the narrow RBW");
   session.sink.request_after_frames(4, StopReason::pause);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
@@ -541,6 +541,57 @@ TEST(LibreVna, ARefusedPacketRejectsItsEntriesAndKeepsTheHeldValues) {
     }
     EXPECT_TRUE(report->changed.empty()) << report->changed.front().first;
   }
+}
+
+TEST(LibreVna, ALibreVnaAutoRbwFollowsTheSpan) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}}, "the analyzer");
+  EXPECT_TRUE(std::get<bool>(read_one(session, "rbw.auto")));
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "rbw")), 111500.0); // 100 MHz / 100, the device's widest
+  auto const narrowed = session.write({{"sweep.span", 2e6}});
+  ASSERT_TRUE(narrowed.has_value());
+  auto const *reported = find_value(narrowed.value().changed, "rbw");
+  ASSERT_TRUE(reported != nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*reported), 20e3);
+  write_ok(session, {{"sweep.span", 1e3}}, "a tiny span");
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "rbw")), 100.0); // the floor
+  write_ok(session, {{"sweep.span", 0.0}}, "zero span");
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "rbw")), 10e3);
+  write_ok(session, {{"rbw", 1e3}}, "a written RBW");
+  EXPECT_FALSE(std::get<bool>(read_one(session, "rbw.auto")));
+  write_ok(session, {{"sweep.span", 2e6}}, "the span");
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "rbw")), 1e3); // it stays
+  write_ok(session, {{"rbw.auto", true}}, "auto again");
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "rbw")), 20e3);
+}
+
+TEST(LibreVna, ALibreVnaFailedWriteAfterAModeSwitchKeepsTheNewSchema) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}}, "the analyzer");
+  session.fake->lose_acks = PacketType::Generator;
+  ASSERT_FALSE(session.write({{"mode", text("generator")}, {"generator.output", true}}).has_value());
+  EXPECT_EQ(std::get<std::string>(read_one(session, "mode")), "generator");
+  EXPECT_NE(find_parameter(session.device->schema(), "generator.frequency"), nullptr);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_EQ(session.sink.schema_changes, 1); // no write report carried the schema
+  session.fake->lose_acks.reset();
+  write_ok(session, {{"generator.frequency", 2e9}}, "the generator's own setting");
+}
+
+TEST(LibreVna, ALibreVnaFailedReferenceWriteKeepsTheHeldReference) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  session.fake->lose_acks = PacketType::Reference;
+  ASSERT_FALSE(session.write({{"clock.source", text("external")}, {"reference.output", text("10")}}).has_value());
+  EXPECT_EQ(std::get<std::string>(read_one(session, "clock.source")), "internal");
+  EXPECT_EQ(std::get<std::string>(read_one(session, "reference.output")), "0");
+  // The Generator packet fails first: the Reference packet never goes out.
+  write_ok(session, {{"mode", text("generator")}}, "the generator");
+  session.fake->lose_acks = PacketType::Generator;
+  ASSERT_FALSE(session.write({{"generator.frequency", 2e9}, {"clock.source", text("external")}}).has_value());
+  EXPECT_EQ(std::get<std::string>(read_one(session, "clock.source")), "internal");
 }
 
 } // namespace

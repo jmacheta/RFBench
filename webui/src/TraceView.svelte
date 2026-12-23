@@ -1,12 +1,17 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { getContext, onMount } from "svelte";
   import uPlot from "uplot";
-  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, overlaySelection, plotProvenance, stableLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit } from "./lib/plot";
+  import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
+  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, overlaySelection, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { mayWrite, measureOfFrame, measurementArt, measurementHeadline, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
+  import PlotMenu from "./PlotMenu.svelte";
   import TracePlot from "./TracePlot.svelte";
+  import type { Underlay } from "./lib/spectral2d";
+  import Divider from "./Divider.svelte";
+  import { partSizes } from "./lib/layout";
   import TraceReadout from "./TraceReadout.svelte";
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
@@ -20,12 +25,14 @@
     settings,
     onSettings,
     scheme,
+    underlay = undefined,
   }: {
     session: DeviceSession;
     stream: SchemaStream;
     settings: Record<string, JsonValue>;
     onSettings: (patch: Record<string, JsonValue>) => void;
     scheme: "light" | "dark";
+    underlay?: Underlay; // painted under the traces, with the level axis it calls for
   } = $props();
   const schema = $derived(session.schema as SchemaJson);
   const values = $derived(session.values);
@@ -56,10 +63,12 @@
   const streamLabel = $derived(stream.label === undefined || stream.label === "" ? stream.id : stream.label);
   const firstChannel = $derived((stream.channels ?? [])[0] ?? "");
 
+  const tileId = getContext<string>("tileId");
   let units = $state.raw<PlotUnit[]>([]);
-  // The uPlot instances of the split plots for the x-scale sync and the fallback axes; plain state the template never reads.
+  const plotSizes = $derived(partSizes(settings.sizes, units.length));
+  let menu = $state<PlotMenu | null>(null);
+  // The uPlot instances of the split plots for the x-scale sync; plain state the template never reads.
   let plots: Record<string, uPlot | null> = {};
-  let fallbacks: Record<string, { windowKey: string; axis: { min: number; max: number } | null }> = {};
 
   onMount(() => {
     const off = latestFrames(session, stream.id, (next) => {
@@ -220,23 +229,28 @@
         return [{ slot: memory.slot, x: unitData.x[last] ?? 0, y: series.values[last] ?? 0 }];
       });
 
-    // A device without the level tags keeps a stable axis: the unit's first frame's range, taken once per x window;
-    // Autoscale releases the axis, a window change re-takes it.
-    const axisFor = (key: string, unitData: PlotData): { min: number; max: number } | null => {
-      if (autoscale || applied) {
+    // The user's range first; else the device's level axis; else the range of the first complete sweep of what is
+    // shown, held so the axis does not move from sweep to sweep. Autoscale releases it.
+    const axisFor = (key: string, unitData: PlotData): Range | null => {
+      const unit = unitData.series[0]?.unit ?? "";
+      const own = axisSetting(settings, key, unit);
+      if (own !== null && own !== "auto") {
+        return own;
+      }
+      if (autoscale) {
         return null;
       }
-      // The device's level axis is in its own unit and level: corrected values fit the data instead.
+      if (underlay?.axis != null) {
+        return underlay.axis;
+      }
+      // The device's level axis is in its own unit and level: corrected values and a math result have their own.
       const chain = header?.transducers ?? null;
-      if (deviceLevel !== null && chain === null) {
+      if (deviceLevel !== null && chain === null && !applied) {
         return deviceLevel;
       }
-      const windowKey = `${unitData.xUnit}:${unitData.x[0]}:${unitData.x[unitData.x.length - 1]}:${chain?.revision}`;
-      const held = fallbacks[key];
-      if (held === undefined || held.windowKey !== windowKey) {
-        fallbacks[key] = { windowKey, axis: stableLevelAxis(unitData) };
-      }
-      return fallbacks[key].axis;
+      const math = applied ? JSON.stringify(traceSettings.memory_math ?? null) : "";
+      const shownWindow = [unit, unitData.xUnit, unitData.x[0], unitData.x[unitData.x.length - 1], chain?.revision, math].join(":");
+      return holdRange(`${tileId}:${key}`, shownWindow, current.header.complete !== false, () => defaultLevelAxis(unitData));
     };
 
     /** The overlay: one series per shown trace's delivered channel in its trace's colour, then the appended raw ones. */
@@ -313,6 +327,11 @@
     perfDone(counter, begin);
   });
 
+  /** A manual range ends Autoscale; Fit once keeps the range of the sweep on screen. */
+  function setRange(key: string, unit: string, range: Range | null): void {
+    onSettings({ autoscale: false, ranges: withAxis(settings, key, range, unit) });
+  }
+
   /** Applies a keyboard action: the new marker list, or the centre write of the active marker's x. */
   function applyAction(action: NonNullable<KeyAction>): void {
     if (action.type === "markers") {
@@ -345,10 +364,10 @@
    */
   function placeAt(traceNo: number | undefined): (id: string, x: number | null, dragged: boolean) => void {
     return (id, x, dragged) => {
-      if (dragged || x === null) {
-        return;
+      if (dragged || x === null || id !== "") {
+        return; // a click on a marker only picks it (on the press)
       }
-      const markerId = id !== "" ? id : measure.active(streamId);
+      const markerId = measure.active(streamId);
       void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, markerId, x, undefined, traceNo) });
     };
   }
@@ -383,7 +402,7 @@
         </select>
       </label>
       <label class="autoscale">
-        <input type="checkbox" checked={autoscale} onchange={(event) => onSettings({ autoscale: event.currentTarget.checked })} />
+        <input type="checkbox" checked={autoscale} onchange={(event) => onSettings({ autoscale: event.currentTarget.checked, ranges: {} })} />
         Autoscale
       </label>
       <button class="provenance-toggle" aria-pressed={showProvenance} title="Show the full provenance of the shown frame" onclick={() => (showProvenance = !showProvenance)}>
@@ -392,11 +411,16 @@
     </span>
   </figcaption>
   <div class="plots">
-    {#each units as unit (unit.key)}
+    {#each units as unit, index (unit.key)}
+      {#if index > 0}
+        <Divider row={false} sizes={plotSizes} index={index - 1} mins={[80, 80]} label="Resize the plots" onSizes={(next) => onSettings({ sizes: next })} />
+      {/if}
+      <div class="part" style:flex="{plotSizes[index]} 1 0">
       <TracePlot
         {session}
         {unit}
         {scheme}
+        {underlay}
         {stale}
         streamId={stream.id}
         label={unit.trace === undefined ? streamLabel : `${streamLabel} T${unit.trace}`}
@@ -409,11 +433,32 @@
         onMove={(id, x) => void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x) })}
         onUp={placeAt(unit.trace)}
         onKey={applyAction}
+        onRange={(range) => setRange(unit.key, unit.data.series[0]?.unit ?? "", range)}
+        onFit={() => setRange(unit.key, unit.data.series[0]?.unit ?? "", stableLevelAxis(unit.data))}
+        onAutoRange={() => onSettings({ autoscale: true, ranges: {} })}
+        onResetRange={() => setRange(unit.key, "", null)}
+        onMenu={(event, x, hit, resetZoom, openRange) =>
+          void menu?.open(event, {
+            x,
+            hit,
+            frame,
+            markable: true,
+            traceNo: unit.trace,
+            autoscale: { on: autoscale, toggle: () => onSettings({ autoscale: !autoscale, ranges: {} }) },
+            axes: [
+              { label: "Set Y range…", run: openRange },
+              { label: "Fit Y once", run: () => setRange(unit.key, unit.data.series[0]?.unit ?? "", stableLevelAxis(unit.data)) },
+              { label: "Reset Y range", run: () => setRange(unit.key, "", null) },
+            ],
+            resetZoom,
+          })}
         onScale={onScale}
         register={(plot) => (plots[unit.key] = plot)}
       />
+      </div>
     {/each}
   </div>
+  <PlotMenu bind:this={menu} {session} streamId={stream.id} />
   <TraceReadout {frame} {schema} deviceName={session.deviceName} memories={memoryNotes} />
   <!-- The full provenance line lives behind the caption's toggle, closed by default. -->
   {#if showProvenance}
@@ -434,7 +479,12 @@
     flex-direction: column;
     flex: 1;
     min-height: 0;
-    gap: 0.25rem;
+  }
+  .part {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
   }
   .provenance {
     font-size: 0.85em;

@@ -80,6 +80,15 @@ struct ExcitedPort {
 void apply_trace_hold(std::string_view mode, std::span<double const> current, std::vector<float> &held);
 
 /**
+ * The same hold on a complex S-parameter, by magnitude; the held value keeps the phase it arrived with.
+ *
+ * @param mode the option id of trace[1].mode
+ * @param current the cycle's mean values
+ * @param held the held values of one channel, empty before the first cycle; filled and returned
+ */
+void apply_trace_hold(std::string_view mode, std::span<std::complex<double> const> current, std::vector<std::complex<float>> &held);
+
+/**
  * The axis of a frame: a uniform grid from the first to the last frequency when the points lie on one within 1 Hz, the
  * explicit list otherwise.
  *

@@ -46,7 +46,8 @@ public:
   void not_busy() override {}
   [[nodiscard]] StopReason stop_requested() const override {
     std::scoped_lock const lock{mutex};
-    if(stop_after_frames != 0 && frames.size() >= stop_after_frames) {
+    auto const counted = count_complete_only ? static_cast<std::size_t>(std::ranges::count_if(frames, &Frame::complete)) : frames.size();
+    if(stop_after_frames != 0 && counted >= stop_after_frames) {
       return frame_stop;
     }
     return stop;
@@ -84,6 +85,7 @@ public:
   }
 
   std::atomic<int> schema_changes{0};
+  std::atomic<bool> count_complete_only{false}; // the partial frames of a growing sweep do not count
   std::atomic<int> busy_calls{0};
 
 private:

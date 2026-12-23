@@ -30,14 +30,15 @@ struct Spec {
   bool analyzer = false;
   bool generator = false;
   bool iq = false;
+  bool dpx = false;
 };
 
 constexpr std::array specs = {
-    Spec{.id = "mode", .type = Type::choice, .analyzer = true, .generator = true, .iq = true},
+    Spec{.id = "mode", .type = Type::choice, .analyzer = true, .generator = true, .iq = true, .dpx = true},
     Spec{.id = "sweep.start", .type = Type::real, .analyzer = true},
     Spec{.id = "sweep.stop", .type = Type::real, .analyzer = true},
-    Spec{.id = "sweep.center", .type = Type::real, .analyzer = true},
-    Spec{.id = "sweep.span", .type = Type::real, .analyzer = true},
+    Spec{.id = "sweep.center", .type = Type::real, .analyzer = true, .dpx = true},
+    Spec{.id = "sweep.span", .type = Type::real, .analyzer = true, .dpx = true},
     Spec{.id = "sweep.points", .type = Type::integer, .analyzer = true},
     Spec{.id = "rbw", .type = Type::real, .analyzer = true},
     Spec{.id = "rbw.auto", .type = Type::boolean, .analyzer = true},
@@ -50,11 +51,11 @@ constexpr std::array specs = {
     Spec{.id = "display.range", .type = Type::real, .shapes = false, .analyzer = true},
     Spec{.id = "trace[2].enabled", .type = Type::boolean, .analyzer = true},
     Spec{.id = "continuous", .type = Type::boolean, .shapes = false, .analyzer = true},
-    Spec{.id = "tone.frequency", .type = Type::real, .shapes = false, .analyzer = true, .generator = true, .iq = true},
-    Spec{.id = "tone.level", .type = Type::real, .shapes = false, .analyzer = true, .generator = true, .iq = true},
-    Spec{.id = "noise_floor", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true, .generator = true, .iq = true},
+    Spec{.id = "tone.frequency", .type = Type::real, .shapes = false, .analyzer = true, .generator = true, .iq = true, .dpx = true},
+    Spec{.id = "tone.level", .type = Type::real, .shapes = false, .analyzer = true, .generator = true, .iq = true, .dpx = true},
+    Spec{.id = "noise_floor", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true, .generator = true, .iq = true, .dpx = true},
     Spec{.id = "max_input_level", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true},
-    Spec{.id = "enbw_ratio", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true, .generator = true, .iq = true},
+    Spec{.id = "enbw_ratio", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true, .generator = true, .iq = true, .dpx = true},
     Spec{.id = "generator.frequency", .type = Type::real, .generator = true},
     Spec{.id = "generator.level", .type = Type::real, .generator = true},
     Spec{.id = "generator.output", .type = Type::boolean, .generator = true},
@@ -150,7 +151,8 @@ double nearest_on_log_scale(double wanted, std::vector<double> const &allowed) {
 IdInfo inspect(std::string_view id, Mode mode) {
   for(Spec const &row : specs) {
     if(row.id == id) {
-      bool const in_mode = (mode == Mode::analyzer && row.analyzer) || (mode == Mode::generator && row.generator) || (mode == Mode::iq && row.iq);
+      bool const in_mode = (mode == Mode::analyzer && row.analyzer) || (mode == Mode::generator && row.generator) || (mode == Mode::iq && row.iq) ||
+                           (mode == Mode::dpx && row.dpx);
       return IdInfo{.type = row.type, .exists = in_mode, .shapes = row.shapes, .read_only = row.read_only};
     }
   }

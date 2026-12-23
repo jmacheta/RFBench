@@ -3,6 +3,7 @@
  * `measure` header of a processed frame. Pure functions, no Svelte.
  */
 
+import { applies, type DataKind } from "./data_kind";
 import { commaNumber, formatParts, formatQuantity, formatValue, formatSI } from "./format";
 import { type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
@@ -74,8 +75,7 @@ export interface MeasurementDescriptor {
   id: string;
   label: string;
   fields: MeasurementField[];
-  zero_span?: boolean; // a zero-span measurement, listed only on a view whose x axis is in s
-  s_parameter?: boolean; // listed only on a stream the vna.parameters tag names: it reads a complex reflection channel
+  data: DataKind[]; // the kinds of data it reads; the select lists it for those only
 }
 
 const window_fields: MeasurementField[] = [
@@ -85,11 +85,12 @@ const window_fields: MeasurementField[] = [
 
 /** The measurements of layer 2, in their order; a measurement the server does not compute is not listed. */
 export const measurements: MeasurementDescriptor[] = [
-  { id: "channel_power", label: "Channel power", fields: window_fields },
-  { id: "aclr", label: "ACLR", fields: window_fields },
+  { id: "channel_power", label: "Channel power", data: ["spectrum"], fields: window_fields },
+  { id: "aclr", label: "ACLR", data: ["spectrum"], fields: window_fields },
   {
     id: "obw",
     label: "OBW",
+    data: ["spectrum"],
     fields: [
       { id: "percent", label: "Percent", unit: "percent" },
       { id: "db_down", label: "dB down", unit: "db" },
@@ -98,6 +99,7 @@ export const measurements: MeasurementDescriptor[] = [
   {
     id: "cnr",
     label: "CNR",
+    data: ["spectrum"],
     fields: [
       ...window_fields,
       { id: "noise_offset", label: "Noise offset", unit: "hz" },
@@ -107,6 +109,7 @@ export const measurements: MeasurementDescriptor[] = [
   {
     id: "harmonics",
     label: "Harmonics",
+    data: ["spectrum"],
     fields: [
       { id: "fundamental", label: "Fundamental", unit: "hz", optional: true },
       { id: "count", label: "Count", unit: "" },
@@ -116,6 +119,7 @@ export const measurements: MeasurementDescriptor[] = [
   {
     id: "toi",
     label: "TOI",
+    data: ["spectrum"],
     fields: [
       { id: "tone1", label: "Tone 1", unit: "hz", optional: true },
       { id: "tone2", label: "Tone 2", unit: "hz", optional: true },
@@ -125,6 +129,7 @@ export const measurements: MeasurementDescriptor[] = [
   {
     id: "peak_table",
     label: "Peak table",
+    data: ["spectrum"],
     fields: [
       { id: "peaks", label: "Peaks", unit: "" },
       { id: "threshold", label: "Threshold", unit: "level", optional: true },
@@ -133,7 +138,7 @@ export const measurements: MeasurementDescriptor[] = [
   {
     id: "cable_loss",
     label: "Cable loss",
-    s_parameter: true,
+    data: ["sparam"],
     fields: [
       ...window_fields,
       { id: "length", label: "Length", unit: "m", optional: true },
@@ -146,7 +151,7 @@ export const zero_span_measurements: MeasurementDescriptor[] = [
   {
     id: "burst",
     label: "Burst",
-    zero_span: true,
+    data: ["zero_span"],
     fields: [
       { id: "db", label: "Threshold", unit: "db" },
       { id: "threshold", label: "Level", unit: "level", optional: true },
@@ -155,28 +160,48 @@ export const zero_span_measurements: MeasurementDescriptor[] = [
   {
     id: "gate",
     label: "Gate",
-    zero_span: true,
+    data: ["zero_span"],
     fields: [
       { id: "gate_start", label: "Start", unit: "s", optional: true },
       { id: "gate_stop", label: "Stop", unit: "s", optional: true },
     ],
   },
-  { id: "am", label: "AM depth", zero_span: true, fields: [] },
+  { id: "am", label: "AM depth", data: ["zero_span"], fields: [] },
 ];
 
 /**
- * The measurements the Measure chip's select lists for a view's x axis: the zero-span measurements on a view whose x
- * axis is in s, the spectrum ones on any other axis, and the cable loss only on a stream whose channels are
- * S-parameters — it reads a complex reflection channel.
+ * The measurements the Measure chip's select lists for a kind of data.
  *
- * @param xUnit the frame's x unit, `s` for a zero span
- * @param sParameter whether the stream is an S-parameter stream
+ * @param kind the stream's data kind
  *
- * @return the descriptors for that axis
+ * @return the descriptors that read such data
  */
-export function measurementsFor(xUnit: string, sParameter = false): MeasurementDescriptor[] {
-  const list = xUnit === "s" ? zero_span_measurements : measurements;
-  return sParameter ? list : list.filter((descriptor) => descriptor.s_parameter !== true);
+export function measurementsFor(kind: DataKind): MeasurementDescriptor[] {
+  return [...measurements, ...zero_span_measurements].filter((descriptor) => descriptor.data.includes(kind));
+}
+
+/**
+ * The settings of a stream that its data cannot answer, as the patch that drops them: a measurement of another kind of
+ * data is cleared and a noise marker becomes a fixed one.
+ *
+ * @param settings the stream's measurement and markers
+ * @param kind the stream's data kind
+ *
+ * @return the patch, or null when everything applies
+ */
+export function unsuited(
+  settings: { measurement?: MeasurementSetting; markers: MarkerSetting[] },
+  kind: DataKind,
+): { measurement?: MeasurementSetting; markers?: MarkerSetting[] } | null {
+  const patch: { measurement?: MeasurementSetting; markers?: MarkerSetting[] } = {};
+  const id = settings.measurement?.id;
+  if (id !== undefined && !measurementsFor(kind).some((descriptor) => descriptor.id === id)) {
+    patch.measurement = undefined;
+  }
+  if (!applies.noise_marker.includes(kind) && settings.markers.some((marker) => marker.kind === "noise")) {
+    patch.markers = settings.markers.map((marker) => (marker.kind === "noise" ? { ...marker, kind: "x" as const } : marker));
+  }
+  return Object.keys(patch).length === 0 ? null : patch;
 }
 
 /**
@@ -1520,8 +1545,8 @@ export interface DevTrace {
 }
 
 /**
- * The device's own traces of a stream: the channels that carry a trace parameter in the schema — `trace[1]` with the
- * stream's detector, trace mode or average count, `trace[n]` with its own detector or enable switch. An SDR's schema
+ * The device's own traces of a stream: the channels that carry a trace parameter in the schema — `trace[n]` with its own
+ * detector, trace mode or enable switch, `trace[1]` also with the stream's detector or its average count. An SDR's schema
  * carries none, so it has no device traces.
  *
  * @param schema the device schema
@@ -1539,8 +1564,8 @@ export function devTraces(schema: SchemaJson | null, channels: string[]): DevTra
       continue;
     }
     const number = Number.parseInt(match[1], 10);
-    const own = has(`${channel}.detector`) || has(`${channel}.enabled`);
-    const stream_level = number === 1 && (has("detector") || has("trace[1].mode") || has("trace[1].average_count"));
+    const own = has(`${channel}.detector`) || has(`${channel}.enabled`) || has(`${channel}.mode`);
+    const stream_level = number === 1 && (has("detector") || has("trace[1].average_count"));
     if (own || stream_level) {
       out.push({ number, channel });
     }

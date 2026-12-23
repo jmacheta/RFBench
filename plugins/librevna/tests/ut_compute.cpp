@@ -158,6 +158,17 @@ TEST(LibreVna, ATraceModeHoldsMaxAndMinAcrossCyclesAndClearsOnWrite) {
   EXPECT_FLOAT_EQ(kept.at(1), 0.9F);
 }
 
+TEST(LibreVna, ASParameterTraceModeHoldsByMagnitude) {
+  std::vector<std::complex<float>> held;
+  apply_trace_hold("max_hold", std::vector<std::complex<double>>{{0.0, 0.5}, {0.5, 0.0}}, held);
+  apply_trace_hold("max_hold", std::vector<std::complex<double>>{{-0.8, 0.0}, {0.0, 0.1}}, held);
+  EXPECT_EQ(held, (std::vector<std::complex<float>>{{-0.8F, 0.0F}, {0.5F, 0.0F}}));
+  apply_trace_hold("min_hold", std::vector<std::complex<double>>{{0.0, -0.2}, {0.9, 0.0}}, held);
+  EXPECT_EQ(held, (std::vector<std::complex<float>>{{0.0F, -0.2F}, {0.5F, 0.0F}}));
+  apply_trace_hold("clear_write", std::vector<std::complex<double>>{{0.1, 0.0}, {0.1, 0.0}}, held);
+  EXPECT_EQ(held, (std::vector<std::complex<float>>{{0.1F, 0.0F}, {0.1F, 0.0F}}));
+}
+
 TEST(LibreVna, AZeroSpanAxisCarriesTheDeviceTimes) {
   // The zero-span axis is the device's own times in seconds as explicit points.
   auto const times = time_axis(std::vector<double>{0.0, 1000.0, 2500.0});

@@ -42,7 +42,15 @@ void add_named_choices(Parameter &parameter, auto const &table) {
 Value RsaDevice::value_of(Id const &id) const {
   v::Spectrum_Settings const &settings = read_back.settings;
   if(id == "mode") {
-    return Value{std::string{iq_mode ? "iq" : "analyzer"}};
+    if(mode == Mode::analyzer) {
+      return Value{std::string{"analyzer"}};
+    }
+    return Value{std::string{mode == Mode::iq ? "iq" : "dpx"}};
+  }
+  if(mode == Mode::dpx) {
+    if(auto value = dpx_value_of(id); value.has_value()) {
+      return std::move(*value);
+    }
   }
   if(id == "iq.center") {
     return Value{read_back.center_hz};
@@ -432,10 +440,12 @@ Schema RsaDevice::build_schema() const {
   auto const make = make_parameter;
   auto &list = schema.parameters;
 
-  auto mode = make("mode", "Mode", "the analyzer measures spectrum, the IQ mode streams samples; DPX is not offered.", Type::choice,
-                   Access::read_write, "", true, "device.mode");
-  mode.choices = {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""}, Choice{.id = "iq", .label = "IQ", .tag_value = ""}};
-  list.push_back(std::move(mode));
+  auto mode_choice =
+      make("mode", "Mode", "the analyzer sweeps the spectrum, the IQ mode streams samples, DPX shows the real-time persistence spectrum.",
+           Type::choice, Access::read_write, "", true, "device.mode");
+  mode_choice.choices = {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""}, Choice{.id = "iq", .label = "IQ", .tag_value = ""},
+                         Choice{.id = "dpx", .label = "DPX", .tag_value = ""}};
+  list.push_back(std::move(mode_choice));
 
   auto center = make("sweep.center", "Center", "the middle of the sweep window.", Type::real, Access::read_write, "Hz", true, "spectrum.center");
   center.ranges = {Range{.min = min_center_hz, .max = max_center_hz, .step = 0}};
@@ -492,7 +502,7 @@ Schema RsaDevice::build_schema() const {
                             false, "spectrum.display_range");
   display_range.ranges = {Range{.min = min_display_range_db, .max = max_display_range_db, .step = 0}};
   list.push_back(std::move(display_range));
-  list.push_back(make("attenuation.auto", "Auto attenuation", "the library picks the input attenuator from the reference level.", Type::boolean,
+  list.push_back(make("attenuation.auto", "Attenuation auto", "the library picks the input attenuator from the reference level.", Type::boolean,
                       Access::read_write, "", true, ""));
   list.back().auto_of = "attenuation";
   auto attenuation = make("attenuation", "Attenuation", "the input attenuator in whole dB; it changes the noise floor by 1 to 2 dB.", Type::real,
@@ -577,7 +587,7 @@ Schema RsaDevice::build_schema() const {
   Action single;
   single.id = "single_sweep";
   single.label = "Single sweep";
-  single.description = "arms one acquisition; with continuous on it does nothing.";
+  single.description = "arms one acquisition.";
   single.cancellable = true;
   single.tag = "spectrum.single_sweep";
   schema.actions.push_back(std::move(single));
@@ -603,7 +613,10 @@ Schema RsaDevice::build_schema() const {
     spectrum.channels.emplace_back("trace[3]");
   }
   schema.streams.push_back(std::move(spectrum));
-  return iq_mode ? build_iq_schema(std::move(schema)) : schema;
+  if(mode == Mode::iq) {
+    return build_iq_schema(std::move(schema));
+  }
+  return mode == Mode::dpx ? build_dpx_schema(std::move(schema)) : schema;
 }
 
 } // namespace rfbench::plugins::rsa

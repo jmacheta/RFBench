@@ -48,18 +48,19 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - Every row names its device by the display name (`label` plus the last six characters of the
     `serial`, `R&S FSH20 · 55/030`); the address stands under it as a detail. An open device row has a Close button that
     sends `device.close`; its answer and the `device.closed` event both take the row out of the list.
-- **Device**: the workspace: the tile grid fills the page and the device rail stands hidden beside
-  it — one ☰ at the top left brings it as an overlay over the plots (Workspace below); the tiles are views only and
+- **Device**: the workspace: the tile grid fills the page and the device rail (the device panel) stands hidden beside
+  it — one ☰ at the top left brings it, over the plots or pinned beside them (Workspace below); the tiles are views only and
   carry no device chrome.
-  - The card of a device, from top to bottom: its display name — the `label` and short `serial` of its `devices.list`
+  - The card of a device, from top to bottom: a button that folds the card to its header, its display name — the `label` and short `serial` of its `devices.list`
     entry, the schema's `device_label` until that entry arrives, the session id as a tooltip — under its colour dot
     and colour edge, "Refresh" and its control button ("Take control", or an "In control" mark and "Release control");
     the state chips — the correction or calibration state (`vna.calibration`, for a VNA the key of the calibration
     dialog below, or the transducer states), the run
     state (continuous or armed, streaming for a device with only iq streams) and the position chip when the schema
     carries a parameter tagged `device.position` (the label of the `position.fix` value with the satellite count —
-    `Low · 8`; no chip while no fix is valid) — and Run/Stop and Single; then the schema's chips as keys that open
-    their fields inside the card, one chip at a time, the card scrolling when they need more room than the rail has.
+    `Low · 8`; no chip while no fix is valid) — and Run/Stop and Single; then the chips (for a VNA a **Calibration**
+    key first, which opens the calibration dialog) — the schema's chips as keys that open
+    their fields inside the card, any number of chips open at once, the rail scrolling when the cards need more room than it has.
     There is no Details key and no values list: every parameter of the schema sits in a chip;
   - Run/Stop writes the parameter tagged `spectrum.continuous` (the button reads Stop while it is true, Run while it is
     false) and Single runs the action tagged `spectrum.single_sweep`; each exists only for a schema that has the
@@ -79,10 +80,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     `single_sweep` in Sweep, `spectrum.trigger` in Trigger, `device.position` in Position, `device.mode` in Setup,
     `spectrum.detector`/`trace_mode`/`average_count`/`average_domain`/`trace_enabled` in Traces, `generator.*` in
     Generator); an `auto_of` switch belongs to its target's chip, and everything a tag and a group do not name goes
-    into Setup — the More group is dissolved. A chip toggles its fields inside the card and closes the open chip;
-    Escape closes the open chip first and only then hides the rail. For a schema with a trace stream the card adds the
-    layer-2 Traces, Markers and Measure chips of Layer 2 below into that order; only one chip of a card is open at a
-    time. The three chips render their own controls (`TracesControls`, `MarkersControls`, `MeasureControls`); a plugin's
+    into Setup — the More group is dissolved. A chip toggles its fields inside the card and leaves the others
+    as they are; Escape closes the chip opened last and, with none open, hides an unpinned rail. For a schema with a trace stream the card adds the
+    layer-2 Traces, Markers and Measure chips of Layer 2 below into that order. The three chips render their own controls (`TracesControls`, `MarkersControls`, `MeasureControls`); a plugin's
     `markers` group — the FSH's marker actions today — shows its actions in the Markers chip.
     The Transducers parameters (`correction.transducer`) sit in the Amplitude chip under their own sub-heading, so an
     SDR — which carries no `correction.transducer` — shows no sub-heading.
@@ -94,8 +94,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     analyzer's knob does); two or more `allowed` values are the slider's only positions, a single one a select; an
     `integer` slider sends whole numbers; the field still takes any value, which the device may coerce — and a value
     entered into an `allowed` list snaps to its nearest entry first (a tie to the smaller one), the device's own rule
-    staying; `choice` select; `text` field; `table`, arrays and bytes
-    read-only views. An SI field — a `Hz` or `s` parameter — is a plain text box: no slider,
+    staying; `choice` select; `text` field; `table` a table of its
+    columns, its cells editable when the parameter is writable (a write sends the whole table), with a **Read** button
+    while it has no value; arrays and bytes read-only views. An SI field — a `Hz` or `s` parameter — is a plain text box: no slider,
     no allowed-list select, SI-prefixed text only. A parameter with `auto_of` draws its label on its own line with an
     indented "auto" caption above the switch, and its value box on the switch's line; the box is read-only — focusable
     and copyable, not disabled — while auto is on and then shows the device's value. `read` access: read-only display.
@@ -129,8 +130,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - Without the control token the panel is read-only and offers "Take control".
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
 - **Plots**: one trace tile per `trace` stream, one line per channel (S-parameter streams have the views of
-  [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams and 2-D frames are not
-  plotted): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis with the channel unit, the readout corner of
+  [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams are not plotted, and a stream
+  of two-dimensional frames has the [image views](#image-views) instead): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis with the channel unit, the readout corner of
   Layer 2 in the plot's top-right corner, the provenance line of Layer 2 under the plot and — when the plot's
   "Provenance" toggle is pressed — the full provenance of the shown frame (RBW, detector, trace mode, …). Frames whose settings sequence is older than
   the last write are drawn greyed until a valid one arrives. A plot redraws at most once per animation frame with the newest
@@ -165,16 +166,58 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   (50 + 30 px axis and label, 12 px), so a waterfall tile above or below a trace tile of equal width lines up with its
   plot area. The Display button of the tile opens a popup with the tile's settings, which every channel draws with:
   follow the level axis (default) or a floor and ceiling in the stream's unit, the palette (turbo, gray, heat) and the
-  row count (20 to 2000, default 300). Following takes the device's level axis, or the stable fallback axis of the Level
-  axis item below when the device has no level tags. Under the cursor a readout names the channel, the frequency of the
+  row count (20 to 2000, default 300). Following takes the device's level axis, or, when the device has no level tags, the held
+  default of the Value axes item below. The colour bar under the stack is the scale's handle: a click opens the settings,
+  the wheel zooms the scale and a drag moves it (either switches following off); the popup and the context menu also have
+  **Fit once** (floor and ceiling of the sweep on screen, in whole 10 dB steps). ◂ and ▸ beside the bar say that the newest
+  row has data below or above the scale. Under the cursor a readout names the channel, the frequency of the
   bin the column's maximum came from, the time of the row's frame and the row's own level — the resampled value its
   pixels were coloured from, so a level outside the scale reads back its true one; it follows the rows that scroll under
   the pointer and shows only where a drawn row is.
-- **Level axis**: the plot's y range is `ref_level − display_range … ref_level`, from the device values whose parameters
-  carry the tags `spectrum.ref_level` and `spectrum.display_range`, and it updates when those values change. An "Autoscale"
-  checkbox per plot (off by default) lets uPlot scale to the data instead. A device that does not carry both tags keeps a
-  stable level axis: the range of the first frame, rounded out to whole 10 dB steps, kept until Autoscale is switched
-  on or the frame's x window changes — generic, no device-specific code.
+- <a id="image-views"></a>**Image views** (`lib/spectral2d.ts`, `src/PersistenceView.svelte`,
+  `src/SpectrogramView.svelte`, `src/ColorScale.svelte`): a trace stream whose schema entry states a `y_unit` delivers
+  two-dimensional frames, and the trace, waterfall and Traces/Markers/Measure lists leave it out. The `y_unit` picks the
+  view: `s` is a **Spectrogram**, any other unit a **Persistence**. A device with such a stream starts with its own
+  layout: one tile, or two stacked when there is a spectrogram (persistence on top).
+  - **Persistence** is the trace view of the device's one-dimensional spectrum stream (the one of the same group, else the
+    first) with the hit bitmap painted under the traces; the traces, markers, axis controls and context menu are those of
+    a trace tile. The level axis starts as the bitmap's own (a manual range or Autoscale goes before it), and a legend
+    names each trace with its `trace[n].mode`. A cell without a hit is transparent; the colour is logarithmic in the hit
+    count. The colour scale runs from 0 to the next 1-2-5 step above the most hit cell seen since the window changed, so
+    it grows and does not shrink.
+  - **Spectrogram** draws the frame's rows as they come, the newest on top, frequency across with the trace plot's side
+    margins, the age of the first, middle and last row beside it and a readout under the cursor. Its colour scale is the
+    device's level axis, else the first complete sweep's lowest to highest level in whole 10 dB steps, held.
+  - Both have the colour scale as a row under the plot: a legend, typed Min and Max (the user's range, kept in the tile
+    settings `ranges.colour` with its unit), **Auto** to drop it, and the palette (`palette`).
+- **Value axes** (`lib/axis.ts`, `src/AxisControl.svelte`): no value axis moves from sweep to sweep. A device that
+  carries the tags `spectrum.ref_level` and `spectrum.display_range` gives a spectrum's level axis
+  `ref_level − display_range … ref_level`, and it moves with those values. Every other axis is fitted to the first
+  complete sweep of what it shows and then held, also over a maximized tile and another tab; it is fitted anew when the
+  thing shown changes: the view or format, the channels, the x window, the unit, an applied memory math or the
+  transducers. While only partial sweeps (`complete` false) have arrived, the fit of the first one stands in, so the axis
+  settles once. The fits:
+  - a level in dBm, dBµV, dBFS, …: whole 10 dB steps, at least 5 dB above the highest value and at least 100 dB high, counted up from the noise; a
+    ratio in dB (memory math) at least 40 dB; any other unit of a spectrum its values in 1-2-5 steps;
+  - log magnitude and return loss: as above, at least 40 dB high;
+  - wrapped phase ±180°; unwrapped phase the points within 30 dB of the channel's peak in 90° steps, at least 180°;
+  - group delay: the points within 30 dB of the peak without the outermost 2 % on each side, in 1-2-5 steps, at least
+    10 ns;
+  - VSWR from 1 to the highest value, between 2 and 10;
+  - time domain: the response with 10 % above it, at least 0.1 (linear) or 40 dB;
+  - the polar chart's radius is 1; the Smith chart's plane is fixed.
+
+  Data outside an axis is clipped, and a small triangle at the top or bottom of the plot area (right side for a second
+  y axis, a line of text on the polar chart) says so.
+
+  Each y axis (and the polar radius) has the user's own range on top: a click on the axis opens Min and Max with the
+  unit, **Set**, **Fit once** (the fit of the sweep on screen, kept), **Auto** (fit every sweep) and **Reset** (back to
+  the held or device axis); the wheel over the axis zooms about the pointer, a drag moves it, and from the keyboard
+  Enter opens the fields, the arrows move and `+`/`−` zoom. The same actions are in the plot's context menu. A range is
+  kept in the tile's settings with its unit — it survives a reload and goes into the layout export — and does not apply
+  in another unit. A trace plot's "Autoscale" checkbox (off by default) is its Auto and drops the manual ranges. The x
+  axes keep their drag zoom.
+
   The level unit is the schema's: the reference-level field shows the `unit` of the `spectrum.ref_level`
   parameter, the y axis label the frame's channel unit, and the `unit.power` choice (tag `spectrum.level_unit`) sits in the
   Amplitude group; a unit write is a schema change, and the `device.schema` event re-renders all of it (device model §5 Units).
@@ -193,6 +236,33 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   discovery stops. The tiles' CSV, Touchstone and PNG exports keep working. A network that goes silent (a pulled
   cable) closes nothing: after 5 s without a message the page asks `devices.list`, and 15 s without any message later
   the connection counts as lost.
+
+## What each kind of data offers
+
+`lib/data_kind.ts` reads the kind of a stream's data from the stream, the newest frame's x unit and the schema's tags,
+never from a device name, and every chip offers only what that kind can answer:
+
+| Kind | Measurements | Markers | Traces | Other |
+| --- | --- | --- | --- | --- |
+| spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table | every kind, noise included, and the schema's marker actions | every mode and math | transducers, limit lines, ripple |
+| zero span (power against s) | burst, gate, AM depth | every kind, noise included | every mode and math | transducers, limit lines, ripple |
+| S-parameters (complex) | cable loss (against Hz only) | every kind but noise | Clear/write and View, no math | data math, smoothing, delay, time domain, limit format, ripple, de-embedding (against Hz) |
+| IQ, none | none | none | none | nothing is plotted |
+
+A measurement or a noise marker the data no longer answers (a change to a zero span) is dropped from the settings sent
+to the server: the measurement is cleared and the noise marker becomes a fixed one.
+
+A device with nothing to plot (a calibration module, a device in a generator mode) gets no view: its tile shows the
+device card with every group open, without the view select, the exports and the split buttons, the layout presets are
+disabled, the rail card shows no chips, and the tile device lists leave the device out.
+
+When the views a device offers change (a mode switch), its tiles in the tab become those of the new mode: the ones
+arranged there the last time, else the start layout of the new kind (one plot for a spectrum, four for S-parameters).
+They take the place of the device's first tile, and the tiles of other devices stay as they are; with the same other
+devices as before, the whole arrangement of the mode comes back.
+
+A plot without a sweep of the current settings says why after a second: `Sweeping… n %` with the progress bar of
+`device.progress`, what the device waits for, `Stopped`, or `Waiting`.
 
 ## Layer 2
 
@@ -224,7 +294,7 @@ Nothing is device-specific: it works on every trace stream.
   Max hold, Min hold, View), the source (the stream's channels; the stream's first channel while the setting names none) and the math — None, `Ta − Tb`, `Ta + Tb` (power) or
   `Ta − MEMn` with its slot — and a **→ MEM** button that stores the trace into the first memory slot that holds none.
   **+ Add trace** adds a server trace at the lowest free number, up to T6 in total; with none added the chip shows the
-  device's sections and the button only. The chip applies to every trace stream, S-parameter streams included: their
+  device's sections and the button only. The chip applies to every trace stream, S-parameter streams included (which offer Clear/write and View only): their
   channels pass through trace processing unchanged (doc/measurement.md#trace-processing) and a server trace sources them
   like any channel. A stream of complex channels (the VNA's) also gets a **Data** section above the traces: a **Math**
   select — None or `Data / MEMn`, the stream's `memory_math` — with the reason under it when the math did not apply,
@@ -273,10 +343,9 @@ Nothing is device-specific: it works on every trace stream.
   a delete keeps the others' names, drops the markers placed relative to it and clears the deltas to it. Layer 2 needs
   no control: a watcher sets its own, except the → Center and → Ref level writes, which need it.
 - **Measure chip** of the card (`src/MeasureControls.svelte`): only the measurements layer 2 computes — a select of
-  them (`lib/measure.ts`, `measurements`), listing the spectrum measurements (channel power, ACLR, OBW, CNR, harmonics,
-  TOI and the peak table) on a view whose x axis is in Hz and the zero-span measurements (burst, gate and AM depth) on
-  a view whose x axis is in s, the cable loss on an S-parameter stream only — it reads a complex reflection channel —
-  the chosen one's settings of the other axis never listed (doc/measurement.md#measurements)
+  them (`lib/measure.ts`, `measurements`), listing those of the stream's data kind: the spectrum measurements (channel power, ACLR, OBW, CNR, harmonics,
+  TOI and the peak table), the zero-span measurements (burst, gate and AM depth) or, for S-parameters, the cable loss
+  (doc/measurement.md#measurements)
   — the chosen one's settings in the chip grid (label | box | unit; SI text fields for
   the Hz and s fields, no overflowing box at 1366×768; the OBW adds a **Mode** select of x % power and x dB down, the ACLR
   one offset | width row per adjacent channel with its ✕ button and **+ Add adjacent channel** up to four pairs)
@@ -333,7 +402,8 @@ Nothing is device-specific: it works on every trace stream.
   places the active marker at the clicked x — an already-fixed marker (`x` or `noise`) keeps its kind and moves its x, a
   tracking marker (`peak`, `min`, `next_peak`, `peak_left`, `peak_right`) becomes a fixed `x` marker there (a placed
   marker stops tracking), or a new `x` marker is added when the stream has none; dragging a marker along the trace moves
-  it (its x follows the pointer, still fixed). A marker is easy to grab: the pointer within 8 px of it in x, at any
+  it (its x follows the pointer, still fixed). A click on a marker makes it the active one and leaves it where it is.
+  Only the primary button places and drags. A marker is easy to grab: the pointer within 8 px of it in x, at any
   height of the plot, drags it (of markers at one x the one nearest in y), the cursor shows `grab` over it and `grabbing`
   during the drag, and a drag that starts on a marker moves it instead of zooming. The click and drag work on every
   trace view, the VNA views included: a
@@ -341,6 +411,14 @@ Nothing is device-specific: it works on every trace stream.
   in the split layout, on the plot's own trace — while a click on a VNA tile places on the tile's channel — the stream's first when the tile shows none — and sets a
   new marker's channel to it; a VNA tile draws the markers of its channel while the readout corner lists all of the
   stream's.
+- **Context menu** (`src/PlotMenu.svelte`, entries in `lib/menu.ts`): a right click or the context-menu key
+  (`Shift+F10`) on a trace view, a VNA view or a waterfall opens a `role="menu"` at the pointer, kept inside the
+  window; the arrows, `Home` and `End` move, `Escape`, `Tab` or a press outside closes it, and the focus returns to the
+  plot. Entries: Add marker here, Add peak marker, Delta marker here from the active one, Next peak left/right of it,
+  Remove the marker under the pointer, Remove all markers; Centre here, Set start here, Set stop here and Centre on
+  the active marker (only with a writable window parameter and an x axis in Hz; disabled with the reason without
+  control); Autoscale on/off (trace view), Reset zoom, Export CSV and Save PNG. The waterfall and the time domain view
+  draw no markers and offer no marker entries.
 - **Keyboard** on a focused plot (`lib/keys.ts`, listed in the plot's tooltip): `←`/`→` move the active marker by one
   point and `Shift+←`/`Shift+→` by a tenth of the window, fixing it at the new x like a click; `↑`/`↓` add a marker at
   the next peak to the right / left of the active marker (Peak right / Peak left), which becomes active; `p` adds a peak
@@ -425,18 +503,23 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   streams through each view in turn; a tile's view select lists them. The device kind is a capability signature:
   the stream kinds and the tag namespaces of the schema (`trace:correction+spectrum`).
 - **Layout model** (`lib/layout.ts`): a tab is a split tree of tiles; a tile is `{device, stream, view, settings}`, a split is
-  `{dir: row | col, kids, sizes}` (sizes are weights). The workspace is `{version, tabs, active, defaults}` with a saved
+  `{dir: row | col, kids, sizes}` (sizes are weights). A tab also keeps what each of its devices offers (`shown`) and its
+  tree as arranged for other offers (`modes`). The workspace is `{version, tabs, active, defaults}` with a saved
   default tree per kind, kept as JSON under the `localStorage` key `rfb:workspace` and exported and imported as a file
   (`rfbench-layout.json`). Version is 2 (a tile's `device` is an address); a version 1 file is migrated by dropping its tabs, whose session
   ids mean nothing in another run, and keeping its saved defaults; a file with a newer or missing version, or that is not
   JSON, is refused, and a tab whose tree is invalid is dropped.
-- **Rail** (`webui/src/Rail.svelte`, `lib/rail.ts`): hidden by default; the one ☰ button — always visible at the top
-  left of the plot area — brings the rail as an overlay over the plots, and a press outside it or Escape hides it again.
-  The rail keeps no state: a reload leaves it hidden. Its top row holds the "All devices" button; below it the General card comes first — the colour
+- **Rail** (`webui/src/Rail.svelte`, `lib/rail.ts`, `lib/panel_prefs.ts`): the device panel. Hidden by default; the one
+  ☰ button — always visible at the top left of the plot area — brings it. Unpinned it lies over the plots, and a press
+  outside it or Escape hides it again. **Pin** puts it beside the plots, which shrink so nothing is covered; a pinned
+  panel stays through presses on the plots and Escape and is open again after a reload; × hides either. A divider on its
+  right edge sets its width (256 to 640 px, leaving the plots at least 220 px; 304 px by default and on a double click or
+  Enter). Pinned state, width and the folded cards are kept under the `localStorage` key `rfb:panel`. Its top row holds
+  the "All devices", Pin and × buttons; below it the General card comes first — the colour
   scheme segment (Auto, Light, Dark), the layout presets and the layout actions ("Save as default for this kind", "Reset", "Export",
-  "Import", the notice of one) — then one card per device the active
-  tab shows, in the server's list order, and a card with only its name and an Open button for an address the tab names
-  that is not open; a device no tile names has no card. Nothing is device-specific: the chips and the buttons
+  "Import", the notice of one) — then one card per open device, also one no tile of the tab shows, in the server's list
+  order, and a card with only its name and an Open button for an address the tab names that is not open. The open devices
+  are read again each time the panel opens. Nothing is device-specific: the chips and the buttons
   come from the schema and its tags. The card column scrolls on its own
   when the cards need more room than the screen has, so the page itself never scrolls.
 - **Tiles**: every tile is a view only. Its header (a tile whose device is not open has a
@@ -485,8 +568,11 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   carries its own control button, Run/Stop and Single and acts on its own device whatever the focus is; a write from a
   card goes to that card's device. Tiles of a device this client controls show an "in control" badge and the card an
   "In control" mark; no other chrome names the active device.
-- **Dividers**: between two neighbours a `separator` is dragged with the pointer or, focused, moved with the arrow keys
-  along the split (2 % of the split a step, 10 % with Shift). A move never takes a tile below 220 × 150 px. When the tiles
+- **Dividers** (`src/Divider.svelte`): between two neighbouring tiles, between the plots of a split trace view and between
+  the waterfalls of a tile with several channels, a `separator` is dragged with the pointer or a finger or, focused, moved
+  with the arrow keys (2 % a step, 10 % with Shift); a double click or Enter makes the parts beside each other equal. A
+  move never takes a tile below 220 × 150 px (a nested split below the sum of its tiles'), a split plot below 80 px or a
+  waterfall below 120 px. The sizes are kept with the layout and the tile settings. When the tiles
   need more room than the area has (`minSize`), the grid scrolls inside its area; the page does not. Below about 1400 px a
   2×2 grid still fits, a row of six tiles scrolls.
 - **Presets**: the General card of the rail holds 1, 2 side by side, 2 stacked, 1+2 and 2×2, built for the focused tile's device from its offers (repeated when
@@ -561,7 +647,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `uncalibrated` chip.
 - Calibration dialog (`src/CalibrationDialog.svelte`, pure parts in `lib/calibration.ts`): the chip opens it for a
   VNA the server can calibrate (the tags of [protocol.md](protocol.md#calibration)). Module (the open devices whose
-  schema is a calibration module's; with none it says how to open one), coefficient set, one selector per VNA port
+  schema is a calibration module's; with none it lists the discovered, unopened modules, each with one button that opens
+  it and picks it, or says how to open one), coefficient set, one selector per VNA port
   (`Unused`, `Auto`, `Port n`), stimulus level (empty: the server's), the module's temperature with an override while it
   is not stable, the VNA's sweep (shown only), the control of both devices, Start or Abort with the progress, the
   detected ports, an alert when the server could not put the devices back (after a success, a failure or an abort; the
@@ -596,10 +683,12 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   split into mantissa and scaled unit) and `commaNumber` (the comma and the U+2212 minus), `formatReadonly` and
   `outcomeText` (a `coerced` outcome shows the applied value in the
   read-only form, a `rejected` one the plugin's message),
-  `layout.test.ts` the split tree (split, close, resize clamping, minimum sizes, presets, retargeting, tab titles) and the
+  `layout.test.ts` the split tree (split, close, resize clamping, minimum sizes, presets, retargeting, mode switches, tab titles) and the
   versioned JSON (round trip, refusal of a wrong or newer version, invalid tabs dropped), `views.test.ts` the registry's
-  `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entries, `rail.test.ts` the rail's cards (one per device of the tab, the open ones in the server's order, the
-  not-open addresses after them), the state chips and the position chip of the `device.position` tag (the label of
+  `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entries, `axis.test.ts` the held axis
+  ranges (complete and partial sweeps), the default and manual ranges, the clip signs and the panel preferences,
+  `rail.test.ts` the rail's cards (one per open device in the server's order, the
+  not-open addresses of the tab after them), the state chips and the position chip of the `device.position` tag (the label of
   the fix value with the satellite count, the label alone without a satellite count, no chip while no fix is
   valid or for a schema without the tag), `session.test.ts` the
   pool (one watch for several panels, unwatch after the last and none for a closed device, frames per stream,
@@ -674,7 +763,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   on, naming the true level of a pixel clamped outside the scale and keeping the same level over a stopped row when the
   palette changes, and the screenshots `test-results/waterfall-channels-light.png` and `-dark.png`;
   `multi.spec.ts` — on its own server with three sims (`sim:analyzer`, `?seed=2`, `?seed=3`): every preset on each device;
-  two devices in one tab show two cards and one the tab does not show none, a write and control per card and a write
+  every open device has a card, also one no tile shows, and each folds on its own, a write and control per card and a write
   that reaches only that card's device, the ring that follows the focused tile; Run/Stop, Single and Alt+R per card with
   the last frame kept (waterfall rows stop growing while the other device's go on), the disabled buttons without control
   and their absence in the sim's iq mode; the rail hidden over a reload with the ☰ bringing it back; maximize, close and reload; closing a device
@@ -690,11 +779,15 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   grid scrolls; screenshots `test-results/workspace-1920x1080.png` and `-1366x768.png`; `responsiveness.spec.ts` runs the sim at its
   fastest stream (~100 frames/s) and asserts a Center write shows within 200 ms and that the plot redraws at most once per
   animation frame with the newest frame only; `softkeys.spec.ts` checks the rail and the chips: the rail is hidden by
-  default and the ☰ brings it as an overlay over the plots, an outside click or Escape hides it again, a chip opens its
-  fields and another chip replaces them with its own, the same chip and Escape close them (Escape closing the chip
-  first and leaving the rail standing), there is no Details chip, the page has no vertical scroll at 1280×800,
+  default and the ☰ brings it as an overlay over the plots, an outside click or Escape hides it again, several chips stay
+  open side by side, the same chip and Escape close them (Escape closing the chips
+  first, the last opened first, and leaving the rail standing), there is no Details chip, the page has no vertical scroll at 1280×800,
   the card's status strip shows a running operation with every chip closed, and a chip with more fields than fit
-  scrolls in the rail instead of on the page; `measure.spec.ts`, on its own server (port 18550) — an average of 20 narrows the noise spread to under half, a max
+  scrolls in the rail instead of on the page; `axes.spec.ts`, on its own
+  server — the page's socket is routed through the spec, which changes level and phase slope from sweep to sweep: no axis
+  of the spectrum, the split plots, the waterfall or any VNA view moves, clipped data is marked, partial sweeps settle
+  once, and a range set on an axis (fields, wheel, drag, keys, context menu) is kept and reset; `dock.spec.ts` the pinned
+  panel and its width over a reload and the dividers' double click; `measure.spec.ts`, on its own server (port 18550) — an average of 20 narrows the noise spread to under half, a max
   hold is at or above every plain frame of its window, the Measure chip's channel power shows its value in `dBm` and
   follows its Start/Stop fields, each measurement selected shows a value, the channel power in a narrow window is
   within 0.5 dB of the sim's tone level, and the screenshots `test-results/aclr-*.png`, `obw-*.png` and
@@ -726,6 +819,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `control.spec.ts` — two tiles of one device: take control from the card, write RBW there, both tiles follow; a mixed
   tab: the ring follows the focused tile and control stays on its card; `obw-edges.spec.ts`, on its own server (port
   18559) — the OBW's edges reach the canvas as vertical lines;
+  `kinds.spec.ts`, on its own server (port 19200, `sim:ecal` configured) — the choices an S-parameter stream and a zero
+  span offer, the calibration module opened from the dialog, the control panel of a device with nothing to plot and the
+  tiles of each mode after a mode switch, the text of an empty plot and the context menu; `lib/data_kind.test.ts` and
+  `lib/menu.test.ts` cover the tables behind them;
   `zero_span.spec.ts`, on its own server (port
   18450) — the sim analyzer in zero span shows a time axis from 0 to the sweep time and a marker reads seconds;
   `zero_span_measurements.spec.ts`, on its own server (port 19110) — the Measure chip's select lists the zero-span

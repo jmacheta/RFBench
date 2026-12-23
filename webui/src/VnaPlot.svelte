@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { getContext, onMount } from "svelte";
+  import AxisControl from "./AxisControl.svelte";
+  import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
   import { axisScale, axisValues, isStale, plotProvenance, scaleFrequency } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
+  import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { cornerRows, frameX, mayWrite, measureOfFrame, placeMarker, plotX, sampleLimitLine, sameAxis, speed_of_light, timeDomainNotice, worstLimit, writableParameter, type MeasureHeader, type TimeDomainReadout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
@@ -54,6 +57,7 @@
   const schema = $derived(session.schema as SchemaJson);
 
   let frame = $state<DecodedFrame | null>(null);
+  let menu = $state<PlotMenu | null>(null);
   let container = $state<HTMLDivElement | null>(null);
   let plot: uPlot | null = null;
   let plotKey = "";
@@ -61,6 +65,11 @@
   // between two such changes a drag-zoomed window survives the frames that follow.
   let fittedX: [number, number] | null = null;
   let observer: ResizeObserver | null = null;
+  const tileId = getContext<string>("tileId");
+  let control = $state<AxisControl | null>(null);
+  let control2 = $state<AxisControl | null>(null);
+  // The y units of the drawn scales, for the handles and the stored ranges.
+  let units = $state({ y: "", y2: "" });
   // The ranges the scales take on the next redraw; the range functions of the plot read them.
   let ranges: { y: { min: number; max: number } | null; y2: { min: number; max: number } | null } = { y: null, y2: null };
   let lines: Line[] = [];
@@ -72,6 +81,8 @@
   // the readout, the fault marks and the specs' x attributes keep the server's unit.
   let timeAxisScale = { factor: 1, unit: "" };
   let readout = $state("");
+  // The ranges a fit of the sweep on screen gives.
+  let fit: () => { y: Range | null; y2: Range | null } = () => ({ y: null, y2: null });
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
@@ -117,7 +128,7 @@
   let dragged = false;
 
   /** The frame's x value under a pointer event, in the frame's x unit, or null outside the plot area. */
-  function frameXAt(event: PointerEvent): number | null {
+  function frameXAt(event: MouseEvent): number | null {
     if (plot === null) {
       return null;
     }
@@ -130,7 +141,7 @@
     return frame === null ? [] : axisValues(frame.header.x);
   }
 
-  function markerAt(event: PointerEvent): string {
+  function markerAt(event: MouseEvent): string {
     // The time domain view draws no marker: its x is a time or a distance, not the marker's frequency.
     if (format === "time") {
       return "";
@@ -160,7 +171,24 @@
     return best;
   }
 
+  /** A right click or the context-menu key; the time domain view draws no marker and its x is no frequency. */
+  function onContextMenu(event: MouseEvent): void {
+    const markable = format !== "time";
+    void menu?.open(event, {
+      x: markable ? frameXAt(event) : null,
+      hit: markerAt(event),
+      frame,
+      markable,
+      channel: shown[0],
+      axes: axisItems(),
+      resetZoom: () => plot?.setScale("x", { min: xValues[0], max: xValues[xValues.length - 1] }),
+    });
+  }
+
   function onPointerDown(event: PointerEvent): void {
+    if (event.button !== 0) {
+      return;
+    }
     downClientX = event.clientX;
     dragged = false;
     dragId = markerAt(event);
@@ -197,10 +225,11 @@
   }
 
   function onPointerUp(event: PointerEvent): void {
-    if (!dragged && format !== "time") {
+    // A click on a marker only picks it (on the press); a click beside the markers moves the active one there.
+    if (event.button === 0 && !dragged && dragId === "" && format !== "time") {
       const x = frameXAt(event);
       if (x !== null) {
-        const id = dragId !== "" ? dragId : measure.active(streamId);
+        const id = measure.active(streamId);
         void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x, shown[0]) });
       }
     }
@@ -355,7 +384,24 @@
     const drawnLines = [...lines, ...memoryLines];
     // The drawn limit lines join the ranges, so a line above the trace still shows.
     const ranged = [...lines, ...limitArt.map((line) => ({ name: line.id, label: line.id, scale: "y" as const, unit: "", values: Float64Array.from(line.values) }))];
-    ranges = rangesOf(ranged, format, unwrap);
+    const unitsNow = {
+      y: ranged.find((line) => line.scale === "y")?.unit || (format === "time" ? (timeDb ? "dB" : "") : (ranged[0]?.unit ?? "")),
+      y2: ranged.find((line) => line.scale === "y2")?.unit ?? "",
+    };
+    units = unitsNow;
+    // What the axes show: a change of it fits them anew, anything else keeps them.
+    const shownData = [format, unwrap, timeDb, timeDistance, xUnit, xValues[0], xValues[xValues.length - 1], lines.map((line) => line.label).join(",")].join(":");
+    const complete = current.header.complete !== false && lines.length > 0;
+    fit = () => rangesOf(ranged, format, unwrap);
+    const axisRange = (scale: "y" | "y2"): Range | null => {
+      const own = axisSetting(settings, scale, unitsNow[scale]);
+      if (own === "auto") {
+        return fit()[scale];
+      }
+      return own ?? holdRange(`${tileId}:${scale}`, shownData, complete, () => fit()[scale]);
+    };
+    const nextY = axisRange("y");
+    ranges = { y: nextY, y2: format === "magphase" ? axisRange("y2") : null };
     const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", ...drawnLines.map((line) => `${line.label}:${line.scale}`), scheme].join("|");
     const data: uPlot.AlignedData = [xValues, ...drawnLines.map((line) => Array.from(line.values, (value) => (Number.isFinite(value) ? value : null)))];
     const extent: [number, number] = [xValues[0], xValues[xValues.length - 1]];
@@ -379,6 +425,12 @@
         plot.setScale("x", { min, max });
       }
     }
+    for (const scale of ["y", "y2"] as const) {
+      const fixed = ranges[scale];
+      if (fixed !== null && plot.scales[scale] !== undefined && (plot.scales[scale].min !== fixed.min || plot.scales[scale].max !== fixed.max)) {
+        plot.setScale(scale, fixed);
+      }
+    }
     el.dataset.xMin = String(plot.scales.x.min ?? "");
     el.dataset.xMax = String(plot.scales.x.max ?? "");
     el.dataset.yMin = String(plot.scales.y.min ?? "");
@@ -393,6 +445,46 @@
     el.dataset.peak = format === "time" ? String(peakOf(lines, xValues)) : "";
     el.dataset.faults = format === "time" ? faultArt.map((mark) => `${mark.x}|${mark.label}`).join(";") : "";
   });
+
+  /** Stores an axis's own range, `"auto"` or, with null, drops it. */
+  function setRange(scale: "y" | "y2", range: Range | "auto" | null): void {
+    onSettings({ ranges: withAxis(settings, scale, range, units[scale]) });
+  }
+
+  /** Keeps the range of the sweep on screen. */
+  const fitOnce = (scale: "y" | "y2"): void => setRange(scale, fit()[scale]);
+
+  /** The shown range of a scale with the plot area's place, for the axis handle. */
+  function shownRange(scale: "y" | "y2"): (Range & { top: number; height: number }) | null {
+    const { min, max } = plot?.scales[scale] ?? {};
+    return plot === null || min === undefined || max === undefined ? null : { min, max, top: plot.over.offsetTop, height: plot.over.clientHeight };
+  }
+
+  /** The sign of data outside an axis; the sides stand in `data-clip`. */
+  function drawClip(u: uPlot): void {
+    if (container !== null) {
+      container.dataset.clip = drawClipSigns(u, cssColor("--text", "#1b1f24"));
+      container.dataset.yMin = String(u.scales.y.min ?? "");
+      container.dataset.yMax = String(u.scales.y.max ?? "");
+      container.dataset.y2Min = String(u.scales.y2?.min ?? "");
+      container.dataset.y2Max = String(u.scales.y2?.max ?? "");
+    }
+  }
+
+  /** The axis entries of the context menu. */
+  function axisItems(): { label: string; run: () => void }[] {
+    const two = format === "magphase";
+    return (two ? (["y", "y2"] as const) : (["y"] as const)).flatMap((scale) => {
+      const of = two ? (scale === "y" ? "magnitude" : "phase") : "Y";
+      const auto = axisSetting(settings, scale, units[scale]) === "auto";
+      return [
+        { label: `Set ${of} range…`, run: () => void (scale === "y" ? control : control2)?.open() },
+        { label: `Fit ${of} once`, run: () => fitOnce(scale) },
+        { label: auto ? `Autoscale ${of} off` : `Autoscale ${of} on`, run: () => setRange(scale, auto ? null : "auto") },
+        { label: `Reset ${of} range`, run: () => setRange(scale, null) },
+      ];
+    });
+  }
 
   /**
    * The x of the largest finite value the drawn lines hold — the peak of what the plot shows — or NaN when no point
@@ -503,13 +595,28 @@
    */
   function rangesOf(drawn: Line[], shownFormat: Format, unwrapped: boolean): typeof ranges {
     const on = (scale: "y" | "y2"): Float64Array[] => drawn.filter((line) => line.scale === scale).map((line) => line.values);
-    const phaseRange = (values: Float64Array[]) => (unwrapped ? roundedRange(values, 90) : { min: -180, max: 180 });
+    // An unwrapped phase walks wherever noise takes it: only the points near the channel's peak count.
+    const phaseRange = (values: Float64Array[]) => (unwrapped ? atLeast(roundedRange(values.map((line, index) => overNoise(line, index)), 90), 180) : { min: -180, max: 180 });
+    const overNoise = (values: Float64Array, index: number): Float64Array => {
+      const channel = frame?.channels.find((candidate) => candidate.id === shown[index]);
+      if (channel === undefined) {
+        return values;
+      }
+      const magnitudes = magnitudeDb(channel.values);
+      const peak = magnitudes.reduce((top, value) => Math.max(top, value), -Infinity);
+      return values.map((value, at) => (magnitudes[at] >= peak - 30 ? value : Number.NaN));
+    };
+    // At least 40 dB with headroom, so a flat trace does not fill the plot with its ripple.
+    const decibels = (values: Float64Array[]): Range | null => {
+      const range = roundedRange(values, 10);
+      return range === null ? null : levelRange(range.min, range.max, 40);
+    };
     switch (shownFormat) {
       case "logmag":
       case "returnloss":
-        return { y: roundedRange(on("y"), 10), y2: null };
+        return { y: decibels(on("y")), y2: null };
       case "magphase":
-        return { y: roundedRange(on("y"), 10), y2: phaseRange(on("y2")) };
+        return { y: decibels(on("y")), y2: phaseRange(on("y2")) };
       case "phase":
         return { y: phaseRange(on("y")), y2: null };
       case "vswr": {
@@ -532,7 +639,7 @@
             }
           }
         });
-        return { y: range, y2: null };
+        return { y: range === null ? null : niceRange(atLeast(range, 10)), y2: null }; // at least 10 ns
       }
       case "time": {
         // The response's own range with a margin, so the axis does not jump from frame to frame on a noisy trace.
@@ -548,9 +655,19 @@
           return { y: null, y2: null };
         }
         const margin = (range.max - range.min) * 0.1 || 1;
-        return { y: { min: Math.min(range.min, 0), max: range.max + margin }, y2: null };
+        const fitted = { min: Math.min(range.min, 0), max: range.max + margin };
+        return { y: niceRange(atLeast(fitted, timeDb ? 40 : 0.1)), y2: null };
       }
     }
+  }
+
+  /** A range widened about its middle to at least `span`. */
+  function atLeast<R extends Range | null>(range: R, span: number): R {
+    if (range === null || range.max - range.min >= span) {
+      return range;
+    }
+    const middle = (range.min + range.max) / 2;
+    return { min: middle - span / 2, max: middle + span / 2 } as R;
   }
 
   /**
@@ -696,7 +813,7 @@
       axes,
       hooks: {
         setCursor: [(u: uPlot) => (readout = readoutAt(u.cursor.idx ?? null))],
-        draw: [drawLimitArt, drawTimeArt, drawMarkers],
+        draw: [drawLimitArt, drawTimeArt, drawMarkers, drawClip],
       },
     };
   }
@@ -948,7 +1065,14 @@
       onpointerup={onPointerUp}
       onpointerleave={() => (dragId = "")}
       onkeydown={onKeyDown}
+      oncontextmenu={onContextMenu}
     ></div>
+    <AxisControl bind:this={control} name={format === "magphase" ? "Magnitude" : "Y"} unit={units.y} read={() => shownRange("y")}
+      onSet={(range) => setRange("y", range)} onFit={() => fitOnce("y")} onAuto={() => setRange("y", "auto")} onReset={() => setRange("y", null)} />
+    {#if format === "magphase"}
+      <AxisControl bind:this={control2} name="Phase" side="right" unit={units.y2} read={() => shownRange("y2")}
+        onSet={(range) => setRange("y2", range)} onFit={() => fitOnce("y2")} onAuto={() => setRange("y2", "auto")} onReset={() => setRange("y2", null)} />
+    {/if}
     <!-- The overload and input badges sit past the y axis, in the plot's top-left corner. -->
     <PlotBadges {session} streamId={stream.id} left="84px" onVisible={onBadgesVisible} />
     <ReadoutCorner rows={corner} limits={limitCorner} warnings={timeNotice.warnings} />
@@ -962,6 +1086,7 @@
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>
   {/if}
+  <PlotMenu bind:this={menu} {session} streamId={stream.id} />
 </figure>
 
 <style>
@@ -994,6 +1119,7 @@
     width: 100%;
     flex: 1;
     min-height: 0;
+    min-width: 0;
   }
   .plot-canvas[data-stale="true"] {
     opacity: 0.35;

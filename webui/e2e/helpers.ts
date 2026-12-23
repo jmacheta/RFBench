@@ -29,8 +29,9 @@ export async function openSim(page: Page): Promise<void> {
 export async function openAndTakeControl(page: Page): Promise<void> {
   await openSim(page);
   await showRail(page);
-  await page.getByRole("button", { name: "Take control" }).click();
-  await expect(page.getByRole("button", { name: "Release control" })).toBeVisible();
+  // Every open device has a card: the one of the focused tile is ringed.
+  await ring(page).getByRole("button", { name: "Take control" }).click();
+  await expect(ring(page).getByRole("button", { name: "Release control" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator(".rail")).toHaveCount(0);
 }

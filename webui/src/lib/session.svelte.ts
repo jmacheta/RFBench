@@ -105,12 +105,14 @@ export class DeviceSession {
   // The control holder; undefined: no `device.control` event heard yet, which reads as "no control".
   controller = $state<string | null | undefined>(undefined);
   takeError = $state<string | null>(null);
-  // The one open key of the device's card, closed by default: a chip's id, or measure or traces.
-  openKey = $state<string | null>(null);
-  readonly openGroups = $derived(this.openKey === null || layerKeys.includes(this.openKey) ? [] : [this.openKey]);
-  readonly measureOpen = $derived(this.openKey === "measure");
-  readonly tracesOpen = $derived(this.openKey === "traces");
-  readonly markersOpen = $derived(this.openKey === "markers");
+  // The open keys of the device's card in the order they were opened, none by default: chip ids, measure, traces, markers.
+  openKeys = $state<string[]>([]);
+  readonly openGroups = $derived(this.openKeys.filter((key) => !layerKeys.includes(key)));
+  readonly measureOpen = $derived(this.openKeys.includes("measure"));
+  readonly tracesOpen = $derived(this.openKeys.includes("traces"));
+  readonly markersOpen = $derived(this.openKeys.includes("markers"));
+  // The running sweep's progress (`device.progress`); a frame ends it.
+  progress = $state<{ fraction: number | null; note: string } | null>(null);
   running = $state<Record<string, Running>>({});
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
   // The calibration this window started on this VNA: the module it uses, and its `operation.done` once it ended. It
@@ -204,14 +206,14 @@ export class DeviceSession {
     this.lastWriteSequence = sequence;
   };
 
-  /** Opens or closes a key of the card: the pressed key toggles it and closes the key that was open. */
+  /** Opens or closes a key of the card; the others stay as they are. */
   toggleKey = (key: string): void => {
-    this.openKey = this.openKey === key ? null : key;
+    this.openKeys = this.openKeys.includes(key) ? this.openKeys.filter((open) => open !== key) : [...this.openKeys, key];
   };
 
-  /** Closes the open key, as Escape does on an analyzer's menu. */
-  closeAllKeys = (): void => {
-    this.openKey = null;
+  /** Closes the key opened last, as Escape does on an analyzer's menu. */
+  closeLastKey = (): void => {
+    this.openKeys = this.openKeys.slice(0, -1);
   };
 
   /**
@@ -307,11 +309,18 @@ export class DeviceSession {
           held.note = event.note ?? "";
         }
       }),
+      client.on("device.progress", (params) => {
+        const event = params as { device: string; fraction: number | null; note?: string };
+        if (event.device === deviceId) {
+          this.progress = { fraction: event.fraction ?? null, note: event.note ?? "" };
+        }
+      }),
       client.on("operation.done", (params) => this.onDone(params as DoneEvent)),
       // Without a connection nothing is held, busy or running; the values and frames stay as last received.
       client.on("connection.lost", () => {
         this.controller = null;
         this.setBusy(null);
+        this.progress = null;
         this.running = {};
         if (this.calibrating) {
           this.calibration = null;
@@ -320,6 +329,7 @@ export class DeviceSession {
       client.on("frame", (params) => {
         const event = params as DecodedFrame;
         if (event.header.device === deviceId) {
+          this.progress = null;
           for (const listener of this.frameListeners.get(event.header.stream) ?? []) {
             listener(event);
           }
@@ -381,6 +391,7 @@ export class DeviceSession {
     this.controller = undefined;
     // The device opened anew: its settings sequence starts over, and the server holds nothing of the old one.
     this.lastWriteSequence = 0;
+    this.progress = null;
     this.setBusy(null);
     for (const listener of this.reviveListeners) {
       listener();

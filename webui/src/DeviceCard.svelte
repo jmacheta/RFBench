@@ -10,6 +10,7 @@
   import type { Tile } from "./lib/layout";
   import { deviceColor } from "./lib/name";
   import { stateChips } from "./lib/rail";
+  import { offersOf } from "./lib/views";
   import type { SessionPool } from "./lib/session.svelte";
 
   // One card of the device rail: the device's name and colour, its control, Run/Stop and Single, its state chips, and
@@ -21,11 +22,17 @@
     address,
     rung,
     timeTile = undefined,
+    expanded = false,
+    collapsed = false,
+    onCollapse = undefined,
   }: {
     deviceId: string;
     address: string;
     rung: boolean;
     timeTile?: Tile;
+    expanded?: boolean; // the control panel of a device with nothing to plot: every group open, in its tile
+    collapsed?: boolean;
+    onCollapse?: () => void; // the card has a disclosure button when set
   } = $props();
 
   const pool = getContext<SessionPool>("pool");
@@ -37,6 +44,8 @@
 
   let cardEl = $state<HTMLElement | null>(null);
   // The Traces, Markers and Measure chips of layer 2, for a schema with a trace stream.
+  // A device with nothing to plot shows its fields in its tile, not a second time in the rail.
+  const plotless = $derived(session.schema !== null && offersOf(session.schema).length === 0);
   const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
   // The chip row: the chips the schema fills, with the layer-2 chips in their place, in the chip order.
@@ -81,8 +90,8 @@
   function onKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape" && cardEl?.querySelector("dialog.calibration[open]")) {
       event.stopImmediatePropagation(); // the dialog closes itself; the rail stays
-    } else if (event.key === "Escape" && session.openKey !== null) {
-      session.closeAllKeys();
+    } else if (event.key === "Escape" && !collapsed && session.openKeys.length > 0) {
+      session.closeLastKey();
       event.stopImmediatePropagation();
     }
   }
@@ -94,6 +103,9 @@
 
 <section class="card" class:rung bind:this={cardEl} style="--card-color: {color}" data-device={session.deviceId} data-address={address} aria-label="Device {session.deviceName}">
   <header class="cardhead">
+    {#if onCollapse !== undefined}
+      <button class="disclose" aria-expanded={!collapsed} aria-label="{collapsed ? "Expand" : "Collapse"} {session.deviceName}" onclick={onCollapse}>{collapsed ? "▸" : "▾"}</button>
+    {/if}
     <span class="dot" style:background={color}></span>
     <h2 title={session.deviceId}>{session.deviceName}</h2>
     <span class="spacer"></span>
@@ -105,6 +117,7 @@
       <button onclick={() => session.takeControl()}>Take control</button>
     {/if}
   </header>
+  {#if !collapsed}
   <div class="cardcontrols">
     {#each status as chip (chip.id)}
       {#if chip.id === "correction" && calibratable}
@@ -167,9 +180,32 @@
       {/if}
     </div>
   {/if}
-  <div class="keys" role="toolbar" aria-label="Chips">
+  {#if expanded}
+    {#if (session.schema?.streams ?? []).length === 0}
+      <p class="nodata">No data to plot: these are the controls of {session.deviceName}.</p>
+    {/if}
     {#each chipRow as chip (chip.id)}
-      <button class="chipbtn" aria-expanded={session.openKey === chip.id} onclick={() => session.toggleKey(chip.id)}>
+      <h3 class="group">{chip.label}</h3>
+      <div class="fields">
+        <Panel
+          client={session.client}
+          deviceId={session.deviceId}
+          values={session.values}
+          schema={session.schema}
+          hasControl={session.hasControl}
+          openGroup={chip.id}
+          onSettingsSequence={session.noteWrite}
+          onRun={(action) => session.runAction(action)}
+        />
+      </div>
+    {/each}
+  {:else if !plotless}
+  <div class="keys" role="toolbar" aria-label="Chips">
+    {#if calibratable}
+      <button class="chipbtn" aria-haspopup="dialog" title="Calibrate {session.deviceName} with a calibration module" onclick={() => calibrationDialog?.open()}>Calibration</button>
+    {/if}
+    {#each chipRow as chip (chip.id)}
+      <button class="chipbtn" aria-expanded={session.openKeys.includes(chip.id)} onclick={() => session.toggleKey(chip.id)}>
         {chip.label}
       </button>
     {/each}
@@ -199,6 +235,8 @@
   {#if session.markersOpen && hasTrace}
     <MarkersControls {session} />
   {/if}
+  {/if}
+  {/if}
 </section>
 
 <style>
@@ -212,6 +250,15 @@
     flex-direction: column;
     gap: 0.3rem;
     flex: none;
+  }
+  .group {
+    margin: 0.4rem 0 0;
+    font-size: 0.85em;
+    color: var(--text-dim);
+  }
+  .nodata {
+    margin: 0.3rem 0;
+    color: var(--text-dim);
   }
   .card.rung {
     box-shadow: 0 0 0 2px var(--card-color);
@@ -229,6 +276,13 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 100%;
+  }
+  .disclose {
+    flex: none;
+    padding: 0 0.25rem;
+    border: none;
+    background: none;
+    box-shadow: none;
   }
   .dot {
     flex: none;

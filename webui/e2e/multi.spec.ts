@@ -93,18 +93,26 @@ test("every preset builds its tiles on each of three devices and every trace dra
   }
 });
 
-test("two devices in one tab show two cards and a device the tab does not show shows none", async ({ page }) => {
+test("every open device has a card, also one no tile shows, and each folds on its own", async ({ page }) => {
   const ids = await openThree(page);
   await showRail(page);
-  await expect(cards(page)).toHaveCount(1);
-  await preset(page, "2 side by side");
-  await pointTile(page, 2, addresses[1]);
-  await showRail(page); // the tile press hid the rail
-  await expect(cards(page)).toHaveCount(2);
-  await expect(cards(page).nth(0)).toHaveAttribute("data-device", ids[0]);
-  await expect(cards(page).nth(1)).toHaveAttribute("data-device", ids[1]);
-  // The third device is open but no tile names it, so it has no card.
-  await expect(cards(page)).toHaveCount(2);
+  await expect(cards(page)).toHaveCount(3);
+  for (const [at, id] of ids.entries()) {
+    await expect(cards(page).nth(at)).toHaveAttribute("data-device", id);
+  }
+  // The focused tile's device is the ringed one; the card of a device without a tile controls it all the same.
+  await expect(page.locator(".card.rung")).toHaveAttribute("data-device", ids[0]);
+  await card(page, addresses[2]).getByRole("button", { name: "Take control" }).click();
+  await openGroup(page, "Frequency", card(page, addresses[2]));
+  await openGroup(page, "Frequency", card(page, addresses[1]));
+  await expect(card(page, addresses[1]).getByLabel("Center", { exact: true })).toBeVisible();
+  await expect(card(page, addresses[2]).getByLabel("Center", { exact: true })).toBeVisible();
+  await card(page, addresses[2]).getByRole("button", { name: /^Collapse/ }).click();
+  await expect(card(page, addresses[2]).getByLabel("Center", { exact: true })).toHaveCount(0);
+  await page.reload();
+  await showRail(page);
+  await expect(card(page, addresses[2]).getByRole("button", { name: /^Expand/ })).toBeVisible();
+  await expect(card(page, addresses[1]).getByRole("button", { name: /^Collapse/ })).toBeVisible();
   await expect(alerts(page)).toHaveCount(0);
 });
 
@@ -474,7 +482,7 @@ test("the rail stays hidden over a reload and the ☰ brings it back as an overl
   await preset(page, "2 side by side");
   await pointTile(page, 2, addresses[1]);
   await showRail(page);
-  await expect(cards(page)).toHaveCount(2);
+  await expect(cards(page)).toHaveCount(3);
   await expect(cards(page).nth(0)).toHaveAttribute("data-device", ids[0]);
   await expect(cards(page).nth(1)).toHaveAttribute("data-device", ids[1]);
   // Hidden by default and no state kept: a reload shows the plots at the full width again.
@@ -484,7 +492,7 @@ test("the rail stays hidden over a reload and the ☰ brings it back as an overl
   await page.keyboard.press("Escape"); // Escape with the rail hidden changes nothing
   await expect(page.locator(".rail")).toHaveCount(0);
   await showRail(page);
-  await expect(cards(page)).toHaveCount(2);
+  await expect(cards(page)).toHaveCount(3);
   await expect(alerts(page)).toHaveCount(0);
 });
 

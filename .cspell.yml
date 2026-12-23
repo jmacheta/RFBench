@@ -67,6 +67,7 @@ words:
 - avgle
 - backticked
 - bbha
+- bbox
 - beidou
 - bigobj
 - bindir
@@ -151,6 +152,7 @@ words:
 - dlsym
 - docdir
 - dokumenty
+- dpkg
 - dref
 - drogon
 - duam
@@ -175,6 +177,7 @@ words:
 - flipx
 - flipy
 - fmax
+- fpass
 - fprofile
 - framereceived
 - framesent
@@ -207,6 +210,7 @@ words:
 - gpson
 - gpspoll
 - graphviz
+- grecord
 - hann
 - hdevinfo
 - hdlc
@@ -336,6 +340,7 @@ words:
 - obuff
 - obuffovflow
 - onkeydowncapture
+- onpointerdowncapture
 - ontime
 - outx
 - overrange
@@ -423,6 +428,7 @@ words:
 - soname
 - soversion
 - spac
+- sparam
 - spectrumanalyzer
 - ssdp
 - startf
@@ -440,6 +446,7 @@ words:
 - susceptance
 - sweeptime
 - sysfs
+- tablebox
 - tcxo
 - tektronix
 - tera
@@ -468,6 +475,7 @@ words:
 - unprobed
 - unsmoothed
 - unstarted
+- unstub
 - untunable
 - unwindowed
 - uplot
