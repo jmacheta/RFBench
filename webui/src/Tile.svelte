@@ -264,7 +264,7 @@
     <span class="index">{ops.index}</span>
     <span class="dot" title={session.deviceName} style:background={deviceColor(session.deviceId)}></span>
     {#if outputOn(schema, session.values)}
-      <span class="outmark" title="The generator output is on">output on</span>
+      <span class="output-mark" title="The generator output is on">output on</span>
     {/if}
     <span class="devlist">
       <button
@@ -450,7 +450,7 @@
     border-color: var(--accent);
     box-shadow: inset 0 0 0 2px var(--accent);
   }
-  .outmark {
+  .output-mark {
     background: #b3261e;
     color: #fff;
     font-weight: 700;
