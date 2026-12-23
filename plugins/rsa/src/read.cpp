@@ -43,7 +43,7 @@ Result<void> RsaDevice::refresh(GroupFlags groups) {
 
 // The IQ stream's bandwidth and rate; read only in the mode that has them.
 Result<void> RsaDevice::refresh_stream(GroupFlags groups) {
-  if((groups & stream_group) == 0 || !iq_mode) {
+  if((groups & stream_group) == 0 || mode != Mode::iq) {
     return {};
   }
   return check("IQSTREAM_GetAcqParameters", api.IQSTREAM_GetAcqParameters(&read_back.stream_bandwidth_hz, &read_back.stream_rate_hz));

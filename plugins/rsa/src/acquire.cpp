@@ -394,19 +394,18 @@ Result<void> RsaDevice::finish_pending(Progress &progress) {
   Pending &acquisition = *pending; // no call between the check and the move-out ends the pending acquisition
   busy_set = false;
   auto const waited = wait_ready(progress, false);
-  if(!waited.has_value()) {
-    return std::unexpected{waited.error()};
+  auto frame = waited.has_value() ? take_trace(std::move(acquisition)) : Result<Frame>{std::unexpected{waited.error()}};
+  if(busy_set) { // the plugin accepts commands again, whatever the wait ended with
+    progress.not_busy();
+    busy_set = false;
   }
-  auto frame = take_trace(std::move(acquisition));
-  pending.reset();
+  if(waited.has_value()) { // a cancelled or timed out wait keeps the acquisition pending
+    pending.reset();
+  }
   if(!frame.has_value()) {
     return std::unexpected{frame.error()};
   }
   held_frame = std::move(frame.value());
-  if(busy_set) {
-    progress.not_busy();
-    busy_set = false;
-  }
   return {};
 }
 
@@ -438,8 +437,15 @@ Result<void> RsaDevice::poll_status(Sink &sink) {
   return {};
 }
 
-// Ends what the device is doing before a vendor call that needs it idle: the IQ stream, then the run and its pending acquisition.
+// Ends what the device is doing before a vendor call that needs it idle: the IQ stream or the DPX, then the run and its pending
+// acquisition.
 Result<void> RsaDevice::stop_run() {
+  if(dpx_enabled) {
+    if(auto const checked = check("DPX_SetEnable", api.DPX_SetEnable(false)); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
+    dpx_enabled = false;
+  }
   if(streaming) {
     if(auto const checked = check("IQSTREAM_Stop", api.IQSTREAM_Stop()); !checked.has_value()) {
       return std::unexpected{checked.error()};
@@ -600,8 +606,11 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
 }
 
 Result<void> RsaDevice::acquire(Sink &sink) {
-  if(iq_mode) {
+  if(mode == Mode::iq) {
     return acquire_stream(sink);
+  }
+  if(mode == Mode::dpx) {
+    return acquire_dpx(sink);
   }
   for(;;) {
     if(held_frame.has_value()) {
@@ -667,11 +676,8 @@ Result<Values> RsaDevice::run(Id const &action, [[maybe_unused]] Values const &a
   if(action == "align") {
     return align(progress);
   }
-  if(action != "single_sweep" || iq_mode) {
+  if(action != "single_sweep" || mode != Mode::analyzer) {
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "rsa: unknown action " + action, .id = action}};
-  }
-  if(continuous) {
-    return Values{};
   }
   if(auto const finished = finish_pending(progress); !finished.has_value()) {
     return std::unexpected{finished.error()};

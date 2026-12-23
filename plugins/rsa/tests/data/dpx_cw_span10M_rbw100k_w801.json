@@ -36,5 +36,12 @@
  "api": "1.0.0014",
  "captured": "2026-12-15",
  "preamp": false,
- "reference_level_dbm": -30
+ "reference_level_dbm": -30,
+ "bitmap_file": "dpx_cw_span10M_rbw100k_w801.bitmap_c384.f32",
+ "bitmap_first_column": 384,
+ "bitmap_columns": 33,
+ "tone_row": 75,
+ "sogram_file": "dpx_cw_span10M_rbw100k_w801.sogram_l20.u8",
+ "sogram_bitmap_width": 267,
+ "sogram_lines": 20
 }

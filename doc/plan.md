@@ -63,8 +63,9 @@ needs devices that can sweep several ranges.
 ### Q10 — IQ mode, views and recording
 
 IQ mode for the SDRs: research what a real-time analyzer offers, then views (I/Q vs time, constellation, spectrogram,
-demodulation), IQ recording and playback, and the RSA's DPX spectrum and spectrogram — one design for the spectrogram and
-persistence views — and the RSA when it can be attached. The export step delivers no recording: there is no
+demodulation), IQ recording and playback, one view design for the spectrogram and persistence streams (the RSA's `dpx`
+mode and the sim's deliver them), and the RSA's DPX on the instrument when it can be attached (rsa.md, "To check on the
+instrument"). The export step delivers no recording: there is no
 recording yet — IQ recording and playback are this step's. The RSA probe sources are in
 `~/Dokumenty/strata/rsa_probes/`, their logs in `~/Dokumenty/strata/agents`. Last but one.
 

@@ -367,7 +367,7 @@ plugin carries yet keeps its definition above only.
 | `spectrum.vbw` | `vbw` | VBW | Hz | yes |
 | `spectrum.enbw_ratio` | `enbw_ratio` | ENBW ratio | — | no |
 | `spectrum.detector` | `detector` (channel `trace[1]`), `trace[n].detector` (channel `trace[n]`, n ≥ 2 — Device traces above) | Detector, Trace n detector | — | yes |
-| `spectrum.trace_mode` | `trace[1].mode` | Trace mode | — | yes |
+| `spectrum.trace_mode` | `trace[1].mode`, `trace[n].mode` (n ≥ 2, a device with a mode per trace: rsa.md, DPX) | Trace mode, Trace n mode | — | yes |
 | `spectrum.average_domain` | — (no plugin carries it yet) | — | — | — |
 | `spectrum.average_count` | `trace[1].average_count` | Sweep count | — | yes |
 | `spectrum.trace_enabled` | `trace[n].enabled` (n ≥ 2; channel `trace[1]` is always delivered) | Trace n | — | yes |

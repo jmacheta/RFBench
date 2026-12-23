@@ -36,7 +36,7 @@ false; bool calibrated = false; };` holds the options above; `make_sim_vna` with
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag |
 | --- | --- | --- | --- | --- | --- |
-| `mode` | choice | `analyzer`, `generator`, `iq` | rw | yes | `device.mode` |
+| `mode` | choice | `analyzer`, `generator`, `iq`, `dpx` | rw | yes | `device.mode` |
 | `sweep.start`, `sweep.stop` | real, Hz | 0–6 GHz | rw | yes | `spectrum.start`, `spectrum.stop` |
 | `sweep.center`, `sweep.span` | real, Hz | 0–6 GHz | rw | yes | `spectrum.center`, `spectrum.span` |
 | `sweep.points` | integer | 11–10001 | rw | yes | `spectrum.points` |
@@ -61,6 +61,8 @@ false; bool calibrated = false; };` holds the options above; `make_sim_vna` with
 | `iq.sample_rate` | real, Hz | allowed 1e6, 2e6, 4e6 | rw | yes | `iq.sample_rate` |
 | `iq.overflow_every` | integer | 0–1000 blocks, 0 = never | rw | no | |
 | stream `rx` | iq, channel `rx[1]`, 4096 samples per block | iq mode only | | | |
+| `sweep.center`, `sweep.span` in dpx mode | real, Hz | the DPX window | rw | yes | `spectrum.center`, `.span` |
+| streams `spectrum`, `persistence`, `spectrogram` in dpx mode | trace; `trace[1]` in dBm; two-dimensional `persistence` (101 columns x 51 rows, 0 to -100 dBm) and `spectrogram` (101 columns, up to 20 lines, y in s) | dpx mode only | | | |
 
 Behavior:
 
@@ -74,7 +76,7 @@ Behavior:
 - Auto sweep time = 2 × span / RBW² (span and RBW in Hz, result in s), clamped to 0.01–600 s; 1 GHz span at RBW 1 kHz gives
   600 s. `sweep_time` written by the user turns `sweep_time.auto` off.
 - Parameters per mode: analyzer: `sweep.*`, `rbw`, `rbw.auto`, `detector`, `trace[1].mode`, `sweep_time`, `sweep_time.auto`,
-  `unit.power`, `ref_level`, `display.range`, `max_input_level`, `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`; generator: `generator.*`; every mode: `mode`, `tone.*`,
+  `unit.power`, `ref_level`, `display.range`, `max_input_level`, `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`; dpx: `sweep.center`, `sweep.span`, `noise_floor`, `enbw_ratio`; generator: `generator.*`; every mode: `mode`, `tone.*`,
   `noise_floor`, `enbw_ratio`, `self_test`.
 - `unit.power` follows the Units rule of device model §5: the `unit` of `ref_level` is the selected symbol, frames carry the
   selected unit (the trace is converted from the dBm it is generated in: 0 dBm is 223.6 mV at 50 Ω, so dBµV = dBm + 106.99,
@@ -120,6 +122,8 @@ Behavior:
   sticky.
 - `device_sweep_count` counts sweeps since open; `enbw_ratio` 1.065 is a read-only parameter tagged `spectrum.enbw_ratio`.
 - Changing `mode` or `trace[2].enabled` sets `schema_changed`. In generator mode `acquire` has no stream and returns at once.
+- In dpx mode `acquire` delivers a `spectrum`, a `persistence` and a `spectrogram` frame every 100 ms: the noise floor with
+  the tone, the bitmap's hits decaying by 0.9 a frame; a settings change clears both histories.
 - In iq mode `acquire` delivers blocks of 4096 samples at the sample rate: the tone at `tone.frequency − iq.center` (when
   within ± rate / 2) plus noise at −60 dBFS; `x` continues across blocks (§6.3 of the device model). Every
   `iq.overflow_every`-th block skips one block of time and sets `gap`.

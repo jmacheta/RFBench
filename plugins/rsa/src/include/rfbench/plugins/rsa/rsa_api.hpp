@@ -168,6 +168,47 @@ static_assert(sizeof(Spectrum_Settings) == 96 && sizeof(Spectrum_Limits) == 56 &
 static_assert(offsetof(Spectrum_Settings, traceLength) == 32 && offsetof(Spectrum_Settings, actualStartFreq) == 48 &&
               offsetof(Spectrum_Settings, actualNumIQSamples) == 88);
 
+// The DPX stream: the trace types, the unit of the bitmap's level axis, the frame buffer and the settings read back.
+enum TraceType : int { TraceTypeAverage = 0, TraceTypeMax = 1, TraceTypeMaxHold = 2, TraceTypeMin = 3, TraceTypeMinHold = 4 };
+enum VerticalUnitType : int { VerticalUnit_dBm = 0, VerticalUnit_Watt = 1, VerticalUnit_Volt = 2, VerticalUnit_Amp = 3 };
+struct DPX_FrameBuffer {
+  std::int32_t fftPerFrame;
+  std::int64_t fftCount;
+  std::int64_t frameCount;
+  double timestamp;
+  std::uint32_t acqDataStatus;
+  double minSigDuration;
+  bool minSigDurOutOfRange;
+  std::int32_t spectrumBitmapWidth;
+  std::int32_t spectrumBitmapHeight;
+  std::int32_t spectrumBitmapSize;
+  std::int32_t spectrumTraceLength;
+  std::int32_t numSpectrumTraces;
+  bool spectrumEnabled;
+  bool spectrogramEnabled;
+  float *spectrumBitmap;
+  float **spectrumTraces;
+  std::int32_t sogramBitmapWidth;
+  std::int32_t sogramBitmapHeight;
+  std::int32_t sogramBitmapSize;
+  std::int32_t sogramBitmapNumValidLines;
+  std::uint8_t *sogramBitmap;
+  double *sogramBitmapTimestampArray;
+  std::int16_t *sogramBitmapContainTriggerArray;
+};
+struct DPX_SettingsStruct {
+  bool enableSpectrum;
+  bool enableSpectrogram;
+  std::int32_t bitmapWidth;
+  std::int32_t bitmapHeight;
+  std::int32_t traceLength;
+  float decayFactor;
+  double actualRBW;
+};
+static_assert(sizeof(DPX_FrameBuffer) == 136 && sizeof(DPX_SettingsStruct) == 32);
+static_assert(offsetof(DPX_FrameBuffer, spectrumBitmapWidth) == 52 && offsetof(DPX_FrameBuffer, spectrumBitmap) == 80 &&
+              offsetof(DPX_FrameBuffer, sogramBitmap) == 112 && offsetof(DPX_SettingsStruct, actualRBW) == 24);
+
 // The signatures, declared only to give the function-pointer types of Api; nothing here is defined or called.
 ReturnStatus DEVICE_GetAPIVersion(char *);
 ReturnStatus DEVICE_Search(int *, int[], char[][DEVSRCH_SERIAL_MAX_STRLEN], char[][DEVSRCH_TYPE_MAX_STRLEN]);
@@ -265,6 +306,17 @@ ReturnStatus GNSS_GetEnable(bool *);
 ReturnStatus GNSS_SetSatSystem(GNSS_SATSYS);
 ReturnStatus GNSS_GetSatSystem(GNSS_SATSYS *);
 ReturnStatus GNSS_GetNavMessageData(int *, char const **);
+ReturnStatus DPX_SetEnable(bool);
+ReturnStatus DPX_SetParameters(double, double, std::int32_t, std::int32_t, VerticalUnitType, double, double, bool, double, bool);
+ReturnStatus DPX_Configure(bool, bool);
+ReturnStatus DPX_GetSettings(DPX_SettingsStruct *);
+ReturnStatus DPX_SetSpectrumTraceType(std::int32_t, TraceType);
+ReturnStatus DPX_GetRBWRange(double, double *, double *);
+ReturnStatus DPX_WaitForDataReady(int, bool *);
+ReturnStatus DPX_GetFrameBuffer(DPX_FrameBuffer *);
+ReturnStatus DPX_FinishFrameBuffer();
+ReturnStatus DPX_SetSogramParameters(double, double, double, double);
+ReturnStatus DPX_SetSogramTraceType(TraceType);
 // NOLINTEND
 
 // The functions the plugin calls: the one list for the struct, the loader and the fake. DEVICE_Reset is not in it.
@@ -365,7 +417,18 @@ ReturnStatus GNSS_GetNavMessageData(int *, char const **);
   X(GNSS_GetEnable)                                                                                                                                  \
   X(GNSS_SetSatSystem)                                                                                                                               \
   X(GNSS_GetSatSystem)                                                                                                                               \
-  X(GNSS_GetNavMessageData)
+  X(GNSS_GetNavMessageData)                                                                                                                          \
+  X(DPX_SetEnable)                                                                                                                                   \
+  X(DPX_SetParameters)                                                                                                                               \
+  X(DPX_Configure)                                                                                                                                   \
+  X(DPX_GetSettings)                                                                                                                                 \
+  X(DPX_SetSpectrumTraceType)                                                                                                                        \
+  X(DPX_GetRBWRange)                                                                                                                                 \
+  X(DPX_WaitForDataReady)                                                                                                                            \
+  X(DPX_GetFrameBuffer)                                                                                                                              \
+  X(DPX_FinishFrameBuffer)                                                                                                                           \
+  X(DPX_SetSogramParameters)                                                                                                                         \
+  X(DPX_SetSogramTraceType)
 
 } // namespace rfbench::plugins::rsa::vendor
 
