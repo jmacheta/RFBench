@@ -112,7 +112,7 @@ void DeviceManager::Impl::do_read(std::weak_ptr<Client> const &who, nlohmann::js
               merge_values(entry->cache, *result, entry->cache.settings_sequence);
               label_calibration(*entry, *result);
               for (auto const &[vid, value] : *result) {
-                auto const held = std::find_if(before.begin(), before.end(), [&](auto const &item) { return item.first == vid; });
+                auto const held = std::ranges::find_if(before, [&](auto const &item) { return item.first == vid; });
                 if (held == before.end() || device::to_json(held->second) != device::to_json(value)) {
                   differing[vid] = device::to_json(value);
                 }
