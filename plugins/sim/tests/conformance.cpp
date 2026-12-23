@@ -56,7 +56,25 @@ std::vector<Fixture> fixtures() {
   vna.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"},
                   {Check::stop, "cancel", "sim:vna has no cancellable action"}};
 
-  return {analyzer, vna};
+  Fixture iq;
+  iq.label = "sim_iq";
+  iq.name = "sim";
+  iq.module = RFBENCH_UT_MODULE_SIM;
+  iq.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &progress) {
+    auto device = make_sim_analyzer(clock(), options);
+    EXPECT_TRUE(device->write({{"mode", rfbench::device::Value{std::string{"iq"}}}}, progress).has_value());
+    return rfbench::device::Result<std::unique_ptr<rfbench::device::Device>>{std::move(device)};
+  };
+  iq.x_units = {{"rx", "s"}};
+  iq.settings_sequence = 2; // the mode write
+  iq.safe_writes = {
+      {"iq.center", rfbench::device::Value{200.0e6}, rfbench::device::Value{1.0e18}, "the device accepts it and coerces out-of-range values"},
+      {"iq.sample_rate", rfbench::device::Value{2.0e6}, std::nullopt, "an in-range write the device accepts"},
+  };
+  iq.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"},
+                 {Check::stop, "cancel", "covered by sim_analyzer"}};
+
+  return {analyzer, vna, iq};
 }
 
 } // namespace

@@ -170,6 +170,27 @@ TEST(LibreVna, ALibreVnaGeneratorWriteSendsOnePacketWithAllFourValues) {
   EXPECT_EQ(fake.generator_cdbm, -3000);
 }
 
+TEST(LibreVna, ALibreVnaGeneratorSwitchOnWithoutAnAckLeavesTheOutputOff) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("generator")}}, "the mode");
+  session.fake->lose_acks = PacketType::Generator; // the device switches on, the plugin never hears of it
+  EXPECT_FALSE(session.write({{"generator.output", true}}).has_value());
+  auto const sent = session.fake->sent_packets();
+  EXPECT_EQ(sent.back().type, PacketType::SetIdle) << "no SetIdle followed the unanswered switch-on";
+  EXPECT_FALSE(std::get<bool>(read_one(session, "generator.output")));
+}
+
+TEST(LibreVna, ALibreVnaModeSwitchWithoutAnAckFailsTheWriteAndKeepsTheMode) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  session.fake->lose_acks = PacketType::SetIdle;
+  auto const report = session.write({{"mode", text("generator")}});
+  ASSERT_FALSE(report.has_value());
+  EXPECT_EQ(report.error().code, Code::timeout);
+  EXPECT_EQ(std::get<std::string>(read_one(session, "mode")), "network_analyzer");
+}
+
 TEST(LibreVna, ALibreVnaTrackingGeneratorStaysACopyUntilTheSweep) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
