@@ -23,6 +23,12 @@
 {"t":0.938429,"dir":"rx","data":"mode low output\r\nch> "}
 {"t":0.938588,"dir":"tx","data":"level\r"}
 {"t":1.094438,"dir":"rx","data":"level\r\nusage: level -76..-6\r\nch> "}
+{"t":1.094438,"dir":"tx","data":"rbw\r"}
+{"t":1.094438,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n850kHz\r\nch> "}
+{"t":1.094438,"dir":"tx","data":"attenuate\r"}
+{"t":1.094438,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n   0\r\nch> "}
+{"t":1.094438,"dir":"tx","data":"sweeptime\r"}
+{"t":1.094438,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 1.38s\r\nch> "}
 {"t":1.094978,"dir":"tx","data":"freq 433920000\r"}
 {"t":1.101385,"dir":"rx","data":"freq 433920000\r\nch> "}
 {"t":1.101869,"dir":"tx","data":"level -30\r"}
@@ -73,5 +79,7 @@
 {"t":3.890925,"dir":"rx","data":"mode low input\r\nch> "}
 {"t":3.891117,"dir":"tx","data":"rbw\r"}
 {"t":4.033455,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n850kHz\r\nch> "}
+{"t":4.033455,"dir":"tx","data":"attenuate\r"}
+{"t":4.033455,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n   0\r\nch> "}
 {"t":4.033642,"dir":"tx","data":"sweeptime\r"}
 {"t":4.051442,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 623ms\r\nch> "}

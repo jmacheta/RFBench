@@ -2,6 +2,7 @@
 #define RFBENCH_PLUGIN_SOAPY_GENERATOR_HPP
 
 #include <atomic>
+#include <chrono>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +22,9 @@
 // The output is off unless switched on, and every way it can end switches it off.
 
 namespace rfbench::plugins::soapy {
+
+// A stream that moves no sample for this long is dead.
+constexpr auto stall_limit = std::chrono::seconds(2);
 
 enum class Waveform { cw, am, fm, two_tone };
 

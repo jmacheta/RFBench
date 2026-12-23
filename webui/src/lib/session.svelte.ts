@@ -652,15 +652,6 @@ export class SessionPool {
   }
 
   /**
-   * A panel lets go of a session. Nothing to do: the session stays for the next one.
-   *
-   * @param deviceId the device id
-   */
-  release(deviceId: string): void {
-    void deviceId;
-  }
-
-  /**
    * The session of a device when one was made.
    *
    * @param deviceId the device id

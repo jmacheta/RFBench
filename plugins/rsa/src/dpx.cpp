@@ -156,18 +156,19 @@ Schema RsaDevice::build_dpx_schema(Schema schema) const {
   schema.parameters.insert(schema.parameters.begin() + 2, std::make_move_iterator(own.begin()), std::make_move_iterator(own.end()));
   std::erase_if(schema.actions, [](Action const &action) { return action.id == "single_sweep"; });
   schema.streams.clear();
-  auto const add_stream = [&](char const *id, char const *label, std::vector<Id> channels) {
+  auto const add_stream = [&](char const *id, char const *label, std::vector<Id> channels, char const *y_unit) {
     Stream stream;
     stream.id = id;
     stream.label = label;
     stream.kind = StreamKind::trace;
     stream.channels = std::move(channels);
+    stream.y_unit = y_unit;
     schema.streams.push_back(std::move(stream));
   };
-  add_stream("spectrum", "Spectrum", {"trace[1]", "trace[2]", "trace[3]"});
-  add_stream("persistence", "Persistence", {"persistence"});
+  add_stream("spectrum", "Spectrum", {"trace[1]", "trace[2]", "trace[3]"}, "");
+  add_stream("persistence", "Persistence", {"persistence"}, "dBm");
   if(dpx.spectrogram) {
-    add_stream("spectrogram", "Spectrogram", {"spectrogram"});
+    add_stream("spectrogram", "Spectrogram", {"spectrogram"}, "s");
   }
   return schema;
 }

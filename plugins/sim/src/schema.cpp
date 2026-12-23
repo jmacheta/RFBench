@@ -175,14 +175,15 @@ Schema SimDevice::schema_for(Mode mode) const {
       parameter.shapes_data = true;
       add(parameter);
     }
-    for(auto const &[id, label] :
-        {std::pair{"spectrum", "Spectrum"}, std::pair{"persistence", "Persistence"}, std::pair{"spectrogram", "Spectrogram"}}) {
+    for(auto const &[id, label, y_unit] :
+        {std::tuple{"spectrum", "Spectrum", ""}, std::tuple{"persistence", "Persistence", "dBm"}, std::tuple{"spectrogram", "Spectrogram", "s"}}) {
       Stream stream{};
       stream.id = id;
       stream.label = label;
       stream.kind = StreamKind::trace;
       stream.group = "spectrum";
       stream.channels = {Id{std::string_view{id} == "spectrum" ? "trace[1]" : id}};
+      stream.y_unit = y_unit;
       schema.streams.push_back(stream);
     }
   } else {

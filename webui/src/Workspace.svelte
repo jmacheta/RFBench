@@ -129,9 +129,6 @@
       return;
     }
     focusSession = pool.acquire(id);
-    return () => {
-      pool.release(id);
-    };
   });
 
   // The route's device, once it is found in the list: the page's first tab is made from its schema.
@@ -144,11 +141,7 @@
     if (routeKey === null) {
       return;
     }
-    const id = deviceId;
-    routeSession = pool.acquire(id);
-    return () => {
-      pool.release(id);
-    };
+    routeSession = pool.acquire(deviceId);
   });
 
   const focusSchema = $derived<SchemaJson | null>(focusSession?.schema ?? null);

@@ -136,27 +136,31 @@ struct Fake {
   std::map<std::string, std::string> tx_setup_kwargs;
 
   // ---- read script ----
-  std::int64_t tone_bin = 0;     // the FFT bin the generated tone sits at
-  double tone_amplitude = 1.0;   // its amplitude; 1.0 with a rectangular window reads 0 dBFS
-  double tone_amplitude_mod = 0; // the depth of the tone's amplitude modulation; the envelope is 1 + depth·cos(2π·rate·t)
-  double tone_mod_rate_hz = 0;   // the modulation rate in Hz; t runs on the fake's stream clock
-  int burst_reads = 0;           // the tone is on for the first n read_stream calls and off after; 0 keeps it on
-  double dc_amplitude = 0.0;     // a constant (DC) component at the LO, the spike the LO leakage makes
-  double noise_sigma = 0;        // the per-component sigma of the Gaussian noise added to every sample; 0 adds none
-  int overflow_nth = 0;          // the nth read_stream call returns SOAPY_SDR_OVERFLOW; 0 never
-  long read_error = 0;           // read_stream returns this code while it is not 0, as a lost device does
-  bool block_reads = false;      // read_stream waits out its timeout instead of returning data
-  long long time_jump_ns = 0;    // one read's timestamp jumps this far ahead (a drop the readStream status never reports)
-  long long time_lag_ns = 0;     // the blocks report a stream time this far behind the fake's own clock (stale samples)
-  int read_count = 0;            // read_stream calls so far
-  int setup_count = 0;           // setup_stream calls so far
-  int fail_setups = 0;           // the next n setup_stream calls fail
-  bool no_stream_time = false;   // the driver reports no stream time, as SoapyPlutoSDR
-  std::set<double> untunable;    // RX bandwidths set_bandwidth fails at
-  std::string refused_setting;   // a device setting value the write stores and then fails on, as the Lime module does
-  int activate_count = 0;        // activate_stream calls so far
-  std::string last_setup_format; // the format of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16
-  bool cs16_stream = false;      // set by the latest setup_stream, so read() fills the buffer the way the module does
+  std::int64_t tone_bin = 0;       // the FFT bin the generated tone sits at
+  double tone_amplitude = 1.0;     // its amplitude; 1.0 with a rectangular window reads 0 dBFS
+  double tone_amplitude_mod = 0;   // the depth of the tone's amplitude modulation; the envelope is 1 + depth·cos(2π·rate·t)
+  double tone_mod_rate_hz = 0;     // the modulation rate in Hz; t runs on the fake's stream clock
+  int burst_reads = 0;             // the tone is on for the first n read_stream calls and off after; 0 keeps it on
+  double dc_amplitude = 0.0;       // a constant (DC) component at the LO, the spike the LO leakage makes
+  double noise_sigma = 0;          // the per-component sigma of the Gaussian noise added to every sample; 0 adds none
+  int overflow_nth = 0;            // the nth read_stream call returns SOAPY_SDR_OVERFLOW; 0 never
+  long read_error = 0;             // read_stream returns this code while it is not 0, as a lost device does
+  bool block_reads = false;        // read_stream waits out its timeout instead of returning data
+  long long time_jump_ns = 0;      // one read's timestamp jumps this far ahead (a drop the readStream status never reports)
+  long long time_lag_ns = 0;       // the blocks report a stream time this far behind the fake's own clock (stale samples)
+  int read_count = 0;              // read_stream calls so far
+  int setup_count = 0;             // setup_stream calls so far
+  int fail_setups = 0;             // the next n setup_stream calls fail
+  bool no_stream_time = false;     // the driver reports no stream time, as SoapyPlutoSDR
+  std::set<double> untunable;      // RX bandwidths set_bandwidth fails at
+  bool refuse_corrections = false; // the DC offset and IQ balance writes fail
+  std::size_t max_read = 0;        // read_stream returns at most this many samples; 0 returns what was asked
+  std::size_t tone_period = 0;     // the samples one tone cycle set spans; 0 is the read's size. Needed with max_read
+  std::size_t tone_position = 0;   // where the tone stands after the reads so far, so pieces join into one tone
+  std::string refused_setting;     // a device setting value the write stores and then fails on, as the Lime module does
+  int activate_count = 0;          // activate_stream calls so far
+  std::string last_setup_format;   // the format of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16
+  bool cs16_stream = false;        // set by the latest setup_stream, so read() fills the buffer the way the module does
   // The channel set of the latest setup_stream: read() fills one buffer per channel, each with its own tone.
   std::vector<std::size_t> stream_channels;
   // The second stream channel's own tone (MIMO): a different bin and amplitude, so a test can tell the two channels'
@@ -255,6 +259,10 @@ struct Fake {
     setup_count = 0;
     fail_setups = 0;
     untunable.clear();
+    refuse_corrections = false;
+    max_read = 0;
+    tone_period = 0;
+    tone_position = 0;
     no_stream_time = false;
     refused_setting.clear();
     activate_count = 0;
@@ -442,6 +450,10 @@ struct Fake {
     if(overflow_nth != 0 && count == overflow_nth) {
       return s::StreamRead{.result = -4}; // SOAPY_SDR_OVERFLOW
     }
+    if(max_read != 0) {
+      num_elems = std::min(num_elems, max_read);
+    }
+    std::size_t const period = tone_period != 0 ? tone_period : num_elems;
     constexpr double two_pi = 6.283185307179586;
     // The distribution is only constructed with a positive sigma (the debug assertions refuse 0); draws happen only
     // when noise_sigma is set, so a test without noise never touches the generator.
@@ -466,7 +478,7 @@ struct Fake {
       std::int64_t const bin = channel == 0 ? tone_bin : second_tone_bin;
       double const base = channel == 0 ? tone_amplitude : second_tone_amplitude;
       for(std::size_t const sample : std::views::iota(std::size_t{0}, num_elems)) {
-        double const phase = two_pi * static_cast<double>(bin) * static_cast<double>(sample) / static_cast<double>(num_elems);
+        double const phase = two_pi * static_cast<double>(bin) * static_cast<double>(tone_position + sample) / static_cast<double>(period);
         double const ni = noise_sigma > 0 ? noise(rng) : 0.0;
         double const nq = noise_sigma > 0 ? noise(rng) : 0.0;
         double const amplitude = amplitude_at(sample, base);
@@ -481,6 +493,9 @@ struct Fake {
           static_cast<std::complex<float> *>(buffs[channel])[sample] = std::complex<float>(static_cast<float>(re), static_cast<float>(im));
         }
       }
+    }
+    if(tone_period != 0) {
+      tone_position = (tone_position + num_elems) % tone_period;
     }
     // The fake's stream clock: every block covers num_elems samples at the current sample rate.
     long long const block_ns = sample_rate > 0 ? static_cast<long long>(static_cast<double>(num_elems) * 1e9 / sample_rate) : 0;
@@ -765,6 +780,9 @@ public:
   }
   device::Result<void> set_dc_offset(int direction, std::size_t channel, std::complex<double> offset) override {
     fake().log("set_dc_offset", direction, channel);
+    if(fake().refuse_corrections) {
+      return std::unexpected{device::Error{.code = device::Code::device_error, .message = "correction refused", .id = ""}};
+    }
     fake().dc_offset = offset;
     return {};
   }
@@ -778,6 +796,9 @@ public:
   }
   device::Result<void> set_iq_balance(int direction, std::size_t channel, std::complex<double> balance) override {
     fake().log("set_iq_balance", direction, channel);
+    if(fake().refuse_corrections) {
+      return std::unexpected{device::Error{.code = device::Code::device_error, .message = "correction refused", .id = ""}};
+    }
     fake().iq_balance = balance;
     return {};
   }

@@ -412,16 +412,13 @@ Result<void> FshDevice::read_transducers() {
   if(auto const sent = send("MMEM:CDIR '" + std::string{transducer_dir} + "'"); !sent.has_value()) {
     return std::unexpected(sent.error());
   }
-  auto const catalog = ask("MMEM:CAT?");
-  if(!catalog.has_value()) {
-    return std::unexpected(catalog.error());
-  }
-  auto parsed = parse_fsh_transducer_catalog(*catalog);
+  auto parsed = ask("MMEM:CAT?").and_then([](std::string const &catalog) { return parse_fsh_transducer_catalog(catalog); });
+  auto const back = send("MMEM:CDIR '" + original + "'"); // also after a failed catalog: the directory goes back
   if(!parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
   transducer_catalog = std::move(*parsed);
-  if(auto const back = send("MMEM:CDIR '" + original + "'"); !back.has_value()) {
+  if(!back.has_value()) {
     return std::unexpected(back.error());
   }
   return read_transducer_state();
@@ -557,7 +554,8 @@ Result<MarkerState> FshDevice::parse_marker_save(std::string_view reply) {
   if(!distance.has_value()) {
     return bad("field 5 of the marker save reply is no number");
   }
-  return MarkerState{.marker = flags[0], .counter = flags[1], .noise = flags[2], .ndb = flags[3], .ndb_distance_db = *distance};
+  return MarkerState{
+      .marker = flags[0], .counter = flags[1], .noise = flags[2], .ndb = flags[3], .ndb_distance_db = *distance, .position_hz = std::nullopt};
 }
 
 // The device back as the action found it: the marker, the three function states and the N dB distance, then the sweep
@@ -566,6 +564,9 @@ Result<MarkerState> FshDevice::parse_marker_save(std::string_view reply) {
 // state whatever the distance write does to it.
 void FshDevice::restore_marker_state(MarkerState const &found, bool continuous_before) {
   std::ignore = scpi.write(std::string{"CALC:MARK1 "} + (found.marker ? "ON" : "OFF"));
+  if(found.position_hz.has_value()) {
+    std::ignore = scpi.write("CALC:MARK1:X " + format("%.3f", *found.position_hz));
+  }
   std::ignore = scpi.write(std::string{"CALC:MARK1:COUN "} + (found.counter ? "ON" : "OFF"));
   std::ignore = scpi.write(std::string{"CALC:MARK1:FUNC:NOIS "} + (found.noise ? "ON" : "OFF"));
   std::ignore = scpi.write("CALC:MARK1:FUNC:NDBD " + format("%g", found.ndb_distance_db));
@@ -692,7 +693,17 @@ Result<Values> FshDevice::run_marker_action(Id const &action, Values const &argu
   if(!found.has_value()) {
     return std::unexpected(found.error());
   }
-  MarkerState const saved = *found;
+  MarkerState saved = *found;
+  if(saved.marker) { // the action moves marker 1: a marker that was on goes back where it stood
+    auto const position = ask("CALC:MARK1:X?");
+    if(!position.has_value()) {
+      return std::unexpected(position.error());
+    }
+    saved.position_hz = parse_number(*position);
+    if(!saved.position_hz.has_value()) {
+      return std::unexpected(device_error("the marker position is no number: '" + *position + "'"));
+    }
+  }
   bool const continuous_before = continuous;
   auto const restore_and_fail = [&](Error const &error) -> Result<Values> {
     restore_marker_state(saved, continuous_before);

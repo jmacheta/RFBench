@@ -355,9 +355,12 @@ Result<void> FshDevice::check_mode(Sink &sink) {
   mode_check_done = true;
   auto const found = mode_of(*reply);
   if(!found.has_value()) {
-    mode = "other";
-    ++sequence;
-    sink.changed({{Id{"mode"}, Value{mode}}}, sequence);
+    if(mode != "other" || mode_unreported) { // reported once: a retry in the same mode moves nothing
+      mode = "other";
+      mode_unreported = false;
+      ++sequence;
+      sink.changed({{Id{"mode"}, Value{mode}}}, sequence);
+    }
     return std::unexpected(device_error(mode_message(*reply), "mode"));
   }
   if(*found != mode || mode_unreported) {

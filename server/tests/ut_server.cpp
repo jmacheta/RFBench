@@ -574,6 +574,24 @@ TEST_F(Server, AWatcherGetsTheSpectrumWhenTheDeviceSwitchesToAnalyzerMode) {
   EXPECT_TRUE(frame);
 }
 
+TEST_F(Server, TheCacheDropsTheValuesOfTheModeTheDeviceLeft) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  take_control(client, device);
+  manager->request(
+      client, request(6, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"mode", "generator"})})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 6).has_value());
+
+  ClientId const reader = hello(); // not the controller: its read is answered from the cache
+  manager->request(reader, request(7, "device.read", {{"device", device}}));
+  auto const cached = wait_answer(*manager, reader, 7);
+  ASSERT_TRUE(cached.has_value());
+  ASSERT_TRUE(cached->contains("result")) << cached->dump();
+  EXPECT_TRUE((*cached)["result"]["values"].contains("generator.frequency")) << cached->dump();
+  EXPECT_FALSE((*cached)["result"]["values"].contains("rbw")) << "a value of the analyzer mode stayed: " << cached->dump();
+}
+
 TEST_F(Server, AWatcherGetsTheTwoDimensionalFramesOfDpxMode) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");

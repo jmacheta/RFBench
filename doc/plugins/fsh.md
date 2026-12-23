@@ -85,7 +85,7 @@ M1–M47 are measured on the bench with raw-SCPI probes and hardware tests, writ
 | `CORR:TRAN<c>:SEL?` | `""` when no factor is selected, else the factor's label, quoted — the label need not be the file name (§3) |
 | `CORR:TRAN<c>:STAT?` | `0` or `1`; **no reply when no factor is selected** — never sent in that state (§3) |
 | `CORR:TRAN<c>:UNIT?` | the factor's unit by SCPI name (`DBVM`, `DBAM`, `DB`; §3); **no reply when no factor is selected** |
-| `CALC:MARK1 ON`, `CALC:MARK1 OFF`, `CALC:MARK1:X <n>` | turns marker 1 on (`OFF`: only to restore a marker found off) and places it at the frequency `<n>` (Hz, 3 decimals); the marker result actions of §2c place marker 1 and switch its function on for one sweep |
+| `CALC:MARK1 ON`, `CALC:MARK1 OFF`, `CALC:MARK1:X <n>`, `CALC:MARK1:X?` | turns marker 1 on (`OFF`: only to restore a marker found off) and places it at the frequency `<n>` (Hz, 3 decimals); the marker result actions of §2c place marker 1 and switch its function on for one sweep |
 | `CALC:MARK1:STAT?;:CALC:MARK1:COUN:STAT?;:CALC:MARK1:FUNC:NOIS:STAT?;:CALC:MARK1:FUNC:NDBD:STAT?;:CALC:MARK1:FUNC:NDBD?` | five values in one line, e.g. `0;0;0;0;3.000000` — the marker state, the counter, the noise marker and the N dB down states and the N dB distance; the save line a marker action reads before it changes anything and puts back after it (§2c, §3); it answers in every marker state |
 | `CALC:MARK1:COUN ON`, `CALC:MARK1:COUN OFF`, `CALC:MARK1:COUN:FREQ?` | the frequency counter at marker 1; the count query gets **no reply while the counter is off** — the plugin never sends it in that state (§3) |
 | `CALC:MARK1:FUNC:NOIS ON`, `CALC:MARK1:FUNC:NOIS OFF`, `CALC:MARK1:FUNC:NOIS:RES?` | the noise marker at marker 1; the result query answers the no-value sentinel `99.1e+36` while the noise marker is off (§3) |
@@ -358,7 +358,8 @@ slope, impedance and reference source as fields 17–20 (§4).
   `CALC:MARK1:X` takes seconds, not Hz, and the plugin does not convert (§3). The sequence: a trace read in progress is finished and kept in `held`
   and an awaited reply settled, as every call does; a pending single measurement is dropped (`ABOR`, then the pending
   state cleared, as a `shapes_data` write drops it); the save line (§2) is read into the five found values — the
-  marker state, the counter, the noise and N dB down states and the N dB distance; marker 1 is switched on and
+  marker state, the counter, the noise and N dB down states and the N dB distance — and, when the marker is on, its
+position (`CALC:MARK1:X?`); marker 1 is switched on and
   placed (`CALC:MARK1 ON`, `CALC:MARK1:X <n>`, Hz with 3 decimals); the action's function is switched on
   (`CALC:MARK1:COUN ON`, `CALC:MARK1:FUNC:NOIS ON`, or `CALC:MARK1:FUNC:NDBD <db>` and
   `CALC:MARK1:FUNC:NDBD:STAT ON` — the distance write alone leaves the state at `0`, §3); then one sweep
@@ -371,8 +372,8 @@ slope, impedance and reference source as fields 17–20 (§4).
   the no-value sentinel `99.1e+36` and is asked once more after 500 ms when it is (§3);
   `CALC:MARK1:FUNC:NOIS:RES?` for the noise marker; `CALC:MARK1:FUNC:NDBD:FREQ?` (the two crossings, comma-separated)
   and `CALC:MARK1:FUNC:NDBD:RES?` (the bandwidth) for N dB down. A sentinel answer carries `std::monostate`.
-  The device goes back as the action found it: the marker state, the three function states and the N dB distance to the
-  saved values (five unchecked writes — the N dB distance before its state, as the switch-on above, because the
+  The device goes back as the action found it: the marker state (and the position of a marker that was on), the three function states and the N dB distance to the
+  saved values (five unchecked writes, six with a position — the N dB distance before its state, as the switch-on above, because the
   distance write leaves the state at `0`, §3; §2e), and `INIT:CONT ON` when the `continuous`
   copy was true (unchecked); a sweep that passes the limit sends `ABOR`, runs the same restore and returns
   `Error{Code::timeout}`, message `the measurement did not end in time`; a `cancel` or `close` during the sweep sends `ABOR`, runs the same restore and returns
@@ -394,7 +395,7 @@ status poll or query; a pass that ends on a stop reason does not run it. `SAN` r
 last section. A change of the mode copy goes to `sink.changed({mode})` with the sequence raised (the mode is `shapes_data`) and — because the schema is
 mode-dependent — to `sink.schema_changed()`, and the call runs the flow of the new mode. The copy's new mode's settings are read and the schema rebuilt from them before `sink.schema_changed()`, so the `schema()` the runner reads next, the frame's channel and its provenance are the new mode's;
 the `sweeping` state is cleared (the next watch writes `INIT:CONT ON`). A call that hands over to the other mode's flow has asked `INST?` already and does not ask again. A mode a read synced and left unreported (§2c) is reported the
-same way by this call, so the runner re-emits the schema and the values whole. A third mode: `sink.changed({mode})`, then
+same way by this call, so the runner re-emits the schema and the values whole. A third mode: `sink.changed({mode})` when it is first seen, then
 `Error{Code::device_error}`, message `the FSH is in the mode <reply>; write mode analyzer to return`.
 
 **Transducers and the polls.** No status poll sends a transducer query. A front-panel transducer change that moves the axis — a field-strength factor

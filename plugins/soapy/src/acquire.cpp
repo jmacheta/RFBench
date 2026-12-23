@@ -104,6 +104,8 @@ std::vector<float> detect_points(std::span<float const> bins, std::string const 
   return out;
 }
 
+Error stalled_receiver() { return Error{.code = Code::timeout, .message = "soapy: the RX stream delivers no samples", .id = ""}; }
+
 } // namespace
 
 // The rate and the bandwidth the current window derives, written before the stream runs: the acquisition is their
@@ -176,11 +178,11 @@ Result<void> SoapyDevice::teardown_stream() {
 
 // The read's buffer list: one entry per stream channel — the CS16 buffer on the module's int16 path, the second
 // channel's float buffer when rf.mimo is on, and no second entry otherwise.
-std::array<void *, 2> SoapyDevice::read_buffers() {
-  void *const first = cs16 ? static_cast<void *>(cs16_buffer.data()) : static_cast<void *>(read_buffer.data());
+std::array<void *, 2> SoapyDevice::read_buffers(std::size_t offset) {
+  void *const first = cs16 ? static_cast<void *>(cs16_buffer.data() + (2 * offset)) : static_cast<void *>(read_buffer.data() + offset);
   void *second = nullptr;
   if(mimo) {
-    second = cs16 ? static_cast<void *>(cs16_buffer2.data()) : static_cast<void *>(read_buffer2.data());
+    second = cs16 ? static_cast<void *>(cs16_buffer2.data() + (2 * offset)) : static_cast<void *>(read_buffer2.data() + offset);
   }
   return {first, second};
 }
@@ -414,43 +416,50 @@ void SoapyDevice::accumulate_zero_span(Sink &sink, std::size_t count, bool gap) 
 }
 
 // One stepped sweep's block read: the stop is seen between the reads, and the stale samples — the blocks that still
-// carry the previous LO — are dropped. The sample count on success; `dropped` says a stop ended the read; the error
-// carries readStream's failure.
+// carry the previous LO — are dropped. A driver may return a block in pieces, so the reads go on until the FFT's block is
+// whole. The sample count on success; `dropped` says a stop ended the read; the error carries readStream's failure.
 Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
-  for(;;) {
+  std::size_t filled = 0;
+  auto progressed = std::chrono::steady_clock::now();
+  while(filled < read_block) {
     StopReason const read_stop = sink.stop_requested();
     if(read_stop != StopReason::none) {
       dropped = true;
       return 0;
     }
-    std::array const buffs = read_buffers();
-    StreamRead const read = sdr->read_stream(stream, buffs.data(), read_block, read_timeout_us);
-    if(read.result == soapysdr_timeout || read.result == soapysdr_overflow) {
-      continue; // no data yet or samples were lost: retry within the stop slices
+    std::array const buffs = read_buffers(filled);
+    StreamRead const read = sdr->read_stream(stream, buffs.data(), read_block - filled, read_timeout_us);
+    if(read.result == soapysdr_overflow) {
+      filled = 0; // samples were lost: the block starts again
+    }
+    if(read.result == 0 || read.result == soapysdr_timeout || read.result == soapysdr_overflow) {
+      if(std::chrono::steady_clock::now() - progressed >= stall_limit) {
+        return std::unexpected{stalled_receiver()};
+      }
+      continue; // no data yet: retry within the stop slices
     }
     if(read.result < 0) {
       // Map the SoapySDR error code: stream/corruption are I/O, not-supported is unsupported, the rest device errors
       return std::unexpected{
           Error{.code = error_code_of(read.result), .message = "soapy: readStream failed with code " + std::to_string(read.result), .id = ""}};
     }
-    auto const count = static_cast<std::size_t>(read.result);
-    if(count == 0) {
-      continue;
-    }
-    if(cs16) {
-      convert_cs16(count);
-    }
-    block_clipped = block_clips({read_buffer.data(), count}); // the clipping check runs on the converted buffer
-    if(mimo) {
-      block_clipped = block_clipped || block_clips({read_buffer2.data(), count});
-    }
+    progressed = std::chrono::steady_clock::now();
     bool const stale = stale_before_ns != 0 && read.time_ns > 0 && read.time_ns < stale_before_ns;
     if(stale) {
-      continue; // this block still carries the settings before the write
+      filled = 0; // this block still carries the settings before the write
+      continue;
     }
-    stale_before_ns = 0;
-    return count;
+    filled += static_cast<std::size_t>(read.result);
   }
+  stale_before_ns = 0;
+  if(cs16) {
+    convert_cs16(filled);
+  }
+  block_clipped = block_clips({read_buffer.data(), filled}); // the clipping check runs on the converted buffer
+  if(mimo) {
+    block_clipped = block_clipped || block_clips({read_buffer2.data(), filled});
+  }
+  return filled;
 }
 
 // The stop's end of a run: close ends it with the cancellation, idle stops the hardware stream (the next acquire
@@ -665,7 +674,8 @@ Result<void> SoapyDevice::acquire(Sink &sink) {
   return run;
 }
 
-Result<void> SoapyDevice::acquire_run(Sink &sink) {
+// The stream as the acquisition needs it: set up and active.
+Result<void> SoapyDevice::start_stream() {
   if(stream == nullptr || !stream_active) {
     // The rate and the bandwidth the window derives go with the stream's moment: SoapyLMS7 needs the rate configured
     // before activateStream, and the open wrote neither.
@@ -684,9 +694,17 @@ Result<void> SoapyDevice::acquire_run(Sink &sink) {
     stream_active = true;
     host_origin.reset();
   }
+  return {};
+}
+
+Result<void> SoapyDevice::acquire_run(Sink &sink) {
+  if(auto const started = start_stream(); !started.has_value()) {
+    return std::unexpected(started.error());
+  }
   if(stepped) {
     return acquire_stepped(sink); // the window is wider than one capture: swept in LO steps into one frame
   }
+  auto progressed = std::chrono::steady_clock::now();
   for(;;) {
     StopReason const stop = sink.stop_requested();
     if(stop != StopReason::none) {
@@ -715,9 +733,11 @@ Result<void> SoapyDevice::acquire_run(Sink &sink) {
       gap_pending = true;
       have_stream_time = false;
       iq_time_s += sample_rate > 0 ? static_cast<double>(read_block) / sample_rate : 0;
-      continue;
     }
-    if(read.result == soapysdr_timeout) {
+    if(read.result == 0 || read.result == soapysdr_timeout || read.result == soapysdr_overflow) {
+      if(std::chrono::steady_clock::now() - progressed >= stall_limit) {
+        return std::unexpected{stalled_receiver()};
+      }
       continue; // no data yet; retry within the stop slices
     }
     if(read.result < 0) {
@@ -726,6 +746,7 @@ Result<void> SoapyDevice::acquire_run(Sink &sink) {
           Error{.code = error_code_of(read.result), .message = "soapy: readStream failed with code " + std::to_string(read.result), .id = ""}};
     }
     deliver_block(sink, read);
+    progressed = std::chrono::steady_clock::now(); // after the delivery: a slow sink is no stall of the stream
   }
 }
 

@@ -240,6 +240,8 @@ Each [trace](#traces) has a mode: `clear_write` (no processing), `average`, `max
   segment (webui.md#layer-2). A device
   that holds or averages itself (the soapy plugin's `trace[1].mode`, the sim's) and layer 2 are independent: the device
   panel sets one, the Traces tab the other.
+  A noise marker reads the device trace mode of the channel it sits on (that channel's `trace[n].mode`, else the tagged
+  parameter).
 
 ## VNA formats
 
@@ -682,7 +684,7 @@ per stream**; a request with more is refused. Each line has:
 
 - an **id** — a non-empty string, unique in the list — and a **name** for the display;
 - a **kind**: `upper` (fails where the level is above the line) or `lower` (fails where it is below);
-- **points**: at least 2 `(x, y)` pairs, the x strictly ascending and all finite; the line covers the x range from its
+- **points**: at least 2 `(x, y)` pairs, the x ascending (two equal x make a vertical step) and all finite; the line covers the x range from its
   first to its last point;
 - an **interpolation** in x: `lin` (the level between two points is linear in x) or `log` (linear in log x, which needs
   every x above 0);

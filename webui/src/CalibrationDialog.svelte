@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, onDestroy } from "svelte";
+  import { getContext } from "svelte";
   import { assignmentProblem, detectedPorts, isModule, moduleOf, requestPorts, temperatureText, vnaPorts } from "./lib/calibration";
   import { downloadBlob } from "./lib/download";
   import { errorMessage, formatQuantity } from "./lib/format";
@@ -101,17 +101,13 @@
     opening = false;
   }
 
-  function release(): void {
+  function hide(): void {
     shown = false;
     listed = false;
     discovered = false;
     unopened = [];
-    for (const other of others) {
-      pool.release(other.deviceId);
-    }
     others = [];
   }
-  onDestroy(release);
 
   async function attempt(work: () => Promise<void>): Promise<void> {
     error = null;
@@ -170,7 +166,7 @@
   const nameOf = (entry: DeviceSession): string => (entry.listed === null ? entry.deviceName : displayName(entry.listed.label, entry.listed.serial, entry.listed.address));
 </script>
 
-<dialog bind:this={dialog} class="calibration" aria-labelledby="cal-title-{session.deviceId}" onclose={release}>
+<dialog bind:this={dialog} class="calibration" aria-labelledby="cal-title-{session.deviceId}" onclose={hide}>
   {#if shown}
     <h3 id="cal-title-{session.deviceId}">Calibration of {session.deviceName}</h3>
     <p class="current">{label === "" ? "No calibration." : label}</p>

@@ -37,7 +37,6 @@
   // svelte-ignore state_referenced_locally
   const deviceId = sessionId;
   const session = pool.acquire(deviceId);
-  onDestroy(() => pool.release(deviceId));
   // Only a tile draws frames; a card without one needs the values alone.
   onDestroy(session.showFrames());
 
@@ -239,7 +238,6 @@
     }
     const ids = ops.devices.map((device) => device.id);
     untrack(() => (listedSessions = Object.fromEntries(ids.map((id) => [id, pool.acquire(id)]))));
-    return () => ids.forEach((id) => pool.release(id));
   });
   const offered = $derived(
     ops.devices.filter((device) => {

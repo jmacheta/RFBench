@@ -1,0 +1,217 @@
+<script lang="ts">
+  import { getContext, onMount } from "svelte";
+  import ColorScale from "./ColorScale.svelte";
+  import PlotBadges from "./PlotBadges.svelte";
+  import PlotMenu from "./PlotMenu.svelte";
+  import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
+  import { formatQuantity } from "./lib/format";
+  import { latestFrames } from "./lib/latest";
+  import { axisValues, isStale, levelAxis, stableLevelAxis } from "./lib/plot";
+  import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
+  import type { DecodedFrame } from "./lib/protocol";
+  import type { DeviceSession } from "./lib/session.svelte";
+  import { colorLevels } from "./lib/spectral2d";
+  import { palettes, plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
+
+  // The spectrogram view: the rows of the stream's two-dimensional frames as the device keeps them, frequency across and
+  // time downwards, the newest row on top; the margins are the trace plot's, so the frequencies line up with one above.
+  let {
+    session,
+    stream,
+    settings,
+    onSettings,
+  }: {
+    session: DeviceSession;
+    stream: SchemaStream;
+    settings: Record<string, JsonValue>;
+    onSettings: (patch: Record<string, JsonValue>) => void;
+  } = $props();
+
+  const tileId = getContext<string>("tileId");
+  const palette = $derived(typeof settings.palette === "string" && settings.palette in palettes ? settings.palette : "turbo");
+  let frame = $state.raw<DecodedFrame | null>(null);
+  let canvas = $state<HTMLCanvasElement | null>(null);
+  let menu = $state<PlotMenu | null>(null);
+  let hover = $state<{ x: number; y: number; flipX: boolean; flipY: boolean; text: string } | null>(null);
+  onMount(() => latestFrames(session, stream.id, (next) => (frame = next)));
+
+  const image = $derived.by(() => {
+    const current = frame;
+    const levels = current?.channels[0]?.values;
+    if (current === null || current.header.y === null || levels === undefined) {
+      return null;
+    }
+    const xs = axisValues(current.header.x);
+    const times = axisValues(current.header.y);
+    return { levels, xs, times, unit: current.channels[0].unit, xUnit: current.header.x.unit ?? "", complete: current.header.complete !== false };
+  });
+  const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
+  const manual = $derived(image === null ? null : axisSetting(settings, "colour", image.unit));
+
+  /** The level range of the frame on screen. */
+  function fit(shown: NonNullable<typeof image>): Range | null {
+    return stableLevelAxis({ x: Float64Array.from(shown.xs), xUnit: shown.xUnit, series: [{ id: stream.id, unit: shown.unit, values: Float64Array.from(shown.levels) }] });
+  }
+
+  // The user's range first, else the device's level axis, else the range of the first sweep, held.
+  const range = $derived.by((): Range | null => {
+    const shown = image;
+    if (shown === null) {
+      return null;
+    }
+    if (manual === "auto") {
+      return fit(shown);
+    }
+    const window = `${shown.unit}:${shown.xs[0]}:${shown.xs[shown.xs.length - 1]}:${shown.xs.length}`;
+    return manual ?? levelAxis(session.values, session.schema as SchemaJson) ?? holdRange(`${tileId}:colour`, window, shown.complete, () => fit(shown));
+  });
+
+  $effect(() => {
+    const shown = image;
+    const scale = range;
+    const ctx = canvas?.getContext("2d");
+    if (canvas === null || ctx == null || shown === null || scale === null) {
+      return;
+    }
+    canvas.width = shown.xs.length;
+    canvas.height = shown.times.length;
+    const pixels = ctx.createImageData(canvas.width, canvas.height);
+    colorLevels(shown.levels as Float32Array, canvas.width, new Uint32Array(pixels.data.buffer), scale, palettes[palette]);
+    ctx.putImageData(pixels, 0, 0);
+    canvas.dataset.rows = String(shown.times.length);
+  });
+
+  /** The age of a row, as a positive number of seconds back from the newest. */
+  const age = (row: number): string => formatQuantity(Math.abs(image?.times[row] ?? 0), "s");
+
+  function onMove(event: PointerEvent): void {
+    const shown = image;
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    if (shown === null || box.width === 0 || box.height === 0) {
+      return;
+    }
+    const px = event.clientX - box.left;
+    const py = event.clientY - box.top;
+    const column = Math.min(shown.xs.length - 1, Math.max(0, Math.floor((px / box.width) * shown.xs.length)));
+    const row = Math.min(shown.times.length - 1, Math.max(0, Math.floor((py / box.height) * shown.times.length)));
+    const level = shown.levels[row * shown.xs.length + column];
+    hover = { x: px, y: py, flipX: px * 2 > box.width, flipY: py * 2 > box.height, text: `${formatQuantity(shown.xs[column], shown.xUnit)} · ${age(row)} ago · ${formatQuantity(level, shown.unit)}` };
+  }
+
+  function setRange(next: Range | null): void {
+    onSettings({ ranges: withAxis(settings, "colour", next, image?.unit ?? "") });
+  }
+
+  function onContextMenu(event: MouseEvent): void {
+    const axes = [
+      { label: "Fit colour scale once", run: () => setRange(image === null ? null : fit(image)) },
+      { label: "Reset colour scale", run: () => setRange(null) },
+    ];
+    void menu?.open(event, { x: null, hit: "", frame, markable: false, axes });
+  }
+</script>
+
+<div class="spectrogram" data-stale={stale ? "true" : "false"} style:--left="{plot_axis_size + plot_label_size}px" style:--right="{plot_padding_right}px">
+  <p class="caption">{stream.label || stream.id}</p>
+  <div class="body">
+    <div class="times">
+      {#if image !== null}
+        <span>0 s</span>
+        <span>−{age(Math.floor((image.times.length - 1) / 2))}</span>
+        <span>−{age(image.times.length - 1)}</span>
+      {/if}
+    </div>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="canvas-box" role="group" aria-label="Spectrogram" tabindex="0" oncontextmenu={onContextMenu} onpointermove={onMove} onpointerleave={() => (hover = null)}>
+      <canvas bind:this={canvas} data-spectrogram={stream.id}></canvas>
+      <PlotBadges {session} streamId={stream.id} />
+      {#if hover !== null}
+        <div class="readout" class:flipx={hover.flipX} class:flipy={hover.flipY} data-testid="spectrogram-cursor" style:left="{hover.x}px" style:top="{hover.y}px">{hover.text}</div>
+      {/if}
+    </div>
+  </div>
+  <div class="axis">
+    {#if image !== null}
+      <span>{formatQuantity(image.xs[0], image.xUnit)}</span><span>{formatQuantity(image.xs[image.xs.length - 1], image.xUnit)}</span>
+    {/if}
+  </div>
+  <ColorScale {range} unit={image?.unit ?? ""} manual={manual !== null} {palette} onRange={setRange} onPalette={(next) => onSettings({ palette: next })} />
+  <PlotMenu bind:this={menu} {session} streamId={stream.id} />
+</div>
+
+<style>
+  .spectrogram {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    font-size: 0.8em;
+    color: var(--text-dim);
+  }
+  .spectrogram[data-stale="true"] canvas {
+    opacity: 0.35;
+  }
+  .caption {
+    margin: 0;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    margin-right: var(--right);
+  }
+  .times {
+    width: var(--left);
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-end;
+    box-sizing: border-box;
+    padding-right: 0.3rem;
+  }
+  .canvas-box {
+    flex: 1;
+    min-width: 0;
+    position: relative;
+    outline: 1px solid var(--uplot-axis);
+  }
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+  }
+  .axis {
+    display: flex;
+    justify-content: space-between;
+    margin-left: var(--left);
+    margin-right: var(--right);
+    flex: none;
+  }
+  .readout {
+    position: absolute;
+    z-index: 4;
+    transform: translate(10px, 12px);
+    padding: 0.1rem 0.4rem;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius);
+    font-family: var(--font-readout);
+    color: var(--text);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .flipx {
+    transform: translate(calc(-100% - 10px), 12px);
+  }
+  .flipy {
+    transform: translate(10px, calc(-100% - 12px));
+  }
+  .flipx.flipy {
+    transform: translate(calc(-100% - 10px), calc(-100% - 12px));
+  }
+</style>

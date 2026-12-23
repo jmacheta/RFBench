@@ -1556,8 +1556,8 @@ export interface DevTrace {
 }
 
 /**
- * The device's own traces of a stream: the channels that carry a trace parameter in the schema — `trace[1]` with the
- * stream's detector, trace mode or average count, `trace[n]` with its own detector or enable switch. An SDR's schema
+ * The device's own traces of a stream: the channels that carry a trace parameter in the schema — `trace[n]` with its own
+ * detector, trace mode or enable switch, `trace[1]` also with the stream's detector or its average count. An SDR's schema
  * carries none, so it has no device traces.
  *
  * @param schema the device schema
@@ -1575,8 +1575,8 @@ export function devTraces(schema: SchemaJson | null, channels: string[]): DevTra
       continue;
     }
     const number = Number.parseInt(match[1], 10);
-    const own = has(`${channel}.detector`) || has(`${channel}.enabled`);
-    const stream_level = number === 1 && (has("detector") || has("trace[1].mode") || has("trace[1].average_count"));
+    const own = has(`${channel}.detector`) || has(`${channel}.enabled`) || has(`${channel}.mode`);
+    const stream_level = number === 1 && (has("detector") || has("trace[1].average_count"));
     if (own || stream_level) {
       out.push({ number, channel });
     }

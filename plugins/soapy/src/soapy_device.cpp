@@ -264,7 +264,7 @@ void SoapyDevice::read_receive_controls() {
   if(has_iq_balance) {
     iq_balance = sdr->get_iq_balance(soapysdr_rx, channel_index);
   }
-  // The gain mode and the GFIR row are single-channel: they stay on the held channel, as their writes are.
+  // The gain mode is single-channel: it stays on the held channel, as its write is. The GFIR row reads that channel too.
   has_gain_mode = sdr->has_gain_mode(soapysdr_rx, channel);
   if(has_gain_mode) {
     gain_mode_auto = sdr->get_gain_mode(soapysdr_rx, channel);

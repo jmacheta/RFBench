@@ -377,18 +377,14 @@ public:
       return SOAPY_SDR_STREAM_ERROR;
     }
   }
-  long long stream_time_ns(void *stream) override {
-    size_t chan_mask = 0;
-    int flags = 0;
-    long long time_ns = 0;
-    // `readStreamStatus` reports the stream's own clock; a driver that answers nothing leaves time at 0.
+  long long stream_time_ns([[maybe_unused]] void *stream) override {
+    // The device's clock, which stamps the blocks too. readStreamStatus carries a time only with an event, so a stream
+    // without one would read as no time and nothing stale would be dropped.
     try {
-      device->readStreamStatus(static_cast<SoapySDR::Stream *>(stream), chan_mask, flags, time_ns, 0);
+      return device->hasHardwareTime() ? device->getHardwareTime() : 0;
     } catch(std::exception const &) {
-      time_ns = 0; // no exception crosses the plugin boundary; a stream without a clock reads as no time
+      return 0; // no exception crosses the plugin boundary; a device without a clock reads as no time
     }
-    // NOLINTNEXTLINE(hicpp-signed-bitwise): the library's flag constants are signed int and the stream flags arrive as int&
-    return (flags & SOAPY_SDR_HAS_TIME) != 0 ? time_ns : 0;
   }
   void close_stream(void *stream) override {
     // closeStream throws in a driver that lost the stream, and the device destructor calls this; nothing escapes.

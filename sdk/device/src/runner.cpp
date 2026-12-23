@@ -408,9 +408,9 @@ private:
     case Command::Kind::write: {
       auto result = call_write(command);
       if(!result.has_value()) {
-        // The device may have taken a part of it: the owner gets what the plugin holds now.
+        // The device may have taken a part of it, a mode switch too: the owner gets the schema and values the plugin holds now.
         if(result.error().code != Code::disconnected && !is_closing()) {
-          emit_all_values("the read after a failed write failed: ");
+          reread_schema();
         }
         if(command.done_write) {
           command.done_write(std::move(result));
@@ -423,13 +423,7 @@ private:
         current_settings_sequence = sequence;
       }
       if(result->schema_changed) {
-        auto schema = call_schema();
-        auto values = call_read({});
-        if(schema.has_value() && values.has_value()) {
-          events.schema(std::move(*schema), std::move(*values), sequence);
-        } else {
-          log(Level::error, "the re-read after a schema change failed");
-        }
+        reread_schema();
       }
       events.values(result->changed, sequence);
       if(command.done_write) {
@@ -590,7 +584,7 @@ private:
     if(schema.has_value() && values.has_value()) {
       events.schema(std::move(*schema), std::move(*values), settings_sequence());
     } else {
-      log(Level::error, "the re-read after a schema change failed");
+      log(Level::error, "the re-read of the schema and values failed");
     }
   }
 

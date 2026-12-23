@@ -38,17 +38,6 @@ describe("SessionPool", () => {
     expect(pool.acquire("d1")).not.toBe(pool.acquire("d2"));
     expect(pool.size).toBe(2);
   });
-  it("keeps watching after the last panel let go, so the server keeps this client's settings", async () => {
-    vi.useFakeTimers();
-    const { client, requests } = fakeClient();
-    const pool = new SessionPool(client, "me");
-    const session = pool.acquire("d1");
-    pool.release("d1");
-    await vi.runAllTimersAsync();
-    expect(requests.some((request) => request.method === "device.unwatch")).toBe(false);
-    expect(pool.acquire("d1")).toBe(session);
-    vi.useRealTimers();
-  });
   it("asks for frames only while a tile draws the device", () => {
     const { client, requests, emit } = fakeClient();
     const session = new SessionPool(client, "me").acquire("d1");

@@ -152,12 +152,8 @@ Result<void> TinySaDevice::refresh_for_read(Id const &id, Progress &progress, bo
 }
 
 Result<Values> TinySaDevice::read(std::span<Id const> ids, Progress &progress) {
-  auto const kept = finish_scan(progress);
-  if(!kept.has_value()) {
+  if(auto const kept = keep_pending_scan(progress); !kept.has_value()) {
     return std::unexpected(kept.error());
-  }
-  if(kept.has_value()) {
-    pending_frame = *kept; // read keeps the finished scan's frame for the next acquire
   }
   std::vector<Id> const wanted = ids.empty() ? readable_ids(current_schema) : std::vector<Id>{ids.begin(), ids.end()};
   // The shaping values a read can find changed on the device (front panel): a change the plugin detects moves the

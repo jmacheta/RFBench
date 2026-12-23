@@ -45,6 +45,12 @@
 {"t":1.729771,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n4.159s\r\nch> "}
 {"t":1.73007,"dir":"tx","data":"mode low input\r"}
 {"t":1.73381,"dir":"rx","data":"mode low input\r\nch> "}
+{"t":1.73381,"dir":"tx","data":"rbw\r"}
+{"t":1.73381,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n10kHz\r\nch> "}
+{"t":1.73381,"dir":"tx","data":"attenuate\r"}
+{"t":1.73381,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n   0\r\nch> "}
+{"t":1.73381,"dir":"tx","data":"sweeptime\r"}
+{"t":1.73381,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n4.159s\r\nch> "}
 {"t":1.733957,"dir":"tx","data":"scanraw 88000000 108000000 450\r"}
 {"dir":"quiet"}
 {"dir":"quiet"}

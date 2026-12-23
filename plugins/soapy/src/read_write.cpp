@@ -144,8 +144,8 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
 
   std::string derive_error;
   bool const derived_ok = run_derivation(state, derive_error);
-  if(!derived_ok && generator != nullptr && generator->is_on()) {
-    // A write refused because the output is on leaves the autos and the fixed values as they were.
+  if(!derived_ok) {
+    // A refused write leaves the autos and the fixed values as they were.
     sample_rate_auto = held_sample_rate_auto;
     bandwidth_auto = held_bandwidth_auto;
     fixed_sample_rate = held_fixed_sample_rate;
@@ -855,14 +855,15 @@ WriteResult SoapyDevice::write_dc_offset_component(Id const &id, Value const &va
     result.message = "not a number";
     return result;
   }
+  std::complex<double> wanted = dc_offset; // the held value moves only with the device's read-back
   if(id == "rf.dc_offset.re") {
-    dc_offset.real(*number);
+    wanted.real(*number);
   } else {
-    dc_offset.imag(*number);
+    wanted.imag(*number);
   }
   std::vector<std::size_t> const channels = stream_channels();
   for(std::size_t const channel_index : channels) {
-    if(auto const set = sdr->set_dc_offset(soapysdr_rx, channel_index, dc_offset); !set.has_value()) {
+    if(auto const set = sdr->set_dc_offset(soapysdr_rx, channel_index, wanted); !set.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = set.error().message;
       return result;
@@ -892,14 +893,15 @@ WriteResult SoapyDevice::write_iq_balance_component(Id const &id, Value const &v
     result.message = "not a number";
     return result;
   }
+  std::complex<double> wanted = iq_balance; // the held value moves only with the device's read-back
   if(id == "rf.iq_balance.re") {
-    iq_balance.real(*number);
+    wanted.real(*number);
   } else {
-    iq_balance.imag(*number);
+    wanted.imag(*number);
   }
   std::vector<std::size_t> const channels = stream_channels();
   for(std::size_t const channel_index : channels) {
-    if(auto const set = sdr->set_iq_balance(soapysdr_rx, channel_index, iq_balance); !set.has_value()) {
+    if(auto const set = sdr->set_iq_balance(soapysdr_rx, channel_index, wanted); !set.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = set.error().message;
       return result;
@@ -1241,20 +1243,35 @@ void SoapyDevice::apply_receive_chain(WriteState &state, std::vector<WriteResult
     (void)generator->resume(sample_rate); // NOLINT(bugprone-unused-return-value): a failure switches the output off and shows in generator.fault
   }
   for(auto const &[index, requested] : state.gfir_entries) {
-    WriteResult &result = results[index];
-    char const *const key = requested ? "ENABLE_GFIR_LPF" : "DISABLE_GFIR_LPF";
-    auto const written = sdr->write_setting(soapysdr_rx, channel, key, requested ? std::to_string(bandwidth) : "0");
-    if(!written.has_value()) {
-      result.outcome = Outcome::rejected;
-      result.message = written.error().message;
-      continue;
-    }
-    auto const back = sdr->read_setting(soapysdr_rx, channel, "ENABLE_GFIR_LPF");
-    gfir_on = back.has_value() ? parse_number(*back).value_or(-1) >= 0 : false;
-    result.outcome = gfir_on == requested ? Outcome::applied : Outcome::coerced;
-    result.value = Value{gfir_on};
-    state.settings_moved = true;
+    apply_gfir(requested, results[index]);
+    state.settings_moved = state.settings_moved || results[index].outcome != Outcome::rejected;
   }
+}
+
+// The GFIR LPF on every channel of the stream, read back from each.
+void SoapyDevice::apply_gfir(bool requested, WriteResult &result) {
+  char const *const key = requested ? "ENABLE_GFIR_LPF" : "DISABLE_GFIR_LPF";
+  std::vector<std::size_t> const channels = stream_channels();
+  Result<void> written{};
+  for(std::size_t const channel_index : channels) {
+    written = sdr->write_setting(soapysdr_rx, channel_index, key, requested ? std::to_string(bandwidth) : "0");
+    if(!written.has_value()) {
+      break;
+    }
+  }
+  if(!written.has_value()) {
+    result.outcome = Outcome::rejected;
+    result.message = written.error().message;
+    return;
+  }
+  auto const reads_on = [this](std::size_t channel_index) {
+    auto const back = sdr->read_setting(soapysdr_rx, channel_index, "ENABLE_GFIR_LPF");
+    return back.has_value() && parse_number(*back).value_or(-1) >= 0;
+  };
+  gfir_on = reads_on(channels.front());
+  bool const channels_agree = std::ranges::all_of(channels, [&](std::size_t channel_index) { return reads_on(channel_index) == gfir_on; });
+  result.outcome = channels_agree && gfir_on == requested ? Outcome::applied : Outcome::coerced;
+  result.value = Value{gfir_on};
 }
 
 // Report what changed, by id: a stream rebuild changed the schema, so the old schema's order and size are not it.

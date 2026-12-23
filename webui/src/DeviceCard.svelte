@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, onDestroy } from "svelte";
+  import { getContext } from "svelte";
   import CalibrationDialog from "./CalibrationDialog.svelte";
   import MarkersControls from "./MarkersControls.svelte";
   import MeasureControls from "./MeasureControls.svelte";
@@ -40,7 +40,6 @@
   // svelte-ignore state_referenced_locally
   const heldId = deviceId;
   const session = pool.acquire(heldId);
-  onDestroy(() => pool.release(heldId));
 
   let cardEl = $state<HTMLElement | null>(null);
   // The Traces, Markers and Measure chips of layer 2, for a schema with a trace stream.

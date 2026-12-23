@@ -92,8 +92,10 @@ Result<bool> TinySaDevice::read_scan(Progress &progress, bool for_command) {
       return false; // the scan stays pending with its remembered end
     }
     auto const now = std::chrono::steady_clock::now();
-    if(!scan.waiting_trigger && now >= scan.scan_start + scan_wait) {
-      return std::unexpected(Error{.code = Code::timeout, .message = "tinysa: the scan output did not arrive within 10 min", .id = ""});
+    if(!scan.waiting_trigger && now >= scan.give_up) {
+      scan.active = false; // the next command or acquire starts afresh; output that still comes is skipped by its echo
+      clear_busy(progress);
+      return std::unexpected(Error{.code = Code::timeout, .message = "tinysa: the scan output did not arrive in time", .id = ""});
     }
     if(now >= scan.announced_end) {
       extend_overdue_scan(now, progress);
@@ -164,6 +166,17 @@ Result<std::optional<Frame>> TinySaDevice::finish_scan(Progress &progress) {
   return frame;
 }
 
+Result<void> TinySaDevice::keep_pending_scan(Progress &progress) {
+  auto kept = finish_scan(progress);
+  if(!kept.has_value()) {
+    return std::unexpected(kept.error());
+  }
+  if(kept->has_value()) { // no scan was running: a frame kept before stays
+    pending_frame = std::move(*kept);
+  }
+  return Result<void>{};
+}
+
 Result<void> TinySaDevice::start_scan(Progress &progress) {
   auto const estimate = estimate_s();
   scan = Scan{};
@@ -179,6 +192,7 @@ Result<void> TinySaDevice::start_scan(Progress &progress) {
   scan.wall_start = std::chrono::system_clock::now();
   scan.wait_s = std::max(estimate, busy_report_s);
   scan.announced_end = scan.scan_start + seconds_duration(scan.wait_s);
+  scan.give_up = scan.scan_start + std::max(scan_limit, seconds_duration(estimate * scan_limit_factor));
   if(estimate > busy_report_s) { // the device will be deaf for a known long time
     set_busy(progress, scan.scan_start + seconds_duration(estimate));
   }
@@ -284,18 +298,60 @@ Result<void> TinySaDevice::poll_stopped_values(Sink &sink) {
 }
 
 // The mode the acquisition needs: the device cannot scan in another mode and prints no mode to read, so the plugin
-// sends `mode low input` when it does not know the device is in it — once after open, and after a mode write left it in
-// the generator mode.
-Result<void> TinySaDevice::ensure_low_input(Progress &progress) {
+// sends `mode low input` when it does not know the device is in it — once after open. True when it was sent.
+Result<bool> TinySaDevice::ensure_low_input(Progress &progress) {
   if(mode.has_value() && *mode == "analyzer") {
-    return Result<void>{};
+    return false;
   }
   auto const body = ask("mode low input", progress);
   if(!body.has_value()) {
     return std::unexpected(body.error());
   }
   mode = "analyzer";
+  return true;
+}
+
+// A device that was in the generator mode resets its RBW, attenuation and sweep time with `mode low input`, so they are
+// read again and what moved is reported.
+Result<void> TinySaDevice::refresh_after_mode(Sink &sink) {
+  double const rbw_before = rbw_hz;
+  double const attenuation_before = attenuation_db;
+  double const sweep_time_before = sweep_time_s;
+  auto const refreshed = refresh_rbw(sink).and_then([&] { return refresh_attenuation(sink); }).and_then([&] { return refresh_sweep_time(sink); });
+  if(!refreshed.has_value()) {
+    mode.reset(); // the next acquisition sends the mode and reads them again
+    return refreshed;
+  }
+  Values changed;
+  if(rbw_hz != rbw_before) {
+    rbw_auto.reset();
+    changed.emplace_back(Id{"rbw"}, Value{rbw_hz});
+  }
+  if(attenuation_db != attenuation_before) {
+    attenuation_auto.reset();
+    changed.emplace_back(Id{"attenuation"}, Value{attenuation_db});
+  }
+  if(sweep_time_s != sweep_time_before) {
+    changed.emplace_back(Id{"sweep_time"}, Value{sweep_time_s});
+  }
+  if(!changed.empty()) {
+    sink.changed(std::move(changed), ++settings_sequence);
+  }
   return Result<void>{};
+}
+
+// The acquisition's next scan, in the low input.
+Result<void> TinySaDevice::start_next_scan(Sink &sink) {
+  auto const low = ensure_low_input(sink);
+  if(!low.has_value()) {
+    return std::unexpected(low.error());
+  }
+  if(*low) {
+    if(auto const refreshed = refresh_after_mode(sink); !refreshed.has_value()) {
+      return refreshed;
+    }
+  }
+  return start_scan(sink);
 }
 
 Result<void> TinySaDevice::acquire(Sink &sink) {
@@ -331,10 +387,7 @@ Result<void> TinySaDevice::acquire(Sink &sink) {
       }
       return Result<void>{};
     }
-    if(auto const low = ensure_low_input(sink); !low.has_value()) {
-      return std::unexpected(low.error());
-    }
-    if(auto const started = start_scan(sink); !started.has_value()) {
+    if(auto const started = start_next_scan(sink); !started.has_value()) {
       return std::unexpected(started.error());
     }
   }
