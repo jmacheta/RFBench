@@ -106,6 +106,9 @@ inline ModelInfo model_info(Model model) {
 // the device's commands take.
 [[nodiscard]] std::string_view trim(std::string_view text);
 [[nodiscard]] std::string first_line(std::string_view text);
+// What follows the line that echoes command, nullopt for another command's reply. The echo of a discarded trigger scan and
+// the flushed `{}` may stand ahead of it.
+[[nodiscard]] std::optional<std::string_view> after_echo(std::string_view reply, std::string_view command);
 [[nodiscard]] std::optional<double> parse_with_unit(std::string_view text);
 [[nodiscard]] std::string_view value_line(std::string_view body);
 [[nodiscard]] std::optional<std::array<double, 3>> parse_window(std::string_view text);
@@ -150,6 +153,7 @@ struct Scan {
   double wait_s = 0;          // max(estimate, 2 s), grown by 50 % each time the scan runs past it
   WallTime wall_start{};
   device::Values provenance;  // the shapes_data values when the scan was sent
+  std::string command;        // the line sent, which the reply echoes
   std::string raw;            // the block's bytes read so far
   std::vector<float> levels;  // the parsed levels, one per point
 };
@@ -211,7 +215,8 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
-  device::Result<std::string> read_prompt(device::Progress &progress, std::chrono::milliseconds timeout);
+  // The output of command's own reply; the replies of earlier commands that come first are skipped.
+  device::Result<std::string> read_reply(std::string_view command, device::Progress &progress, std::chrono::milliseconds timeout);
   device::Result<void> drain_stale_input(device::Progress &progress);
 
   // true: the prompt arrived; false: pause or idle ended the wait, or for a command the scan waits for its trigger
