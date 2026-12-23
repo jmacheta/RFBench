@@ -178,6 +178,8 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
   for `Driver::wait_until_released`, up to 30 s, before it answers or ends; the server then waits up to 35 s. A close of
   such a device takes that long: it holds one worker of the pool, the other devices stay usable, the closing device is
   no longer listed, and an open of it waits for the close. A host that hangs before this is stopped as above.
+- **Stop during `acquire`.** The host returns with the result the stop reason its plugin saw last; when that was `pause` and
+  the server's stop is `idle` by then, the server makes the call once more, so that the plugin sees `idle`.
 - **Windows paths.** `rfb` and `rfb-plugin-host` run with the UTF-8 code page (their manifest, Windows 10 1903 or later), so
   module paths and data directories cross the channel in UTF-8 whatever characters they have.
 - **The server ends** (also killed): on Linux the hosts get SIGKILL (the parent-death signal), on Windows their job

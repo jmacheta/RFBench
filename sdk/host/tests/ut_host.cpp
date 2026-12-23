@@ -168,6 +168,9 @@ public:
   void changed(device::Values values, std::uint64_t sequence) override {
     changes = std::move(values);
     change_sequence = sequence;
+    if (idle_after_change) { // the last watcher leaves while the plugin's result is on its way
+      stop = device::StopReason::idle;
+    }
   }
   void schema_changed() override {}
 
@@ -178,6 +181,7 @@ public:
   std::uint64_t change_sequence = 0;
   std::size_t stop_after = 3;
   device::StopReason stop = device::StopReason::none;
+  bool idle_after_change = false;
   std::filesystem::path directory = std::filesystem::temp_directory_path();
 };
 
@@ -288,6 +292,19 @@ TEST(Host, ASlowCloseLeavesOtherDevicesUsableAndAReopenWaitsForIt) {
   EXPECT_TRUE(std::filesystem::exists(file)); // and the open ran after it
   server.manager.reset();
   std::filesystem::remove(file);
+}
+
+TEST(Host, APluginThatReturnedOnPauseSeesTheIdleThatCameMeanwhile) {
+  Listener listener;
+  auto driver = hostile();
+  auto device = driver.open("hostile:x?wait=pause", listener, listener);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  std::ignore = (*device)->schema();
+  listener.stop = device::StopReason::pause;
+  listener.idle_after_change = true;
+  ASSERT_TRUE((*device)->acquire(listener).has_value());
+  ASSERT_EQ(listener.changes.size(), 1U);
+  EXPECT_EQ(std::get<double>(listener.changes.at(0).second), static_cast<double>(device::StopReason::idle));
 }
 
 TEST(Host, APluginAndItsDataDirectoryMayLieBehindNamesOutsideAscii) {

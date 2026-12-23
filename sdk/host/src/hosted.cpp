@@ -291,7 +291,12 @@ public:
   }
 
   device::Result<void> acquire(device::Sink &sink) override {
-    auto const result = process->call({{"call", "acquire"}}, sink, &sink, &host);
+    auto result = process->call({{"call", "acquire"}}, sink, &sink, &host);
+    // The plugin returned on pause, and the stop is idle by now: it has to see idle to stop what it runs.
+    if (result.has_value() && result->value("stop", 0) == static_cast<int>(device::StopReason::pause) &&
+        sink.stop_requested() == device::StopReason::idle) {
+      result = process->call({{"call", "acquire"}}, sink, &sink, &host);
+    }
     if (!result.has_value()) {
       return std::unexpected(result.error());
     }

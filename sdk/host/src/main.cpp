@@ -107,7 +107,7 @@ public:
     server.send({{"event", "busy"}, {"ms", left.count()}, {"note", note}});
   }
   void not_busy() override { server.send({{"event", "not_busy"}}); }
-  [[nodiscard]] device::StopReason stop_requested() const override { return server.stop_requested(); }
+  [[nodiscard]] device::StopReason stop_requested() const override { return last_stop = server.stop_requested(); }
   void frame(device::Frame frame) override {
     std::ignore = server.wire.send('F', device::encode_frame(frame, ""), milliseconds::max());
   }
@@ -115,6 +115,9 @@ public:
     server.send({{"event", "changed"}, {"values", device::to_json(values)}, {"sequence", settings_sequence}});
   }
   void schema_changed() override { server.send({{"event", "schema_changed"}}); }
+
+  // What the running call's stop_requested() answered last.
+  mutable device::StopReason last_stop = device::StopReason::none;
 
 private:
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): it borrows what outlives it
@@ -219,8 +222,9 @@ json device_call(device::Device &device, json const &request, Relay &relay) {
     return results.has_value() ? json{{"result", device::to_json(*results)}} : failed(results.error());
   }
   if (call == "acquire") {
+    relay.last_stop = device::StopReason::none;
     auto const done = device.acquire(relay);
-    return done.has_value() ? json{{"result", json::object()}} : failed(done.error());
+    return done.has_value() ? json{{"result", {{"stop", static_cast<int>(relay.last_stop)}}}} : failed(done.error());
   }
   throw Malformed{"an unknown call"};
 }

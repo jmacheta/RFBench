@@ -1,6 +1,6 @@
 // The test-only module of the process host: a device that hangs, aborts or lingers where its address says so.
 // hostile:x?hang=open|write|acquire|close, ?abort=acquire, ?linger=<file> (the session of a closed device ends 4 s later,
-// then the file is written), ?fail=open (after that session began), ?wait=cancel, ?mark=1 (the open writes "opened"
+// then the file is written), ?fail=open (after that session began), ?wait=cancel|pause, ?mark=1 (the open writes "opened"
 // into the data directory); the configured address hostile:discover hangs the discovery.
 
 #include <atomic>
@@ -110,6 +110,10 @@ public:
     }
     if (option("abort") == "acquire") {
       std::abort();
+    }
+    if (option("wait") == "pause") { // the level says which stop this call saw
+      sink.changed({{"level", static_cast<double>(sink.stop_requested())}}, ++sequence);
+      return {};
     }
     sink.changed({{"level", ++level}}, ++sequence);
     while (sink.stop_requested() == StopReason::none) {
