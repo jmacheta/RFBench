@@ -152,6 +152,15 @@ test("a port assigned twice, nothing assigned and a server problem show in the d
   await expect(dialog(page).getByRole("alert")).toContainText("at least one port must be assigned");
 });
 
+test("an abort that cannot put the module back says so beside the abort", async ({ page }) => {
+  // The module's second write is the one that puts its ports back after an abort in the first sweep of the detection.
+  await openDialog(page, "sim:vna?ecal=12&speed=0.2", "sim:ecal?fail_write=2");
+  await takeControlAndStart(page);
+  await expect(dialog(page).getByText(/detecting ports/)).toBeVisible();
+  await dialog(page).getByRole("button", { name: "Abort" }).click();
+  await expect(dialog(page).getByRole("alert")).toHaveText(["Aborted. The previous calibration stays.", /^The devices were not put back: .*did not answer/]);
+});
+
 test("a module that does not take its ports back is an alert beside the result", async ({ page }) => {
   // The module's twelfth write is the one after the last standard.
   await openDialog(page, "sim:vna?ecal=12&speed=20", "sim:ecal?fail_write=12");

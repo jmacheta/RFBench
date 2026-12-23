@@ -127,7 +127,7 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `device.log` | `{"device", "level", "message"}` — levels `debug` and above; `trace` stays in the server log |
 | `operation.progress` | `{"operation", "fraction" (null when unknown), "note"}` |
 | `device.progress` | `{"device", "fraction" (null when unknown), "note"}` — sweep progress reported by `acquire` |
-| `operation.done` | `{"operation", "result": {id: value}}` or `{"operation", "error": {...}}`; a calibration's may carry `restore_problem` ([Calibration](#calibration)) |
+| `operation.done` | `{"operation", "result": {id: value}}` or `{"operation", "error": {...}}`; a calibration's may carry `restore_problem` beside either ([Calibration](#calibration)) |
 
 ## Calibration
 
@@ -164,8 +164,8 @@ and the VNA has its settings back (of a device that was lost, nothing), and then
   not sweeping over frequency); `device_error` (an incomplete sweep, a missing coefficient, a port that does not see its
   standards, no solution); or the error of a device call.
 
-A module or VNA that does not take a restoring write, or takes it changed, is not back as it was. A `result` then has
-beside it `"restore_problem": "<what was not taken>"`; an `error` has the same text appended to its `message`.
+A module or VNA that does not take a restoring write, or takes it changed, is not back as it was. The `operation.done`
+then has `"restore_problem": "<what was not taken>"` beside its `result` or `error`.
 
 **The active calibration** belongs to the VNA, for every client, until `calibration.clear`, a new run or load, or the
 device's close. The server corrects the S-parameter frames before layer 2, and the VNA's parameter tagged

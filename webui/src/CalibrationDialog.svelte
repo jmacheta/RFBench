@@ -215,21 +215,24 @@
         <progress value={running.fraction ?? undefined} max={1} aria-label="Calibration progress"></progress>
         <span>{running.note === "" ? "starting" : running.note}</span>
       </div>
-    {:else if outcome?.error !== undefined}
-      <p role="alert">
-        {outcome.error.code === "cancelled" ? "Aborted. The previous calibration stays." : outcome.error.message || outcome.error.code}
-      </p>
     {:else if outcome !== null}
-      {#if outcome.restore_problem === undefined}
+      {#if outcome.error !== undefined}
+        <p role="alert">
+          {outcome.error.code === "cancelled" ? "Aborted. The previous calibration stays." : outcome.error.message || outcome.error.code}
+        </p>
+      {:else if outcome.restore_problem === undefined}
         <p role="status">Calibration done.</p>
-      {:else}
-        <p role="alert">The calibration is done, but the devices were not put back: {outcome.restore_problem}</p>
       {/if}
-      <ul>
-        {#each detectedPorts(outcome.result) as line (line)}
-          <li>{line}</li>
-        {/each}
-      </ul>
+      {#if outcome.restore_problem !== undefined}
+        <p role="alert">{outcome.error === undefined ? "The calibration is done, but the" : "The"} devices were not put back: {outcome.restore_problem}</p>
+      {/if}
+      {#if outcome.error === undefined}
+        <ul>
+          {#each detectedPorts(outcome.result) as line (line)}
+            <li>{line}</li>
+          {/each}
+        </ul>
+      {/if}
     {/if}
     {#if problem !== null && module !== null}
       <p role="alert">{problem}</p>

@@ -555,7 +555,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   schema is a calibration module's; with none it says how to open one), coefficient set, one selector per VNA port
   (`Unused`, `Auto`, `Port n`), stimulus level (empty: the server's), the module's temperature with an override while it
   is not stable, the VNA's sweep (shown only), the control of both devices, Start or Abort with the progress, the
-  detected ports, an alert when the server could not put the devices back, Save (downloads the file), Load file, Load saved copy (a file of another VNA loads only after
+  detected ports, an alert when the server could not put the devices back (after a success, a failure or an abort; the
+  status strip says it too), Save (downloads the file), Load file, Load saved copy (a file of another VNA loads only after
   "Load anyway") and Clear. A port assigned twice and nothing assigned are refused in the dialog; every other refusal
   is the server's text. The run belongs to the VNA's session: Escape or Close leaves it running, the card's status
   strip shows it too, and reopening shows it. Another client's run does not report progress; the dialog says that

@@ -604,12 +604,14 @@ TEST_F(CalibrationTest, AFailedRestoreIsReportedBesideTheResult) {
   EXPECT_NE(done.value("restore_problem", std::string{}).find("the module did not answer"), std::string::npos) << done.dump();
 }
 
-TEST_F(CalibrationTest, AFailedRestoreIsAppendedToTheError) {
+TEST_F(CalibrationTest, AFailedRestoreIsReportedBesideTheError) {
   bench("speed=20&ecal=12", "fail_write=2");
   json const done = operate("calibration.detect", request(), [&](std::string const &, std::string const &operation) {
     manager->request(client, {{"id", ++next_id}, {"method", "operation.cancel"}, {"params", {{"operation", operation}}}});
   });
-  EXPECT_NE(error_of(done).find("cancelled; restoring the devices failed: "), std::string::npos) << done.dump();
+  EXPECT_EQ(done["error"].value("code", std::string{}), "cancelled") << done.dump();
+  EXPECT_EQ(error_of(done).find("did not answer"), std::string::npos) << done.dump();
+  EXPECT_NE(done.value("restore_problem", std::string{}).find("the module did not answer"), std::string::npos) << done.dump();
 }
 
 TEST_F(CalibrationTest, AnUnstableTemperatureIsRefusedUnlessAllowed) {
