@@ -3,6 +3,7 @@
 // the discovery.
 
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <fstream>
 #include <thread>
@@ -66,6 +67,7 @@ public:
 
   Result<WriteReport> write(Values const &changes, Progress & /*progress*/) override {
     if (option("hang") == "write") {
+      std::signal(SIGTERM, SIG_IGN); // as a vendor library may
       hang();
     }
     WriteReport report;

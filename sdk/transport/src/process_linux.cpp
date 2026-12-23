@@ -124,7 +124,8 @@ Result<int> spawn(std::filesystem::path const &program, std::vector<std::string>
   on_spawner([&] {
     child = ::fork();
     if (child == 0) {
-      ::prctl(PR_SET_PDEATHSIG, SIGTERM); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): prctl's interface is variadic
+      // a program with a channel may hang in a library that ignores SIGTERM, and nobody is left to insist
+      ::prctl(PR_SET_PDEATHSIG, channel < 0 ? SIGTERM : SIGKILL); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): prctl's interface is variadic
       if (::getppid() != parent) { // the parent ended before prctl
         ::_exit(exec_failed_status);
       }
