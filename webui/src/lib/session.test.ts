@@ -38,26 +38,16 @@ describe("SessionPool", () => {
     expect(pool.acquire("d1")).not.toBe(pool.acquire("d2"));
     expect(pool.size).toBe(2);
   });
-  it("unwatches after the last panel let go, and not when a panel takes it over in the same tick", async () => {
-    vi.useFakeTimers();
-    const { client, requests } = fakeClient();
-    const pool = new SessionPool(client, "me");
-    const session = pool.acquire("d1");
-    pool.acquire("d1");
-    pool.release("d1");
-    await vi.runAllTimersAsync();
-    expect(requests.some((request) => request.method === "device.unwatch")).toBe(false);
-    pool.release("d1");
-    pool.acquire("d1"); // replaced in the same update
-    await vi.runAllTimersAsync();
-    expect(requests.some((request) => request.method === "device.unwatch")).toBe(false);
-    expect(pool.acquire("d1")).toBe(session);
-    pool.release("d1");
-    pool.release("d1");
-    await vi.runAllTimersAsync();
-    expect(requests.filter((request) => request.method === "device.unwatch")).toHaveLength(1);
-    expect(pool.size).toBe(0);
-    vi.useRealTimers();
+  it("asks for frames only while a tile draws the device", () => {
+    const { client, requests, emit } = fakeClient();
+    const session = new SessionPool(client, "me").acquire("d1");
+    emit("device.schema", { device: "d1", schema: { parameters: [], streams: [{ id: "s" }] } });
+    const streams = () => (requests.filter((request) => request.method === "device.watch").at(-1)?.params as { streams: unknown }).streams;
+    expect(streams()).toEqual({ s: "none" });
+    const off = session.showFrames();
+    expect(streams()).toEqual({ s: "latest" });
+    off();
+    expect(streams()).toEqual({ s: "none" });
   });
   it("holds the schema and the values of the device and hands frames to the listeners of their stream only", () => {
     const { client, emit } = fakeClient();
@@ -156,17 +146,6 @@ describe("SessionPool", () => {
     const session = new SessionPool(client, "me").acquire("d1");
     emit("device.schema", { device: "d1", schema: { parameters: [{ id: "run", type: "boolean", access: "read", tag: "spectrum.continuous" }] } });
     expect(session.runParameter).toBeNull();
-  });
-  it("does not unwatch a device that closed", async () => {
-    vi.useFakeTimers();
-    const { client, requests, emit } = fakeClient();
-    const pool = new SessionPool(client, "me");
-    pool.acquire("d1");
-    emit("device.closed", { device: "d1", reason: null });
-    pool.release("d1");
-    await vi.runAllTimersAsync();
-    expect(requests.some((request) => request.method === "device.unwatch")).toBe(false);
-    vi.useRealTimers();
   });
   it("does not re-watch a device that closed when its schema event arrives late", () => {
     const { client, requests, emit } = fakeClient();

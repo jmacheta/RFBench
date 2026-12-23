@@ -27,7 +27,7 @@ async function makeStreamFast(page: Page): Promise<void> {
     await auto.click();
   }
   const sweepTime = page.getByLabel("Sweep time", { exact: true });
-  await sweepTime.fill("0.01");
+  await sweepTime.fill("0.01 s");
   await sweepTime.press("Enter");
   // The field splits into mantissa and unit column: 0.01 s reads back as 10 ms.
   await expect

@@ -95,7 +95,7 @@ test("a window change clears the waterfall", async ({ page }) => {
   await center.fill("98M");
   await center.press("Enter");
   const span = page.getByLabel("Span", { exact: true });
-  await span.fill("20000000");
+  await span.fill("20000000 Hz");
   await span.press("Enter");
   const plot = page.locator('[data-stream="spectrum"]');
   await expect(plot).toHaveAttribute("data-x-min", /./, { timeout: 10_000 });
@@ -103,7 +103,7 @@ test("a window change clears the waterfall", async ({ page }) => {
   const canvas = page.locator('canvas[data-waterfall="spectrum"]');
   await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(5);
   const clears = Number(await canvas.getAttribute("data-clears"));
-  await span.fill("40000000");
+  await span.fill("40000000 Hz");
   await span.press("Enter");
   await expect(plot).toHaveAttribute("data-x-min", "78", { timeout: 10_000 });
   await expect.poll(async () => Number(await canvas.getAttribute("data-clears")), { timeout: 10_000 }).toBeGreaterThan(clears);

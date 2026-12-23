@@ -74,3 +74,10 @@ describe("stateChips", () => {
     expect(stateChips(schema, {})).toEqual([]);
   });
 });
+describe("the output mark", () => {
+  it("shows while a generator output is on", () => {
+    const schema = { parameters: [{ id: "generator.output", type: "boolean", tag: "generator.output" }] } as unknown as SchemaJson;
+    expect(stateChips(schema, { "generator.output": true }).map((chip) => chip.id)).toEqual(["output"]);
+    expect(stateChips(schema, { "generator.output": false })).toEqual([]);
+  });
+});

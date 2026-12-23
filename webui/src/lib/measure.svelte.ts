@@ -48,6 +48,7 @@ export class MeasureState {
   streams = $state<Record<string, StreamSettings>>({});
   picked = $state<Record<string, string>>({});
   private readonly updates: Record<string, number> = {}; // the changes sent per stream
+  private readonly accepted: Record<string, StreamSettings> = {}; // the settings the server last took, per stream
   error = $state<string | null>(null);
   files = $state<Record<string, SlotFiles>>({}); // the slots' files, kept per session and stream
   shown = $state<Record<string, string[]>>({}); // the slots drawn beside the live trace, per stream
@@ -65,7 +66,7 @@ export class MeasureState {
 
   /** Forgets everything the server dropped when the device closed: the settings and the memory slots. */
   private forget(): void {
-    for (const held of [this.streams, this.files, this.shown, this.hidden, this.hiddenLines, this.picked]) {
+    for (const held of [this.accepted, this.streams, this.files, this.shown, this.hidden, this.hiddenLines, this.picked]) {
       for (const stream of Object.keys(held)) {
         delete held[stream];
       }
@@ -211,7 +212,14 @@ export class MeasureState {
     this.streams[stream] = this.storedOf(stream, next);
     const mine = (this.updates[stream] ?? 0) + 1;
     this.updates[stream] = mine;
+    const sent = this.storedOf(stream, next);
     const answer = await this.ask<{ markers?: AnswerMarker[] }>("measure.set", { stream, ...next });
+    if (answer !== null) {
+      this.accepted[stream] = sent;
+    } else if (this.updates[stream] === mine) {
+      // A refused value goes back, else every later change sends it again and is refused too.
+      this.streams[stream] = this.accepted[stream] ?? emptySettings();
+    }
     // The answer to an earlier change does not know the later ones: it would take back a marker set meanwhile.
     if (answer !== null && answer.markers !== undefined && this.updates[stream] === mine) {
       const held = this.streams[stream] ?? emptySettings();
@@ -231,6 +239,7 @@ export class MeasureState {
     } while (answer !== null && (this.updates[stream] ?? 0) !== sent);
     if (answer?.[key] !== undefined) {
       this.streams[stream] = { ...(this.streams[stream] ?? emptySettings()), [key]: answer[key] };
+      this.accepted[stream] = this.streams[stream];
     }
   }
 

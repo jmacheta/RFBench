@@ -25,11 +25,13 @@ public:
    * @param port the port to listen on
    * @param webui the directory of the web UI's files
    * @param ping how long a client may be silent before it is pinged; one that answers none of six pings is dropped
+   * @param send_limit how long a send may make no progress before the connection ends
    *
    * @return the running server, or the error when civetweb could not listen
    */
   [[nodiscard]] static device::Result<HttpServer> start(DeviceManager &manager, std::string const &bind, std::uint16_t port,
-                                                        std::filesystem::path const &webui, std::chrono::milliseconds ping = std::chrono::seconds{5});
+                                                        std::filesystem::path const &webui, std::chrono::milliseconds ping = std::chrono::seconds{5},
+                                                        std::chrono::milliseconds send_limit = std::chrono::seconds{10});
   ~HttpServer(); // stops civetweb, joins the sender threads
   HttpServer(HttpServer const &) = delete;
   HttpServer &operator=(HttpServer const &) = delete;

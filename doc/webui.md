@@ -43,6 +43,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     asks for a discovery the server is still answering.
   - The discovered and the open devices come in the server's order, sorted by plugin name, then label, then address
     (doc/protocol.md); the page never reorders them; discovered rows are keyed by address, open rows by session id.
+  - An Address field opens a device discovery does not list (`device.open` with the typed address).
+  - A device the server closed is named with the reason, here and on its "not open" tiles.
   - A small line under the heading shows the time of the last finished discovery, a "Discovering…" mark while one runs
     and the interval ("every 2 s"); there is no Discover button.
   - Every row names its device by the display name (`label` plus the last six characters of the
@@ -101,7 +103,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     indented "auto" caption above the switch, and its value box on the switch's line; the box is read-only — focusable
     and copyable, not disabled — while auto is on and then shows the device's value. `read` access: read-only display.
   - Number fields take an SI prefix, a decimal comma or point, and an optional unit equal to the parameter's unit,
-    case-insensitive: `100M`, `450MHz`, `450 M`, `100 MHz`, `100mhz`, `2.4G`, `1,1g`, `868,5M`, `1.5k`, `433.92 M`,
+    case-insensitive. A bare number is in the unit the field shows (`110` in a box reading `98` `MHz` is 110 MHz);
+    a typed prefix or unit wins: `100M`, `450MHz`, `450 M`, `100 MHz`, `100mhz`, `2.4G`, `1,1g`, `868,5M`, `1.5k`, `433.92 M`,
     `1e6` and `-30` all parse. The prefixes are
     case-insensitive where that is unambiguous: `k`/`K` kilo, `g`/`G` giga, `t`/`T` tera; `M` is mega, and `m` is mega in
     a field whose unit is `Hz` but milli in any other unit; `u`/`µ` micro, `n`, `p`. So `1g`, `1G`, `1 GHz` and `1ghz`
@@ -118,6 +121,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     a non-integer of an empty unit takes the prefix rule with no unit appended; 0 shows plain whatever the unit.
     Integer parameters still reject fractions after the prefix is applied. A read-only display — the read-only value
     fields — shows at most 4 significant digits (`9,863` kHz, `100` MHz, `2.5` MS/s).
+  - The fields of the Traces, Markers and Measure keys parse text the same way and apply on Enter or on leaving the
+    field. A setting the server refuses goes back to the last accepted one, its reason shown.
   - A value is sent on Enter or when the control loses focus; the control shows the read-back value — the `device.values`
     event that precedes the response (doc/protocol.md) — and beside it the outcome of the write: a `coerced` outcome
     shows the value the device applied (`coerced to 12.35 kHz`, the read-only form), a `rejected` outcome
@@ -143,8 +148,10 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   its tooltip names the device. A frame's `input_warning` (doc/protocol.md#binary-frames,
   [measurement](measurement.md#input-warning)) shows an amber `INPUT` badge (`near`) or a red `INPUT MAX` badge (`over`)
   beside `OVLD` with the same 1 s hold, its tooltip carrying the level and the maximum. Beside them a `PASS` (green) or
-  `FAIL` (red) badge while the newest frame's `measure` header carries `limits` (doc/protocol.md#layer-2), its tooltip
-  naming the failing lines and their worst margins, and a second one for `ripple` naming the failing bands and their
+  `FAIL` (red) badge while the newest frame's `measure` header carries `limits` (doc/protocol.md#layer-2), a grey
+  `NOT EVALUATED` one when a line was skipped and none failed, its tooltip
+  naming the failing lines and their worst margins, or why a line was skipped (also shown under the line in the Measure
+  key), and a second one for `ripple` naming the failing bands and their
   measured ripple (doc/measurement.md#ripple-limits); the badges show the newest frame's verdicts, without a hold, and
   each is hidden while the stream holds no limit line or no ripple table. A third one, amber `GATED`, shows while the
   newest frame's `measure` header carries `time_gate` (doc/protocol.md#layer-2), its tooltip naming the gate's two edges
@@ -290,7 +297,9 @@ Nothing is device-specific: it works on every trace stream.
   it. The device's sections carry the device's TRACE menu parameters as device controls (writes, needing control): its
   trace mode (`trace[n].mode`), detector (`spectrum.detector` per channel — the stream's `detector` for `trace[1]`),
   sweep count (`trace[n].average_count`) and enable switch (`spectrum.trace_enabled`, the channels but `trace[1]`,
-  which is always delivered). A server section carries the layer-2 settings: the mode (Clear/write, Average + count,
+  which is always delivered). A device trace that is off delivers no channel and has no section; its enable switch
+  stands above **+ Add trace**. The device's trace parameters of a stream without trace channels (a VNA's sweep average
+  count) are in the Sweep chip. A server section carries the layer-2 settings: the mode (Clear/write, Average + count,
   Max hold, Min hold, View), the source (the stream's channels; the stream's first channel while the setting names none) and the math — None, `Ta − Tb`, `Ta + Tb` (power) or
   `Ta − MEMn` with its slot — and a **→ MEM** button that stores the trace into the first memory slot that holds none.
   **+ Add trace** adds a server trace at the lowest free number, up to T6 in total; with none added the chip shows the
@@ -493,7 +502,9 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
 - **Session store** (`lib/session.svelte.ts`): one `DeviceSession` per open device (created in an `$effect.root`, so no
   effect's teardown freezes its derived state) holds its schema, values, control,
   busy state, operations and frames; every tile and the device's card share it through a `SessionPool`, so
-  the device is watched once (`device.watch` on the first panel, `device.unwatch` one tick after the last one lets go).
+  the device is watched once (`device.watch` on the first panel). A session stays for the life of the page and the
+  page never unwatches, so the server keeps the client's Layer 2 settings and memory slots while the user is elsewhere.
+  Frames are asked for only while a tile draws the device; a card without one gets the values alone.
   A session whose device closed and opened again under the same id starts over, without the Layer 2 settings and
   memory slots the server dropped.
 - **Views** (`lib/views.ts`, components bound in `src/view_components.ts`): a view has an id, a label and
@@ -519,7 +530,9 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   scheme segment (Auto, Light, Dark), the layout presets and the layout actions ("Save as default for this kind", "Reset", "Export",
   "Import", the notice of one) — then one card per open device, also one no tile of the tab shows, in the server's list
   order, and a card with only its name and an Open button for an address the tab names that is not open. The open devices
-  are read again each time the panel opens. Nothing is device-specific: the chips and the buttons
+  are read again each time the panel opens. Open devices have
+  different colours (up to six), and a card and a tile header show a red `output on` mark while a parameter tagged
+  `generator.output` is true. Nothing is device-specific: the chips and the buttons
   come from the schema and its tags. The card column scrolls on its own
   when the cards need more room than the screen has, so the page itself never scrolls.
 - **Tiles**: every tile is a view only. Its header (a tile whose device is not open has a

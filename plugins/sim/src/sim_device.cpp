@@ -57,7 +57,11 @@ std::vector<Found> SimDriver::discover(DiscoveryContext const &context) {
                            Found{.address = "sim:vna", .label = "Simulated network analyzer", .serial = "sim-vna-1", .in_use = in_use("vna")}};
   // The calibration module is listed only where it is asked for.
   if(in_use("ecal") || std::ranges::any_of(context.configured, [](auto const &address) { return address.starts_with("sim:ecal"); })) {
-    found.push_back(Found{.address = "sim:ecal", .label = "Simulated calibration module", .serial = "sim-ecal-1", .in_use = in_use("ecal")});
+    found.push_back(Found{.address = "sim:ecal",
+                          .label = "Simulated calibration module",
+                          .serial = "sim-ecal-1",
+                          .in_use = in_use("ecal"),
+                          .role = "calibration_module"});
   }
   // A configured sim:vna behind the module is that VNA, so it has its serial.
   for(auto const &address : context.configured) {

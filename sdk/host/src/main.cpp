@@ -167,7 +167,7 @@ device::DiscoveryContext context_from_json(json const &from) {
 json found_to_json(std::vector<device::Found> const &found) {
   json list = json::array();
   for(auto const &item : found) {
-    list.push_back({{"address", item.address}, {"label", item.label}, {"serial", item.serial}, {"in_use", item.in_use}});
+    list.push_back({{"address", item.address}, {"label", item.label}, {"serial", item.serial}, {"in_use", item.in_use}, {"role", item.role}});
   }
   return list;
 }

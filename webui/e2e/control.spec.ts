@@ -39,7 +39,7 @@ test("two tiles of one device: take control from the card, write RBW there, both
   await scope.getByRole("button", { name: "Take control" }).click();
   await expect(scope.getByRole("button", { name: "Release control" })).toBeVisible();
   await expect(page.locator("section.tile .in-control")).toHaveCount(2);
-  await writeRbw(page, "sim:analyzer", "3000");
+  await writeRbw(page, "sim:analyzer", "3000 Hz");
   await expect.poll(() => boxOf(page, "RBW", scope)).toEqual({ value: "3", unit: "kHz" });
   await tiles(page).nth(0).click();
   await showRail(page); // the tile press hid the rail again
@@ -76,7 +76,7 @@ test("a mixed tab: the ring follows the focused tile and control stays on its ca
     await expect(tiles(page).nth(1).locator(".in-control")).toHaveCount(1);
     await expect(tiles(page).nth(0).locator(".in-control")).toHaveCount(0);
     const before = await rbwOf(page, first);
-    await writeRbw(page, "sim:analyzer?seed=3", "3000");
+    await writeRbw(page, "sim:analyzer?seed=3", "3000 Hz");
     await expect.poll(() => boxOf(page, "RBW", card(page, "sim:analyzer?seed=3"))).toEqual({ value: "3", unit: "kHz" });
     await expect.poll(() => rbwOf(page, second)).toBe(3000);
     expect(await rbwOf(page, first)).toBe(before);

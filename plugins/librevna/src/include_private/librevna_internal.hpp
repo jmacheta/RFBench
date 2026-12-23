@@ -36,7 +36,6 @@ using WallTime = std::chrono::system_clock::time_point;
 constexpr std::chrono::milliseconds slice{10};               // the longest sleep without a stop check
 constexpr std::chrono::milliseconds link_slice{20};          // the longest a single read of the link waits
 constexpr std::chrono::milliseconds progress_interval{250};  // between two progress reports of a cycle
-constexpr std::chrono::milliseconds command_limit{5000};     // how long a command's Ack may take
 constexpr std::chrono::milliseconds read_pass_limit{50};     // the read pass of an acquire with nothing to do
 constexpr std::chrono::milliseconds observation_window{100}; // the passive look at open
 constexpr std::int64_t analyzer_points = 1001;               // the analyzer's default point count (GUI librevnadriver.cpp:556)

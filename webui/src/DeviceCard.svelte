@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, onDestroy } from "svelte";
+  import { getContext } from "svelte";
   import CalibrationDialog from "./CalibrationDialog.svelte";
   import MarkersControls from "./MarkersControls.svelte";
   import MeasureControls from "./MeasureControls.svelte";
@@ -40,7 +40,6 @@
   // svelte-ignore state_referenced_locally
   const heldId = deviceId;
   const session = pool.acquire(heldId);
-  onDestroy(() => pool.release(heldId));
 
   let cardEl = $state<HTMLElement | null>(null);
   // The Traces, Markers and Measure chips of layer 2, for a schema with a trace stream.
@@ -125,7 +124,7 @@
           {session.calibrating ? "calibrating…" : chip.label}
         </button>
       {:else}
-        <span class="chip" class:cal={chip.cal} title={chip.title}>{chip.label}</span>
+        <span class="chip" class:cal={chip.cal} class:warn={chip.warn} title={chip.title}>{chip.label}</span>
       {/if}
     {/each}
     <span class="spacer"></span>
@@ -310,6 +309,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 100%;
+  }
+  .chip.warn {
+    background: #b3261e;
+    color: #fff;
   }
   .chip.cal {
     background: var(--accent);

@@ -186,3 +186,12 @@ describe("the chips of every plugin's schema", () => {
     expect(chip("setup")?.parameterIds).toEqual(["mode", "spur_removal", "battery", "status", "avoid", "ultra"]);
   });
 });
+describe("trace parameters of a stream without trace channels", () => {
+  it("puts a VNA's sweep average count in the Sweep chip", () => {
+    const schema = {
+      parameters: [{ id: "trace[1].average_count", type: "integer", tag: "spectrum.average_count" }],
+      streams: [{ id: "s_parameters", channels: ["s11", "s21"] }],
+    } as unknown as SchemaJson;
+    expect(chips(schema).find((chip) => chip.id === "sweep")?.parameterIds).toEqual(["trace[1].average_count"]);
+  });
+});

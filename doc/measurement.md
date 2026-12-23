@@ -543,7 +543,7 @@ UI shows it in its Measure chip and the readout corner.
 
 **The zero-span measurements.** `burst`, `gate` and `am` read a zero-span frame — the frame's `x` is in `s`, the level
 at the center frequency against time ([device model](device_model.md) §6 "Zero span"); any other frame carries
-`not a zero span` and no result. Their envelope is the level filtered by the RBW and read by the channel's detector, so
+`not a zero span` and no result, and every other measurement of a zero-span frame carries `not a spectrum` and no result. Their envelope is the level filtered by the RBW and read by the channel's detector, so
 a rise or fall faster than about 1/RBW is not resolved; a burst result whose measured rise or fall is faster than about
 1/RBW carries the caveat `the envelope is the level filtered by the RBW and read by the channel's detector; rise and
 fall faster than about 1/RBW are not resolved` as its last warning, after any reason.
@@ -702,9 +702,10 @@ extrapolation; a point outside is not evaluated. The margin is `line − level` 
 line fails where the margin is negative. A non-finite level takes no part, the exception being `swr` at |Γ| ≥ 1 whose
 +∞ takes part and fails the upper line ([Units and formats](#limit-lines)). Per line the result carries: pass/fail, the
 worst — smallest — margin and its x, and the failing x ranges: the runs of consecutive failing points merged into
-`[start, end]` pairs, capped at 32 ranges. The overall verdict passes when every evaluated line passes; a line that is
+`[start, end]` pairs, capped at 32 ranges. The overall verdict fails when an evaluated line fails and passes when every
+line is evaluated and passes; otherwise the report carries no verdict. A line that is
 skipped — its unit or reference it does not hold, its trace delivering no channel, or its x range holding no trace
-point — carries a reason and no verdict, and takes no part in it.
+point — carries a reason and no verdict.
 
 **Units and formats.** An absolute line on a real channel is compared only when its unit equals the target channel's
 unit; a trace in another unit skips the line with a reason, never comparing silently. A line on a complex channel (an
@@ -758,8 +759,8 @@ values of the points whose x lies inside `[f1, f2]`, inclusive; a non-finite val
 measured ripple is at or below `max`; a band with no point carries the reason `the band holds no points` and no verdict.
 A table whose trace delivers no channel carries `the table's trace delivers no channel`, and a table none of whose
 bands holds a point carries `no band holds a point`; both carry no verdict.
-A table is evaluated when at least one of its bands is, and passes when all its evaluated bands pass; the report passes
-when every evaluated table passes. On a real channel a table measures the channel's values in the channel's unit, and a
+A table is evaluated when at least one of its bands is, and passes when all its evaluated bands pass; the report fails
+when an evaluated table fails, passes when every table is evaluated and passes, and otherwise carries no verdict. On a real channel a table measures the channel's values in the channel's unit, and a
 table whose format is no `logmag` there skips with `the format needs a complex channel`, as a limit line does.
 
 The results travel in the frame's `measure` header as `ripple` (doc/protocol.md#layer-2); the web UI shows them in the

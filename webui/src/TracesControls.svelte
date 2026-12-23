@@ -2,6 +2,7 @@
   import { isImage } from "./lib/spectral2d";
   import { commaNumber, formatSI, parseQuantity } from "./lib/format";
   import {
+    offTraceSwitches,
     detectorParameter,
     distanceOfSeconds,
     memorySummary,
@@ -52,6 +53,7 @@
     }
     return out;
   });
+  const offSwitches = $derived(offTraceSwitches(schema, channels));
   // The memory slots, in slot order: every slot is a section, the empty ones reading "empty".
   const memories = $derived(memory_slots);
   // The open sections of this chip; the state lives here, not in the settings.
@@ -215,13 +217,13 @@
 
   /** Commits the smoothing box on Enter: a percentage of the span with a decimal comma, the server refusing one outside 0–100. */
   function commitSmoothing(input: HTMLInputElement): void {
-    const value = Number(input.value.replaceAll(",", "."));
-    if (!Number.isFinite(value)) {
+    const parsed = parseQuantity(input.value, "%");
+    if (!parsed.ok) {
       writeError = "Smoothing is not a number";
       return;
     }
     writeError = "";
-    void measure.update(stream, { smoothing: value });
+    void measure.update(stream, { smoothing: parsed.value });
   }
 
   // The FFT settings of a spectrum the server computes from IQ; absent fields are the server's defaults.
@@ -240,7 +242,7 @@
       updateSpectrum({ rbw: 0 });
       return;
     }
-    const parsed = parseQuantity(input.value, "Hz");
+    const parsed = parseQuantity(input.value, "Hz", formatSI(fft.rbw ?? 0, "Hz").unit);
     if (!parsed.ok) {
       writeError = parsed.reason;
       return;
@@ -252,16 +254,16 @@
   /** Commits the delay aperture box on Enter, in the selected unit; an Hz text may carry an SI prefix. An unparseable one shows as an alert. */
   function commitDelay(input: HTMLInputElement): void {
     if (delayUnit !== "hz") {
-      const value = Number(input.value.replaceAll(",", "."));
-      if (!Number.isFinite(value)) {
+      const points = parseQuantity(input.value, "");
+      if (!points.ok) {
         writeError = "Delay aperture is not a number";
         return;
       }
       writeError = "";
-      void measure.update(stream, { delay_aperture: value, delay_aperture_unit: delayUnit });
+      void measure.update(stream, { delay_aperture: points.value, delay_aperture_unit: delayUnit });
       return;
     }
-    const parsed = parseQuantity(input.value, "Hz");
+    const parsed = parseQuantity(input.value, "Hz", formatSI(delayValue, "Hz").unit);
     if (!parsed.ok) {
       writeError = parsed.reason;
       return;
@@ -304,18 +306,16 @@
    *
    * @return the seconds, undefined for an empty box, or why the text is no quantity
    */
-  function parseTimeBox(input: HTMLInputElement): { ok: true; value: number | undefined } | { ok: false; reason: string } {
+  function parseTimeBox(input: HTMLInputElement, held: number | undefined): { ok: true; value: number | undefined } | { ok: false; reason: string } {
     if (input.value.trim() === "") {
       return { ok: true, value: undefined };
     }
     if (boxRule.unit === "s") {
-      const parsed = parseQuantity(input.value, "s");
+      const parsed = parseQuantity(input.value, "s", boxUnit(held) || "s");
       return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, reason: parsed.reason };
     }
-    const distance = Number(input.value.replaceAll(",", ".").replaceAll("−", "-"));
-    return Number.isFinite(distance)
-      ? { ok: true, value: secondsOfDistance(distance, time.velocity_factor, boxRule.reflection) }
-      : { ok: false, reason: "not a number" };
+    const distance = parseQuantity(input.value, "m");
+    return distance.ok ? { ok: true, value: secondsOfDistance(distance.value, time.velocity_factor, boxRule.reflection) } : distance;
   }
 
   /** The Data section's summary of the time domain: its mode, and the gate's interval when it is on. */
@@ -380,7 +380,7 @@
 
   /** Commits the time grid's start or stop box on Enter; an empty box leaves the field unset; the box shows the committed value back. */
   function commitTimeEdge(input: HTMLInputElement, edge: "start" | "stop"): void {
-    const parsed = parseTimeBox(input);
+    const parsed = parseTimeBox(input, time[edge] ?? (edge === "start" ? timeGrid?.lo : timeGrid?.hi));
     if (!parsed.ok) {
       writeError = parsed.reason;
       return;
@@ -396,7 +396,7 @@
 
   /** Commits a gate edge box on Enter; an empty box reads as 0; the box shows the committed value back. */
   function commitGateEdge(input: HTMLInputElement, edge: "start" | "stop"): void {
-    const parsed = parseTimeBox(input);
+    const parsed = parseTimeBox(input, gate[edge]);
     if (!parsed.ok) {
       writeError = parsed.reason;
       return;
@@ -437,12 +437,12 @@
 
   /** Commits one plain number box on Enter: a decimal-comma number, then `apply` with it; U+2212 re-commits too. */
   function commitNumber(input: HTMLInputElement, label: string, apply: (value: number) => void): void {
-    const value = Number(input.value.replaceAll(",", ".").replaceAll("−", "-"));
-    if (!Number.isFinite(value)) {
+    const parsed = parseQuantity(input.value, "");
+    if (!parsed.ok) {
       writeError = `${label} is not a number`;
       return;
     }
-    apply(value);
+    apply(parsed.value);
   }
 
   /** The four selects of the group: their text is one of the field's choices, so the cast is safe. */
@@ -491,11 +491,7 @@
           title="Noise bandwidth of one bin; empty: 4096 points over the sample rate"
           placeholder="Auto"
           value={fft.rbw ? `${formatSI(fft.rbw, "Hz").mantissa} ${formatSI(fft.rbw, "Hz").unit}` : ""}
-          onkeydown={(event) => {
-            if (event.key === "Enter") {
-              commitRbw(event.currentTarget);
-            }
-          }}
+          onchange={(event) => commitRbw(event.currentTarget)}
         />
         <span class="unitcol"></span>
         <div class="lab"><label for={`${session.deviceId}-fft-window`}>Window</label></div>
@@ -563,11 +559,7 @@
               aria-label="Smoothing"
               title="Moving average over this share of the span; 0 switches it off"
               value={commaNumber(smoothing)}
-              onkeydown={(event) => {
-                if (event.key === "Enter") {
-                  commitSmoothing(event.currentTarget);
-                }
-              }}
+              onchange={(event) => commitSmoothing(event.currentTarget)}
             />
             <span class="unitcol">%</span>
             <div class="lab"><label for={`${session.deviceId}-data-delay`}>Delay</label></div>
@@ -579,11 +571,7 @@
               aria-label="Delay aperture"
               title="The group delay aperture: points either side, or a frequency span"
               value={apertureText()}
-              onkeydown={(event) => {
-                if (event.key === "Enter") {
-                  commitDelay(event.currentTarget);
-                }
-              }}
+              onchange={(event) => commitDelay(event.currentTarget)}
             />
             <span class="unitcol">
               <select
@@ -632,11 +620,7 @@
                   id={`${session.deviceId}-data-time-beta`}
                   aria-label="Kaiser beta"
                   value={commaNumber(time.kaiser_beta)}
-                  onkeydown={(event) => {
-                    if (event.key === "Enter") {
-                      commitNumber(event.currentTarget, "Kaiser β", (value) => commitTime({ kaiser_beta: value }));
-                    }
-                  }}
+                  onchange={(event) => commitNumber(event.currentTarget, "Kaiser β", (value) => commitTime({ kaiser_beta: value }))}
                 />
                 <span class="unitcol"></span>
               {/if}
@@ -650,11 +634,7 @@
                 title="The time grid's low edge; empty reads as 0"
                 placeholder={placeholderText(timeGrid?.lo)}
                 value={boxText(time.start)}
-                onkeydown={(event) => {
-                  if (event.key === "Enter") {
-                    commitTimeEdge(event.currentTarget, "start");
-                  }
-                }}
+                onchange={(event) => commitTimeEdge(event.currentTarget, "start")}
               />
               <span class="unitcol">{boxUnit(time.start)}</span>
               <div class="lab"><label for={`${session.deviceId}-data-time-stop`}>Time stop</label></div>
@@ -667,11 +647,7 @@
                 title="The time grid's high edge; empty reads as the alias-free range"
                 placeholder={placeholderText(timeGrid?.hi)}
                 value={boxText(time.stop)}
-                onkeydown={(event) => {
-                  if (event.key === "Enter") {
-                    commitTimeEdge(event.currentTarget, "stop");
-                  }
-                }}
+                onchange={(event) => commitTimeEdge(event.currentTarget, "stop")}
               />
               <span class="unitcol">{boxUnit(time.stop)}</span>
               <div class="lab"><label for={`${session.deviceId}-data-time-points`}>Points</label></div>
@@ -683,11 +659,7 @@
                 aria-label="Time domain points"
                 title="The time grid's point count, 2–10001"
                 value={commaNumber(time.points)}
-                onkeydown={(event) => {
-                  if (event.key === "Enter") {
-                    commitNumber(event.currentTarget, "Points", (value) => commitTime({ points: value }));
-                  }
-                }}
+                onchange={(event) => commitNumber(event.currentTarget, "Points", (value) => commitTime({ points: value }))}
               />
               <span class="unitcol"></span>
               <div class="lab"><label for={`${session.deviceId}-data-time-vf`}>Velocity factor</label></div>
@@ -699,11 +671,7 @@
                 aria-label="Velocity factor"
                 title="The cable's velocity factor, above 0 and at most 1, for the distance"
                 value={commaNumber(time.velocity_factor)}
-                onkeydown={(event) => {
-                  if (event.key === "Enter") {
-                    commitNumber(event.currentTarget, "Velocity factor", (value) => commitTime({ velocity_factor: value }));
-                  }
-                }}
+                onchange={(event) => commitNumber(event.currentTarget, "Velocity factor", (value) => commitTime({ velocity_factor: value }))}
               />
               <span class="unitcol"></span>
               <div class="lab"><label for={`${session.deviceId}-data-time-dtf`}>DTF threshold</label></div>
@@ -715,11 +683,7 @@
                 aria-label="Distance to fault threshold"
                 title="A band-pass peak above this level, dB re full reflection, is listed as a fault"
                 value={commaNumber(time.dtf_threshold)}
-                onkeydown={(event) => {
-                  if (event.key === "Enter") {
-                    commitNumber(event.currentTarget, "DTF threshold", (value) => commitTime({ dtf_threshold: value }));
-                  }
-                }}
+                onchange={(event) => commitNumber(event.currentTarget, "DTF threshold", (value) => commitTime({ dtf_threshold: value }))}
               />
               <span class="unitcol">dB</span>
               <div class="lab"><label for={`${session.deviceId}-data-time-gate`}>Gate</label></div>
@@ -741,11 +705,7 @@
                   id={`${session.deviceId}-data-gate-start`}
                   aria-label="Time gate start"
                   value={boxText(gate.start)}
-                  onkeydown={(event) => {
-                    if (event.key === "Enter") {
-                      commitGateEdge(event.currentTarget, "start");
-                    }
-                  }}
+                  onchange={(event) => commitGateEdge(event.currentTarget, "start")}
                 />
                 <span class="unitcol">{boxUnit(gate.start)}</span>
                 <div class="lab"><label for={`${session.deviceId}-data-gate-stop`}>Gate stop</label></div>
@@ -756,11 +716,7 @@
                   id={`${session.deviceId}-data-gate-stop`}
                   aria-label="Time gate stop"
                   value={boxText(gate.stop)}
-                  onkeydown={(event) => {
-                    if (event.key === "Enter") {
-                      commitGateEdge(event.currentTarget, "stop");
-                    }
-                  }}
+                  onchange={(event) => commitGateEdge(event.currentTarget, "stop")}
                 />
                 <span class="unitcol">{boxUnit(gate.stop)}</span>
                 <div class="lab"><label for={`${session.deviceId}-data-gate-shape`}>Gate shape</label></div>
@@ -875,11 +831,7 @@
                   value={String((session.values[count.id] as number) ?? 10)}
                   disabled={!session.hasControl}
                   title={session.hasControl ? undefined : "Take control to write the device"}
-                  onkeydown={(event) => {
-                    if (event.key === "Enter") {
-                      void write(count, Number(event.currentTarget.value));
-                    }
-                  }}
+                  onchange={(event) => commitNumber(event.currentTarget, "Sweep count", (value) => void write(count, value))}
                 />
                 <span class="unitcol"></span>
               {/if}
@@ -921,11 +873,7 @@
                   id={`${session.deviceId}-trace-${trace.id}-count`}
                   aria-label={`Average count of trace ${trace.id}`}
                   value={String(trace.count ?? 10)}
-                  onkeydown={(event) => {
-                    if (event.key === "Enter") {
-                      void measure.updateTrace(stream, trace.id, { count: Math.round(Number(event.currentTarget.value)) });
-                    }
-                  }}
+                  onchange={(event) => commitNumber(event.currentTarget, "Average count", (value) => void measure.updateTrace(stream, trace.id, { count: Math.round(value) }))}
                 />
                 <span class="unitcol"></span>
               {/if}
@@ -1004,6 +952,24 @@
       {/if}
     </div>
   {/each}
+  {#if offSwitches.length > 0}
+    <div class="pgrid">
+      {#each offSwitches as enable (enable.id)}
+        <div class="lab"><label for={`${session.deviceId}-off-${enable.id}`}>{enable.label || enable.id}</label></div>
+        <input
+          type="checkbox"
+          class="switch"
+          id={`${session.deviceId}-off-${enable.id}`}
+          aria-label={enable.label || enable.id}
+          checked={session.values[enable.id] === true}
+          disabled={!session.hasControl}
+          title={session.hasControl ? undefined : "Take control to write the device"}
+          onchange={(event) => void write(enable, event.currentTarget.checked)}
+        />
+        <span class="unitcol"></span>
+      {/each}
+    </div>
+  {/if}
   <div class="bar">
     <button aria-label="Add trace" title="Adds a trace computed in the server (layer 2), up to T6 in total" disabled={sections.length >= 6} onclick={() => measure.addServerTrace(stream)}>
       + Add trace

@@ -9,6 +9,8 @@ export interface TileOps {
   canClose: boolean;
   /** The session id of the tile's device in this server run; null when the device is not open. */
   sessionId: string | null;
+  /** Why the server closed the tile's device, "" when it did not. */
+  closedReason: string;
   devices: { id: string; address: string; name: string }[];
   onFocus: () => void;
   onPatch: (patch: Partial<Omit<Tile, "t" | "id">>) => void;

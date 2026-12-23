@@ -261,6 +261,11 @@ std::optional<std::string> claimed_serial() {
   return claim().serial;
 }
 
+bool disconnect_pending() {
+  std::scoped_lock const lock{claim().mutex};
+  return claim().serial.has_value() && claim().phase == Phase::disconnecting;
+}
+
 bool wait_until_released(std::chrono::milliseconds timeout) {
   Claim &claim_state = claim();
   std::unique_lock lock{claim_state.mutex};

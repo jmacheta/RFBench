@@ -288,6 +288,20 @@ TEST_F(Server, DiscoverListsTheSimAnalyzer) {
   EXPECT_TRUE(found);
 }
 
+TEST_F(Server, DiscoverGivesACalibrationModuleItsRole) {
+  ClientId const client = hello();
+  ASSERT_FALSE(open_device(client, "sim:ecal").empty()); // the sim lists the module while it is open
+  manager->request(client, request(2, "devices.discover"));
+  auto const answer = wait_answer(*manager, client, 2);
+  ASSERT_TRUE(answer.has_value());
+  std::map<std::string, std::string> roles;
+  for(auto const &device : (*answer)["result"]["devices"]) {
+    roles[device["address"].get<std::string>()] = device.value("role", "");
+  }
+  EXPECT_EQ(roles["sim:ecal"], "calibration_module");
+  EXPECT_EQ(roles["sim:analyzer"], "");
+}
+
 TEST_F(Server, DiscoverOrderIsSortedAndStable) {
   ClientId const client = hello();
   std::vector<std::vector<std::string>> rounds;
@@ -1419,6 +1433,17 @@ TEST_F(Server, LimitLinesReachTheFrameHeaderWithTheirVerdicts) {
   });
   ASSERT_TRUE(passing.has_value());
   EXPECT_NEAR((*passing)["measure"]["limits"]["lines"][0]["worst_margin"].get<double>(), 10.0, 3.0);
+  // A line in a unit the trace does not have is skipped: the report is neither passed nor failed.
+  auto other = limit_params(-30.0);
+  other["unit"] = "dBuV";
+  manager->request(client, request(52, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"limits", nlohmann::json::array({other})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 52).has_value());
+  auto const skipped = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("limits") &&
+           !head["measure"]["limits"]["lines"][0]["reason"].get<std::string>().empty();
+  });
+  ASSERT_TRUE(skipped.has_value());
+  EXPECT_FALSE((*skipped)["measure"]["limits"].contains("passed"));
 }
 
 TEST_F(Server, LimitImportParsesCsvAndExportReturnsTheLine) {
@@ -2786,7 +2811,8 @@ TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
   std::filesystem::remove(log_file, ignored);
   rfbench::server::logging::start(rfbench::device::Level::info, log_file);
 
-  DeviceManager manager{std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{}};
+  DeviceManager manager{
+      std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{}, {}, {}, std::chrono::milliseconds(200)};
   ClientId const client = manager.connect();
   manager.request(client, {{"id", 1}, {"method", "hello"}, {"params", {{"client", "test"}, {"protocol", 1}}}});
   ASSERT_TRUE(wait_answer(manager, client, 1).has_value());
@@ -2798,7 +2824,7 @@ TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
   manager.request(client, {{"id", 3}, {"method", "device.watch"}, {"params", {{"device", device}}}});
   ASSERT_TRUE(wait_answer(manager, client, 3).has_value());
 
-  std::this_thread::sleep_for(std::chrono::seconds(11));
+  std::this_thread::sleep_for(std::chrono::seconds(1));
 
   manager.request(client, {{"id", 4}, {"method", "device.close"}, {"params", {{"device", device}}}});
   EXPECT_TRUE(wait_answer(manager, client, 4).has_value());

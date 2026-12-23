@@ -1,6 +1,6 @@
 <script lang="ts">
   import { isImage } from "./lib/spectral2d";
-  import { formatParts, formatSI, parseQuantity } from "./lib/format";
+  import { commaNumber, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
   import {
     defaultMeasurement,
@@ -117,20 +117,19 @@
     if (value === undefined) {
       return "";
     }
-    return field.unit === "hz" || field.unit === "s" || field.unit === "m"
-      ? formatSI(value, fieldSiUnit(field)).mantissa
-      : String(value);
+    return field.unit === "hz" || field.unit === "s" ? formatSI(value, fieldSiUnit(field)).mantissa : commaNumber(value);
   }
 
   /** One settings field's unit column: the SI unit of its value, or its kind's unit. */
   function fieldUnit(field: MeasurementField): string {
     switch (field.unit) {
       case "hz":
-      case "s":
-      case "m": {
+      case "s": {
         const value = fieldValue(field);
         return value === undefined ? fieldSiUnit(field) : formatSI(value, fieldSiUnit(field)).unit;
       }
+      case "m":
+        return "m";
       case "percent":
         return "%";
       case "db":
@@ -155,19 +154,14 @@
         fieldError = `${field.label} is not a number`;
         return;
       }
-    } else if (field.unit === "hz" || field.unit === "s") {
-      const parsed = parseQuantity(text, fieldSiUnit(field));
+    } else {
+      const shown = fieldUnit(field);
+      const parsed = parseQuantity(text, field.unit === "hz" || field.unit === "s" ? fieldSiUnit(field) : shown, shown);
       if (!parsed.ok) {
         fieldError = parsed.reason;
         return;
       }
       value = parsed.value;
-    } else {
-      value = Number(text);
-      if (!Number.isFinite(value)) {
-        fieldError = `${field.label} is not a number`;
-        return;
-      }
     }
     const next: MeasurementSetting = { ...held };
     if (value === undefined) {
@@ -213,7 +207,8 @@
     if (held === undefined) {
       return;
     }
-    const parsed = parseQuantity(text, edgeUnit);
+    const band = held.adjacent?.[index];
+    const parsed = parseQuantity(text, edgeUnit, band === undefined ? edgeUnit : formatSI(band[which], edgeUnit).unit);
     if (!parsed.ok) {
       fieldError = parsed.reason;
       return;
@@ -256,7 +251,7 @@
     fieldError = "";
     let value: number;
     if (which === "x") {
-      const parsed = parseQuantity(input.value, pointUnit);
+      const parsed = parseQuantity(input.value, pointUnit, xParts(line.points[index].x).unit);
       if (!parsed.ok) {
         fieldError = parsed.reason;
         return;
@@ -264,7 +259,7 @@
       value = parsed.value;
       input.value = xParts(value).mantissa;
     } else {
-      const parsed = parseQuantity(input.value, line.unit);
+      const parsed = parseQuantity(input.value, line.unit, unitParts(line.unit, line.points[index].y).unit);
       if (!parsed.ok) {
         fieldError = parsed.reason;
         return;
@@ -298,7 +293,8 @@
   function commitFactor(index: number, point: number, column: 0 | 1, input: HTMLInputElement): void {
     fieldError = "";
     const unit = column === 0 ? "Hz" : "dB";
-    const parsed = parseQuantity(input.value, unit);
+    const held = transducers[index]?.points[point]?.[column] ?? 0;
+    const parsed = parseQuantity(input.value, unit, unitParts(unit, held).unit);
     if (!parsed.ok) {
       fieldError = parsed.reason;
       return;
@@ -342,7 +338,8 @@
 
   function commitExtension(port: 1 | 2, key: (typeof extension_fields)[number]["key"], unit: string, input: HTMLInputElement): void {
     fieldError = "";
-    const parsed = parseQuantity(input.value, unit);
+    const held = extension.ports[port - 1][key] ?? (key === "loss_hz" ? 1e9 : 0);
+    const parsed = parseQuantity(input.value, unit, unit === "dB" ? unit : formatSI(held, unit).unit);
     if (!parsed.ok) {
       fieldError = parsed.reason;
       return;
@@ -353,8 +350,10 @@
   /** The length and the velocity factor are another way to enter the delay; a length is one way. */
   function commitLength(port: 1 | 2, length: string, factor: string): void {
     fieldError = "";
-    const metres = Number(length.replace(",", "."));
-    const vf = Number(factor.replace(",", "."));
+    const parsedLength = parseQuantity(length, "m");
+    const parsedFactor = parseQuantity(factor, "");
+    const metres = parsedLength.ok ? parsedLength.value : NaN;
+    const vf = parsedFactor.ok ? parsedFactor.value : NaN;
     if (!Number.isFinite(metres) || !(vf > 0 && vf <= 1)) {
       fieldError = "a length is a number in m and a velocity factor above 0 and at most 1";
       return;
@@ -419,7 +418,7 @@
     fieldError = "";
     let value: number;
     if (which === "max") {
-      const parsed = parseQuantity(input.value, rippleUnit(table));
+      const parsed = parseQuantity(input.value, rippleUnit(table), unitParts(rippleUnit(table), table.bands[index].max).unit);
       if (!parsed.ok) {
         fieldError = `${table.id}: ${parsed.reason}`;
         return;
@@ -427,7 +426,7 @@
       value = parsed.value;
       input.value = unitParts(rippleUnit(table), value).mantissa;
     } else {
-      const parsed = parseQuantity(input.value, pointUnit);
+      const parsed = parseQuantity(input.value, pointUnit, xParts(table.bands[index][which]).unit);
       if (!parsed.ok) {
         fieldError = parsed.reason;
         return;
@@ -489,11 +488,7 @@
             value={fieldText(field)}
             disabled={chosen.id === "burst" && field.id === "db" && (settings.measurement?.threshold ?? null) !== null}
             placeholder={field.optional === true && (field.unit === "hz" || field.unit === "s") ? "auto" : ""}
-            onkeydown={(event) => {
-              if (event.key === "Enter") {
-                commitField(field, event.currentTarget.value);
-              }
-            }}
+            onchange={(event) => commitField(field, event.currentTarget.value)}
           />
           <span class="unitcol">{fieldUnit(field)}</span>
         {/if}
@@ -508,11 +503,7 @@
             id={`${session.deviceId}-measure-a${index}-offset`}
             aria-label={`A${index + 1} offset of the measurement`}
             value={formatSI(band.offset, edgeUnit).mantissa}
-            onkeydown={(event) => {
-              if (event.key === "Enter") {
-                commitAdjacent(index, "offset", event.currentTarget.value);
-              }
-            }}
+            onchange={(event) => commitAdjacent(index, "offset", event.currentTarget.value)}
           />
           <span class="unitcol">{formatSI(band.offset, edgeUnit).unit}</span>
           <div class="lab ptlab">
@@ -533,11 +524,7 @@
             id={`${session.deviceId}-measure-a${index}-bandwidth`}
             aria-label={`A${index + 1} width of the measurement`}
             value={formatSI(band.bandwidth, edgeUnit).mantissa}
-            onkeydown={(event) => {
-              if (event.key === "Enter") {
-                commitAdjacent(index, "bandwidth", event.currentTarget.value);
-              }
-            }}
+            onchange={(event) => commitAdjacent(index, "bandwidth", event.currentTarget.value)}
           />
           <span class="unitcol">{formatSI(band.bandwidth, edgeUnit).unit}</span>
         {/each}
@@ -602,6 +589,9 @@
                 <button class="trash" aria-label={`Delete ${line.id}`} title="Delete the limit line" onclick={() => measure.removeLimitLine(stream, line.id)}>🗑</button>
               </span>
             </div>
+            {#each header?.limits?.lines.filter((entry) => entry.id === line.id && entry.passed === undefined) ?? [] as verdict (verdict.id)}
+              <p class="message">Not evaluated: {verdict.reason}</p>
+            {/each}
             {#if open}
               <div class="sbody">
                 <div class="pgrid">
@@ -709,11 +699,7 @@
                       id={`${session.deviceId}-${line.id}-x${index}`}
                       aria-label={`${line.id} point ${index + 1} x`}
                       value={xs.mantissa}
-                      onkeydown={(event) => {
-                        if (event.key === "Enter") {
-                          commitPoint(line, index, "x", event.currentTarget);
-                        }
-                      }}
+                      onchange={(event) => commitPoint(line, index, "x", event.currentTarget)}
                     />
                     <span class="unitcol">{xs.unit}</span>
                     <div class="lab ptlab">
@@ -734,11 +720,7 @@
                       id={`${session.deviceId}-${line.id}-y${index}`}
                       aria-label={`${line.id} point ${index + 1} y`}
                       value={ys.mantissa}
-                      onkeydown={(event) => {
-                        if (event.key === "Enter") {
-                          commitPoint(line, index, "y", event.currentTarget);
-                        }
-                      }}
+                      onchange={(event) => commitPoint(line, index, "y", event.currentTarget)}
                     />
                     <span class="unitcol">{ys.unit}</span>
                   {/each}
@@ -809,7 +791,7 @@
                   id={`${session.deviceId}-ext-${port}-${field.key}`}
                   aria-label={`Port ${port} ${field.label}`}
                   value={extensionText(port, field.key, field.unit)}
-                  onkeydown={(event) => event.key === "Enter" && commitExtension(port, field.key, field.unit, event.currentTarget)}
+                  onchange={(event) => commitExtension(port, field.key, field.unit, event.currentTarget)}
                 />
               {/each}
               <div class="lab"><label for={`${session.deviceId}-ext-${port}-length`}>P{port} length (m)</label></div>
@@ -820,7 +802,7 @@
                 id={`${session.deviceId}-ext-${port}-length`}
                 aria-label={`Port ${port} length`}
                 value={String(Number(distanceOfSeconds(delay, vf, false).toPrecision(6)))}
-                onkeydown={(event) => event.key === "Enter" && commitLength(port, event.currentTarget.value, String(vf))}
+                onchange={(event) => commitLength(port, event.currentTarget.value, String(vf))}
               />
               <div class="lab"><label for={`${session.deviceId}-ext-${port}-vf`}>P{port} vel. factor</label></div>
               <input
@@ -965,7 +947,7 @@
                         id={`${session.deviceId}-transducer-${index}-f${at}`}
                         aria-label={`${factor.name} point ${at + 1} frequency`}
                         value={f.mantissa}
-                        onkeydown={(event) => event.key === "Enter" && commitFactor(index, at, 0, event.currentTarget)}
+                        onchange={(event) => commitFactor(index, at, 0, event.currentTarget)}
                       />
                       <span class="unitcol">{f.unit}</span>
                       <div class="lab ptlab">
@@ -986,7 +968,7 @@
                         id={`${session.deviceId}-transducer-${index}-db${at}`}
                         aria-label={`${factor.name} point ${at + 1} factor`}
                         value={String(point[1])}
-                        onkeydown={(event) => event.key === "Enter" && commitFactor(index, at, 1, event.currentTarget)}
+                        onchange={(event) => commitFactor(index, at, 1, event.currentTarget)}
                       />
                       <span class="unitcol">dB</span>
                     {/each}
@@ -1056,6 +1038,9 @@
                 <button class="trash" aria-label={`Delete ${table.id}`} title="Delete the ripple table" onclick={() => removeTable(table.id)}>🗑</button>
               </span>
             </div>
+            {#each header?.ripple?.tables.filter((entry) => entry.id === table.id && entry.passed === undefined) ?? [] as verdict (verdict.id)}
+              <p class="message">Not evaluated: {verdict.reason}</p>
+            {/each}
             {#if openTable}
               <div class="sbody">
                 <div class="pgrid">
@@ -1104,11 +1089,7 @@
                       id={`${session.deviceId}-ripple-${table.id}-f1-${index}`}
                       aria-label={`${table.id} band ${index + 1} f1`}
                       value={f1.mantissa}
-                      onkeydown={(event) => {
-                        if (event.key === "Enter") {
-                          commitBand(table, index, "f1", event.currentTarget);
-                        }
-                      }}
+                      onchange={(event) => commitBand(table, index, "f1", event.currentTarget)}
                     />
                     <span class="unitcol">{f1.unit}</span>
                     <div class="lab"><label for={`${session.deviceId}-ripple-${table.id}-f2-${index}`}>B{index + 1} f2</label></div>
@@ -1119,11 +1100,7 @@
                       id={`${session.deviceId}-ripple-${table.id}-f2-${index}`}
                       aria-label={`${table.id} band ${index + 1} f2`}
                       value={f2.mantissa}
-                      onkeydown={(event) => {
-                        if (event.key === "Enter") {
-                          commitBand(table, index, "f2", event.currentTarget);
-                        }
-                      }}
+                      onchange={(event) => commitBand(table, index, "f2", event.currentTarget)}
                     />
                     <span class="unitcol">{f2.unit}</span>
                     <div class="lab ptlab">
@@ -1144,11 +1121,7 @@
                       id={`${session.deviceId}-ripple-${table.id}-max-${index}`}
                       aria-label={`${table.id} band ${index + 1} max ripple`}
                       value={ms.mantissa}
-                      onkeydown={(event) => {
-                        if (event.key === "Enter") {
-                          commitBand(table, index, "max", event.currentTarget);
-                        }
-                      }}
+                      onchange={(event) => commitBand(table, index, "max", event.currentTarget)}
                     />
                     <span class="unitcol">{ms.unit}</span>
                   {/each}

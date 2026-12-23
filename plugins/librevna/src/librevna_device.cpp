@@ -46,7 +46,7 @@ Result<void> LibreVnaDevice::command(Packet const &packet, device::Sink *sink) {
     if(auto const sent = link->send(packet); !sent.has_value()) {
       return std::unexpected{sent.error()};
     }
-    auto const deadline = steady_now() + command_limit;
+    auto const deadline = steady_now() + options.command_limit;
     while(true) {
       if(stop_requested()) {
         return std::unexpected{stopped()};
@@ -91,7 +91,7 @@ Result<Packet> LibreVnaDevice::request(PacketType type, PacketType data_type, de
         return std::unexpected{resent.error()};
       }
     }
-    auto const deadline = steady_now() + command_limit;
+    auto const deadline = steady_now() + options.command_limit;
     while(true) {
       if(stop_requested()) {
         return std::unexpected{stopped()};
@@ -168,7 +168,7 @@ Result<std::vector<CalPoint>> LibreVnaDevice::read_cal_points(PacketType request
   // The firmware answers the request with the Ack and then one point packet per point, the first naming the count
   // (FW App.cpp:237, Cal.cpp:107); an empty table answers nothing and the deadline ends the collection.
   std::vector<CalPoint> rows;
-  auto const deadline = steady_now() + command_limit;
+  auto const deadline = steady_now() + options.command_limit;
   while(true) {
     if(stop_requested()) {
       return std::unexpected{stopped()};

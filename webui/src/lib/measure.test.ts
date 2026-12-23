@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, defaultMeasurement, deleteMarker, detectorParameter, devTraces, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, mayWrite, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, defaultMeasurement, deleteMarker, detectorParameter, devTraces, offTraceSwitches, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, mayWrite, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -310,6 +310,25 @@ describe("MeasureState", () => {
     await state.update("spectrum", { markers: [{ id: "M2", kind: "x", x: 95e6 }] });
     expect(state.active("spectrum")).toBe("M2");
   });
+  it("takes a refused value back, so later changes are not refused for it", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const client = {
+      on: () => () => undefined,
+      request: (method: string, params: Record<string, unknown>) => {
+        if (method !== "measure.set") {
+          return Promise.resolve({ devices: [] });
+        }
+        sent.push(params);
+        return params.excursion === -1 ? Promise.reject(new Error("excursion is negative")) : Promise.resolve({});
+      },
+    } as unknown as ProtocolClient;
+    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    await state.update("spectrum", { excursion: 9 });
+    await state.update("spectrum", { excursion: -1 });
+    expect(state.error).toBe("excursion is negative");
+    await state.update("spectrum", { markers: addMarker([], "peak") });
+    expect(sent[2].excursion).toBe(9);
+  });
   it("keeps a marker set while the answer to an earlier change is under way", async () => {
     const answers: ((answer: unknown) => void)[] = [];
     const client = {
@@ -551,6 +570,12 @@ describe("device and server trace sections", () => {
     // An SDR's schema carries no trace parameter: it has no device traces, and a channel that is not a trace is none.
     expect(devTraces(null, ["trace[1]"])).toEqual([]);
     expect(devTraces(analyzer, ["i", "q"])).toEqual([]);
+  });
+  it("offers the switch of a device trace that is off, and none where no channel is a trace", () => {
+    const off = { parameters: [{ id: "trace[2].enabled", type: "boolean" }] } as SchemaJson;
+    expect(offTraceSwitches(off, ["trace[1]"]).map((parameter) => parameter.id)).toEqual(["trace[2].enabled"]);
+    expect(offTraceSwitches(off, ["trace[1]", "trace[2]"])).toEqual([]);
+    expect(offTraceSwitches(off, ["i"])).toEqual([]);
   });
   it("takes the detector of trace[1] from the stream and of trace[n] from its own parameter", () => {
     expect(detectorParameter(analyzer, "trace[1]")?.id).toBe("detector");
@@ -1167,5 +1192,12 @@ describe("fixtures", () => {
     const list = [fixture("a", 1), fixture("b", 2), fixture("c", 1)];
     expect(moveFixtureUp(list, 2).map((one) => one.name)).toEqual(["c", "b", "a"]);
     expect(moveFixtureUp(list, 1)).toBe(list);
+  });
+});
+
+describe("a skipped limit line", () => {
+  it("is neither pass nor fail and says why", () => {
+    const report = { lines: [{ id: "L1", name: "", reason: "the line's unit is not the trace's unit" }] };
+    expect(limitTooltip(report)).toBe("L1 not evaluated: the line's unit is not the trace's unit");
   });
 });

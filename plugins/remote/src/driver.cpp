@@ -117,7 +117,8 @@ std::vector<Found> ask(ServerAddress const &server, std::map<std::string, std::s
     found.push_back(Found{.address = std::move(address),
                           .label = text(entry, "label"),
                           .serial = serial.empty() ? std::string{} : server.spec + "-" + serial,
-                          .in_use = in_use != entry.end() && *in_use == true});
+                          .in_use = in_use != entry.end() && *in_use == true,
+                          .role = text(entry, "role")});
   }
   return found;
 }

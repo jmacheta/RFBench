@@ -157,8 +157,8 @@ struct Stream {
   StreamKind kind = StreamKind::trace;
   std::vector<Id> channels; // the channels every frame of the stream carries, in this order
   std::string group;
-  Id source;          // a trace stream the server computes from the `iq` stream of this id; "" for the device's own
-  std::string y_unit; // the unit of the y axis of two-dimensional frames, "s" when the rows are time; "" for one-dimensional frames
+  Id source;               // a trace stream the server computes from the `iq` stream of this id; "" for the device's own
+  std::string y_unit = {}; // the unit of the y axis of two-dimensional frames, "s" when the rows are time; "" for one-dimensional frames
 };
 
 // A box of the panel; parent "" = top level; display order = schema order.
@@ -388,6 +388,7 @@ struct Found {
   std::string label;
   std::string serial;
   bool in_use = false;
+  std::string role = {}; // "calibration_module" for a module a VNA is calibrated with, "" for any other device
 };
 
 // One device family. Its methods run on the server's worker threads; opens of one driver run one at a time, discovers may

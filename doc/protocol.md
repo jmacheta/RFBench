@@ -30,7 +30,7 @@ call was not carried out; a write entry the device refused is not an error but a
 | Method | Params | Result |
 | --- | --- | --- |
 | `hello` | `{"client": "webui", "protocol": 1}` | `{"server": "rfbench <version>", "protocol": 1, "client": "c1", "plugins": ["tinysa", ...]}` |
-| `devices.discover` | `{}` | `{"devices": [{"address", "label", "serial", "in_use", "open": bool}]}` |
+| `devices.discover` | `{}` | `{"devices": [{"address", "label", "serial", "in_use", "open": bool, "role"?}]}`; `role` is `calibration_module` for a module a VNA is calibrated with and absent otherwise |
 | `devices.list` | `{}` | `{"devices": [{"device", "address", "label", "serial", "controller": client id or null}]}` (open devices; `serial` the text `devices.discover` gave, empty when none); both lists are sorted by plugin (the address up to `:`), then `label`, then `address`) |
 | `device.open` | `{"address"}` | `{"device": "<device id>"}`; opening an open address, or another address of a device with the same plugin and serial, returns its id |
 | `device.close` | `{"device"}` | `{}`; controller, or any client when nobody holds control |

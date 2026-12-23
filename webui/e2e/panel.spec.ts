@@ -18,7 +18,7 @@ test("snaps an RBW outside the ladder to the nearest step and the auto switch ma
   await auto.click();
   await expect(rbw).toBeEnabled();
   await expect(rbw).not.toHaveAttribute("readonly");
-  await rbw.fill("4000");
+  await rbw.fill("4000 Hz");
   await rbw.press("Enter");
   // 4 kHz is no ladder step: the field snaps to the nearest one, 3 kHz, and shows it as mantissa and unit column.
   await expect(rbw).toHaveValue("3", { timeout: 10_000 });
@@ -207,7 +207,7 @@ test("a second context sees the first's changes, is read-only and cannot take co
   // A change made by the first context reaches the second within 5 s.
   await openGroup(pageA, "Setup");
   const toneA = pageA.getByLabel("Tone frequency", { exact: true });
-  await toneA.fill("101000000");
+  await toneA.fill("101000000 Hz");
   await toneA.press("Enter");
   await expect(toneA).toHaveValue("101", { timeout: 5000 });
   expect((await boxOf(pageA, "Tone frequency")).unit).toBe("MHz");

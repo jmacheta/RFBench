@@ -107,6 +107,9 @@ void DeviceManager::Impl::finish_discover(std::weak_ptr<Client> const &who, nloh
       auto const held = by_address.find(item.address);
       auto const entry = held != by_address.end() ? held->second.lock() : nullptr;
       listed["open"] = entry != nullptr && !entry->closing;
+      if(!item.role.empty()) {
+        listed["role"] = item.role;
+      }
       devices.push_back(std::move(listed));
     }
   }

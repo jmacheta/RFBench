@@ -2355,6 +2355,15 @@ TEST(Measure, ABurstWhoseLastOnPointSitsBelowTheNinetyPercentPointSearchesTheFal
   EXPECT_GT(measurement.fall_points[1].x, measurement.on_periods[0].end); // the 10 % point in the gap after it
 }
 
+TEST(Measure, ASpectrumMeasurementOnAZeroSpanFrameCarriesNotASpectrum) {
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0.0, .stop = 1.0})};
+  auto const result = processor.process(zero_span({-10.0F, -20.0F, -30.0F}, 2.0), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  EXPECT_FALSE(result->measurement->value.has_value());
+  EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"not a spectrum"});
+}
+
 TEST(Measure, AZeroSpanMeasurementOnASpectrumFrameCarriesNotAZeroSpan) {
   // The burst measurement reads a zero-span frame; an Hz frame carries the reason and no result.
   Processor processor{measured_settings(rfbench::measure::MeasurementSpec{.id = "burst"})};

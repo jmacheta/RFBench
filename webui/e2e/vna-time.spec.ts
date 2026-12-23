@@ -159,14 +159,14 @@ test("the band-pass time domain of a harmonic grid peaks at the DUT's delay and 
   await gate.fill("0");
   await gate.press("Enter");
   const stop = vna.getByLabel("Time gate stop");
-  await stop.fill(String(peak + 20e-9));
+  await stop.fill(`${peak + 20e-9} s`);
   await stop.press("Enter");
   await vna.getByLabel("Time gate shape").selectOption("wide");
   await expect(page.getByTestId("gated-badge").first()).toBeVisible();
   // An invalid gate — its start at its stop — reads the transform's reason on the time view and shows no badge; the
   // valid gate comes back for the pass-band check.
   await tileView(page, "vna_time", "s21");
-  await gate.fill(String(peak + 20e-9));
+  await gate.fill(`${peak + 20e-9} s`);
   await gate.press("Enter");
   await expect(page.getByTestId("gated-badge").first()).toHaveCount(0);
   await expect(tile(page, 1).locator("[data-time-reason]")).toContainText("the gate's stop is not above its start");
@@ -205,7 +205,7 @@ for (const [width, height] of [[1920, 1080], [1366, 768]] as const) {
     await gate.fill("0");
     await gate.press("Enter");
     const stop = vna.getByLabel("Time gate stop");
-    await stop.fill(String(peak + 20e-9));
+    await stop.fill(`${peak + 20e-9} s`);
     await stop.press("Enter");
     await vna.getByLabel("Time gate shape").selectOption("wide");
     await expect(page.getByTestId("gated-badge").first()).toBeVisible();

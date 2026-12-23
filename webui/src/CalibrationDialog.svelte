@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { getContext, onDestroy } from "svelte";
-  import { assignmentProblem, detectedPorts, isModuleAddress, moduleOf, requestPorts, temperatureText, vnaPorts } from "./lib/calibration";
+  import { getContext } from "svelte";
+  import { assignmentProblem, detectedPorts, isModule, moduleOf, requestPorts, temperatureText, vnaPorts } from "./lib/calibration";
   import { downloadBlob } from "./lib/download";
   import { errorMessage, formatQuantity } from "./lib/format";
   import { decodeBytes, encodeFile } from "./lib/measure";
@@ -47,7 +47,7 @@
     const value = tagged("vna.calibration");
     return typeof value === "string" && value !== "None" ? value : "";
   });
-  const stimulusProblem = $derived(stimulus.trim() !== "" && !Number.isFinite(Number(stimulus)) ? "The stimulus level is not a number." : null);
+  const stimulusProblem = $derived(stimulus.trim() !== "" && !Number.isFinite(Number(stimulus.replace(",", "."))) ? "The stimulus level is not a number." : null);
   const controlled = $derived(module === null ? [session] : [session, module]);
   const held = $derived(controlled.every((entry) => entry.hasControl));
   const idle = $derived(!session.calibrating);
@@ -70,8 +70,8 @@
     dialog?.showModal();
     try {
       await listOpen();
-      const { devices } = await session.client.request<{ devices: { address: string; label: string; open: boolean }[] }>("devices.discover");
-      unopened = devices.filter((entry) => !entry.open && isModuleAddress(entry.address));
+      const { devices } = await session.client.request<{ devices: { address: string; label: string; open: boolean; role?: string }[] }>("devices.discover");
+      unopened = devices.filter((entry) => !entry.open && isModule(entry));
     } catch (reason) {
       error = errorMessage(reason);
     }
@@ -101,17 +101,13 @@
     opening = false;
   }
 
-  function release(): void {
+  function hide(): void {
     shown = false;
     listed = false;
     discovered = false;
     unopened = [];
-    for (const other of others) {
-      pool.release(other.deviceId);
-    }
     others = [];
   }
-  onDestroy(release);
 
   async function attempt(work: () => Promise<void>): Promise<void> {
     error = null;
@@ -132,7 +128,7 @@
       session.startCalibration(module.deviceId, {
         ports: requestPorts(choices),
         ...(typeof set === "string" ? { set } : {}),
-        ...(stimulus.trim() === "" ? {} : { stimulus_dbm: Number(stimulus) }),
+        ...(stimulus.trim() === "" ? {} : { stimulus_dbm: Number(stimulus.replace(",", ".")) }),
         ...(unstable ? { allow_unstable: allowUnstable } : {}),
       }),
     );
@@ -170,7 +166,7 @@
   const nameOf = (entry: DeviceSession): string => (entry.listed === null ? entry.deviceName : displayName(entry.listed.label, entry.listed.serial, entry.listed.address));
 </script>
 
-<dialog bind:this={dialog} class="calibration" aria-labelledby="cal-title-{session.deviceId}" onclose={release}>
+<dialog bind:this={dialog} class="calibration" aria-labelledby="cal-title-{session.deviceId}" onclose={hide}>
   {#if shown}
     <h3 id="cal-title-{session.deviceId}">Calibration of {session.deviceName}</h3>
     <p class="current">{label === "" ? "No calibration." : label}</p>

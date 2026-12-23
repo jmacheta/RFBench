@@ -142,7 +142,7 @@
     if (drafts[id] === undefined) {
       return; // nothing typed since the last commit
     }
-    const converted = convertText(target, drafts[id]);
+    const converted = convertText(target, drafts[id], parts(value).unit);
     if (!converted.ok) {
       invalid[id] = true; // no write; the field keeps the text and shows the reason
       messages[id] = converted.reason;
@@ -291,6 +291,9 @@
   {:else if parameter.kind === "readonly"}
     <!-- The read-only number keeps the box/unit split; a text or null shows its whole value. -->
     <span class="box roval">{typeof value === "number" ? parts(value).mantissa : formatReadonly(value, parameter.unit)}</span>
+    {#if typeof value === "number"}
+      <span class="unitcol">{parts(value).unit}</span>
+    {/if}
   {:else if parameter.kind === "switch"}
     <input
       type="checkbox"

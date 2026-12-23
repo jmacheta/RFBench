@@ -45,8 +45,6 @@ using std::views::iota;
 
 // How long one discovery round may take.
 constexpr auto discover_deadline = std::chrono::seconds(5);
-// How often the frame statistics of every watched device are logged.
-constexpr auto stats_period = std::chrono::seconds(10);
 // The threads that run discovery, Driver::open and DeviceRunner::close.
 constexpr std::size_t worker_count = 4;
 
@@ -345,6 +343,7 @@ public:
   std::map<std::string, std::shared_ptr<std::mutex>> open_mutexes;
 
   // The frame statistics: one line per open device that has watchers, every stats_period.
+  std::chrono::milliseconds stats_period;
   std::mutex stats_mutex;
   std::condition_variable stats_cv;
   bool stats_stopping = false;
@@ -354,7 +353,7 @@ public:
   Impl &operator=(Impl const &) = delete;
 
   Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog,
-       PluginHosting const &hosting);
+       PluginHosting const &hosting, std::chrono::milliseconds stats_period);
   ~Impl();
 
   // The clients and the request dispatch (device_manager.cpp).

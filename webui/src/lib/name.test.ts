@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { controllerName, deviceColor, displayName } from "./name";
+import { controllerName, deviceColor, displayName, keepColors } from "./name";
 
 describe("displayName", () => {
   it("names a device by its label and the last six characters of its serial", () => {
@@ -29,6 +29,16 @@ describe("deviceColor", () => {
   it("is stable per id and differs between neighbouring ids", () => {
     expect(deviceColor("d1")).toBe(deviceColor("d1"));
     expect(deviceColor("d1")).not.toBe(deviceColor("d2"));
+  });
+  it("gives open devices different colours, also for ids of the same letters", () => {
+    keepColors([]);
+    expect(deviceColor("sim_12")).not.toBe(deviceColor("sim_21"));
+  });
+  it("gives a closed device's colour to the next one", () => {
+    keepColors([]);
+    const first = deviceColor("a");
+    keepColors([]);
+    expect(deviceColor("b")).toBe(first);
   });
 });
 
