@@ -3,18 +3,18 @@
 # module loader, and the protocol codec in its three parts (values, schema, frames).
 project(rfbench_device LANGUAGES CXX)
 
-add_library(rfbench_device STATIC
-  src/device.cpp
+add_library(
+  rfbench_device STATIC
   src/clock.cpp
-  src/runner.cpp
-  src/plugin.cpp
-  src/codec_value.cpp
-  src/codec_schema.cpp
   src/codec_frame.cpp
+  src/codec_schema.cpp
+  src/codec_value.cpp
+  src/device.cpp
+  src/plugin.cpp
+  src/runner.cpp
 )
 target_include_directories(
-  rfbench_device
-  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  rfbench_device PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
 target_sources(

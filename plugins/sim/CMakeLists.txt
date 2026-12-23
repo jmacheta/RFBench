@@ -3,19 +3,19 @@
 # acquire/frames, the device and driver seam, and the network analyzer with its device under test.
 project(sim LANGUAGES CXX)
 
-add_library(rfbench_sim STATIC
-  src/sim_device.cpp
-  src/schema.cpp
-  src/values.cpp
-  src/read_write.cpp
+add_library(
+  rfbench_sim STATIC
   src/acquire.cpp
+  src/ecal_device.cpp
+  src/read_write.cpp
+  src/schema.cpp
+  src/sim_device.cpp
+  src/values.cpp
   src/vna_device.cpp
   src/vna_model.cpp
-  src/ecal_device.cpp
 )
 target_include_directories(
-  rfbench_sim
-  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  rfbench_sim PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
 target_link_libraries(rfbench_sim PUBLIC rfbench_device)

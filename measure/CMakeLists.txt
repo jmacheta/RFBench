@@ -3,36 +3,36 @@
 # the VNA formats, the time domain, the input warning, the VNA calibration, the transducer chain, the port extension and fixtures with their Touchstone parser and the spectrum of IQ.
 project(measure LANGUAGES CXX)
 
-add_library(rfbench_measure STATIC
-  src/processor.cpp
+add_library(
+  rfbench_measure STATIC
+  src/calibration.cpp
+  src/deembed.cpp
+  src/formats.cpp
+  src/input_warning.cpp
+  src/limits.cpp
   src/markers.cpp
   src/measurements.cpp
-  src/limits.cpp
+  src/processor.cpp
   src/ripple.cpp
-  src/formats.cpp
-  src/time_domain.cpp
-  src/input_warning.cpp
-  src/calibration.cpp
-  src/transducers.cpp
-  src/deembed.cpp
-  src/touchstone.cpp
   src/spectrum.cpp
+  src/time_domain.cpp
+  src/touchstone.cpp
+  src/transducers.cpp
 )
 target_include_directories(
-  rfbench_measure
-  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  rfbench_measure PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
 target_compile_features(rfbench_measure PUBLIC cxx_std_26)
 target_link_libraries(rfbench_measure PUBLIC rfbench_device PRIVATE pocketfft)
-# pocketfft's header-only implementation trips GCC's -Wnull-dereference in its blue transform; the warning is a false
-# positive in a header we do not control, so only this source file relaxes it.
+# pocketfft's header-only implementation trips GCC's -Wnull-dereference in its blue transform; the warning is a false positive in a header we do not
+# control, so only this source file relaxes it.
 if (NOT MSVC)
   set_source_files_properties(src/time_domain.cpp src/spectrum.cpp PROPERTIES COMPILE_OPTIONS "-Wno-null-dereference")
 endif ()
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_measure tests/ut_measure.cpp tests/ut_calibration.cpp tests/ut_spectrum.cpp tests/ut_deembed.cpp)
+  add_executable(rfbench_ut_measure tests/ut_calibration.cpp tests/ut_deembed.cpp tests/ut_measure.cpp tests/ut_spectrum.cpp)
   target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure GTest::gtest_main)
   gtest_discover_tests(rfbench_ut_measure)
 endif ()

@@ -16,15 +16,17 @@ endif ()
 # JSON: the value codec of sdk/device and the session recordings of sdk/transport
 CPMAddPackage(NAME nlohmann_json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz VERSION 3.12.0 SYSTEM YES)
 
-# civetweb: the server's HTTP and WebSocket layer and the remote plugin's WebSocket client. v1.16 asks for CMake 3.3,
-# which CMake 4 refuses; this variable raises the floor for it.
+# civetweb: the server's HTTP and WebSocket layer and the remote plugin's WebSocket client. v1.16 asks for CMake 3.3, which CMake 4 refuses; this
+# variable raises the floor for it.
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
-CPMAddPackage(NAME civetweb GITHUB_REPOSITORY civetweb/civetweb GIT_TAG v1.16 SYSTEM YES
-  OPTIONS "CIVETWEB_ENABLE_WEBSOCKETS ON" "CIVETWEB_ENABLE_SSL OFF" "CIVETWEB_BUILD_TESTING OFF"
-          "CIVETWEB_ENABLE_SERVER_EXECUTABLE OFF" "CIVETWEB_ENABLE_ASAN OFF" "BUILD_SHARED_LIBS OFF")
+CPMAddPackage(
+  NAME civetweb GITHUB_REPOSITORY civetweb/civetweb GIT_TAG v1.16 SYSTEM YES
+  OPTIONS "CIVETWEB_ENABLE_WEBSOCKETS ON" "CIVETWEB_ENABLE_SSL OFF" "CIVETWEB_BUILD_TESTING OFF" "CIVETWEB_ENABLE_SERVER_EXECUTABLE OFF"
+          "CIVETWEB_ENABLE_ASAN OFF" "BUILD_SHARED_LIBS OFF"
+)
 unset(CMAKE_POLICY_VERSION_MINIMUM)
-# civetweb only checks its stop flag between poll waits of SOCKET_TIMEOUT_QUANTUM (2000 ms by default, civetweb.c),
-# so mg_stop and a client's close would outlast the 2 s they must stay within; a 100 ms quantum keeps them prompt.
+# civetweb only checks its stop flag between poll waits of SOCKET_TIMEOUT_QUANTUM (2000 ms by default, civetweb.c), so mg_stop and a client's close
+# would outlast the 2 s they must stay within; a 100 ms quantum keeps them prompt.
 target_compile_definitions(civetweb-c-library PRIVATE SOCKET_TIMEOUT_QUANTUM=100)
 # a plugin module links it too
 set_target_properties(civetweb-c-library PROPERTIES POSITION_INDEPENDENT_CODE ON)

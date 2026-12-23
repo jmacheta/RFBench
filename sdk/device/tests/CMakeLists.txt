@@ -6,8 +6,8 @@ rfbench_add_plugin(abi_wrong SOURCES module_abi_wrong.cpp OUTPUT_DIRECTORY ${CMA
 add_executable(rfbench_ut_device ut_device.cpp)
 target_link_libraries(rfbench_ut_device PRIVATE rfbench_device GTest::gtest_main)
 target_compile_definitions(
-  rfbench_ut_device
-  PRIVATE RFBENCH_UT_MODULE_OK="$<TARGET_FILE:rfbench_plugin_abi_ok>" RFBENCH_UT_MODULE_WRONG="$<TARGET_FILE:rfbench_plugin_abi_wrong>"
+  rfbench_ut_device PRIVATE RFBENCH_UT_MODULE_OK="$<TARGET_FILE:rfbench_plugin_abi_ok>"
+                            RFBENCH_UT_MODULE_WRONG="$<TARGET_FILE:rfbench_plugin_abi_wrong>"
 )
 gtest_discover_tests(rfbench_ut_device)
 

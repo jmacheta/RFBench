@@ -4,8 +4,7 @@ project(rfbench_host LANGUAGES CXX)
 
 add_library(rfbench_host STATIC src/hosted.cpp src/wire.cpp)
 target_include_directories(
-  rfbench_host
-  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  rfbench_host PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
 target_link_libraries(rfbench_host PUBLIC rfbench_device PRIVATE rfbench_transport)

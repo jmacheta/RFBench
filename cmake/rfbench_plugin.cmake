@@ -1,7 +1,7 @@
 # rfbench_add_plugin(<name> SOURCES ... [OUTPUT_DIRECTORY <dir>] [HOSTED]): a plugin module rfbench_plugin_<name>.so, linked
 # to the device and transport libraries and exportable only through its entry point. HOSTED: the empty file
 # rfbench_plugin_<name>.host beside it, which makes the server run the plugin in a process of its own.
-function(rfbench_add_plugin name)
+function (rfbench_add_plugin name)
   cmake_parse_arguments(ARG "HOSTED" "OUTPUT_DIRECTORY" "SOURCES" ${ARGN})
   if (ARG_UNPARSED_ARGUMENTS)
     message(FATAL_ERROR "rfbench_add_plugin(${name}): unknown arguments: ${ARG_UNPARSED_ARGUMENTS}")
@@ -19,15 +19,10 @@ function(rfbench_add_plugin name)
   target_link_libraries(rfbench_plugin_${name} PRIVATE rfbench_device rfbench_transport)
   # plugin modules export only their entry points
   set_target_properties(
-    rfbench_plugin_${name}
-    PROPERTIES PREFIX ""
-               C_VISIBILITY_PRESET hidden
-               CXX_VISIBILITY_PRESET hidden
-               VISIBILITY_INLINES_HIDDEN ON
-               LIBRARY_OUTPUT_DIRECTORY "${ARG_OUTPUT_DIRECTORY}"
-               RUNTIME_OUTPUT_DIRECTORY "${ARG_OUTPUT_DIRECTORY}"
+    rfbench_plugin_${name} PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+                                      LIBRARY_OUTPUT_DIRECTORY "${ARG_OUTPUT_DIRECTORY}" RUNTIME_OUTPUT_DIRECTORY "${ARG_OUTPUT_DIRECTORY}"
   )
   if (ARG_HOSTED)
     file(GENERATE OUTPUT "${ARG_OUTPUT_DIRECTORY}/rfbench_plugin_${name}.host" CONTENT "")
   endif ()
-endfunction()
+endfunction ()

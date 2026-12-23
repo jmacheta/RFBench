@@ -4,7 +4,7 @@
 # preset builds the replay executable rfbench_fuzz_replay_<name>, which runs fuzz/corpus/<name> and
 # fuzz/regressions/<name> through the target (ctest label fuzz_replay). With RFBENCH_FUZZ (preset native-linux-fuzz) it
 # also builds the libFuzzer executable rfbench_fuzzer_<name>.
-function(rfbench_add_fuzzer name)
+function (rfbench_add_fuzzer name)
   cmake_parse_arguments(ARG "" "LIBRARY" "INCLUDE;DEPENDS;DEFINITIONS" ${ARGN})
   if (ARG_UNPARSED_ARGUMENTS OR NOT ARG_LIBRARY)
     message(FATAL_ERROR "rfbench_add_fuzzer(${name}): LIBRARY is required, no other arguments")
@@ -16,10 +16,8 @@ function(rfbench_add_fuzzer name)
     target_include_directories(rfbench_fuzz_replay_${name} PRIVATE ${ARG_INCLUDE})
     target_compile_definitions(rfbench_fuzz_replay_${name} PRIVATE ${ARG_DEFINITIONS})
     add_dependencies(rfbench_fuzz_replay_${name} ${ARG_DEPENDS})
-    add_test(
-      NAME fuzz_replay_${name}
-      COMMAND rfbench_fuzz_replay_${name} "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/${name}"
-              "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/regressions/${name}"
+    add_test(NAME fuzz_replay_${name} COMMAND rfbench_fuzz_replay_${name} "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/corpus/${name}"
+                                              "${CMAKE_CURRENT_SOURCE_DIR}/fuzz/regressions/${name}"
     )
     set_tests_properties(fuzz_replay_${name} PROPERTIES LABELS fuzz_replay)
   endif ()
@@ -31,4 +29,4 @@ function(rfbench_add_fuzzer name)
     add_dependencies(rfbench_fuzzer_${name} ${ARG_DEPENDS})
     target_link_options(rfbench_fuzzer_${name} PRIVATE -fsanitize=fuzzer)
   endif ()
-endfunction()
+endfunction ()

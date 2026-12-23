@@ -5,20 +5,20 @@
 # frames, the FFT, the generator, and the SoapySDR seam.
 project(soapy LANGUAGES CXX)
 
-add_library(rfbench_soapy STATIC
-  src/soapy_device.cpp
-  src/derive.cpp
-  src/schema.cpp
-  src/read_write.cpp
+add_library(
+  rfbench_soapy STATIC
   src/acquire.cpp
+  src/derive.cpp
   src/fft.cpp
-  src/soapy_sdr.cpp
-  src/iio_access.cpp
   src/generator.cpp
+  src/iio_access.cpp
+  src/read_write.cpp
+  src/schema.cpp
+  src/soapy_device.cpp
+  src/soapy_sdr.cpp
 )
 target_include_directories(
-  rfbench_soapy
-  PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
+  rfbench_soapy PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
 target_link_libraries(rfbench_soapy PUBLIC rfbench_device rfbench_transport SoapySDR ${CMAKE_DL_LIBS})
@@ -46,30 +46,29 @@ if (RFBENCH_TESTS)
   add_dependencies(rfbench_conformance_soapy rfbench_plugin_soapy)
   gtest_discover_tests(rfbench_conformance_soapy PROPERTIES LABELS conformance TIMEOUT 60)
 
-  # The hardware rules: the label, a time limit, and hw_long on the rate-stepping tests — the plutosdr ladder runs CF32
-  # and CS16, 10 s a step; the advanced tier carries hardware_rf and is registered separately below. The filters are
-  # suite-scoped (a "-" pattern is excluded, no positive pattern means all) so no test is registered twice.
+  # The hardware rules: the label, a time limit, and hw_long on the rate-stepping tests — the plutosdr ladder runs CF32 and CS16, 10 s a step; the
+  # advanced tier carries hardware_rf and is registered separately below. The filters are suite-scoped (a "-" pattern is excluded, no positive pattern
+  # means all) so no test is registered twice.
   add_executable(rfbench_hw_soapy tests/hw_soapy.cpp)
   target_link_libraries(rfbench_hw_soapy PRIVATE rfbench_soapy rfbench_test_support GTest::gtest_main)
-  gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "SoapyHardware.*:-SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
-    PROPERTIES LABELS hardware TIMEOUT 180)
+  gtest_discover_tests(
+    rfbench_hw_soapy TEST_FILTER "SoapyHardware.*:-SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate" PROPERTIES LABELS hardware TIMEOUT 180
+  )
   # the semicolon must reach the generated file escaped, or the list flattens and swallows TIMEOUT
-  gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
-    PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 600)
+  gtest_discover_tests(
+    rfbench_hw_soapy TEST_FILTER "SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate" PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 600
+  )
   # The LimeSDR's generator: nothing is cabled to its TX ports
-  gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "LimeTransmit.*"
-    PROPERTIES LABELS hardware TIMEOUT 180)
-  gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "Pluto/PlutoHardware.*:-Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*"
-    PROPERTIES LABELS hardware TIMEOUT 180)
-  gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*"
-    PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 900)
+  gtest_discover_tests(rfbench_hw_soapy TEST_FILTER "LimeTransmit.*" PROPERTIES LABELS hardware TIMEOUT 180)
+  gtest_discover_tests(
+    rfbench_hw_soapy TEST_FILTER "Pluto/PlutoHardware.*:-Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*" PROPERTIES LABELS
+                                                                                                                                        hardware
+    TIMEOUT 180
+  )
+  gtest_discover_tests(
+    rfbench_hw_soapy TEST_FILTER "Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*" PROPERTIES LABELS "hardware\;hw_long"
+    TIMEOUT 900
+  )
   # The advanced tier: the generator tests transmit over the setup libresdr_loopback_<dB>db
-  gtest_discover_tests(rfbench_hw_soapy
-    TEST_FILTER "Pluto/PlutoTransmit.*"
-    PROPERTIES LABELS hardware_rf TIMEOUT 180)
+  gtest_discover_tests(rfbench_hw_soapy TEST_FILTER "Pluto/PlutoTransmit.*" PROPERTIES LABELS hardware_rf TIMEOUT 180)
 endif ()
