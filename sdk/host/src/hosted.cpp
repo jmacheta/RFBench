@@ -78,11 +78,11 @@ public:
   Process(Process &&) = delete;
   Process &operator=(Process &&) = delete;
 
-  // The host ends on the closed channel, after the sessions its driver closed; one that does not is stopped. A host
-  // given up by end() is stopped already.
+  // The host ends on the closed channel; one that does not is stopped. The sessions its driver closed have ended by then:
+  // the host answers a close and a failed open only after them.
   ~Process() {
     wire.reset();
-    for (auto waited = milliseconds{0}; waited < releasing_patience && child.is_running(); waited += poll_step) {
+    for (auto waited = milliseconds{0}; waited < exit_grace && child.is_running(); waited += poll_step) {
       std::this_thread::sleep_for(poll_step);
     }
     child.stop(exit_grace);
