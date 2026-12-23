@@ -152,6 +152,14 @@ test("a port assigned twice, nothing assigned and a server problem show in the d
   await expect(dialog(page).getByRole("alert")).toContainText("at least one port must be assigned");
 });
 
+test("a module that does not take its ports back is an alert beside the result", async ({ page }) => {
+  // The module's twelfth write is the one after the last standard.
+  await openDialog(page, "sim:vna?ecal=12&speed=20", "sim:ecal?fail_write=12");
+  await takeControlAndStart(page);
+  await expect(dialog(page).getByRole("alert")).toContainText("The calibration is done, but the devices were not put back");
+  await expect(dialog(page).locator(".current")).toHaveText("SOLT 1,2 · 1.5 GHz–3.5 GHz");
+});
+
 test("an unstable module needs the override", async ({ page }) => {
   await openDialog(page, "sim:vna?ecal=12&speed=20", "sim:ecal?unstable=1");
   await dialog(page).getByRole("button", { name: "Take control" }).click();

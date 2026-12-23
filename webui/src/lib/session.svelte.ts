@@ -53,6 +53,8 @@ interface DoneEvent {
   operation: string;
   result?: Record<string, JsonValue>;
   error?: { code: string; message: string; target?: string };
+  // A calibration that succeeded but could not put the devices back.
+  restore_problem?: string;
 }
 
 /** The result entries of one `device.run` response. */

@@ -512,7 +512,7 @@ private:
   Result<void> detect();
   Result<measure::CalibrationInput> measure_standards();
   Result<nlohmann::json> calibrate();
-  void restore();
+  [[nodiscard]] std::string restore();
 
   DeviceManager::Impl &manager; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): it joins the threads
   std::shared_ptr<CalibrationRun> run;
@@ -861,10 +861,13 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
 }
 
 // Both devices as they were: every port of the module `none`, the VNA's settings back. A lost device is skipped.
-void DeviceManager::Impl::Sequence::restore() {
+// Returns what could not be restored, empty when both are back.
+std::string DeviceManager::Impl::Sequence::restore() {
+  std::string problem;
   auto const report = [&](Result<void> const &done) {
-    if (!done) {
+    if (!done && done.error().code != Code::disconnected) {
       logging::server_log(device::Level::warning, "calibration " + run->operation + ": restoring: " + done.error().message);
+      problem += (problem.empty() ? "" : "; ") + done.error().message;
     }
   };
   // The restoring calls must run although the run was cancelled or the other device is gone.
@@ -883,15 +886,22 @@ void DeviceManager::Impl::Sequence::restore() {
   if (!before.empty()) {
     report(write(vna_entry, before, true));
   }
+  return problem;
 }
 
 void DeviceManager::Impl::Sequence::operator()() {
   auto result = calibrate();
-  restore();
+  std::string const problem = restore();
   nlohmann::json done{{"operation", run->operation}};
   if (result) {
     done["result"] = std::move(*result);
+    if (!problem.empty()) {
+      done["restore_problem"] = problem;
+    }
   } else {
+    if (!problem.empty()) {
+      result.error().message += "; restoring the devices failed: " + problem;
+    }
     done["error"] = device::to_json(result.error());
   }
   logging::server_log(result ? device::Level::info : device::Level::warning,

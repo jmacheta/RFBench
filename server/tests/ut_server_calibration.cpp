@@ -588,6 +588,22 @@ TEST_F(CalibrationTest, AModuleThatStopsAnsweringEndsTheRunAndBothAreRestored) {
   EXPECT_EQ(values(vna), before);
 }
 
+// The module's last write of a detection is the one that puts its ports back.
+TEST_F(CalibrationTest, AFailedRestoreIsReportedBesideTheResult) {
+  bench("speed=20&ecal=12", "fail_write=7");
+  json const done = operate("calibration.detect", request());
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  EXPECT_NE(done.value("restore_problem", std::string{}).find("the module did not answer"), std::string::npos) << done.dump();
+}
+
+TEST_F(CalibrationTest, AFailedRestoreIsAppendedToTheError) {
+  bench("speed=20&ecal=12", "fail_write=2");
+  json const done = operate("calibration.detect", request(), [&](std::string const &, std::string const &operation) {
+    manager->request(client, {{"id", ++next_id}, {"method", "operation.cancel"}, {"params", {{"operation", operation}}}});
+  });
+  EXPECT_NE(error_of(done).find("cancelled; restoring the devices failed: "), std::string::npos) << done.dump();
+}
+
 TEST_F(CalibrationTest, AnUnstableTemperatureIsRefusedUnlessAllowed) {
   bench("speed=20&ecal=12", "unstable=1");
   json const done = operate("calibration.run", request());

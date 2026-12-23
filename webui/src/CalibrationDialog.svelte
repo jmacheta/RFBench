@@ -220,7 +220,11 @@
         {outcome.error.code === "cancelled" ? "Aborted. The previous calibration stays." : outcome.error.message || outcome.error.code}
       </p>
     {:else if outcome !== null}
-      <p role="status">Calibration done.</p>
+      {#if outcome.restore_problem === undefined}
+        <p role="status">Calibration done.</p>
+      {:else}
+        <p role="alert">The calibration is done, but the devices were not put back: {outcome.restore_problem}</p>
+      {/if}
       <ul>
         {#each detectedPorts(outcome.result) as line (line)}
           <li>{line}</li>
