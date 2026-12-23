@@ -301,3 +301,37 @@ TEST(IqSpectrumSchema, AnIqStreamGetsAComputedTraceStreamWhenItsTuningIsTagged) 
 }
 
 } // namespace
+
+TEST(IqSpectrumStream, ARateChangeForgetsTheUpdateInProgress) {
+  IqSpectrum spectrum{{}};
+  Source source;
+  auto loud = source.block(tone(1.0, 100e3, std::size_t{2} * 4096));
+  loud.overload = true;
+  EXPECT_TRUE(spectrum.add(loud, iq_schema()).empty());
+  source.sample_rate = 2 * rate;
+  auto const frames = run(spectrum, source, tone(1.0, 200e3, 3 * one_update));
+  ASSERT_FALSE(frames.empty());
+  EXPECT_FALSE(frames[0]->overload);
+  EXPECT_NEAR(levels(*frames[0])[peak(*frames[0])], 0.0, 0.1);
+}
+
+TEST(IqSpectrumStream, AFrameStartsAtItsFirstSampleAndEndsWithItsBlock) {
+  IqSpectrum spectrum{{}};
+  Source source;
+  auto block = source.block(tone(1.0, 100e3, 2 * one_update));
+  block.time = std::chrono::system_clock::time_point{std::chrono::seconds{100}};
+  auto const frames = spectrum.add(block, iq_schema());
+  ASSERT_EQ(frames.size(), 2U);
+  for(std::size_t const index : {0U, 1U}) {
+    EXPECT_EQ(frames[index]->time, block.time);
+    double const before = std::chrono::duration<double>(block.time - frames[index]->time_start).count();
+    EXPECT_NEAR(before, static_cast<double>((2 - index) * one_update) / rate, 1e-8) << index;
+  }
+}
+
+TEST(IqSpectrumStream, ABlockWithoutASampleRateGivesNothing) {
+  IqSpectrum spectrum{{}};
+  Source source;
+  source.sample_rate = 0;
+  EXPECT_TRUE(run(spectrum, source, tone(1.0, 0, one_update)).empty());
+}
