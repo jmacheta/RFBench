@@ -76,6 +76,33 @@ The answers of the commands, as probed through the shell (queries first; every w
 | `mode input` | accepted; behaves as the low input (`scanraw` levels identical to `mode low input`) |
 | `mode high input` | the usage `mode [low] input\|output` — **rejected by this firmware**; the high input is the Basic's, and no Basic is on the bench (unverified); not offered |
 
+### Generator and calibration output commands (unverified)
+
+No command of this table has been sent to a device. The forms are those of the tinysa.org wiki (USB Interface page) and of
+the usage texts in the published firmware source (main branch, which need not be the bench unit's build).
+
+| Command | Form |
+| --- | --- |
+| `modulation off\|am\|fm` (Ultra), `off\|am\|nfm\|wfm` (Basic) | selects the modulation |
+| `modulation freq <Hz>` | usage `100..6000` |
+| `modulation depth <%>`, `modulation deviation <Hz>` (Ultra) | the firmware checks no limit; it keeps the deviation in 100 Hz steps |
+| `levelchange <dB>` | the wiki gives −70..+70, the source's Ultra usage −90..+90; the plugin takes ±70 |
+| `sweep start\|stop\|span <Hz>`, `sweeptime <s>` | in the generator mode the device's one sweep window and sweep time are the generator's frequency sweep |
+| `caloutput off\|30\|15\|10\|4\|3\|2\|1` | the calibration signal in MHz; prints no state; an unknown word is ignored silently |
+
+A setting the firmware answers with a `usage:` line is rejected. The wiki also lists `modulation burst|period|ontime|count|trigger`
+and the source `ctcss`; they are not offered (which of them this build takes is unverified). There is no high output: the
+bench unit's usage is `mode [low] input|output`. Per the source, a mode change resets the generator's settings and leaves
+the output muted until `output on`.
+
+### Measurement results (not offered)
+
+The wiki lists `measure off|harmonic|oip3|phase_noise|snr|3db_width|occupied_width|am|fm|thd|channel_power|linear` with
+values. For reading a result it documents `channel [1-3]` (the three channel powers; in the firmware source lines
+`channel[1] : <x.x>`) and `marker` (index, frequency, value per enabled marker); neither source shows a command that prints
+the other results (THD, occupied bandwidth, AM depth, deviation, phase noise, SNR), which appear on the device's screen. No
+reply of `measure` or `channel` has been recorded, so the plugin offers none.
+
 ## 2a. Models
 
 Model rule: Ultra when the first line of `version` starts with `tinySA4_`, Basic when it starts with `tinySA_`; among
@@ -219,7 +246,7 @@ vbat help info selftest sd_list sd_read sd_delete threads`.
 | --- | --- |
 | `saveconfig`, `clearconfig`, `vbat_offset <v>`, `freq_corr <v>`, `correction ...` with values, `leveloffset ... <v>`, `deviceid <v>`, `usart_cfg`, `if <f>`, `if1` | changes stored calibration or configuration |
 | `reset`, `selftest`, `test`, `touchcal`, `touchtest`, `sd_delete` | reboots, self tests needing cables, touch calibration, deletes files |
-| `caloutput` with arguments, `output on`, `mode ... output` | switches an RF output on; the bench unit has an antenna on its port ([bench rules](../development/hardware_bench.md)) |
+| `caloutput` with arguments, `output on`, `mode ... output`, `modulation` with arguments, a generator sweep | switches an RF output on or shapes one; the bench unit has an antenna on its port ([bench rules](../development/hardware_bench.md)) |
 | `wait` | blocks the shell until a sweep condition; observed to leave the device unresponsive over USB |
 | `scanraw` other than `scanraw <start> <stop> <points>` | starts an endless binary stream; the device then answers no command (bench, 2026-12-10) |
 
@@ -231,7 +258,7 @@ Measured on the bench through `rfb serve --log-level trace`; tinySA ULTRA+ ZS407
 | | Commands |
 | --- | --- |
 | Per frame | `scanraw <start> <stop> <points>`: 1 command, 1 round trip, ~0.5 s — the device's own sweep is the limit; the frame interval is within 10 % of that time (§5). A zero-span scan under `trigger.mode` `normal`/`single` waits for its trigger and reports `busy_until(max, "waiting for trigger")` once no output has come within max(estimate, 2 s) (§2b) |
-| Per write | window: `sweep start` + `sweep stop`, plus an `rbw` and a `sweeptime` read-back (the device recomputes the auto RBW from the span and the sweep time from the span and RBW, §2b); `rbw`, `rbw.auto`: 1 command each + an `rbw` and a `sweeptime` read-back each; `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command; `mode`: 1 command (`mode low input`, `mode low output`); `generator.frequency`, `generator.level`, `generator.output`: 1 command each (`freq`, `level`, `output`) — every generator entry rejected outside the generator mode (§4); `ext_gain`: 1 command (`ext_gain <dB>`) + 1 read-back (`ext_gain`); `trace[1].mode`: 1 command (`calc 1 <m>`) + 1 read-back (`calc 1`); `trigger.mode`, `trigger.level`, `lna2`, `agc`, `avoid`, `ultra`: 1 command each, no read-back — the device reports none (§2) |
+| Per write | window: `sweep start` + `sweep stop`, plus an `rbw` and a `sweeptime` read-back (the device recomputes the auto RBW from the span and the sweep time from the span and RBW, §2b); `rbw`, `rbw.auto`: 1 command each + an `rbw` and a `sweeptime` read-back each; `attenuate`, `sweeptime`: 1 command each + 1 read-back each; `lna`, `spur`: 1 command each; `sweep.points`, `continuous`: no command; `mode`: 1 command (`mode low input`, `mode low output`); `generator.frequency`, `generator.level`, `generator.output`: 1 command each (`freq`, `level`, `output`); `generator.modulation*`, `generator.level_change`, `generator.sweep.time`: 1 command each (`sweep.time` + a `sweeptime` read-back); `generator.sweep.start`/`stop`/`span`: 1 command + a `sweep` read-back — every `generator.*` entry rejected outside the generator mode (§4); `calibration.output`: 1 command (`caloutput`); `ext_gain`: 1 command (`ext_gain <dB>`) + 1 read-back (`ext_gain`); `trace[1].mode`: 1 command (`calc 1 <m>`) + 1 read-back (`calc 1`); `trigger.mode`, `trigger.level`, `lna2`, `agc`, `avoid`, `ultra`: 1 command each, no read-back — the device reports none (§2) |
 | Per open | the drain reads the pending input and sends `\r` (no device command), then `version`, `info`, `sweep` and the six value queries (`rbw`, `attenuate`, `sweeptime`, `trace`, `vbat`, `status`) — nine device commands, every one a read (§2b); no state-changing command; the first acquisition sends `mode low input` once (§2b). The open reads neither `ext_gain` nor `calc 1` — a read of those ids queries them (§2b, `read` re-queries the readable values like `rbw`) |
 
 The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `trace scale <dB/div>` write has one
@@ -247,10 +274,9 @@ The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `
   — scan output, even a running binary stream — can be pending; it showed as "unknown model, version answered '-9.95e+01
   0.0'" (bench, 2026-12-10). Open drains before its first command (§2b): read until 300 ms pass without a prompt
   (cap 3 s), send `\r`, read to `ch> `, drain again.
-- **Generator mode.** `mode` takes `analyzer` and `generator`; the three `generator.*` entries write
-  `freq`, `level` and `output` and are rejected outside the generator mode (§4). At the bench the generator stays off — the port
-  carries an antenna ([bench rules](../development/hardware_bench.md)) — so no hardware test enters the generator mode; on a
-  change to it the firmware starts the generator at its highest level.
+- **Generator mode.** The `generator.*` entries are rejected outside the generator mode (§4). No hardware test enters that
+  mode: the port carries an antenna ([bench rules](../development/hardware_bench.md)), the firmware source says the output is
+  muted after a mode change and starts at its highest level once on, and neither is verified on a device.
 - **No overload flag.** The tinySA's firmware reports no overload: none of the answers its shell gives (§2) says anything
   about an overloaded input — `status` answers the run state — so there is nothing the plugin could read without a
   command of the never-send list or an unprobed one. Its frames therefore never carry `overload` (device model §6), and
@@ -314,10 +340,20 @@ order within a chip.
 | `trigger.level` | real, dBm | no range: the device takes any number (§2) | rw | yes | `spectrum.trigger` | — / `trigger <dBm>`; no value until a write; the threshold of the zero-span trigger (§2b) | |
 | `marker[n].*` | | | rw | no | | `marker` | later |
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz; real dBm; boolean | frequency: 0.1–900 MHz (ZS407) / 0.1–800 MHz (other Ultra) / 0.1–350 MHz (Basic); level: −115 to −19 dBm (Ultra) / −76 to −7 dBm (Basic); the schema carries the model's range (§4) | rw | yes | `generator.frequency`, `generator.level`, `generator.output` | `freq <f>`, `level <dBm>`, `output on`/`output off` — every entry rejected outside the generator mode (§4); the device reports none of them, so the plugin answers what it wrote; a switch-on whose reply does not come is followed by `output off` | |
-| `modulation.*` | | | rw | | `modulation.*` | `modulation` | later (output never switched on at the bench) |
+| `generator.modulation` | choice | `off`, `am`, `fm` (Ultra); `off`, `am`, `nfm`, `wfm` (Basic) | rw | yes | | — / `modulation <word>`; unverified (§2) | |
+| `generator.modulation.frequency` | real, Hz | 100–6000, whole | rw | yes | | — / `modulation freq <f>`; unverified | |
+| `generator.modulation.depth`, `.deviation` | real, %; real, Hz | 0–100; 100 Hz–100 kHz (the plugin's bound), whole; Ultra only | rw | yes | | — / `modulation depth <n>`, `modulation deviation <n>`; unverified | |
+| `generator.sweep.start`, `.stop`, `.span` | real, Hz | the generator's frequency range; span from 0 | rw | yes | | `sweep` after a write / `sweep start\|stop\|span <f>`; no value until a write; the analyzer's window stays; unverified | |
+| `generator.sweep.time` | real, s | 0.003–60 | rw | yes | | `sweeptime`; the same device value as `sweep_time`; unverified in the generator mode | |
+| `generator.level_change` | real, dB | −70–70 | rw | yes | | — / `levelchange <dB>`, the level's change over the sweep; unverified | |
+| `calibration.output` | choice, MHz | `off`, `30`, `15`, `10`, `4`, `3`, `2`, `1` | rw | yes | | — / `caloutput <v>`; an RF output, offered in both modes; no value until a write (unknown, not off); unverified | |
 | `line` (display line), `text`, `remark`, `color` | | | w | no | | | later |
 
 A switch-on of `generator.output` whose reply is lost is followed by `output off`; when that gets no reply either, the value reads on.
+`calibration.output` follows the same rule with `caloutput off`; a lost reply to `off` leaves the value as it was. The
+generator's settings read no value until written, and again after a mode write. The groups `generator` and, for the ids
+without a tag, their group place these in the web UI's Generator chip. No setting sends `output on` or a `caloutput`
+frequency; only the two output entries do.
 
 Every later row stays in this table until implemented.
 

@@ -72,17 +72,12 @@ persistence views — and the RSA when it can be attached. The export step deliv
 recording yet — IQ recording and playback are this step's. The RSA probe sources are in
 `~/Dokumenty/strata/rsa_probes/`, their logs in `~/Dokumenty/strata/agents`. Last but one.
 
-### Q7b — tinySA generator
-
-`modulation` (AM, NFM, WFM, Ultra FM/burst), generator frequency sweep, `levelchange` (the level sweep delta), high
-output, calibration output (`caloutput`, an owner decision); scripted tests only, the bench rules of
-[hardware bench](development/hardware_bench.md) (generator levels, output off at the end).
-
 ### Q7c — tinySA measurement results
 
-The `measure` family and `channel`: results as read-only values (harmonics, OIP3, phase noise, SNR, −3 dB width, OBW,
-AM/FM depth, THD, channel power, noise figure); an advanced test against layer 2. The tinySA `direct` mode (an Ultra
-spur/high-band mode) stays unimplemented, its purpose unverified.
+Needs the tinySA attached: record the usage of `measure` and the replies of `channel` and `marker`
+([tinysa.md](plugins/tinysa.md) §2), then offer what can be read as read-only values (channel power is the only computed
+result with a documented readout) with an advanced test against layer 2. The tinySA `direct` mode (an Ultra spur/high-band
+mode) stays unimplemented, its purpose unverified.
 
 ### SDR absolute level
 
@@ -127,4 +122,8 @@ clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint jo
 - A close during the first acquire's stream setup takes up to ~2 s.
 - Workspace: a preset replaces a mixed tab's tiles; no tab rename; no way to clear a saved default.
 - The FSH's `device.max_input_level` (it follows the attenuation) is not yet seen on the hardware.
+- The tinySA's generator settings (`modulation`, `levelchange`, the frequency sweep, `caloutput`) have never reached a
+  device. Bench check with the tinySA cabled through an attenuator instead of the antenna: each command's reply and
+  effect on the signal, the FM deviation's limit, whether a mode change leaves the output muted, whether entering the
+  generator mode or a `caloutput` emits, and which of `modulation burst|ctcss` the build takes.
 - The FSH power meter (`CALC:PMET:*`, `PMET:*`) needs a power sensor the bench does not have.
