@@ -48,7 +48,6 @@ export class MeasureState {
   streams = $state<Record<string, StreamSettings>>({});
   picked = $state<Record<string, string>>({});
   private readonly updates: Record<string, number> = {}; // the changes sent per stream
-  private readonly accepted: Record<string, StreamSettings | undefined> = {}; // what the server holds per stream
   error = $state<string | null>(null);
   files = $state<Record<string, SlotFiles>>({}); // the slots' files, kept per session and stream
   shown = $state<Record<string, string[]>>({}); // the slots drawn beside the live trace, per stream
@@ -66,7 +65,7 @@ export class MeasureState {
 
   /** Forgets everything the server dropped when the device closed: the settings and the memory slots. */
   private forget(): void {
-    for (const held of [this.streams, this.accepted, this.files, this.shown, this.hidden, this.hiddenLines, this.picked]) {
+    for (const held of [this.streams, this.files, this.shown, this.hidden, this.hiddenLines, this.picked]) {
       for (const stream of Object.keys(held)) {
         delete held[stream];
       }
@@ -200,7 +199,7 @@ export class MeasureState {
 
   /**
    * Changes the settings of a stream and sends them; the answer's marker list — the server's effective list after the
-   * chain rule — replaces the stored markers. A refused change is taken back: the server keeps the settings it had.
+   * chain rule — replaces the stored markers.
    *
    * @param stream the stream id
    * @param patch the fields that change
@@ -209,23 +208,14 @@ export class MeasureState {
    */
   async update(stream: string, patch: Partial<StreamSettings>): Promise<void> {
     const next = { ...this.of(stream), ...patch };
-    const sent = this.storedOf(stream, next);
-    this.streams[stream] = sent;
+    this.streams[stream] = this.storedOf(stream, next);
     const mine = (this.updates[stream] ?? 0) + 1;
     this.updates[stream] = mine;
     const answer = await this.ask<{ markers?: AnswerMarker[] }>("measure.set", { stream, ...next });
-    const markers = answer?.markers === undefined ? undefined : adoptMarkers(answer.markers);
-    if (answer !== null) {
-      this.accepted[stream] = markers === undefined ? sent : { ...sent, markers };
-    }
     // The answer to an earlier change does not know the later ones: it would take back a marker set meanwhile.
-    if (this.updates[stream] !== mine) {
-      return;
-    }
-    if (answer === null) {
-      this.streams[stream] = this.accepted[stream] ?? emptySettings();
-    } else if (markers !== undefined) {
-      this.streams[stream] = { ...(this.streams[stream] ?? emptySettings()), markers };
+    if (answer !== null && answer.markers !== undefined && this.updates[stream] === mine) {
+      const held = this.streams[stream] ?? emptySettings();
+      this.streams[stream] = { ...held, markers: adoptMarkers(answer.markers) };
     }
   }
 
@@ -241,7 +231,6 @@ export class MeasureState {
     } while (answer !== null && (this.updates[stream] ?? 0) !== sent);
     if (answer?.[key] !== undefined) {
       this.streams[stream] = { ...(this.streams[stream] ?? emptySettings()), [key]: answer[key] };
-      this.accepted[stream] = { ...(this.accepted[stream] ?? emptySettings()), [key]: answer[key] };
     }
   }
 
@@ -538,7 +527,7 @@ export class MeasureState {
   private async ask<T>(method: string, params: Record<string, unknown>): Promise<T | null> {
     this.error = null;
     try {
-      return (await this.session.client.request<T>(method, { device: this.session.deviceId, ...params })) ?? ({} as T);
+      return (await this.session.client.request<T>(method, { device: this.session.deviceId, ...params })) ?? null;
     } catch (reason) {
       this.error = errorMessage(reason);
       return null;

@@ -401,8 +401,7 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   busy state, operations and frames; every tile and the device's card share it through a `SessionPool`, so
   the device is watched once (`device.watch` on the first panel, `device.unwatch` one tick after the last one lets go).
   A session whose device closed and opened again under the same id starts over, without the Layer 2 settings and
-  memory slots the server dropped. A `measure.set` the server refuses is taken back on the card, which then shows the
-  settings the server holds.
+  memory slots the server dropped.
 - **Views** (`lib/views.ts`, components bound in `src/view_components.ts`): a view has an id, a label and
   `accepts(schema, stream)`, decided from the stream's kind and channels, never from a device name. `trace` (label Trace,
   uPlot, `TraceView.svelte`) and `waterfall` accept a stream of kind `trace` that has channels and is no S-parameter

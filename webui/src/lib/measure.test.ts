@@ -326,33 +326,6 @@ describe("MeasureState", () => {
     await second;
     expect(state.of("spectrum").markers.map((marker) => marker.id)).toEqual(["M1"]); // the last answer is the server's list
   });
-  it("takes a refused change back to what the server holds, so that the next change is not refused with it", async () => {
-    let refuse = false;
-    const sent: Record<string, unknown>[] = [];
-    const client = {
-      on: () => () => undefined,
-      request: (method: string, params: Record<string, unknown>) => {
-        if (method !== "measure.set") {
-          return Promise.resolve({ devices: [] });
-        }
-        sent.push(params);
-        return refuse ? Promise.reject(new Error("more than eight limit lines")) : Promise.resolve({ markers: [] });
-      },
-    } as unknown as ProtocolClient;
-    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
-    refuse = true;
-    await state.update("spectrum", { excursion: 9 });
-    expect(state.of("spectrum").excursion).toBe(6); // nothing was accepted yet
-    refuse = false;
-    await state.update("spectrum", { excursion: 7 });
-    refuse = true;
-    const first = state.update("spectrum", { excursion: 8 });
-    const second = state.update("spectrum", { smoothing: 1 });
-    await Promise.all([first, second]);
-    expect(state.of("spectrum").excursion).toBe(7);
-    expect(state.of("spectrum").smoothing).toBeUndefined();
-    expect(state.error).toBe("more than eight limit lines");
-  });
   it("imports again when a change was sent while the import was under way", async () => {
     const answers: ((answer: unknown) => void)[] = [];
     const methods: string[] = [];
