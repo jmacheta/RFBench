@@ -137,7 +137,7 @@ test("the Smith chart reads out the impedance under the cursor", async ({ page }
   const box = await smith.boundingBox();
   expect(box).not.toBeNull();
   await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2); // Γ = 0: the in-band match near 50 Ω
-  await expect(tile(page, 2).locator("[data-readout]")).toHaveText(/GHz {2}Z \d+\.\d\d [+−] j\d+\.\d\d Ω/);
+  await expect(tile(page, 2).locator("[data-readout]")).toHaveText(/GHz {2}Z \d+,\d\d [+−] j\d+,\d\d Ω/);
 });
 
 for (const [width, height] of [[1920, 1080], [1366, 768]] as const) {

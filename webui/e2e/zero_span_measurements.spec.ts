@@ -103,7 +103,7 @@ test("the burst measurement shows a value on the sim's AM signal", async ({ page
   await select.selectOption("burst");
   // The envelope's peaks stand above the 3 dB threshold: a value arrives in the channel's unit, never a dash.
   const value = page.locator('[data-testid="measurement-value"]');
-  await expect(value).not.toHaveText("—");
+  await expect(value).not.toHaveText(/^(—|waiting for a sweep)$/);
   await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
   await expect(value).toContainText("dBm");
 });

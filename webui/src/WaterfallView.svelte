@@ -11,7 +11,7 @@
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { formatQuantity, parseQuantity } from "./lib/format";
+  import { commaNumber, commaQuantity, parseQuantity } from "./lib/format";
   import {
     colorRow,
     cursorCell,
@@ -150,8 +150,8 @@
     const key = windowKey(data.xUnit, data.x);
     if (key !== windowId) {
       windowId = key;
-      xLeft = formatQuantity(data.x[0], data.xUnit);
-      xRight = formatQuantity(data.x[data.x.length - 1], data.xUnit);
+      xLeft = commaQuantity(data.x[0], data.xUnit);
+      xRight = commaQuantity(data.x[data.x.length - 1], data.xUnit);
     }
     // Following takes the device's level axis, else the range of the first complete sweep of this window.
     const fallback =
@@ -456,10 +456,10 @@
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
   <div class="axis"><span>{xLeft}</span><span>{xRight}</span></div>
   <div class="bar" data-clip={[clipped.above ? "above" : "", clipped.below ? "below" : ""].join(" ").trim()}>
-    <span title={clipped.below ? "Data below the scale" : ""}>{clipped.below ? "◂ " : ""}{+barMin.toFixed(1)}</span>
+    <span title={clipped.below ? "Data below the scale" : ""}>{clipped.below ? "◂ " : ""}{commaNumber(+barMin.toFixed(1))}</span>
     <button type="button" class="ramp" aria-label="Colour scale" title="Click to set the scale, wheel to zoom, drag to move" style:background={paletteCss(display.palette)}
       onclick={() => (open = true)} onwheel={onBarWheel} onpointerdown={onBarDown} onpointermove={onBarMove} onpointerup={() => (barDrag = null)}></button>
-    <span title={clipped.above ? "Data above the scale" : ""}>{+barMax.toFixed(1)} {frame?.channels[0]?.unit ?? ""}{clipped.above ? " ▸" : ""}</span>
+    <span title={clipped.above ? "Data above the scale" : ""}>{commaNumber(+barMax.toFixed(1))} {frame?.channels[0]?.unit ?? ""}{clipped.above ? " ▸" : ""}</span>
   </div>
 </div>
 

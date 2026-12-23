@@ -200,9 +200,9 @@ describe("the SI input rule", () => {
 
 describe("outcomeText", () => {
   it("shows the applied value of a coerced outcome in the settings line's form", () => {
-    expect(outcomeText("coerced", 12350, "", "Hz")).toBe("coerced to 12.35 kHz");
+    expect(outcomeText("coerced", 12350, "", "Hz")).toBe("coerced to 12,35 kHz");
     expect(outcomeText("coerced", 3000, "", "Hz")).toBe("coerced to 3 kHz");
-    expect(outcomeText("coerced", -30, "a message", "dBm")).toBe("coerced to -30 dBm");
+    expect(outcomeText("coerced", -30, "a message", "dBm")).toBe("coerced to −30 dBm");
   });
 
   it("falls back to the message when a coerced result carries no number", () => {

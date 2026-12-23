@@ -89,3 +89,40 @@ export function chips(schema: SchemaJson): Chip[] {
   // A chip the schema leaves empty has no key: the row shows only the chips the device fills.
   return [...result.values()].filter((chip) => chip.parameterIds.length > 0 || chip.actionIds.length > 0);
 }
+/** One run of a chip's parameters under one heading; `tables` marks a group drawn as one selectable table. */
+export interface Section {
+  label: string;
+  ids: string[];
+  tables: boolean;
+}
+
+/**
+ * A chip's parameters by their schema group: first those of the chip itself or of no group, then each other group under
+ * its label. A group of more than two read-only tables is drawn as one table with a selector.
+ *
+ * @param schema the schema
+ * @param chip the chip's id
+ * @param ids the chip's parameter ids to draw
+ *
+ * @return the sections in the order their groups first appear
+ */
+export function chipSections(schema: SchemaJson, chip: string, ids: string[]): Section[] {
+  const parameters = new Map((schema.parameters ?? []).map((parameter) => [parameter.id, parameter]));
+  const sections = new Map<string, Section>([["", { label: "", ids: [], tables: false }]]);
+  for (const id of ids) {
+    const group = parameters.get(id)?.group ?? "";
+    const label = group === chip ? "" : ((schema.groups ?? []).find((entry) => entry.id === group)?.label ?? "");
+    const section = sections.get(label) ?? { label, ids: [], tables: false };
+    sections.set(label, section);
+    section.ids.push(id);
+  }
+  const table = (id: string): boolean => parameters.get(id)?.type === "table" && parameters.get(id)?.access === "read";
+  return [...sections.values()].flatMap((section) => {
+    const tables = section.ids.filter(table);
+    if (tables.length <= 2) {
+      return section.ids.length === 0 ? [] : [section];
+    }
+    const rest = section.ids.filter((id) => !table(id));
+    return [...(rest.length === 0 ? [] : [{ ...section, ids: rest }]), { label: section.label, ids: tables, tables: true }];
+  });
+}

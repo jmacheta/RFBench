@@ -47,6 +47,8 @@
   let drafts = $state<Record<string, string>>({});
   let pending = $state<Record<string, boolean>>({});
   let outcomes = $state<Record<string, Outcome>>({});
+  // What was sent and not yet answered: a write can wait out a long sweep, and the box shows it meanwhile.
+  let sent = $state<Record<string, JsonValue>>({});
   let invalid = $state<Record<string, boolean>>({});
   // The reason a field's text is no value of the parameter, shown beside the field.
   let messages = $state<Record<string, string>>({});
@@ -56,6 +58,10 @@
 
   const auto = $derived(parameter.auto);
   const autoOn = $derived(autoValue === true);
+  const shownValue = $derived(pending[parameter.id] === true ? sent[parameter.id] : value);
+  // A device that cannot tell a value: no invented slider position and no empty box that reads as a fault.
+  const unknown = $derived(shownValue === undefined || shownValue === null);
+  const hint = $derived([parameter.description, parameter.range === "" ? "" : `Range: ${parameter.range}`].filter((part) => part !== "").join("\n"));
   // The main control is disabled without control or for `read` access; the number box of an auto switch that is on
   // stays focusable and copyable, read-only instead.
   const mainWritable = $derived(writable && !parameter.readOnly && !(auto !== null && autoOn));
@@ -100,7 +106,7 @@
     if (drafts[id] !== undefined) {
       return drafts[id];
     }
-    return parts(value).mantissa;
+    return parts(shownValue).mantissa;
   }
 
   /**
@@ -110,6 +116,7 @@
    * @param next the value to send
    */
   function sendWrite(id: string, next: JsonValue): void {
+    sent[id] = next;
     pending[id] = true;
     delete outcomes[id];
     client
@@ -142,7 +149,7 @@
     if (drafts[id] === undefined) {
       return; // nothing typed since the last commit
     }
-    const converted = convertText(target, drafts[id], parts(value).unit);
+    const converted = convertText(target, drafts[id], parts(shownValue).unit);
     if (!converted.ok) {
       invalid[id] = true; // no write; the field keeps the text and shows the reason
       messages[id] = converted.reason;
@@ -225,7 +232,7 @@
 
 <div class="prow">
   <div class="lab">
-    <label for={parameter.kind === "switch" ? undefined : fieldId} title={parameter.description}>{parameter.label}</label>
+    <label for={parameter.kind === "switch" ? undefined : fieldId} title={hint}>{parameter.label}</label>
     {#if auto !== null}
       <!-- The auto caption sits under its label, indented, above the switch. -->
       <span class="autocap">
@@ -290,7 +297,7 @@
     </div>
   {:else if parameter.kind === "readonly"}
     <!-- The read-only number keeps the box/unit split; a text or null shows its whole value. -->
-    <span class="box roval">{typeof value === "number" ? parts(value).mantissa : formatReadonly(value, parameter.unit)}</span>
+    <span class="box roval">{typeof value === "boolean" ? (value ? "yes" : "no") : typeof value === "number" ? parts(value).mantissa : formatReadonly(value, parameter.unit)}</span>
     {#if typeof value === "number"}
       <span class="unitcol">{parts(value).unit}</span>
     {/if}
@@ -301,6 +308,8 @@
       id={fieldId}
       aria-label={parameter.label}
       checked={mirror(parameter.id) === true}
+      indeterminate={mirror(parameter.id) === null}
+      title={hint}
       disabled={!mainWritable}
       onchange={(event) => onControl(parameter.id, event.currentTarget.checked)}
     />
@@ -316,6 +325,9 @@
       {#if !choiceKnown && choiceValue !== ""}
         <!-- The device's value is not in the catalog: an extra option carries it. -->
         <option value={choiceValue}>{choiceValue}</option>
+      {/if}
+      {#if choiceValue === ""}
+        <option value="">—</option>
       {/if}
       {#each parameter.options as option (String(option.value))}
         <option value={String(option.value)}>{option.label}</option>
@@ -348,6 +360,8 @@
       id={fieldId}
       aria-label={parameter.label}
       value={fieldText(parameter.id)}
+      placeholder={unknown ? "—" : ""}
+      title={hint}
       readonly={auto !== null && autoOn}
       aria-invalid={invalid[parameter.id] === true ? "true" : undefined}
       class:invalid={invalid[parameter.id] === true}
@@ -360,8 +374,8 @@
       }}
       onblur={() => commitText(parameter.id, parameter)}
     />
-  <span class="unitcol">{parameter.kind === "number" || parameter.kind === "readonly" ? parts(value).unit : parameter.unit}</span>
-  {#if parameter.slider !== null && !si}
+  <span class="unitcol">{parameter.kind === "number" || parameter.kind === "readonly" ? parts(shownValue).unit : parameter.unit}</span>
+  {#if parameter.slider !== null && !si && !unknown}
     <!-- The unit column sits before the slider in the DOM: a slider spans the box and unit columns of its own row, and
          auto-placement would put the unit column under the label without this order. -->
     {@const slider = parameter.slider}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, defaultMeasurement, deleteMarker, detectorParameter, devTraces, offTraceSwitches, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, mayWrite, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, failingOf, addLimitPoint, defaultMeasurement, deleteMarker, detectorParameter, devTraces, offTraceSwitches, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, mayWrite, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -1199,5 +1199,39 @@ describe("a skipped limit line", () => {
   it("is neither pass nor fail and says why", () => {
     const report = { lines: [{ id: "L1", name: "", reason: "the line's unit is not the trace's unit" }] };
     expect(limitTooltip(report)).toBe("L1 not evaluated: the line's unit is not the trace's unit");
+  });
+});
+
+describe("the Smith chart's marker readouts", () => {
+  const formats = { z_r: 30, z_x: 40, z_mag: 50, g: 0.012, b: -0.016, y_mag: 0.02 } as unknown as PointFormats;
+  const corner = (format: string) => {
+    const [line] = cornerRows([{ id: "M1", channel: "s11", found: true, unit: "", x: 1e9, y: { re: 0, im: 0.5 }, formats, warnings: [] }], "Hz", "", format);
+    return `${line.y} ${line.yu}`;
+  };
+
+  it("reads |Z|, the admittance and |Y| from the server's formats", () => {
+    expect(corner("smith_z_mag")).toBe("50,00 Ω |Z|");
+    expect(corner("smith_y")).toBe("12,00 − j16,00 mS");
+    expect(corner("smith_y_mag")).toBe("20,00 mS |Y|");
+  });
+});
+
+describe("failingOf", () => {
+  const entry = { id: "L1", name: "", passed: false, ranges: [[1e6, 2e6]] as [number, number][], worst_x: 1.5e6, reason: "" };
+
+  it("gives a failing line's ranges and worst x in the plot's unit, and nothing for a passing one", () => {
+    expect(failingOf(entry, "MHz")).toEqual({ ranges: [[1, 2]], worst: 1.5 });
+    expect(failingOf({ ...entry, passed: true }, "MHz")).toBeUndefined();
+  });
+});
+
+describe("addLimitPoint", () => {
+  it("adds a tenth of the window further, not beyond its end", () => {
+    expect(addLimitPoint([{ x: 0, y: 1 }, { x: 95, y: 2 }], 0, 100).at(-1)).toEqual({ x: 100, y: 2 });
+    expect(addLimitPoint([{ x: 0, y: 1 }, { x: 50, y: 2 }], 0, 100).at(-1)).toEqual({ x: 60, y: 2 });
+  });
+
+  it("splits the last segment of a line that reaches the window's end", () => {
+    expect(addLimitPoint([{ x: 0, y: -60 }, { x: 100, y: -40 }], 0, 100)).toEqual([{ x: 0, y: -60 }, { x: 50, y: -50 }, { x: 100, y: -40 }]);
   });
 });

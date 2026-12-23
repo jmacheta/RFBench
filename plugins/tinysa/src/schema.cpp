@@ -323,7 +323,7 @@ void TinySaDevice::add_analyzer_settings(Schema &schema) const {
 
   // The device's `calc 1`: untagged, the mode is not applied to the scanned levels, so no reader may treat them as held.
   add(choice("trace[1].mode", "Trace mode", "the device's display and sweep engine mode; the scanraw output is unaffected.",
-             {Choice{.id = "off", .label = "Off", .tag_value = ""}, Choice{.id = "minh", .label = "Min hold", .tag_value = ""},
+             {Choice{.id = "off", .label = "Clear/write", .tag_value = ""}, Choice{.id = "minh", .label = "Min hold", .tag_value = ""},
               Choice{.id = "maxh", .label = "Max hold", .tag_value = ""}, Choice{.id = "maxd", .label = "Max deviation", .tag_value = ""},
               Choice{.id = "aver4", .label = "Average 4", .tag_value = ""}, Choice{.id = "aver16", .label = "Average 16", .tag_value = ""},
               Choice{.id = "aver", .label = "Average", .tag_value = ""}, Choice{.id = "quasi", .label = "Quasi peak", .tag_value = ""},

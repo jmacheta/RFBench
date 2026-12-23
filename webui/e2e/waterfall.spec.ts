@@ -145,7 +145,7 @@ test("the Display popup of a waterfall tile sets its rows, palette and scale, an
   await popup.getByLabel("Rows").fill("80");
   await popup.getByLabel("Rows").press("Tab");
   await expect.poll(() => canvas.evaluate((el: HTMLCanvasElement) => el.height)).toBe(80);
-  await expect(page.locator("section.tile .bar").first()).toContainText("-90");
+  await expect(page.locator("section.tile .bar").first()).toContainText("−90");
   // Gray rows: every pixel has equal red, green and blue.
   await expect.poll(async () => Number((await canvas.getAttribute("data-rows")) ?? 0), { timeout: 10_000 }).toBeGreaterThan(3);
   const gray = await canvas.evaluate((el: HTMLCanvasElement) => {
@@ -219,7 +219,7 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     const point = { x: box2.x + box2.width / 2, y: box2.y + box2.height * 0.05 };
     await page.mouse.move(point.x, point.y);
     await expect(readout).toBeVisible();
-    const levelBefore = (await readout.textContent())?.match(/· (-?[\d.]+) dBm$/)?.[1] ?? "";
+    const levelBefore = (await readout.textContent())?.match(/· (−?[\d,]+) dBm$/)?.[1] ?? "";
     expect(levelBefore).not.toBe("");
     await page.getByRole("button", { name: "Display" }).click();
     const popup = page.getByRole("group", { name: "Waterfall display settings" });
@@ -227,7 +227,7 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     await page.getByRole("button", { name: "Display" }).click(); // the popup closes
     await page.mouse.move(point.x, point.y);
     await expect(readout).toBeVisible();
-    const levelAfter = (await readout.textContent())?.match(/· (-?[\d.]+) dBm$/)?.[1] ?? "";
+    const levelAfter = (await readout.textContent())?.match(/· (−?[\d,]+) dBm$/)?.[1] ?? "";
     expect(levelAfter).toBe(levelBefore);
     await controlWrite(page, device, [["continuous", true]]);
     // The sim goes back to its single channel.
@@ -268,7 +268,7 @@ test("the cursor readout names the true level of a pixel clamped outside the sca
   await page.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.004);
   const readout = page.locator('[data-testid="waterfall-cursor"]');
   await expect(readout).toBeVisible();
-  const level = Number((await readout.textContent())?.match(/· (-?[\d.]+) dBm$/)?.[1] ?? Number.NaN);
+  const level = Number((await readout.textContent())?.match(/· (−?[\d,]+) dBm$/)?.[1]?.replace(",", ".").replace("−", "-") ?? Number.NaN);
   expect(level).toBeLessThan(-105);
   await hideWaterfall(page);
 });

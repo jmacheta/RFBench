@@ -5,9 +5,9 @@
  */
 
 import { layer_chips } from "./rendered";
-import { errorMessage, formatValue } from "./format";
+import { commaQuantity, display_digits, errorMessage, formatValue } from "./format";
 import { displayName } from "./name";
-import type { ActionModel, JsonValue, SchemaJson } from "./panel";
+import { actionModel, type ActionModel, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
 
 interface SchemaEvent {
@@ -63,24 +63,40 @@ interface RunResult {
   operation: string;
 }
 
+/** The `device.log` lines a session keeps. */
+const log_lines = 20;
+
 /** One operation that runs; the status strip shows its progress and its Cancel button. */
 export interface Running {
   label: string;
   fraction: number | null;
   note: string;
   cancellable: boolean;
+  results?: SchemaParameter[]; // the action's, which name its result entries
 }
 
 /**
- * The result of a finished operation as text: every entry as `id = value`.
+ * The result of a finished operation as text: every entry as `label value unit`, the label and unit from the action's
+ * `results`.
  *
- * @param result the `operation.done` result
+ * @param result the operation's result entries
+ * @param declared the action's result parameters
  *
- * @return the text shown in the status strip
+ * @return the text, `done` without entries
  */
-function formatResult(result: Record<string, JsonValue>): string {
-  const entries = Object.entries(result);
-  return entries.length === 0 ? "done" : entries.map(([id, value]) => `${id} = ${formatValue(value)}`).join(", ");
+function formatResult(result: Record<string, JsonValue>, declared: SchemaParameter[] = []): string {
+  const entries = Object.entries(result).map(([id, value]) => {
+    const parameter = declared.find((entry) => entry.id === id);
+    const text = typeof value === "number" ? commaQuantity(value, parameter?.unit ?? "", display_digits) : formatValue(value);
+    return `${parameter?.label || id}: ${text}`;
+  });
+  return entries.length === 0 ? "done" : entries.join(", ");
+}
+
+/** What the status strip says of a done event. */
+function doneText(event: DoneEvent, declared?: SchemaParameter[]): string {
+  const outcome = event.error !== undefined ? (event.error.message === "" ? event.error.code : event.error.message) : formatResult(event.result ?? {}, declared);
+  return event.restore_problem === undefined ? outcome : `${outcome}; the devices were not put back: ${event.restore_problem}`;
 }
 
 /** One open device as the screen sees it. */
@@ -114,6 +130,10 @@ export class DeviceSession {
   running = $state<Record<string, Running>>({});
   // Since when the device has not answered (`device.unresponsive`); null while it answers.
   unresponsive = $state<string | null>(null);
+  // The Run/Stop write under way: it can wait for the running sweep to end.
+  runPending = $state<boolean | null>(null);
+  // The last lines the device logged (`device.log`), oldest first.
+  log = $state<{ level: string; message: string }[]>([]);
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
   // The calibration this window started on this VNA: the module it uses, and its `operation.done` once it ended. It
   // lives here so the dialog finds it again after it was closed.
@@ -160,6 +180,7 @@ export class DeviceSession {
   // its answer arrives; the ids seen done must not register afterwards.
   private readonly shownSpectra = new Map<string, number>(); // computed stream id → tiles showing it
   private readonly finished = new Set<string>();
+  private readonly early = new Map<string, DoneEvent>();
   private readonly frameListeners = new Map<string, Set<(frame: DecodedFrame) => void>>();
   private viewers = 0; // the tiles drawing this device; without one it sends values only
   private ticker: ReturnType<typeof setInterval> | null = null;
@@ -339,6 +360,12 @@ export class DeviceSession {
         this.unresponsive = event.since;
       }
     });
+    client.on("device.log", (params) => {
+      const event = params as { device: string; level: string; message: string };
+      if (event.device === deviceId) {
+        this.log = [...this.log.slice(1 - log_lines), { level: event.level, message: event.message }];
+      }
+    });
     client.on("operation.done", (params) => this.onDone(params as DoneEvent));
     // Without a connection nothing is held, busy or running; the values and frames stay as last received.
     client.on("connection.lost", () => {
@@ -455,13 +482,13 @@ export class DeviceSession {
   private onDone(event: DoneEvent): void {
     this.finished.add(event.operation);
     const held = this.running[event.operation];
-    const outcome = event.error !== undefined ? (event.error.message === "" ? event.error.code : event.error.message) : formatResult(event.result ?? {});
-    const text = event.restore_problem === undefined ? outcome : `${outcome}; the devices were not put back: ${event.restore_problem}`;
+    const text = doneText(event, held?.results);
     if (held === undefined) {
       if (this.starting === 0) {
         return; // another device's operation: every session hears every done event
       }
-      // The done event outran the answer of an instant operation: name it by its id, the label never arrived.
+      // The done event outran the answer of an instant operation: the run names it once it has the answer.
+      this.early.set(event.operation, event);
       this.operationStatus = { label: event.operation, text, error: event.error !== undefined };
       return;
     }
@@ -485,9 +512,13 @@ export class DeviceSession {
     try {
       const result = await this.client.request<RunResult>("device.run", { device: this.deviceId, action: action.id, arguments: arguments_ });
       if (this.finished.has(result.operation)) {
-        return; // the done event arrived before the answer; the status strip already shows the outcome
+        const done = this.early.get(result.operation);
+        if (done !== undefined) {
+          this.operationStatus = { label: action.label, text: doneText(done, action.results), error: done.error !== undefined };
+        }
+        return;
       }
-      this.running[result.operation] = { label: action.label, fraction: null, note: "", cancellable: action.cancellable };
+      this.running[result.operation] = { label: action.label, fraction: null, note: "", cancellable: action.cancellable, results: action.results };
     } catch (reason) {
       this.operationStatus = { label: action.label, text: errorMessage(reason), error: true };
     } finally {
@@ -501,19 +532,21 @@ export class DeviceSession {
   }
 
   /**
-   * Sends `calibration.run` for this VNA; its progress shows in the status strip like an action's. A refusal rejects.
+   * Sends `calibration.run`, or `calibration.detect`, for this VNA; its progress shows in the status strip like an action's. A refusal rejects.
    *
    * @param ecal the module's device id
    * @param params the request's fields beside `device` and `ecal`
+   * @param detect true to find the ports only
    */
-  async startCalibration(ecal: string, params: Record<string, unknown>): Promise<void> {
+  async startCalibration(ecal: string, params: Record<string, unknown>, detect = false): Promise<void> {
     this.calibration = { operation: null, ecal, done: null };
     this.operationStatus = null;
     try {
       // The server answers before the operation reports anything.
-      const { operation } = await this.client.request<RunResult>("calibration.run", { ...params, device: this.deviceId, ecal });
+      const method = detect ? "calibration.detect" : "calibration.run";
+      const { operation } = await this.client.request<RunResult>(method, { ...params, device: this.deviceId, ecal });
       this.calibration.operation = operation;
-      this.running[operation] = { label: "Calibration", fraction: null, note: "", cancellable: true };
+      this.running[operation] = { label: detect ? "Port detection" : "Calibration", fraction: null, note: "", cancellable: true };
     } catch (reason) {
       this.calibration = null;
       throw reason;
@@ -542,11 +575,13 @@ export class DeviceSession {
       return;
     }
     this.takeError = null;
+    this.runPending = run;
     try {
       await this.write(parameter.id, run);
     } catch (reason) {
       this.takeError = errorMessage(reason);
     }
+    this.runPending = null;
   }
 
   /**
@@ -568,16 +603,8 @@ export class DeviceSession {
 
   /** Runs the `single_sweep` action when the schema has one (the Single button). */
   async runSingle(): Promise<void> {
-    const action = this.singleAction;
-    if (action !== null) {
-      await this.runAction({
-        id: action.id,
-        label: action.label ?? action.id,
-        description: action.description ?? "",
-        prompt: action.prompt ?? "",
-        longRunning: action.long_running ?? false,
-        cancellable: action.cancellable ?? false,
-      });
+    if (this.singleAction !== null) {
+      await this.runAction(actionModel(this.singleAction));
     }
   }
 

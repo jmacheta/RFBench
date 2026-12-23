@@ -4,7 +4,7 @@
  */
 
 import { applies, type DataKind } from "./data_kind";
-import { commaNumber, formatParts, formatQuantity, formatValue, formatSI } from "./format";
+import { commaDecimals, commaNumber, formatParts, formatQuantity, formatValue, formatSI } from "./format";
 import { type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
 
@@ -1023,6 +1023,41 @@ export interface LimitEntry {
   ranges?: [number, number][];
   unit?: string; // the unit the margins are in
   reason: string; // why the line was skipped, "" when it was evaluated
+}
+
+/**
+ * Where a failing line fails, in the plot's x unit, or undefined for a line without failing ranges.
+ *
+ * @param entry the line's result
+ * @param unit the plot's x unit
+ */
+export function failingOf(entry: LimitEntry | undefined, unit: string): { ranges: [number, number][]; worst: number | null } | undefined {
+  if (entry?.passed !== false || entry.ranges === undefined) {
+    return undefined;
+  }
+  return {
+    ranges: entry.ranges.map(([from, to]): [number, number] => [plotX(from, unit), plotX(to, unit)]),
+    worst: entry.worst_x === undefined ? null : plotX(entry.worst_x, unit),
+  };
+}
+
+/**
+ * A limit line's points with one more where it shows: a tenth of the window after the last point, up to the window's
+ * end; for a line that already reaches the end, the middle of its last segment.
+ *
+ * @param points the line's points, x ascending
+ * @param from the window's first x
+ * @param to the window's last x
+ *
+ * @return the points, x ascending
+ */
+export function addLimitPoint(points: LimitPoint[], from: number, to: number): LimitPoint[] {
+  const last = points[points.length - 1];
+  if (last.x < to) {
+    return [...points, { x: Math.min(to, last.x + (to - from) / 10), y: last.y }];
+  }
+  const before = points[points.length - 2] ?? { x: from, y: last.y };
+  return [...points.slice(0, -1), { x: (before.x + last.x) / 2, y: (before.y + last.y) / 2 }, last];
 }
 
 /** The limit lines' result in the `measure` header. */
@@ -2064,7 +2099,7 @@ export function calibrationText(frame: DecodedFrame, schema: SchemaJson): string
   const texts: string[] = [];
   for (const parameter of schema.parameters ?? []) {
     if (parameter.tag === "vna.calibration" && provenance[parameter.id] !== undefined) {
-      texts.push(`calibration ${formatValue(provenance[parameter.id])}`);
+      texts.push(`calibration ${commaDecimals(formatValue(provenance[parameter.id]))}`);
     }
     if (parameter.tag === "correction.transducer" && parameter.type === "boolean" && provenance[parameter.id] === true) {
       const prefix = parameter.id.slice(0, parameter.id.lastIndexOf("."));
@@ -2223,7 +2258,7 @@ export function cornerNumber(value: number, digits = 2): string {
  * no format; an em dash when the frame carries none.
  *
  * @param formats the readout's formats, or null or undefined
- * @param format the tile's format — logmag, returnloss, phase, magphase, vswr, delay, smith or polar; undefined: the dB magnitude
+ * @param format the tile's format — logmag, returnloss, phase, magphase, vswr, delay, polar, smith (R + jX) or smith_z_mag, smith_y, smith_y_mag; undefined: the dB magnitude
  *
  * @return the mantissa text and the unit text
  */
@@ -2253,6 +2288,16 @@ function complexCorner(formats: PointFormats | null | undefined, format: string 
         ? { y: `${cornerNumber(z.r)} ${z.x < 0 ? "−" : "+"} j${cornerNumber(Math.abs(z.x))}`, yu: "Ω" }
         : { y: "∞", yu: "Ω" };
     }
+    case "smith_z_mag":
+      return { y: cornerNumber(num("z_mag")), yu: "Ω |Z|" };
+    case "smith_y": {
+      const y = { g: num("g") * 1000, b: num("b") * 1000 };
+      return Number.isFinite(y.g) && Number.isFinite(y.b)
+        ? { y: `${cornerNumber(y.g)} ${y.b < 0 ? "−" : "+"} j${cornerNumber(Math.abs(y.b))}`, yu: "mS" }
+        : { y: "∞", yu: "mS" };
+    }
+    case "smith_y_mag":
+      return { y: cornerNumber(num("y_mag") * 1000), yu: "mS |Y|" };
     case "polar":
       return { y: cornerNumber(num("mag"), 4), yu: `∠ ${cornerNumber(num("phase"), 1)}°` };
     default:

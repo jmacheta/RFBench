@@ -354,3 +354,10 @@ describe("perf", () => {
     client.close();
   });
 });
+
+describe("ProtocolError", () => {
+  it("says another client instead of a client id", () => {
+    expect(new ProtocolError("busy", "the device is controlled by c7").message).toBe("the device is controlled by another client");
+    expect(new ProtocolError("not_controller", "the device is controlled by nobody").message).toBe("the device is controlled by nobody");
+  });
+});

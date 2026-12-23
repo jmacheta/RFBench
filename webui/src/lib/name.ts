@@ -17,7 +17,8 @@ const short_serial_length = 6;
  */
 export function displayName(label: string | undefined, serial: string | undefined, fallback: string): string {
   const name = label?.trim() ?? "";
-  const short = serial?.trim().slice(-short_serial_length) ?? "";
+  // Cutting `sim-vna-1` leaves `-vna-1`: the leading separator says nothing.
+  const short = serial?.trim().slice(-short_serial_length).replace(/^[^\p{L}\p{N}]+/u, "") ?? "";
   if (name !== "" && short !== "") {
     return `${name} · ${short}`;
   }

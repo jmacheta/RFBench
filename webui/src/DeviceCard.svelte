@@ -134,7 +134,7 @@
     {#if session.runParameter !== null}
       <!-- The title sits on a span: a disabled button shows none in every browser. -->
       <span title={session.hasControl ? `${session.continuous === false ? "Run" : "Stop"} the sweep of ${session.deviceName} (Alt+R)` : `Take control of ${session.deviceName} to run or stop it`}>
-        <button class="run-stop" disabled={!session.hasControl} onclick={() => session.setContinuous(session.continuous !== true)}>{session.continuous === false ? "Run" : "Stop"}</button>
+        <button class="run-stop" disabled={!session.hasControl || session.runPending !== null} onclick={() => session.setContinuous(session.continuous !== true)}>{session.runPending !== null ? (session.runPending ? "Starting…" : "Stopping…") : session.continuous === false ? "Run" : "Stop"}</button>
       </span>
     {/if}
     {#if session.singleAction !== null}
@@ -238,6 +238,16 @@
     <MarkersControls {session} />
   {/if}
   {/if}
+  {#if session.log.length > 0}
+    <details class="device-log">
+      <summary>Device log ({session.log.length})</summary>
+      <ul>
+        {#each session.log as line, index (index)}
+          <li>{line.level}: {line.message}</li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
   {/if}
 </section>
 
@@ -252,6 +262,17 @@
     flex-direction: column;
     gap: 0.3rem;
     flex: none;
+  }
+  .device-log {
+    font-size: 0.8em;
+    color: var(--text-dim);
+  }
+  .device-log ul {
+    margin: 0.2rem 0 0;
+    padding-left: 1rem;
+    max-height: 10rem;
+    overflow: auto;
+    overflow-wrap: anywhere;
   }
   .group {
     margin: 0.4rem 0 0;

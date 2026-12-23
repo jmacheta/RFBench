@@ -35,6 +35,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   The `?scheme=` URL parameter overrides the choice for one page load and is not stored.
 - **Devices**: the result of discovery and the open devices; open and close a device (a slow open shows the note of
   `device.opening`); shows who controls each as "this window" or "another client", never a client id.
+  - The error of a refused open or close stays until the next open or close. A device discovery finds twice (same label
+    and serial, over the network and over USB) says so on both rows.
+  - Each discovery round also reads `devices.list`, so what other clients open or control shows.
   - Discovery runs on its own while this screen is shown and stops when it is left: one `devices.discover` at a time, the
     next one `discover_interval_ms` (2 s, `webui/src/lib/discovery.ts`) after the previous one ended. The measured time of
     one `devices.discover` on the bench (2026-12-11, `rfb devices --log-level debug`, one plugin per run and every plugin
@@ -69,10 +72,13 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     false) and Single runs the action tagged `spectrum.single_sweep`; each exists only for a schema that has the
     parameter (writable boolean) or the action, and is disabled without control, its tooltip saying to take control.
     Alt+R toggles Run/Stop and Alt+S starts a single sweep for the focused tile's device when this client controls it.
+    While the write is under way (it can wait for the sweep to end) the button reads Stopping… or Starting….
     A stopped device sends no frames, so every tile of it — trace and waterfall — keeps the last frame, not greyed;
   - the status strip of the card: the busy countdown, every running operation with its progress and, when it is
     cancellable, its Cancel button, and the outcome of the last one; it stays visible whichever group is open or
-    closed; the provenance of the shown frame stands under every plot;
+    closed; the provenance of the shown frame stands under every plot. An operation's result reads as the action's
+    result labels and units (`Frequency: 100 MHz`);
+  - a collapsed "Device log" at the foot of the card holds the last 20 `device.log` lines, once there is one;
   - the card is built from the schema (`lib/groups.ts`): the keys are the common chips —
     Frequency, Bandwidth, Amplitude, Sweep, Trigger, Position, Setup, Traces, Markers, Measure, Generator — in that
     order, and a chip appears only for a schema that fills it. A parameter's place is decided by its schema group when
@@ -83,7 +89,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     `single_sweep` in Sweep, `spectrum.trigger` in Trigger, `device.position` in Position, `device.mode` in Setup,
     `spectrum.detector`/`trace_mode`/`average_count`/`average_domain`/`trace_enabled` in Traces, `generator.*` in
     Generator); an `auto_of` switch belongs to its target's chip, and everything a tag and a group do not name goes
-    into Setup — the More group is dissolved. A parameter that is not in force (`applies_when`, doc/device_model.md#3-schema:
+    into Setup — the More group is dissolved. Inside a chip the parameters of another schema group than the chip's
+    stand under that group's label, and a group of more than two read-only tables is one table with a selector. A parameter that is not in force (`applies_when`, doc/device_model.md#3-schema:
     AM depth with a CW waveform) is hidden. A chip toggles its fields inside the card and leaves the others
     as they are; Escape closes the chip opened last and, with none open, hides an unpinned rail. For a schema with a trace stream the card adds the
     layer-2 Traces, Markers and Measure chips of Layer 2 below into that order. The three chips render their own controls (`TracesControls`, `MarkersControls`, `MeasureControls`); a plugin's
@@ -125,6 +132,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     fields — shows at most 4 significant digits (`9,863` kHz, `100` MHz, `2.5` MS/s).
   - The fields of the Traces, Markers and Measure keys parse text the same way and apply on Enter or on leaving the
     field. A setting the server refuses goes back to the last accepted one, its reason shown.
+  - A field's tooltip holds its description and the permitted range or values. A value the device cannot tell is an
+    empty box with `—`, without a slider; a read-only boolean reads yes or no. While a write is under way the box shows
+    the sent value, marked pending.
   - A value is sent on Enter or when the control loses focus; the control shows the read-back value — the `device.values`
     event that precedes the response (doc/protocol.md) — and beside it the outcome of the write: a `coerced` outcome
     shows the value the device applied (`coerced to 12.35 kHz`, the read-only form), a `rejected` outcome
@@ -348,7 +358,7 @@ Nothing is device-specific: it works on every trace stream.
   earlier marker or none), the track switch for the searching kinds, the distance of an N dB down marker, and the peak
   functions **Set to peak**, **Set to next peak** (of the marker before it) and **Set to minimum**. The schema's
   `markers` group actions — the FSH's frequency counter, noise marker and N dB down — sit in the chip as buttons, run
-  with the marker's position. With more than one channel a marker names its channel, and a next-peak, side-peak or
+  with the marker's position. A fixed or noise marker has a **Position** field. With more than one channel a marker names its channel, and a next-peak, side-peak or
   N dB down marker the marker it searches from. **+ Add marker** adds a tracking peak on the active marker's trace and leaves the
   placement to the server's peak chain (doc/measurement.md#markers): the first marker on a trace stays a peak, each
   further one becomes the next peak below it, so two tracking peak markers never sit on the same peak. The active marker
@@ -375,7 +385,8 @@ Nothing is device-specific: it works on every trace stream.
   Linear mag, Real, Imaginary — the format an absolute line on a complex channel compares in, doc/measurement.md#limit-lines; the unit
   field follows the format's unit, and a relative line stays in dB), the unit, the reference (None, Reference level, or
   a marker of the stream — relative lines, `dB` offsets), a point table (one row per point: the x in an SI text field of
-  the frame's x unit, the y, and a remove button; **+ Add point** adds a row), **Export JSON** and **Export CSV** buttons
+  the frame's x unit, the y, and a remove button; **+ Add point** adds a point a tenth of the window further, or, on a line that reaches the window's end, in
+  the middle of its last segment), **Export JSON** and **Export CSV** buttons
   (`measure.limit.export`, the file downloads), and the section's **Stop on fail** switch (`stop_on_fail` of
   `measure.set`: a failing frame stops the device's run; the verdicts live on the plot's badge and the readout
   corner). Below it, on S-parameter streams, the **De-embedding** section
@@ -461,7 +472,7 @@ Nothing is device-specific: it works on every trace stream.
   draws and `data-marker-pos` giving every marker's drawn point in canvas pixels (the specs drag a marker to it);
   a shown limit line (doc/measurement.md#limit-lines) is drawn as a dashed line in its verdict's colour — green while
   the newest frame's `limits` result passes it, red while it fails, grey while the frame carries no verdict for it —
-  interpolated on the frame's x grid; the overlay
+  interpolated on the frame's x grid, the failing `ranges` thick and a diamond at `worst_x`; the overlay
   draws every shown line of the stream and the split layout the lines whose trace is the plot's; a relative line is
   drawn at its offsets from its reference (the browser draws the geometry — the verdict, the margins and the ranges are
   the server's), and a line whose reference the frame does not resolve is not drawn; under
@@ -645,7 +656,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   the readout corner lists them beside the cursor readout — a marker reads the server's point formats in its tile's
   format (doc/measurement.md#vna-formats): dB and phase in degrees on log mag, the return loss in dB on return loss,
   degrees on phase, the ratio on VSWR, the delay with its SI prefix on group delay, Z = R ± jX Ω on Smith and |S| ∠
-  angle on polar; the browser computes none of
+  angle on polar — a Smith tile's readout select offers R + jX, |Z|, G + jB and |Y| (tile setting `readout`) —; the browser computes none of
   these — a frame that carries no formats shows an em dash in the corner. A marker on a memory is drawn on that memory's line when the memory is
   drawn; the readout corner lists every marker either way. A shown memory is drawn beside the
   live trace in every view — a dashed line on the cartesian views at the tile's channel's format, a second trace on the
@@ -667,8 +678,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   schema is a calibration module's; with none it lists the discovered, unopened modules, each with one button that opens
   it and picks it, or says how to open one), coefficient set, one selector per VNA port
   (`Unused`, `Auto`, `Port n`), stimulus level (empty: the server's), the module's temperature with an override while it
-  is not stable, the VNA's sweep (shown only), the control of both devices, Start or Abort with the progress, the
-  detected ports, an alert when the server could not put the devices back (after a success, a failure or an abort; the
+  is not stable, the VNA's sweep (shown only), the control of both devices, Start, **Detect ports**
+  (`calibration.detect`) or Abort with the progress, the detected ports with their deviations, an alert when the server could not put the devices back (after a success, a failure or an abort; the
   status strip says it too), Save (downloads the file), Load file, Load saved copy (a file of another VNA loads only after
   "Load anyway") and Clear. A port assigned twice and nothing assigned are refused in the dialog; every other refusal
   is the server's text. The run belongs to the VNA's session: Escape or Close leaves it running, the card's status
