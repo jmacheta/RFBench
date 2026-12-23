@@ -403,7 +403,8 @@ private:
     bool const ended = run->changed.wait_for(lock, call_timeout, [&] {
       return held->has_value() || (!restoring && stopped_locked().has_value());
     });
-    if (auto &result = *held; result.has_value()) {
+    // A lost device's runner answers what it still held as cancelled: the loss is what to report.
+    if (auto &result = *held; result.has_value() && (restoring || run->lost.empty())) {
       return std::move(*result);
     }
     if (auto error = stopped_locked(); ended && error.has_value()) {
