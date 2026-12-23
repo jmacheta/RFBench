@@ -90,9 +90,9 @@ struct OptOut {
 
 /** One offline device of a plugin and what the checks need to drive it. */
 struct Fixture {
-  std::string label;                 // the device's gtest name, e.g. sim_analyzer
-  std::string name;                  // the plugin's name, as its driver reports it
-  std::filesystem::path module;      // the built module (RFBENCH_UT_MODULE_<P>)
+  std::string label;            // the device's gtest name, e.g. sim_analyzer
+  std::string name;             // the plugin's name, as its driver reports it
+  std::filesystem::path module; // the built module (RFBENCH_UT_MODULE_<P>)
   /** Opens the device for one check; a replay picks the recording of that check's sequence. */
   std::function<device::Result<std::unique_ptr<device::Device>>(Check, device::Host &, device::Progress &)> open;
   /** The commands sent so far, with their arguments; empty when the device has no call log. */
@@ -135,21 +135,20 @@ void run(Fixture const &fixture, Check check);
  * Expands the eight checks as value-parameterised tests over the fixtures; fixtures_fn is a function returning
  * std::vector<rfbench::conformance::Fixture>. The tests are named ConformanceSchema.Passes/<label>, and so on.
  */
-#define RFBENCH_CONFORMANCE_CASE(suite, check, fixtures_fn)                                                                  \
-  class suite : public ::testing::TestWithParam<::rfbench::conformance::Fixture> {};                                         \
-  TEST_P(suite, Passes) { ::rfbench::conformance::run(GetParam(), ::rfbench::conformance::Check::check); }                   \
-  INSTANTIATE_TEST_SUITE_P(                                                                                                  \
-      Fixtures, suite, ::testing::ValuesIn(fixtures_fn()),                                                                   \
-      [](::testing::TestParamInfo<::rfbench::conformance::Fixture> const &info) { return info.param.label; });
+#define RFBENCH_CONFORMANCE_CASE(suite, check, fixtures_fn)                                                                                          \
+  class suite : public ::testing::TestWithParam<::rfbench::conformance::Fixture> {};                                                                 \
+  TEST_P(suite, Passes) { ::rfbench::conformance::run(GetParam(), ::rfbench::conformance::Check::check); }                                           \
+  INSTANTIATE_TEST_SUITE_P(Fixtures, suite, ::testing::ValuesIn(fixtures_fn()),                                                                      \
+                           [](::testing::TestParamInfo<::rfbench::conformance::Fixture> const &info) { return info.param.label; });
 
-#define RFBENCH_CONFORMANCE_SUITE(fixtures_fn)                                                                               \
-  RFBENCH_CONFORMANCE_CASE(ConformanceSchema, schema, fixtures_fn)                                                          \
-  RFBENCH_CONFORMANCE_CASE(ConformanceOpenClose, open_close, fixtures_fn)                                                   \
-  RFBENCH_CONFORMANCE_CASE(ConformanceRead, read, fixtures_fn)                                                              \
-  RFBENCH_CONFORMANCE_CASE(ConformanceWrite, write, fixtures_fn)                                                            \
-  RFBENCH_CONFORMANCE_CASE(ConformanceAcquire, acquire, fixtures_fn)                                                        \
-  RFBENCH_CONFORMANCE_CASE(ConformanceStop, stop, fixtures_fn)                                                              \
-  RFBENCH_CONFORMANCE_CASE(ConformanceErrors, errors, fixtures_fn)                                                          \
+#define RFBENCH_CONFORMANCE_SUITE(fixtures_fn)                                                                                                       \
+  RFBENCH_CONFORMANCE_CASE(ConformanceSchema, schema, fixtures_fn)                                                                                   \
+  RFBENCH_CONFORMANCE_CASE(ConformanceOpenClose, open_close, fixtures_fn)                                                                            \
+  RFBENCH_CONFORMANCE_CASE(ConformanceRead, read, fixtures_fn)                                                                                       \
+  RFBENCH_CONFORMANCE_CASE(ConformanceWrite, write, fixtures_fn)                                                                                     \
+  RFBENCH_CONFORMANCE_CASE(ConformanceAcquire, acquire, fixtures_fn)                                                                                 \
+  RFBENCH_CONFORMANCE_CASE(ConformanceStop, stop, fixtures_fn)                                                                                       \
+  RFBENCH_CONFORMANCE_CASE(ConformanceErrors, errors, fixtures_fn)                                                                                   \
   RFBENCH_CONFORMANCE_CASE(ConformanceModuleAbi, module_abi, fixtures_fn)
 
 #endif

@@ -108,12 +108,8 @@ public:
    * @param clock the time source for waits, busy states and the watchdog; must outlive the runner
    * @param watchdog the watchdog's two spans
    */
-  DeviceRunner(std::shared_ptr<PluginLibrary> library,
-               std::unique_ptr<Device> device,
-               std::unique_ptr<Host> host,
-               RunnerEvents &events,
-               Clock const &clock,
-               WatchdogTiming const &watchdog = {});
+  DeviceRunner(std::shared_ptr<PluginLibrary> library, std::unique_ptr<Device> device, std::unique_ptr<Host> host, RunnerEvents &events,
+               Clock const &clock, WatchdogTiming const &watchdog = {});
 
   /** Closes the runner (close()). */
   ~DeviceRunner();

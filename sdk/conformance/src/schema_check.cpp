@@ -71,8 +71,7 @@ std::vector<TagRow> const &tag_table() {
        {{"correction.transducer[n].state", ""}, {"correction.transducer[n].select", ""}, {"correction.transducer[n].unit", ""}},
        1},
       {"device.position",
-       {{"position.latitude", "°"}, {"position.longitude", "°"}, {"position.altitude", "m"}, {"position.fix", ""},
-        {"position.satellites", ""}},
+       {{"position.latitude", "°"}, {"position.longitude", "°"}, {"position.altitude", "m"}, {"position.fix", ""}, {"position.satellites", ""}},
        0},
       {"device.max_input_level", {{"max_input_level", "dBm"}}, 0},
       {"device.mode", {{"mode", ""}}, 1},
@@ -86,11 +85,24 @@ std::vector<TagRow> const &tag_table() {
       {"ecal.stable", {{"temperature.stable", ""}}, 0},
       {"ecal.coefficient_set", {{"coefficients.set", ""}}, 0},
       {"ecal.coefficients",
-       {{"coefficients.p1_open", ""}, {"coefficients.p1_short", ""}, {"coefficients.p1_load", ""}, {"coefficients.p2_open", ""},
-        {"coefficients.p2_short", ""}, {"coefficients.p2_load", ""}, {"coefficients.p3_open", ""}, {"coefficients.p3_short", ""},
-        {"coefficients.p3_load", ""}, {"coefficients.p4_open", ""}, {"coefficients.p4_short", ""}, {"coefficients.p4_load", ""},
-        {"coefficients.p12_through", ""}, {"coefficients.p13_through", ""}, {"coefficients.p14_through", ""}, {"coefficients.p23_through", ""},
-        {"coefficients.p24_through", ""}, {"coefficients.p34_through", ""}},
+       {{"coefficients.p1_open", ""},
+        {"coefficients.p1_short", ""},
+        {"coefficients.p1_load", ""},
+        {"coefficients.p2_open", ""},
+        {"coefficients.p2_short", ""},
+        {"coefficients.p2_load", ""},
+        {"coefficients.p3_open", ""},
+        {"coefficients.p3_short", ""},
+        {"coefficients.p3_load", ""},
+        {"coefficients.p4_open", ""},
+        {"coefficients.p4_short", ""},
+        {"coefficients.p4_load", ""},
+        {"coefficients.p12_through", ""},
+        {"coefficients.p13_through", ""},
+        {"coefficients.p14_through", ""},
+        {"coefficients.p23_through", ""},
+        {"coefficients.p24_through", ""},
+        {"coefficients.p34_through", ""}},
        0},
   };
   return table;
@@ -106,9 +118,9 @@ std::vector<TagRow> const &tag_table() {
  */
 std::string normalized(std::string_view id) {
   std::string out;
-  while (!id.empty()) {
+  while(!id.empty()) {
     auto const open = id.find('[');
-    if (open == std::string_view::npos) {
+    if(open == std::string_view::npos) {
       out += id;
       break;
     }
@@ -116,7 +128,7 @@ std::string normalized(std::string_view id) {
     out += id.substr(0, open);
     bool const fixed_channel = out.ends_with("trace") && id.substr(open, 3) == "[1]";
     out += fixed_channel ? "[1]" : "[n]";
-    if (close == std::string_view::npos) {
+    if(close == std::string_view::npos) {
       break;
     }
     id.remove_prefix(close + 1);
@@ -129,27 +141,28 @@ std::string normalized(std::string_view id) {
  *
  * @param parameter the parameter to check
  */
-void check_fields_fit_type(Parameter const &parameter) { // NOLINT(readability-function-cognitive-complexity): one check per field and type rule of the device model, read top to bottom
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): one check per field and type rule of the device model, read top to bottom
+void check_fields_fit_type(Parameter const &parameter) {
   bool const numeric = parameter.type == Type::integer || parameter.type == Type::real;
-  if (!numeric) {
+  if(!numeric) {
     EXPECT_TRUE(parameter.ranges.empty()) << parameter.id << ": ranges on a non-numeric parameter";
     EXPECT_TRUE(parameter.allowed.empty()) << parameter.id << ": allowed values on a non-numeric parameter";
   }
-  for (auto const &range : parameter.ranges) {
+  for(auto const &range : parameter.ranges) {
     EXPECT_LE(range.min, range.max) << parameter.id << ": a range with min above max";
     EXPECT_GE(range.step, 0) << parameter.id << ": a range with a negative step";
   }
-  if (parameter.type == Type::choice) {
+  if(parameter.type == Type::choice) {
     EXPECT_FALSE(parameter.choices.empty()) << parameter.id << ": a choice parameter without choices";
     std::set<std::string> ids;
-    for (auto const &choice : parameter.choices) {
+    for(auto const &choice : parameter.choices) {
       ids.insert(choice.id);
     }
     EXPECT_EQ(ids.size(), parameter.choices.size()) << parameter.id << ": two choices share an id";
   } else {
     EXPECT_TRUE(parameter.choices.empty()) << parameter.id << ": choices on a non-choice parameter";
   }
-  if (parameter.type != Type::table) {
+  if(parameter.type != Type::table) {
     EXPECT_TRUE(parameter.columns.empty()) << parameter.id << ": columns on a non-table parameter";
   }
 }
@@ -164,21 +177,21 @@ void check_fields_fit_type(Parameter const &parameter) { // NOLINT(readability-f
  */
 std::optional<std::string> level_unit(Session &session, Schema const &schema) {
   bool const has_unit_power = std::ranges::any_of(schema.parameters, [](Parameter const &entry) { return entry.id == "unit.power"; });
-  if (!has_unit_power) {
-    if (session.fixture().level_unit.has_value()) {
+  if(!has_unit_power) {
+    if(session.fixture().level_unit.has_value()) {
       return session.fixture().level_unit->unit;
     }
     return std::nullopt;
   }
   auto values = session.read({"unit.power"});
-  if (!values.has_value() || values->empty() || !std::holds_alternative<std::string>(values->front().second)) {
+  if(!values.has_value() || values->empty() || !std::holds_alternative<std::string>(values->front().second)) {
     // A replay holds no read of unit.power: the fixture's level unit stands in
     return session.fixture().level_unit.has_value() ? std::optional<std::string>{session.fixture().level_unit->unit} : std::nullopt;
   }
   auto const &current = std::get<std::string>(values->front().second);
   auto const parameter = std::ranges::find(schema.parameters, std::string{"unit.power"}, &Parameter::id);
   auto const choice = std::ranges::find(parameter->choices, current, &device::Choice::id);
-  if (choice == parameter->choices.end()) {
+  if(choice == parameter->choices.end()) {
     return std::nullopt;
   }
   return choice->tag_value;
@@ -186,41 +199,42 @@ std::optional<std::string> level_unit(Session &session, Schema const &schema) {
 
 } // namespace
 
-void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cognitive-complexity): one block per schema rule of the device model, sharing one session and one schema
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): one block per schema rule of the device model, sharing one session and one schema
+void check_schema(Fixture const &fixture) {
   Session session{fixture, Check::schema};
-  if (!session.opened()) {
+  if(!session.opened()) {
     return;
   }
   auto const sent_before = session.sent();
   Schema const schema = session.schema();
-  if (session.has_log()) {
+  if(session.has_log()) {
     EXPECT_EQ(session.sent(), sent_before) << "schema() sends a command";
   }
 
   std::set<std::string> ids;
-  for (auto const &parameter : schema.parameters) {
+  for(auto const &parameter : schema.parameters) {
     EXPECT_TRUE(ids.insert(parameter.id).second) << "parameter id " << parameter.id << " is not unique";
     check_fields_fit_type(parameter);
   }
   std::set<std::string> groups;
-  for (auto const &group : schema.groups) {
+  for(auto const &group : schema.groups) {
     EXPECT_TRUE(groups.insert(group.id).second) << "group id " << group.id << " is not unique";
   }
-  for (auto const &group : schema.groups) {
+  for(auto const &group : schema.groups) {
     EXPECT_TRUE(group.parent.empty() || groups.contains(group.parent)) << "group " << group.id << " has no parent " << group.parent;
   }
-  for (auto const &parameter : schema.parameters) {
+  for(auto const &parameter : schema.parameters) {
     EXPECT_TRUE(parameter.group.empty() || groups.contains(parameter.group)) << parameter.id << " names no group " << parameter.group;
   }
-  for (auto const &action : schema.actions) {
+  for(auto const &action : schema.actions) {
     EXPECT_TRUE(action.group.empty() || groups.contains(action.group)) << action.id << " names no group " << action.group;
   }
-  for (auto const &stream : schema.streams) {
+  for(auto const &stream : schema.streams) {
     EXPECT_TRUE(stream.group.empty() || groups.contains(stream.group)) << stream.id << " names no group " << stream.group;
   }
 
-  if (std::ranges::any_of(schema.streams, [](auto const &stream) { return stream.kind == device::StreamKind::iq; })) {
-    for (auto const *tag : {"iq.center", "iq.sample_rate"}) {
+  if(std::ranges::any_of(schema.streams, [](auto const &stream) { return stream.kind == device::StreamKind::iq; })) {
+    for(auto const *tag : {"iq.center", "iq.sample_rate"}) {
       EXPECT_TRUE(std::ranges::find(schema.parameters, tag, &Parameter::tag) != schema.parameters.end())
           << "a schema with an iq stream has no parameter tagged " << tag;
     }
@@ -228,49 +242,49 @@ void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cogni
 
   auto const &table = tag_table();
   std::optional<std::optional<std::string>> ref_unit; // computed on first use: nullopt-of-optional means none
-  for (auto const &parameter : schema.parameters) {
-    if (parameter.tag.empty()) {
+  for(auto const &parameter : schema.parameters) {
+    if(parameter.tag.empty()) {
       continue;
     }
     auto const row = std::ranges::find(table, parameter.tag, &TagRow::tag);
-    if (row == table.end()) {
+    if(row == table.end()) {
       ADD_FAILURE() << parameter.id << " carries tag " << parameter.tag << ", which the device model does not define";
       continue;
     }
     auto const id = normalized(parameter.id);
     auto const entry = std::ranges::find(row->ids, id, &IdRow::id);
-    if (entry == row->ids.end()) {
+    if(entry == row->ids.end()) {
       ADD_FAILURE() << parameter.id << " carries tag " << parameter.tag << " but its id is not one the tag table names";
       continue;
     }
-    if (parameter.tag == "spectrum.ref_level") {
-      if (!ref_unit.has_value()) {
+    if(parameter.tag == "spectrum.ref_level") {
+      if(!ref_unit.has_value()) {
         ref_unit = level_unit(session, schema);
       }
       EXPECT_TRUE(ref_unit->has_value()) << "no level unit: the schema has no unit.power and the fixture states no level_unit";
-      if (ref_unit->has_value()) {
+      if(ref_unit->has_value()) {
         EXPECT_EQ(parameter.unit, **ref_unit) << parameter.id << " has the wrong unit";
       }
-    } else if (entry->unit != "*") {
+    } else if(entry->unit != "*") {
       EXPECT_EQ(parameter.unit, entry->unit) << parameter.id << " has the wrong unit for " << parameter.tag;
     }
     auto const override = std::ranges::find(fixture.shapes_data_deviations, parameter.id, &ShapesOverride::id);
     bool expected = row->shapes == 1;
-    if (override != fixture.shapes_data_deviations.end()) {
+    if(override != fixture.shapes_data_deviations.end()) {
       expected = override->shapes_data;
-    } else if (row->shapes == -1) {
+    } else if(row->shapes == -1) {
       ADD_FAILURE() << parameter.id << ": its shapes_data depends on the device; the fixture must state it";
       continue;
     }
     EXPECT_EQ(parameter.shapes_data, expected) << parameter.id << " has the wrong shapes_data for " << parameter.tag;
   }
 
-  for (auto const &action : schema.actions) {
-    if (action.tag.empty()) {
+  for(auto const &action : schema.actions) {
+    if(action.tag.empty()) {
       continue;
     }
     auto const row = std::ranges::find(table, action.tag, &TagRow::tag);
-    if (row == table.end()) {
+    if(row == table.end()) {
       ADD_FAILURE() << action.id << " carries tag " << action.tag << ", which the device model does not define";
       continue;
     }
@@ -279,11 +293,11 @@ void check_schema(Fixture const &fixture) { // NOLINT(readability-function-cogni
   }
 
   std::set<std::string> action_ids;
-  for (auto const &action : schema.actions) {
+  for(auto const &action : schema.actions) {
     EXPECT_TRUE(action_ids.insert(action.id).second) << "action id " << action.id << " is not unique";
   }
   std::set<std::string> stream_ids;
-  for (auto const &stream : schema.streams) {
+  for(auto const &stream : schema.streams) {
     EXPECT_TRUE(stream_ids.insert(stream.id).second) << "stream id " << stream.id << " is not unique";
   }
 }

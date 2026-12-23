@@ -18,11 +18,11 @@ enum class Parser : std::uint8_t { locator, settings, poll, gps_state, gps_posit
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
   std::string const text(data, data + size); // the input as bytes of text
-  if (size == 0) {
+  if(size == 0) {
     return 0;
   }
   std::string_view const reply(text.data() + 1, size - 1);
-  switch (static_cast<Parser>(data[0] % static_cast<std::uint8_t>(Parser::count))) {
+  switch(static_cast<Parser>(data[0] % static_cast<std::uint8_t>(Parser::count))) {
   case Parser::locator:
     std::ignore = parse_fsh_locator(reply);
     break;

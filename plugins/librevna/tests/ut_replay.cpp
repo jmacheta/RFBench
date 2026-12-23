@@ -19,9 +19,7 @@ using namespace rfbench::librevna_test;
 using namespace rfbench::plugins::librevna;
 
 // The recording a test replays, or nothing when the bench has not re-made it yet.
-std::filesystem::path recording(std::string const &name) {
-  return std::filesystem::path{RFBENCH_UT_LIBREVNA_DATA} / ("ALibreVna" + name + ".jsonl");
-}
+std::filesystem::path recording(std::string const &name) { return std::filesystem::path{RFBENCH_UT_LIBREVNA_DATA} / ("ALibreVna" + name + ".jsonl"); }
 
 // Whether a recording predates the stored-table and frequency-correction reads: read({}) asks for those tables and the
 // correction, and a recording whose sends carry none of the three request types is stale — the bench re-makes it and
@@ -30,17 +28,18 @@ bool recording_predates_stored_table_reads(std::filesystem::path const &path) {
   std::ifstream file(path);
   std::string line;
   bool saw_stored_table_request = false;
-  while (std::getline(file, line) && !saw_stored_table_request) {
-    if (line.find(R"("dir":"tx")") == std::string::npos) {
+  while(std::getline(file, line) && !saw_stored_table_request) {
+    if(line.find(R"("dir":"tx")") == std::string::npos) {
       continue;
     }
     auto const hex_start = line.find(R"("hex":")");
-    if (hex_start == std::string::npos || line.size() < hex_start + 7 + 8) {
+    if(hex_start == std::string::npos || line.size() < hex_start + 7 + 8) {
       continue;
     }
     // The type byte is the fourth of the packet: the hex characters 6-7 of the line's hex field.
     std::string const type_hex = line.substr(hex_start + 7 + 6, 2);
-    saw_stored_table_request = type_hex == "10" || type_hex == "11" || type_hex == "15"; // RequestSourceCal, RequestReceiverCal, RequestFrequencyCorrection
+    saw_stored_table_request =
+        type_hex == "10" || type_hex == "11" || type_hex == "15"; // RequestSourceCal, RequestReceiverCal, RequestFrequencyCorrection
   }
   return !saw_stored_table_request;
 }
@@ -49,12 +48,12 @@ bool recording_predates_stored_table_reads(std::filesystem::path const &path) {
 // not looked at.
 template <class T> T read_typed(Values const &held, std::string const &id) {
   auto const *found = find_value(held, id);
-  if (found == nullptr) {
+  if(found == nullptr) {
     ADD_FAILURE() << "no value for " << id;
     return T{};
   }
   auto const *typed = std::get_if<T>(found);
-  if (typed == nullptr) {
+  if(typed == nullptr) {
     ADD_FAILURE() << id << " is not the type the test reads";
     return T{};
   }
@@ -69,12 +68,12 @@ struct Replayed {
 
   bool open(std::string const &name) {
     auto link = replay_link(recording(name));
-    if (!link.has_value()) {
+    if(!link.has_value()) {
       ADD_FAILURE() << link.error().message;
       return false;
     }
     auto opened = open_librevna(std::move(link.value()), host, sink);
-    if (!opened.has_value()) {
+    if(!opened.has_value()) {
       ADD_FAILURE() << opened.error().message;
       return false;
     }
@@ -84,10 +83,10 @@ struct Replayed {
 };
 
 TEST(LibreVna, ARecordedOpenOfTheBenchLibreVnaGivesItsSchema) {
-  if (!std::filesystem::exists(recording("IsDiscoveredAndOpens"))) {
+  if(!std::filesystem::exists(recording("IsDiscoveredAndOpens"))) {
     GTEST_SKIP() << "the recording is re-made by the bench run";
   }
-  if (recording_predates_stored_table_reads(recording("IsDiscoveredAndOpens"))) {
+  if(recording_predates_stored_table_reads(recording("IsDiscoveredAndOpens"))) {
     GTEST_SKIP() << "the recording is re-made by the bench run (it predates the stored-table reads)";
   }
   Replayed session;
@@ -106,12 +105,12 @@ TEST(LibreVna, ARecordedOpenOfTheBenchLibreVnaGivesItsSchema) {
 }
 
 TEST(LibreVna, ARecordedSwitchOfModesFollowsTheSendsOfTheBench) {
-  if (!std::filesystem::exists(recording("SwitchesModes"))) {
+  if(!std::filesystem::exists(recording("SwitchesModes"))) {
     GTEST_SKIP() << "the recording is re-made by the bench run";
   }
   Replayed session;
   ASSERT_TRUE(session.open("SwitchesModes"));
-  for (auto const *mode : {"analyzer", "network_analyzer", "analyzer", "generator", "analyzer"}) {
+  for(auto const *mode : {"analyzer", "network_analyzer", "analyzer", "generator", "analyzer"}) {
     auto const report = session.device->write({{"mode", Value{std::string{mode}}}}, session.sink);
     ASSERT_TRUE(report.has_value()) << mode << ": " << report.error().message;
     auto const values = session.device->read({"mode"}, session.sink);
@@ -137,8 +136,8 @@ TEST(LibreVna, ARecordedErrorLineCarriesItsMessageUnderData) {
   bool saw_error = false;
   bool message_under_data = false;
   bool message_under_hex = false;
-  while (std::getline(file, line)) {
-    if (line.find(R"("dir":"error")") != std::string::npos) {
+  while(std::getline(file, line)) {
+    if(line.find(R"("dir":"error")") != std::string::npos) {
       saw_error = true;
       message_under_data = line.find(R"("data":"the link broke")") != std::string::npos;
       message_under_hex = line.find(R"("hex":"the link broke")") != std::string::npos;

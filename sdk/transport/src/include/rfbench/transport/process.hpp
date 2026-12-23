@@ -105,7 +105,8 @@ public:
   [[nodiscard]] bool is_running();
 
   /**
-   * Asks the program to end (SIGTERM; on Windows CTRL_BREAK_EVENT) and kills it when it has not ended within the grace time; it does nothing once it has ended.
+   * Asks the program to end (SIGTERM; on Windows CTRL_BREAK_EVENT) and kills it when it has not ended within the grace time; it does nothing once it
+   * has ended.
    *
    * @param grace how long the program may take to end
    */

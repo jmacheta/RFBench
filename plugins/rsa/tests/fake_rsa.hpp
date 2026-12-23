@@ -48,21 +48,21 @@ public:
   double max_center = 7.5e9;
   v::Spectrum_Limits limits{7.5e9, 1e3, 10e6, 10.0, 10e6, 1.0, 64001, 801};
   v::Spectrum_TraceInfo trace_info{0, 0};
-  std::vector<float> levels;            // the trace; empty: a ramp of traceLength points
-  std::optional<int> trace_points;      // what SPECTRUM_GetTrace reports as written, when not the requested count
-  int ready_after = 0;                  // WaitForTraceReady calls that return "not ready" per acquisition
-  device::ManualClock *clock = nullptr; // advanced by every not-ready wait
-  bool generator_stays_on = false;      // TRKGEN_SetEnable(false) has no effect
-  bool gnss_power_on = false;           // the antenna power at connect
-  bool external_reference_present = false; // a 10 MHz reference at the input: FRS_EXTREF locks only then
-  bool user_setting_stored = false;        // a stored user setting: FRS_USER takes only then (else status 0 and no change)
+  std::vector<float> levels;                   // the trace; empty: a ramp of traceLength points
+  std::optional<int> trace_points;             // what SPECTRUM_GetTrace reports as written, when not the requested count
+  int ready_after = 0;                         // WaitForTraceReady calls that return "not ready" per acquisition
+  device::ManualClock *clock = nullptr;        // advanced by every not-ready wait
+  bool generator_stays_on = false;             // TRKGEN_SetEnable(false) has no effect
+  bool gnss_power_on = false;                  // the antenna power at connect
+  bool external_reference_present = false;     // a 10 MHz reference at the input: FRS_EXTREF locks only then
+  bool user_setting_stored = false;            // a stored user setting: FRS_USER takes only then (else status 0 and no change)
   v::GFR_STATE correction_state = v::GFRS_OFF; // what CONFIG_GetStatusGnssFreqRefCorrection reports
   v::GFR_QUALITY correction_quality = v::GFRQ_INVALID;
-  bool time_aligned = false;            // what CONFIG_GetStatusGnssTimeRefAlign reports
+  bool time_aligned = false; // what CONFIG_GetStatusGnssTimeRefAlign reports
   v::REFTIME_SRC reference_time = v::RTSRC_SYSTEM;
   int power_status = v::errorAuxDataNotAvailable; // POWER_GetStatus: the RSA507A answers 3502 every time
   v::POWER_INFO power_info{};
-  std::string nav_bytes;                // returned by the next GNSS_GetNavMessageData, then cleared
+  std::string nav_bytes;                  // returned by the next GNSS_GetNavMessageData, then cleared
   bool events[3] = {false, false, false}; // DEVICE_GetEventStatus
   double iq_min_bandwidth = 100;          // IQBLK_GetMinIQBandwidth, the bench's 100 Hz
   double iq_max_bandwidth = 40e6;
@@ -70,8 +70,8 @@ public:
   std::uint32_t iq_status = 0;            // IQBLK_ACQINFO.acqStatus
   double stream_min_bandwidth = 9765.625; // IQSTREAM_GetMinAcqBandwidth, the bench's value
   double stream_max_bandwidth = 40e6;
-  int stream_block = 4096;                // IQSTREAM_GetIQDataBufferSize: the samples of a block
-  std::uint32_t stream_status = 0;        // IQSTRMIQINFO.acqStatus of every block
+  int stream_block = 4096;         // IQSTREAM_GetIQDataBufferSize: the samples of a block
+  std::uint32_t stream_status = 0; // IQSTRMIQINFO.acqStatus of every block
 
   // ---- state ----
   bool connected = false;
@@ -104,7 +104,7 @@ public:
   int iq_acquisitions = 0;
   double stream_bandwidth = 40e6;
   bool streaming = false;
-  std::uint64_t stream_ticks = 1000;      // the timestamp of the next block
+  std::uint64_t stream_ticks = 1000; // the timestamp of the next block
   int stream_blocks = 0;
   bool gnss_power = false;
   v::FREQREF_SOURCE ref_source = v::FRS_INTERNAL;
@@ -246,7 +246,7 @@ public:
     int const number = ++call_counts[function];
     cv.wait(lock, [&] { return !gates.contains(function); });
     auto &queue = failures[function];
-    if (!queue.empty() && queue.front().first == number) {
+    if(!queue.empty() && queue.front().first == number) {
       auto const status = static_cast<v::ReturnStatus>(queue.front().second);
       queue.pop_front();
       return status;
@@ -300,18 +300,18 @@ inline Fake &fake() {
 
 struct Calls {
   static v::ReturnStatus DEVICE_GetAPIVersion(char *out) {
-    if (v::ReturnStatus const s = fake().enter("DEVICE_GetAPIVersion"); s) {
+    if(v::ReturnStatus const s = fake().enter("DEVICE_GetAPIVersion"); s) {
       return s;
     }
     std::strncpy(out, fake().version.c_str(), v::DEVINFO_MAX_STRLEN - 1);
     return v::noError;
   }
   static v::ReturnStatus DEVICE_Search(int *n, int ids[], char serials[][v::DEVSRCH_SERIAL_MAX_STRLEN], char types[][v::DEVSRCH_TYPE_MAX_STRLEN]) {
-    if (v::ReturnStatus const s = fake().enter("DEVICE_Search"); s) {
+    if(v::ReturnStatus const s = fake().enter("DEVICE_Search"); s) {
       return s;
     }
     *n = static_cast<int>(fake().devices.size());
-    for (auto const [index, device] : enumerate(fake().devices)) {
+    for(auto const [index, device] : enumerate(fake().devices)) {
       ids[index] = device.id;
       std::strncpy(serials[index], device.serial.c_str(), v::DEVSRCH_SERIAL_MAX_STRLEN - 1);
       std::strncpy(types[index], device.type.c_str(), v::DEVSRCH_TYPE_MAX_STRLEN - 1);
@@ -319,7 +319,7 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus DEVICE_Connect(int id) {
-    if (v::ReturnStatus const s = fake().enter("DEVICE_Connect", std::to_string(id)); s) {
+    if(v::ReturnStatus const s = fake().enter("DEVICE_Connect", std::to_string(id)); s) {
       return s;
     }
     fake().connected = true;
@@ -327,14 +327,14 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus DEVICE_Disconnect() {
-    if (v::ReturnStatus const s = fake().enter("DEVICE_Disconnect"); s) {
+    if(v::ReturnStatus const s = fake().enter("DEVICE_Disconnect"); s) {
       return s;
     }
     fake().connected = false;
     return v::noError;
   }
   static v::ReturnStatus DEVICE_GetInfo(v::DEVICE_INFO *info) {
-    if (v::ReturnStatus const s = fake().enter("DEVICE_GetInfo"); s) {
+    if(v::ReturnStatus const s = fake().enter("DEVICE_GetInfo"); s) {
       return s;
     }
     *info = {};
@@ -347,14 +347,14 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus DEVICE_Run() {
-    if (v::ReturnStatus const s = fake().enter("DEVICE_Run"); s) {
+    if(v::ReturnStatus const s = fake().enter("DEVICE_Run"); s) {
       return s;
     }
     fake().running = true;
     return v::noError;
   }
   static v::ReturnStatus DEVICE_Stop() {
-    if (v::ReturnStatus const s = fake().enter("DEVICE_Stop"); s) {
+    if(v::ReturnStatus const s = fake().enter("DEVICE_Stop"); s) {
       return s;
     }
     fake().running = false;
@@ -362,7 +362,7 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus DEVICE_GetOverTemperatureStatus(bool *out) {
-    if (v::ReturnStatus const s = fake().enter("DEVICE_GetOverTemperatureStatus"); s) {
+    if(v::ReturnStatus const s = fake().enter("DEVICE_GetOverTemperatureStatus"); s) {
       return s;
     }
     *out = fake().over_temperature;
@@ -372,108 +372,108 @@ struct Calls {
     return status == v::errorFailed ? "Failed" : status == v::errorTimeout ? "Timeout" : "Scripted error";
   }
   static v::ReturnStatus ALIGN_GetWarmupStatus(bool *out) {
-    if (v::ReturnStatus const s = fake().enter("ALIGN_GetWarmupStatus"); s) {
+    if(v::ReturnStatus const s = fake().enter("ALIGN_GetWarmupStatus"); s) {
       return s;
     }
     *out = fake().warmed_up;
     return v::noError;
   }
   static v::ReturnStatus ALIGN_GetAlignmentNeeded(bool *out) {
-    if (v::ReturnStatus const s = fake().enter("ALIGN_GetAlignmentNeeded"); s) {
+    if(v::ReturnStatus const s = fake().enter("ALIGN_GetAlignmentNeeded"); s) {
       return s;
     }
     *out = fake().alignment_needed;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_Preset() {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_Preset"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_Preset"); s) {
       return s;
     }
     fake().preset();
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetMinCenterFreq(double *out) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetMinCenterFreq"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetMinCenterFreq"); s) {
       return s;
     }
     *out = fake().min_center;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetMaxCenterFreq(double *out) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetMaxCenterFreq"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetMaxCenterFreq"); s) {
       return s;
     }
     *out = fake().max_center;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_SetCenterFreq(double x) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_SetCenterFreq", Fake::num(x)); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_SetCenterFreq", Fake::num(x)); s) {
       return s;
     }
     fake().center = x;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetCenterFreq(double *out) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetCenterFreq"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetCenterFreq"); s) {
       return s;
     }
     *out = fake().center;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_SetReferenceLevel(double x) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_SetReferenceLevel", Fake::num(x)); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_SetReferenceLevel", Fake::num(x)); s) {
       return s;
     }
     fake().reference = x;
-    if (fake().auto_attenuation) { // the automatic attenuator follows the reference level
+    if(fake().auto_attenuation) { // the automatic attenuator follows the reference level
       fake().attenuator = -std::floor(std::max(0.0, x + 30) / 3);
     }
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetReferenceLevel(double *out) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetReferenceLevel"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetReferenceLevel"); s) {
       return s;
     }
     *out = fake().reference;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_SetRFPreampEnable(bool x) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_SetRFPreampEnable", std::to_string(x)); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_SetRFPreampEnable", std::to_string(x)); s) {
       return s;
     }
     fake().preamp = x;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetRFPreampEnable(bool *out) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetRFPreampEnable"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetRFPreampEnable"); s) {
       return s;
     }
     *out = fake().preamp;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_SetAutoAttenuationEnable(bool x) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_SetAutoAttenuationEnable", std::to_string(x)); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_SetAutoAttenuationEnable", std::to_string(x)); s) {
       return s;
     }
     fake().auto_attenuation = x;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetAutoAttenuationEnable(bool *out) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetAutoAttenuationEnable"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetAutoAttenuationEnable"); s) {
       return s;
     }
     *out = fake().auto_attenuation;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_SetRFAttenuator(double x) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_SetRFAttenuator", Fake::num(x)); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_SetRFAttenuator", Fake::num(x)); s) {
       return s;
     }
     fake().attenuator = x;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetRFAttenuator(double *out) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetRFAttenuator"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetRFAttenuator"); s) {
       return s;
     }
     *out = fake().attenuator;
@@ -482,29 +482,29 @@ struct Calls {
   // The bench (2026-12-14): FRS_EXTREF with nothing at the input returns 3009 and the source stays; FRS_GNSS is accepted;
   // FRS_USER without a stored setting returns 0 and the source stays.
   static v::ReturnStatus CONFIG_SetFrequencyReferenceSource(v::FREQREF_SOURCE src) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_SetFrequencyReferenceSource", std::to_string(static_cast<int>(src))); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_SetFrequencyReferenceSource", std::to_string(static_cast<int>(src))); s) {
       return s;
     }
-    if (src == v::FRS_EXTREF && !fake().external_reference_present) {
+    if(src == v::FRS_EXTREF && !fake().external_reference_present) {
       return v::errorLOLockFailure;
     }
-    if (src != v::FRS_USER || fake().user_setting_stored) {
+    if(src != v::FRS_USER || fake().user_setting_stored) {
       fake().ref_source = src;
     }
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetFrequencyReferenceSource(v::FREQREF_SOURCE *out) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetFrequencyReferenceSource"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetFrequencyReferenceSource"); s) {
       return s;
     }
     *out = fake().ref_source;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetExternalRefFrequency(double *out) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetExternalRefFrequency"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetExternalRefFrequency"); s) {
       return s;
     }
-    if (fake().ref_source != v::FRS_EXTREF) {
+    if(fake().ref_source != v::FRS_EXTREF) {
       return v::errorExternalReferenceNotEnabled;
     }
     *out = 10e6;
@@ -512,24 +512,24 @@ struct Calls {
   }
   // The bench: the correction mode is refused with 302 while the source is internal and the receiver off.
   static v::ReturnStatus CONFIG_SetModeGnssFreqRefCorrection(v::GFR_MODE mode) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_SetModeGnssFreqRefCorrection", std::to_string(static_cast<int>(mode))); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_SetModeGnssFreqRefCorrection", std::to_string(static_cast<int>(mode))); s) {
       return s;
     }
-    if (fake().ref_source == v::FRS_INTERNAL && !fake().gnss_enabled) {
+    if(fake().ref_source == v::FRS_INTERNAL && !fake().gnss_enabled) {
       return v::errorParameter;
     }
     fake().correction_mode = mode;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetModeGnssFreqRefCorrection(v::GFR_MODE *out) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetModeGnssFreqRefCorrection"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetModeGnssFreqRefCorrection"); s) {
       return s;
     }
     *out = fake().correction_mode;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetStatusGnssFreqRefCorrection(v::GFR_STATE *state, v::GFR_QUALITY *quality) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetStatusGnssFreqRefCorrection"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetStatusGnssFreqRefCorrection"); s) {
       return s;
     }
     *state = fake().correction_state;
@@ -537,28 +537,28 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus CONFIG_SetEnableGnssTimeRefAlign(bool enable) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_SetEnableGnssTimeRefAlign", std::to_string(enable)); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_SetEnableGnssTimeRefAlign", std::to_string(enable)); s) {
       return s;
     }
     fake().time_align = enable;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetEnableGnssTimeRefAlign(bool *out) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetEnableGnssTimeRefAlign"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetEnableGnssTimeRefAlign"); s) {
       return s;
     }
     *out = fake().time_align;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_GetStatusGnssTimeRefAlign(bool *out) {
-    if (v::ReturnStatus const s = fake().enter("CONFIG_GetStatusGnssTimeRefAlign"); s) {
+    if(v::ReturnStatus const s = fake().enter("CONFIG_GetStatusGnssTimeRefAlign"); s) {
       return s;
     }
     *out = fake().time_aligned;
     return v::noError;
   }
   static v::ReturnStatus ALIGN_RunAlignment() {
-    if (v::ReturnStatus const s = fake().enter("ALIGN_RunAlignment"); s) {
+    if(v::ReturnStatus const s = fake().enter("ALIGN_RunAlignment"); s) {
       return s;
     }
     ++fake().alignments;
@@ -566,7 +566,7 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus DEVICE_GetEventStatus(int event, bool *occurred, std::uint64_t *timestamp) {
-    if (v::ReturnStatus const s = fake().enter("DEVICE_GetEventStatus", std::to_string(event)); s) {
+    if(v::ReturnStatus const s = fake().enter("DEVICE_GetEventStatus", std::to_string(event)); s) {
       return s;
     }
     *occurred = fake().events[event];
@@ -574,17 +574,17 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus REFTIME_GetReferenceTimeSource(v::REFTIME_SRC *out) {
-    if (v::ReturnStatus const s = fake().enter("REFTIME_GetReferenceTimeSource"); s) {
+    if(v::ReturnStatus const s = fake().enter("REFTIME_GetReferenceTimeSource"); s) {
       return s;
     }
     *out = fake().reference_time;
     return v::noError;
   }
   static v::ReturnStatus POWER_GetStatus(v::POWER_INFO *out) {
-    if (v::ReturnStatus const s = fake().enter("POWER_GetStatus"); s) {
+    if(v::ReturnStatus const s = fake().enter("POWER_GetStatus"); s) {
       return s;
     }
-    if (fake().power_status != v::noError) {
+    if(fake().power_status != v::noError) {
       return static_cast<v::ReturnStatus>(fake().power_status);
     }
     *out = fake().power_info;
@@ -594,72 +594,72 @@ struct Calls {
   // record 2.25 s; the library aborts an IQ block with the spectrum measurement enabled, the fake fails it with status 3004.
   static double iq_rate_of(double bandwidth) {
     double rate = 56e6;
-    while (rate / 2 >= bandwidth * 1.4 - 1e-6) {
+    while(rate / 2 >= bandwidth * 1.4 - 1e-6) {
       rate /= 2;
     }
     return rate;
   }
   static v::ReturnStatus IQBLK_GetMinIQBandwidth(double *out) {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_GetMinIQBandwidth"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_GetMinIQBandwidth"); s) {
       return s;
     }
     *out = fake().iq_min_bandwidth;
     return v::noError;
   }
   static v::ReturnStatus IQBLK_GetMaxIQBandwidth(double *out) {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_GetMaxIQBandwidth"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_GetMaxIQBandwidth"); s) {
       return s;
     }
     *out = fake().iq_max_bandwidth;
     return v::noError;
   }
   static v::ReturnStatus IQBLK_SetIQBandwidth(double bandwidth) {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_SetIQBandwidth", Fake::num(bandwidth)); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_SetIQBandwidth", Fake::num(bandwidth)); s) {
       return s;
     }
     fake().iq_bandwidth = bandwidth;
     return v::noError;
   }
   static v::ReturnStatus IQBLK_GetIQBandwidth(double *out) {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_GetIQBandwidth"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_GetIQBandwidth"); s) {
       return s;
     }
     *out = fake().iq_bandwidth;
     return v::noError;
   }
   static v::ReturnStatus IQBLK_GetIQSampleRate(double *out) {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_GetIQSampleRate"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_GetIQSampleRate"); s) {
       return s;
     }
     *out = iq_rate_of(fake().iq_bandwidth);
     return v::noError;
   }
   static v::ReturnStatus IQBLK_GetMaxIQRecordLength(int *out) {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_GetMaxIQRecordLength"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_GetMaxIQRecordLength"); s) {
       return s;
     }
     *out = static_cast<int>(2.25 * iq_rate_of(fake().iq_bandwidth));
     return v::noError;
   }
   static v::ReturnStatus IQBLK_SetIQRecordLength(int length) {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_SetIQRecordLength", std::to_string(length)); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_SetIQRecordLength", std::to_string(length)); s) {
       return s;
     }
     fake().iq_length = length;
     return v::noError;
   }
   static v::ReturnStatus IQBLK_GetIQRecordLength(int *out) {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_GetIQRecordLength"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_GetIQRecordLength"); s) {
       return s;
     }
     *out = fake().iq_length;
     return v::noError;
   }
   static v::ReturnStatus IQBLK_AcquireIQData() {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_AcquireIQData"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_AcquireIQData"); s) {
       return s;
     }
-    if (fake().spectrum_enabled) {
+    if(fake().spectrum_enabled) {
       return v::errorFailed;
     }
     ++fake().iq_acquisitions;
@@ -668,22 +668,22 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus IQBLK_WaitForIQDataReady(int timeout_ms, bool *ready) {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_WaitForIQDataReady", std::to_string(timeout_ms)); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_WaitForIQDataReady", std::to_string(timeout_ms)); s) {
       return s;
     }
     *ready = fake().waits++ >= fake().ready_after;
-    if (!*ready && fake().clock != nullptr) {
+    if(!*ready && fake().clock != nullptr) {
       fake().clock->advance(std::chrono::milliseconds(timeout_ms));
     }
     return v::noError;
   }
   // Interleaved I and Q: sample k has the power of iq_levels_dbm[k % size] across 50 ohm as I, Q = 0.
   static v::ReturnStatus IQBLK_GetIQData(float *data, int *out, int requested) {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_GetIQData", std::to_string(requested)); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_GetIQData", std::to_string(requested)); s) {
       return s;
     }
     int const length = std::min(requested, fake().iq_length);
-    for (auto const sample : iota(0, length)) {
+    for(auto const sample : iota(0, length)) {
       auto const index = static_cast<std::size_t>(sample);
       double const dbm = fake().iq_levels_dbm.empty() ? -50.0 : fake().iq_levels_dbm[index % fake().iq_levels_dbm.size()];
       data[2 * index] = static_cast<float>(std::sqrt(100.0 * std::pow(10.0, (dbm - 30.0) / 10.0)));
@@ -693,14 +693,14 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus IQBLK_FinishedIQData() {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_FinishedIQData"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_FinishedIQData"); s) {
       return s;
     }
     fake().iq_pending = false;
     return v::noError;
   }
   static v::ReturnStatus IQBLK_GetIQAcqInfo(v::IQBLK_ACQINFO *out) {
-    if (v::ReturnStatus const s = fake().enter("IQBLK_GetIQAcqInfo"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQBLK_GetIQAcqInfo"); s) {
       return s;
     }
     *out = {};
@@ -711,37 +711,37 @@ struct Calls {
   // ticks of a 112 MHz clock, and a block's samples have the power of iq_levels_dbm like the IQ block's.
   static double stream_rate_of(double bandwidth) {
     double rate = 56e6;
-    while (rate / 2 * 5.0 / 7.0 >= bandwidth - 1e-6 && rate > 56e6 / 4096) {
+    while(rate / 2 * 5.0 / 7.0 >= bandwidth - 1e-6 && rate > 56e6 / 4096) {
       rate /= 2;
     }
     return rate;
   }
   static v::ReturnStatus IQSTREAM_GetMinAcqBandwidth(double *out) {
-    if (v::ReturnStatus const s = fake().enter("IQSTREAM_GetMinAcqBandwidth"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQSTREAM_GetMinAcqBandwidth"); s) {
       return s;
     }
     *out = fake().stream_min_bandwidth;
     return v::noError;
   }
   static v::ReturnStatus IQSTREAM_GetMaxAcqBandwidth(double *out) {
-    if (v::ReturnStatus const s = fake().enter("IQSTREAM_GetMaxAcqBandwidth"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQSTREAM_GetMaxAcqBandwidth"); s) {
       return s;
     }
     *out = fake().stream_max_bandwidth;
     return v::noError;
   }
   static v::ReturnStatus IQSTREAM_SetAcqBandwidth(double bandwidth) {
-    if (v::ReturnStatus const s = fake().enter("IQSTREAM_SetAcqBandwidth", Fake::num(bandwidth)); s) {
+    if(v::ReturnStatus const s = fake().enter("IQSTREAM_SetAcqBandwidth", Fake::num(bandwidth)); s) {
       return s;
     }
-    if (fake().streaming) {
+    if(fake().streaming) {
       return v::errorFailed;
     }
     fake().stream_bandwidth = bandwidth;
     return v::noError;
   }
   static v::ReturnStatus IQSTREAM_GetAcqParameters(double *bandwidth, double *rate) {
-    if (v::ReturnStatus const s = fake().enter("IQSTREAM_GetAcqParameters"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQSTREAM_GetAcqParameters"); s) {
       return s;
     }
     *bandwidth = fake().stream_bandwidth;
@@ -752,24 +752,24 @@ struct Calls {
     return fake().enter("IQSTREAM_SetOutputConfiguration", std::to_string(static_cast<int>(dest)) + "," + std::to_string(static_cast<int>(type)));
   }
   static v::ReturnStatus IQSTREAM_SetIQDataBufferSize(int size) {
-    if (v::ReturnStatus const s = fake().enter("IQSTREAM_SetIQDataBufferSize", std::to_string(size)); s) {
+    if(v::ReturnStatus const s = fake().enter("IQSTREAM_SetIQDataBufferSize", std::to_string(size)); s) {
       return s;
     }
     fake().stream_block = size;
     return v::noError;
   }
   static v::ReturnStatus IQSTREAM_GetIQDataBufferSize(int *out) {
-    if (v::ReturnStatus const s = fake().enter("IQSTREAM_GetIQDataBufferSize"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQSTREAM_GetIQDataBufferSize"); s) {
       return s;
     }
     *out = fake().stream_block;
     return v::noError;
   }
   static v::ReturnStatus IQSTREAM_Start() {
-    if (v::ReturnStatus const s = fake().enter("IQSTREAM_Start"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQSTREAM_Start"); s) {
       return s;
     }
-    if (fake().spectrum_enabled || !fake().running) {
+    if(fake().spectrum_enabled || !fake().running) {
       return v::errorFailed;
     }
     fake().streaming = true;
@@ -777,29 +777,29 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus IQSTREAM_Stop() {
-    if (v::ReturnStatus const s = fake().enter("IQSTREAM_Stop"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQSTREAM_Stop"); s) {
       return s;
     }
     fake().streaming = false;
     return v::noError;
   }
   static v::ReturnStatus IQSTREAM_WaitForIQDataReady(int timeout_ms, bool *ready) {
-    if (v::ReturnStatus const s = fake().enter("IQSTREAM_WaitForIQDataReady", std::to_string(timeout_ms)); s) {
+    if(v::ReturnStatus const s = fake().enter("IQSTREAM_WaitForIQDataReady", std::to_string(timeout_ms)); s) {
       return s;
     }
     *ready = fake().waits++ >= fake().ready_after;
-    if (!*ready && fake().clock != nullptr) {
+    if(!*ready && fake().clock != nullptr) {
       fake().clock->advance(std::chrono::milliseconds(timeout_ms));
     }
     return v::noError;
   }
   static v::ReturnStatus IQSTREAM_GetIQData(void *data, int *out, v::IQSTRMIQINFO *info) {
-    if (v::ReturnStatus const s = fake().enter("IQSTREAM_GetIQData"); s) {
+    if(v::ReturnStatus const s = fake().enter("IQSTREAM_GetIQData"); s) {
       return s;
     }
     auto *const floats = static_cast<float *>(data);
     int const length = fake().stream_block;
-    for (auto const sample : iota(0, length)) {
+    for(auto const sample : iota(0, length)) {
       auto const index = static_cast<std::size_t>(sample);
       double const dbm = fake().iq_levels_dbm.empty() ? -50.0 : fake().iq_levels_dbm[index % fake().iq_levels_dbm.size()];
       floats[2 * index] = static_cast<float>(std::sqrt(100.0 * std::pow(10.0, (dbm - 30.0) / 10.0)));
@@ -816,33 +816,32 @@ struct Calls {
   }
   static void IQSTREAM_ClearAcqStatus() { (void)fake().enter("IQSTREAM_ClearAcqStatus"); }
   static v::ReturnStatus SPECTRUM_SetEnable(bool x) {
-    if (v::ReturnStatus const s = fake().enter("SPECTRUM_SetEnable", std::to_string(x)); s) {
+    if(v::ReturnStatus const s = fake().enter("SPECTRUM_SetEnable", std::to_string(x)); s) {
       return s;
     }
     fake().spectrum_enabled = x;
     return v::noError;
   }
   static v::ReturnStatus SPECTRUM_SetDefault() {
-    if (v::ReturnStatus const s = fake().enter("SPECTRUM_SetDefault"); s) {
+    if(v::ReturnStatus const s = fake().enter("SPECTRUM_SetDefault"); s) {
       return s;
     }
     fake().set_default();
     return v::noError;
   }
   static v::ReturnStatus SPECTRUM_SetSettings(v::Spectrum_Settings set) {
-    if (v::ReturnStatus const s = fake().enter("SPECTRUM_SetSettings", "span=" + Fake::num(set.span) + " rbw=" + Fake::num(set.rbw) +
-                                                               " points=" + std::to_string(set.traceLength) +
-                                                               " window=" + std::to_string(static_cast<int>(set.window)) +
-                                                               " vbw=" + Fake::num(set.vbw) + " vbw_on=" + std::to_string(set.enableVBW) +
-                                                               " unit=" + std::to_string(static_cast<int>(set.verticalUnit)));
-        s) {
+    if(v::ReturnStatus const s = fake().enter(
+           "SPECTRUM_SetSettings", "span=" + Fake::num(set.span) + " rbw=" + Fake::num(set.rbw) + " points=" + std::to_string(set.traceLength) +
+                                       " window=" + std::to_string(static_cast<int>(set.window)) + " vbw=" + Fake::num(set.vbw) +
+                                       " vbw_on=" + std::to_string(set.enableVBW) + " unit=" + std::to_string(static_cast<int>(set.verticalUnit)));
+       s) {
       return s;
     }
     fake().settings = set;
     return v::noError;
   }
   static v::ReturnStatus SPECTRUM_GetSettings(v::Spectrum_Settings *out) {
-    if (v::ReturnStatus const s = fake().enter("SPECTRUM_GetSettings"); s) {
+    if(v::ReturnStatus const s = fake().enter("SPECTRUM_GetSettings"); s) {
       return s;
     }
     *out = fake().settings;
@@ -854,9 +853,9 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus SPECTRUM_SetTraceType(v::SpectrumTraces trace, bool enable, v::SpectrumDetectors detector) {
-    if (v::ReturnStatus const s = fake().enter("SPECTRUM_SetTraceType", std::to_string(static_cast<int>(trace)) + "," + std::to_string(enable) + "," +
-                                                                std::to_string(static_cast<int>(detector)));
-        s) {
+    if(v::ReturnStatus const s = fake().enter("SPECTRUM_SetTraceType", std::to_string(static_cast<int>(trace)) + "," + std::to_string(enable) + "," +
+                                                                           std::to_string(static_cast<int>(detector)));
+       s) {
       return s;
     }
     fake().trace_enabled[trace] = enable;
@@ -864,7 +863,7 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus SPECTRUM_GetTraceType(v::SpectrumTraces trace, bool *enable, v::SpectrumDetectors *detector) {
-    if (v::ReturnStatus const s = fake().enter("SPECTRUM_GetTraceType", std::to_string(static_cast<int>(trace))); s) {
+    if(v::ReturnStatus const s = fake().enter("SPECTRUM_GetTraceType", std::to_string(static_cast<int>(trace))); s) {
       return s;
     }
     *enable = fake().trace_enabled[trace];
@@ -872,14 +871,14 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus SPECTRUM_GetLimits(v::Spectrum_Limits *out) {
-    if (v::ReturnStatus const s = fake().enter("SPECTRUM_GetLimits"); s) {
+    if(v::ReturnStatus const s = fake().enter("SPECTRUM_GetLimits"); s) {
       return s;
     }
     *out = fake().limits;
     return v::noError;
   }
   static v::ReturnStatus SPECTRUM_AcquireTrace() {
-    if (v::ReturnStatus const s = fake().enter("SPECTRUM_AcquireTrace"); s) {
+    if(v::ReturnStatus const s = fake().enter("SPECTRUM_AcquireTrace"); s) {
       return s;
     }
     ++fake().acquisitions;
@@ -889,23 +888,23 @@ struct Calls {
   }
   // The first ready_after waits return "not ready" and move the clock by the timeout; the next one is ready.
   static v::ReturnStatus SPECTRUM_WaitForTraceReady(int timeout_ms, bool *ready) {
-    if (v::ReturnStatus const s = fake().enter("SPECTRUM_WaitForTraceReady", std::to_string(timeout_ms)); s) {
+    if(v::ReturnStatus const s = fake().enter("SPECTRUM_WaitForTraceReady", std::to_string(timeout_ms)); s) {
       return s;
     }
     *ready = fake().waits++ >= fake().ready_after;
-    if (!*ready && fake().clock != nullptr) {
+    if(!*ready && fake().clock != nullptr) {
       fake().clock->advance(std::chrono::milliseconds(timeout_ms));
     }
     return v::noError;
   }
   // Trace 2 and 3 read 10 and 20 above trace 1; a disabled trace returns status 0 and zeros (bench 2026-12-14).
   static v::ReturnStatus SPECTRUM_GetTrace(v::SpectrumTraces trace, int max_points, float *data, int *out_points) {
-    if (v::ReturnStatus const s = fake().enter("SPECTRUM_GetTrace", std::to_string(static_cast<int>(trace)) + "," + std::to_string(max_points)); s) {
+    if(v::ReturnStatus const s = fake().enter("SPECTRUM_GetTrace", std::to_string(static_cast<int>(trace)) + "," + std::to_string(max_points)); s) {
       return s;
     }
     fake().pending = false;
     int const points = fake().trace_points.value_or(max_points);
-    for (auto const point : iota(0, std::min(points, max_points))) {
+    for(auto const point : iota(0, std::min(points, max_points))) {
       auto const index = static_cast<std::size_t>(point);
       float const level = index < fake().levels.size() ? fake().levels[index] : -100.0F + 0.01F * static_cast<float>(point);
       data[point] = fake().trace_enabled[trace] ? level + (10.0F * static_cast<float>(trace)) : 0.0F;
@@ -914,146 +913,146 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus SPECTRUM_GetTraceInfo(v::Spectrum_TraceInfo *out) {
-    if (v::ReturnStatus const s = fake().enter("SPECTRUM_GetTraceInfo"); s) {
+    if(v::ReturnStatus const s = fake().enter("SPECTRUM_GetTraceInfo"); s) {
       return s;
     }
     *out = fake().trace_info;
     return v::noError;
   }
   static v::ReturnStatus TRIG_SetTriggerMode(v::TriggerMode mode) {
-    if (v::ReturnStatus const s = fake().enter("TRIG_SetTriggerMode", std::to_string(static_cast<int>(mode))); s) {
+    if(v::ReturnStatus const s = fake().enter("TRIG_SetTriggerMode", std::to_string(static_cast<int>(mode))); s) {
       return s;
     }
     fake().trigger_mode = mode;
     return v::noError;
   }
   static v::ReturnStatus TRIG_GetTriggerMode(v::TriggerMode *out) {
-    if (v::ReturnStatus const s = fake().enter("TRIG_GetTriggerMode"); s) {
+    if(v::ReturnStatus const s = fake().enter("TRIG_GetTriggerMode"); s) {
       return s;
     }
     *out = fake().trigger_mode;
     return v::noError;
   }
   static v::ReturnStatus TRIG_SetTriggerSource(v::TriggerSource source) {
-    if (v::ReturnStatus const s = fake().enter("TRIG_SetTriggerSource", std::to_string(static_cast<int>(source))); s) {
+    if(v::ReturnStatus const s = fake().enter("TRIG_SetTriggerSource", std::to_string(static_cast<int>(source))); s) {
       return s;
     }
     fake().trigger_source = source;
     return v::noError;
   }
   static v::ReturnStatus TRIG_GetTriggerSource(v::TriggerSource *out) {
-    if (v::ReturnStatus const s = fake().enter("TRIG_GetTriggerSource"); s) {
+    if(v::ReturnStatus const s = fake().enter("TRIG_GetTriggerSource"); s) {
       return s;
     }
     *out = fake().trigger_source;
     return v::noError;
   }
   static v::ReturnStatus TRIG_SetTriggerTransition(v::TriggerTransition transition) {
-    if (v::ReturnStatus const s = fake().enter("TRIG_SetTriggerTransition", std::to_string(static_cast<int>(transition))); s) {
+    if(v::ReturnStatus const s = fake().enter("TRIG_SetTriggerTransition", std::to_string(static_cast<int>(transition))); s) {
       return s;
     }
     fake().trigger_transition = transition;
     return v::noError;
   }
   static v::ReturnStatus TRIG_GetTriggerTransition(v::TriggerTransition *out) {
-    if (v::ReturnStatus const s = fake().enter("TRIG_GetTriggerTransition"); s) {
+    if(v::ReturnStatus const s = fake().enter("TRIG_GetTriggerTransition"); s) {
       return s;
     }
     *out = fake().trigger_transition;
     return v::noError;
   }
   static v::ReturnStatus TRIG_SetIFPowerTriggerLevel(double x) {
-    if (v::ReturnStatus const s = fake().enter("TRIG_SetIFPowerTriggerLevel", Fake::num(x)); s) {
+    if(v::ReturnStatus const s = fake().enter("TRIG_SetIFPowerTriggerLevel", Fake::num(x)); s) {
       return s;
     }
     fake().trigger_level = x;
     return v::noError;
   }
   static v::ReturnStatus TRIG_GetIFPowerTriggerLevel(double *out) {
-    if (v::ReturnStatus const s = fake().enter("TRIG_GetIFPowerTriggerLevel"); s) {
+    if(v::ReturnStatus const s = fake().enter("TRIG_GetIFPowerTriggerLevel"); s) {
       return s;
     }
     *out = fake().trigger_level;
     return v::noError;
   }
   static v::ReturnStatus TRIG_SetTriggerPositionPercent(double x) {
-    if (v::ReturnStatus const s = fake().enter("TRIG_SetTriggerPositionPercent", Fake::num(x)); s) {
+    if(v::ReturnStatus const s = fake().enter("TRIG_SetTriggerPositionPercent", Fake::num(x)); s) {
       return s;
     }
     fake().trigger_position = x;
     return v::noError;
   }
   static v::ReturnStatus TRIG_GetTriggerPositionPercent(double *out) {
-    if (v::ReturnStatus const s = fake().enter("TRIG_GetTriggerPositionPercent"); s) {
+    if(v::ReturnStatus const s = fake().enter("TRIG_GetTriggerPositionPercent"); s) {
       return s;
     }
     *out = fake().trigger_position;
     return v::noError;
   }
   static v::ReturnStatus TRKGEN_GetHwInstalled(bool *out) {
-    if (v::ReturnStatus const s = fake().enter("TRKGEN_GetHwInstalled"); s) {
+    if(v::ReturnStatus const s = fake().enter("TRKGEN_GetHwInstalled"); s) {
       return s;
     }
     *out = fake().generator_installed;
     return v::noError;
   }
   static v::ReturnStatus TRKGEN_SetEnable(bool x) {
-    if (v::ReturnStatus const s = fake().enter("TRKGEN_SetEnable", std::to_string(x)); s) {
+    if(v::ReturnStatus const s = fake().enter("TRKGEN_SetEnable", std::to_string(x)); s) {
       return s;
     }
-    if (!x && fake().generator_stays_on) {
+    if(!x && fake().generator_stays_on) {
       return v::noError;
     }
     fake().generator_on = x;
     return v::noError;
   }
   static v::ReturnStatus TRKGEN_GetEnable(bool *out) {
-    if (v::ReturnStatus const s = fake().enter("TRKGEN_GetEnable"); s) {
+    if(v::ReturnStatus const s = fake().enter("TRKGEN_GetEnable"); s) {
       return s;
     }
     *out = fake().generator_on || fake().generator_stays_on;
     return v::noError;
   }
   static v::ReturnStatus TRKGEN_SetOutputLevel(double x) {
-    if (v::ReturnStatus const s = fake().enter("TRKGEN_SetOutputLevel", Fake::num(x)); s) {
+    if(v::ReturnStatus const s = fake().enter("TRKGEN_SetOutputLevel", Fake::num(x)); s) {
       return s;
     }
-    if (!fake().generator_on) {
+    if(!fake().generator_on) {
       return v::errorFailed; // 3004 while the generator is off (SoapyRSA rsa507a.md)
     }
     fake().generator_level = std::max(x, -43.0); // the library clamps below -43 dBm
     return v::noError;
   }
   static v::ReturnStatus TRKGEN_GetOutputLevel(double *out) {
-    if (v::ReturnStatus const s = fake().enter("TRKGEN_GetOutputLevel"); s) {
+    if(v::ReturnStatus const s = fake().enter("TRKGEN_GetOutputLevel"); s) {
       return s;
     }
     *out = fake().generator_level;
     return v::noError;
   }
   static v::ReturnStatus GNSS_GetHwInstalled(bool *out) {
-    if (v::ReturnStatus const s = fake().enter("GNSS_GetHwInstalled"); s) {
+    if(v::ReturnStatus const s = fake().enter("GNSS_GetHwInstalled"); s) {
       return s;
     }
     *out = fake().gnss_installed;
     return v::noError;
   }
   static v::ReturnStatus GNSS_SetAntennaPower(bool x) {
-    if (v::ReturnStatus const s = fake().enter("GNSS_SetAntennaPower", std::to_string(x)); s) {
+    if(v::ReturnStatus const s = fake().enter("GNSS_SetAntennaPower", std::to_string(x)); s) {
       return s;
     }
     fake().gnss_power = x;
     return v::noError;
   }
   static v::ReturnStatus GNSS_SetEnable(bool enable) {
-    if (v::ReturnStatus const s = fake().enter("GNSS_SetEnable", std::to_string(enable)); s) {
+    if(v::ReturnStatus const s = fake().enter("GNSS_SetEnable", std::to_string(enable)); s) {
       return s;
     }
     fake().gnss_enabled = enable;
     return v::noError;
   }
   static v::ReturnStatus GNSS_GetEnable(bool *out) {
-    if (v::ReturnStatus const s = fake().enter("GNSS_GetEnable"); s) {
+    if(v::ReturnStatus const s = fake().enter("GNSS_GetEnable"); s) {
       return s;
     }
     *out = fake().gnss_enabled;
@@ -1061,20 +1060,20 @@ struct Calls {
   }
   // The bench: the satellite system reads 107 while the receiver is off.
   static v::ReturnStatus GNSS_SetSatSystem(v::GNSS_SATSYS system) {
-    if (v::ReturnStatus const s = fake().enter("GNSS_SetSatSystem", std::to_string(static_cast<int>(system))); s) {
+    if(v::ReturnStatus const s = fake().enter("GNSS_SetSatSystem", std::to_string(static_cast<int>(system))); s) {
       return s;
     }
-    if (!fake().gnss_enabled) {
+    if(!fake().gnss_enabled) {
       return v::errorGNSSNotEnabled;
     }
     fake().sat_system = system;
     return v::noError;
   }
   static v::ReturnStatus GNSS_GetSatSystem(v::GNSS_SATSYS *out) {
-    if (v::ReturnStatus const s = fake().enter("GNSS_GetSatSystem"); s) {
+    if(v::ReturnStatus const s = fake().enter("GNSS_GetSatSystem"); s) {
       return s;
     }
-    if (!fake().gnss_enabled) {
+    if(!fake().gnss_enabled) {
       return v::errorGNSSNotEnabled;
     }
     *out = fake().sat_system;
@@ -1082,10 +1081,10 @@ struct Calls {
   }
   // The bytes the receiver wrote since the last call: the scripted text once, then nothing.
   static v::ReturnStatus GNSS_GetNavMessageData(int *length, char const **message) {
-    if (v::ReturnStatus const s = fake().enter("GNSS_GetNavMessageData"); s) {
+    if(v::ReturnStatus const s = fake().enter("GNSS_GetNavMessageData"); s) {
       return s;
     }
-    if (!fake().gnss_enabled) {
+    if(!fake().gnss_enabled) {
       return v::errorGNSSNotEnabled;
     }
     static std::string buffer;
@@ -1096,7 +1095,7 @@ struct Calls {
     return v::noError;
   }
   static v::ReturnStatus GNSS_GetAntennaPower(bool *out) {
-    if (v::ReturnStatus const s = fake().enter("GNSS_GetAntennaPower"); s) {
+    if(v::ReturnStatus const s = fake().enter("GNSS_GetAntennaPower"); s) {
       return s;
     }
     *out = fake().gnss_power;

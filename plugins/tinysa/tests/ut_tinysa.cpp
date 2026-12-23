@@ -7,8 +7,8 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <limits>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -53,20 +53,20 @@ public:
     ++not_busy_calls;
   }
   [[nodiscard]] StopReason stop_requested() const override {
-    if (close_requested.load()) {
+    if(close_requested.load()) {
       return StopReason::close;
     }
-    if (pause_after_frame_count != 0) {
+    if(pause_after_frame_count != 0) {
       std::scoped_lock const lock{mutex};
-      if (received_frames.size() >= pause_after_frame_count) {
+      if(received_frames.size() >= pause_after_frame_count) {
         return StopReason::pause;
       }
     }
-    const int checks = ++stop_checks;
-    if (close_after_check_count >= 0 && checks >= close_after_check_count) {
+    int const checks = ++stop_checks;
+    if(close_after_check_count >= 0 && checks >= close_after_check_count) {
       return StopReason::close;
     }
-    if (pause_after_check_count >= 0 && checks >= pause_after_check_count) {
+    if(pause_after_check_count >= 0 && checks >= pause_after_check_count) {
       return StopReason::pause;
     }
     return StopReason::none;
@@ -174,14 +174,12 @@ std::vector<std::string> open_logging(char const *name, Level kept);
 // Whether a line is the trace of one exchange with the device.
 bool is_traffic(std::string const &line) { return line.starts_with("> ") || line.starts_with("< "); }
 
-std::filesystem::path recording(char const *name) {
-  return std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / (std::string{name} + ".jsonl");
-}
+std::filesystem::path recording(char const *name) { return std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / (std::string{name} + ".jsonl"); }
 
 std::vector<std::string> open_logging(char const *name, Level kept) {
   auto stream = transport::replay(recording(name));
   EXPECT_TRUE(stream.has_value());
-  if (!stream.has_value()) {
+  if(!stream.has_value()) {
     return {};
   }
   LoggingHost host{kept};
@@ -196,12 +194,12 @@ class Session {
 public:
   explicit Session(char const *name) {
     auto stream = transport::replay(recording(name));
-    if (!stream.has_value()) {
+    if(!stream.has_value()) {
       open_message = stream.error().message;
       return;
     }
     auto device = open_tinysa(std::move(*stream), host, test_progress);
-    if (!device.has_value()) {
+    if(!device.has_value()) {
       open_message = device.error().message;
       return;
     }
@@ -235,7 +233,7 @@ public:
   transport::Result<void> write(std::string_view data) override {
     writes.emplace_back(data);
     std::string command{data};
-    while (!command.empty() && (command.back() == '\r' || command.back() == '\n')) {
+    while(!command.empty() && (command.back() == '\r' || command.back() == '\n')) {
       command.pop_back();
     }
     auto const found = answers.find(command);
@@ -243,10 +241,10 @@ public:
     return {};
   }
   transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
-    if (pending.has_value()) {
+    if(pending.has_value()) {
       // an answer holding the delimiter is several replies, each read on its own
       auto const end = pending->find(delimiter);
-      if (end != std::string::npos) {
+      if(end != std::string::npos) {
         std::string out = pending->substr(0, end + delimiter.size());
         pending->erase(0, end + delimiter.size());
         return out;
@@ -255,7 +253,7 @@ public:
       pending.reset();
       return out;
     }
-    if (read_failure.has_value()) {
+    if(read_failure.has_value()) {
       return std::unexpected(transport::Error{.status = *read_failure, .message = "the scripted stream fails"});
     }
     std::this_thread::sleep_for(timeout);
@@ -263,8 +261,8 @@ public:
   }
   void discard_input() override {}
 
-  std::map<std::string, std::string> answers; // the command (without its \r) and the reply it answers with
-  std::vector<std::string> writes;            // every write, in order
+  std::map<std::string, std::string> answers;    // the command (without its \r) and the reply it answers with
+  std::vector<std::string> writes;               // every write, in order
   std::optional<transport::Status> read_failure; // a read with no answer fails this way instead of timing out
 
 private:
@@ -299,15 +297,15 @@ struct ScriptedSession {
     stream = owned.get();
     auto opened = open_tinysa(std::move(owned), host, progress);
     EXPECT_TRUE(opened.has_value()) << (opened.has_value() ? "" : opened.error().message);
-    if (opened.has_value()) {
+    if(opened.has_value()) {
       device = std::move(*opened);
     }
   }
 };
 
 [[maybe_unused]] Value const *find_value(Values const &values, std::string_view id) {
-  for (auto const &[value_id, value] : values) {
-    if (value_id == id) {
+  for(auto const &[value_id, value] : values) {
+    if(value_id == id) {
       return &value;
     }
   }
@@ -316,19 +314,19 @@ struct ScriptedSession {
 
 // The `data` of one JSONL line, with the escapes of the recorder undone; "" for a line without data.
 std::string line_data(std::string_view line) {
-  const auto data_key = line.find(R"("data":")");
-  if (data_key == std::string_view::npos) {
+  auto const data_key = line.find(R"("data":")");
+  if(data_key == std::string_view::npos) {
     return {};
   }
   std::string out;
-  for (std::size_t i = data_key + 8; i < line.size();) {
-    const char current = line[i];
-    if (current == '"') {
+  for(std::size_t i = data_key + 8; i < line.size();) {
+    char const current = line[i];
+    if(current == '"') {
       break;
     }
-    if (current == '\\' && i + 1 < line.size()) {
-      const char next = line[i + 1];
-      switch (next) {
+    if(current == '\\' && i + 1 < line.size()) {
+      char const next = line[i + 1];
+      switch(next) {
       case 'r':
         out += '\r';
         break;
@@ -354,7 +352,7 @@ std::string line_data(std::string_view line) {
 std::vector<std::string> split_tokens(std::string_view command) {
   std::vector<std::string> tokens;
   std::istringstream input{std::string{command}};
-  for (std::string token; input >> token;) {
+  for(std::string token; input >> token;) {
     tokens.push_back(token);
   }
   return tokens;
@@ -363,14 +361,12 @@ std::vector<std::string> split_tokens(std::string_view command) {
 // The never-send table: a command whose first token is listed, or listed with arguments.
 bool is_never_send(std::string_view command) {
   auto const tokens = split_tokens(command);
-  if (tokens.empty()) {
+  if(tokens.empty()) {
     return false;
   }
-  static constexpr std::array<char const *, 14> whole = {"saveconfig", "clearconfig", "vbat_offset", "freq_corr",
-                                                         "deviceid",   "usart_cfg",   "if1",         "reset",
-                                                         "selftest",   "test",        "touchcal",    "touchtest",
-                                                         "sd_delete",  "wait"};
-  if (std::ranges::find(whole, tokens[0]) != whole.end()) {
+  static constexpr std::array<char const *, 14> whole = {"saveconfig", "clearconfig", "vbat_offset", "freq_corr", "deviceid",  "usart_cfg", "if1",
+                                                         "reset",      "selftest",    "test",        "touchcal",  "touchtest", "sd_delete", "wait"};
+  if(std::ranges::find(whole, tokens[0]) != whole.end()) {
     return true;
   }
   // These are never-send only with values.
@@ -403,11 +399,11 @@ struct MatrixSession {
 MatrixSession open_matrix() {
   MatrixSession matrix;
   matrix.session = open_session("ATinySaSweepsTheFmBand");
-  if (!matrix.session->ok()) {
+  if(!matrix.session->ok()) {
     return matrix;
   }
   auto report = matrix.session->device().write(fm_matrix(), matrix.session->progress());
-  if (report.has_value()) {
+  if(report.has_value()) {
     matrix.report = std::move(*report);
   } else {
     ADD_FAILURE() << "the matrix write failed: " << report.error().message;
@@ -416,8 +412,8 @@ MatrixSession open_matrix() {
 }
 
 WriteResult const *result_for(WriteReport const &report, std::string_view id) {
-  for (auto const &result : report.results) {
-    if (result.id == id) {
+  for(auto const &result : report.results) {
+    if(result.id == id) {
       return &result;
     }
   }
@@ -437,8 +433,7 @@ TEST(TinySa, ATinySaIsDiscoveredByUsbIdAndProduct) {
   GTEST_SKIP() << "the ports come from a made-up sysfs tree; Windows asks SetupAPI";
 #endif
   DiscoveryContext context;
-  context.serial_ports =
-      transport::list_usb_serial_ports(std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / "sysfs"); // the fake tree
+  context.serial_ports = transport::list_usb_serial_ports(std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / "sysfs"); // the fake tree
   ASSERT_FALSE(context.serial_ports.empty());
   TinySaDriver driver;
   auto const found = driver.discover(context);
@@ -509,14 +504,14 @@ TEST(TinySa, ATinySaListsAConfiguredAddressByItsSysfsIdentity) {
 
 TEST(TinySa, NoRecordingContainsANeverSendCommand) {
   std::size_t lines = 0;
-  for (auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_TINYSA_DATA}) {
-    if (!entry.is_regular_file() || entry.path().extension() != ".jsonl") {
+  for(auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_TINYSA_DATA}) {
+    if(!entry.is_regular_file() || entry.path().extension() != ".jsonl") {
       continue;
     }
     std::ifstream file{entry.path()};
     std::string line;
-    while (std::getline(file, line)) {
-      if (line.find(R"("dir":"tx")") == std::string::npos) {
+    while(std::getline(file, line)) {
+      if(line.find(R"("dir":"tx")") == std::string::npos) {
         continue;
       }
       ++lines;
@@ -543,12 +538,29 @@ TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
   ASSERT_TRUE(session->ok());
   auto const schema = session->device().schema();
   EXPECT_EQ(schema.device_label, "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347-gb87432b)"); // the firmware answers its build's git hash
-  for (auto const *id : {"mode", "sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "rbw",
-                         "rbw.auto", "attenuation", "attenuation.auto", "sweep_time", "preamp", "spur_removal",
-                         "ref_level", "display.range", "enbw_ratio", "battery", "status", "continuous",
-                         "generator.frequency", "generator.level", "generator.output"}) {
-    EXPECT_TRUE(std::ranges::any_of(schema.parameters, [&](Parameter const &parameter) { return parameter.id == id; }))
-        << "no parameter " << id;
+  for(auto const *id : {"mode",
+                        "sweep.start",
+                        "sweep.stop",
+                        "sweep.center",
+                        "sweep.span",
+                        "sweep.points",
+                        "rbw",
+                        "rbw.auto",
+                        "attenuation",
+                        "attenuation.auto",
+                        "sweep_time",
+                        "preamp",
+                        "spur_removal",
+                        "ref_level",
+                        "display.range",
+                        "enbw_ratio",
+                        "battery",
+                        "status",
+                        "continuous",
+                        "generator.frequency",
+                        "generator.level",
+                        "generator.output"}) {
+    EXPECT_TRUE(std::ranges::any_of(schema.parameters, [&](Parameter const &parameter) { return parameter.id == id; })) << "no parameter " << id;
   }
   auto const &mode = *std::ranges::find(schema.parameters, Id{"mode"}, &Parameter::id);
   ASSERT_EQ(mode.choices.size(), 2U);
@@ -585,9 +597,8 @@ TEST(TinySa, ATinySaOpenSendsNoResetCommand) {
   TestProgress progress;
   auto device = open_tinysa(std::move(spy), host, progress);
   ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
-  std::vector<std::string> const reads_only = {"\r",      "version\r",   "info\r",     "sweep\r",
-                                               "rbw\r",   "attenuate\r", "sweeptime\r", "trace\r",
-                                               "vbat\r",  "status\r"};
+  std::vector<std::string> const reads_only = {"\r",          "version\r",   "info\r",  "sweep\r", "rbw\r",
+                                               "attenuate\r", "sweeptime\r", "trace\r", "vbat\r",  "status\r"};
   EXPECT_EQ(log.writes, reads_only);
 }
 
@@ -601,8 +612,7 @@ TEST(TinySa, ATinySaOpenReadsTheUnreportedStatesAsNoValue) {
   ASSERT_TRUE(values.has_value()) << values.error().message;
   auto find = [&](char const *id) -> Value const * { return find_value(*values, id); };
   // The values the device reports hold what the open read; ext_gain joins them, queried by this read.
-  for (auto const *id : {"sweep.start", "sweep.stop", "rbw", "attenuation", "sweep_time", "ref_level", "display.range", "battery",
-                         "ext_gain"}) {
+  for(auto const *id : {"sweep.start", "sweep.stop", "rbw", "attenuation", "sweep_time", "ref_level", "display.range", "battery", "ext_gain"}) {
     ASSERT_TRUE(find(id) != nullptr) << "no value for " << id;
     EXPECT_TRUE(std::holds_alternative<double>(*find(id))) << id << " should hold a number";
   }
@@ -611,8 +621,7 @@ TEST(TinySa, ATinySaOpenReadsTheUnreportedStatesAsNoValue) {
   ASSERT_TRUE(find("trace[1].mode") != nullptr);
   EXPECT_TRUE(std::holds_alternative<std::string>(*find("trace[1].mode"))) << "the trace mode this read queried";
   // The states the device does not report hold no value until a write.
-  for (auto const *id : {"rbw.auto",     "attenuation.auto", "preamp",         "spur_removal", "lna2", "agc",
-                         "avoid",        "ultra",            "trigger.mode",   "trigger.level"}) {
+  for(auto const *id : {"rbw.auto", "attenuation.auto", "preamp", "spur_removal", "lna2", "agc", "avoid", "ultra", "trigger.mode", "trigger.level"}) {
     ASSERT_TRUE(find(id) != nullptr) << "no value entry for " << id;
     EXPECT_TRUE(std::holds_alternative<std::monostate>(*find(id))) << id << " should hold no value";
   }
@@ -730,9 +739,7 @@ TEST(TinySa, ATinySaGeneratorModeWrites) {
   EXPECT_EQ(std::ranges::count(spy->writes, std::string{"mode low output\r"}), 1);
   EXPECT_FALSE((*device)->run("single_sweep", {}, progress).has_value());
   // In the generator mode the entries are sent as the device takes them.
-  report = (*device)->write({{Id{"generator.frequency"}, Value{433e6}},
-                             {Id{"generator.level"}, Value{-20.0}},
-                             {Id{"generator.output"}, Value{true}}},
+  report = (*device)->write({{Id{"generator.frequency"}, Value{433e6}}, {Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}},
                             progress);
   ASSERT_TRUE(report.has_value()) << report.error().message;
   EXPECT_EQ(result_for(*report, "generator.frequency")->outcome, Outcome::applied);
@@ -752,18 +759,18 @@ TEST(TinySa, ATinySaGeneratorModeWrites) {
   auto const acquired = (*device)->acquire(progress);
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   EXPECT_TRUE(progress.frames().empty());
-  EXPECT_TRUE(std::all_of(spy->writes.begin() + static_cast<std::ptrdiff_t>(sent_before), spy->writes.end(),
-                          [](std::string const &write) { return write == "vbat\r" || write == "trace\r"; }))
-      << "the acquisition sent a command that changes the device";
+  EXPECT_TRUE(std::all_of(spy->writes.begin() + static_cast<std::ptrdiff_t>(sent_before), spy->writes.end(), [](std::string const &write) {
+    return write == "vbat\r" || write == "trace\r";
+  })) << "the acquisition sent a command that changes the device";
 }
 
 // A scripted device in the generator mode that takes every command of the generator's settings.
 struct GeneratorSession : ScriptedSession {
   GeneratorSession() {
-    for (auto const *command :
-         {"mode low output", "mode low input", "output off", "modulation off", "modulation am", "modulation fm",
-          "modulation freq 1000", "modulation depth 80", "modulation deviation 3000", "levelchange -10", "sweep start 100000000",
-          "sweep stop 200000000", "sweep span 0", "sweeptime 2", "freq 433000000", "caloutput off", "caloutput 30", "caloutput 10"}) {
+    for(auto const *command :
+        {"mode low output", "mode low input", "output off", "modulation off", "modulation am", "modulation fm", "modulation freq 1000",
+         "modulation depth 80", "modulation deviation 3000", "levelchange -10", "sweep start 100000000", "sweep stop 200000000", "sweep span 0",
+         "sweeptime 2", "freq 433000000", "caloutput off", "caloutput 30", "caloutput 10"}) {
       stream->answers[command] = std::string{command} + "\r\n";
     }
     stream->answers["calc 1"] = "calc 1\r\nOFF\r\n";
@@ -800,8 +807,8 @@ TEST(TinySa, ATinySaGeneratorSettingsSendTheirCommands) {
   EXPECT_EQ(session.set("generator.modulation.deviation", Value{3000.0}).outcome, Outcome::applied);
   EXPECT_EQ(session.set("generator.level_change", Value{-10.0}).outcome, Outcome::applied);
   EXPECT_EQ(session.set("generator.sweep.time", Value{2.0}).outcome, Outcome::coerced) << "the device still prints 192 ms";
-  for (auto const *command : {"modulation am", "modulation freq 1000", "modulation depth 80", "modulation deviation 3000",
-                              "levelchange -10", "sweeptime 2"}) {
+  for(auto const *command :
+      {"modulation am", "modulation freq 1000", "modulation depth 80", "modulation deviation 3000", "levelchange -10", "sweeptime 2"}) {
     EXPECT_EQ(session.sent(command), 1U) << command;
   }
 
@@ -868,14 +875,14 @@ TEST(TinySa, ATinySaSettingsAndTheModeSwitchNoOutputOn) {
   ASSERT_TRUE(session.device->read({}, session.progress).has_value());
   session.set("mode", Value{std::string{"generator"}});
   session.stream->answers["sweep"] = "sweep\r\n100000000 200000000 450\r\n";
-  for (auto const &[id, value] : Values{{Id{"generator.frequency"}, Value{433e6}},
-                                        {Id{"generator.modulation"}, Value{std::string{"am"}}},
-                                        {Id{"generator.modulation.frequency"}, Value{1000.0}},
-                                        {Id{"generator.modulation.depth"}, Value{80.0}},
-                                        {Id{"generator.modulation.deviation"}, Value{3000.0}},
-                                        {Id{"generator.level_change"}, Value{-10.0}},
-                                        {Id{"generator.sweep.start"}, Value{100e6}},
-                                        {Id{"generator.sweep.time"}, Value{2.0}}}) {
+  for(auto const &[id, value] : Values{{Id{"generator.frequency"}, Value{433e6}},
+                                       {Id{"generator.modulation"}, Value{std::string{"am"}}},
+                                       {Id{"generator.modulation.frequency"}, Value{1000.0}},
+                                       {Id{"generator.modulation.depth"}, Value{80.0}},
+                                       {Id{"generator.modulation.deviation"}, Value{3000.0}},
+                                       {Id{"generator.level_change"}, Value{-10.0}},
+                                       {Id{"generator.sweep.start"}, Value{100e6}},
+                                       {Id{"generator.sweep.time"}, Value{2.0}}}) {
     EXPECT_NE(session.set(id.c_str(), value).outcome, Outcome::rejected) << id;
   }
   ASSERT_TRUE(session.device->read({}, session.progress).has_value());
@@ -884,7 +891,7 @@ TEST(TinySa, ATinySaSettingsAndTheModeSwitchNoOutputOn) {
   ASSERT_TRUE(session.device->acquire(session.progress).has_value());
   auto const writes = session.stream->writes; // the device owns the stream and takes it with it
   session.device.reset();
-  for (auto const &write : writes) {
+  for(auto const &write : writes) {
     EXPECT_NE(write, "output on\r");
     EXPECT_TRUE(!write.starts_with("caloutput") || write == "caloutput off\r") << write;
   }
@@ -912,16 +919,16 @@ TEST(TinySa, ATinySaChannelPowerIsReadAfterOneSweepOfTheDevice) {
   GeneratorSession session;
   ASSERT_NE(session.device, nullptr);
   auto &answers = session.stream->answers;
-  for (auto const *command : {"measure channel_power 98000000 200000", "measure off", "waitscan 1", "resume",
-                              "sweep start 88000000", "sweep stop 108000000"}) {
+  for(auto const *command :
+      {"measure channel_power 98000000 200000", "measure off", "waitscan 1", "resume", "sweep start 88000000", "sweep stop 108000000"}) {
     answers[command] = std::string{command} + "\r\n";
   }
   answers["channel"] = "channel\r\nchannel[1] : -98.1\r\nchannel[2] : -97.8\r\nchannel[3] : -99.0\r\n";
   EXPECT_EQ(session.value("measurement.channel_power").index(), 0U);
   EXPECT_EQ(session.sent("waitscan 1"), 0U) << "nothing is measured";
   EXPECT_EQ(session.set("measurement", Value{std::string{"channel_power"}}).outcome, Outcome::applied);
-  auto const values = session.device->read(
-      std::vector<Id>{"measurement.lower_power", "measurement.channel_power", "measurement.upper_power"}, session.progress);
+  auto const values =
+      session.device->read(std::vector<Id>{"measurement.lower_power", "measurement.channel_power", "measurement.upper_power"}, session.progress);
   ASSERT_TRUE(values.has_value()) << values.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), -98.1);
   EXPECT_DOUBLE_EQ(std::get<double>(values->at(1).second), -97.8);
@@ -962,19 +969,15 @@ TEST(TinySa, ATinySaMeasuresChannelPower) {
   ASSERT_TRUE(session->ok());
   Device &device = session->device();
   Progress &progress = session->progress();
-  ASSERT_TRUE(device.read(std::vector<Id>{"sweep.start", "sweep.stop", "rbw", "attenuation", "sweep_time", "ref_level"},
-                          progress)
-                  .has_value());
+  ASSERT_TRUE(device.read(std::vector<Id>{"sweep.start", "sweep.stop", "rbw", "attenuation", "sweep_time", "ref_level"}, progress).has_value());
   ASSERT_TRUE(device.write({{Id{"sweep.start"}, Value{97.95e6}}, {Id{"sweep.stop"}, Value{98.05e6}}}, progress).has_value());
-  auto const switched_on = device.write({{Id{"measurement.channel_width"}, Value{200e3}},
-                                {Id{"measurement"}, Value{std::string{"channel_power"}}}},
-                               progress);
+  auto const switched_on =
+      device.write({{Id{"measurement.channel_width"}, Value{200e3}}, {Id{"measurement"}, Value{std::string{"channel_power"}}}}, progress);
   ASSERT_TRUE(switched_on.has_value()) << switched_on.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(*find_value(switched_on->changed, "attenuation")), 0.0) << "the measurement's attenuation";
-  auto const powers = device.read(
-      std::vector<Id>{"measurement.lower_power", "measurement.channel_power", "measurement.upper_power"}, progress);
+  auto const powers = device.read(std::vector<Id>{"measurement.lower_power", "measurement.channel_power", "measurement.upper_power"}, progress);
   ASSERT_TRUE(powers.has_value()) << powers.error().message;
-  for (auto const &[id, value] : *powers) {
+  for(auto const &[id, value] : *powers) {
     EXPECT_TRUE(std::holds_alternative<double>(value)) << id;
   }
   EXPECT_TRUE(device.write({{Id{"measurement"}, Value{std::string{"off"}}}}, progress).has_value());
@@ -1111,9 +1114,9 @@ TEST(TinySa, ATraceReplyParsesToReferenceLevelAndScale) {
   EXPECT_DOUBLE_EQ((*decimal)[0], -30.25);
   EXPECT_DOUBLE_EQ((*decimal)[1], 0.5);
   EXPECT_FALSE(parse_trace("").has_value());
-  EXPECT_FALSE(parse_trace("1: -20 10").has_value());  // no unit
-  EXPECT_FALSE(parse_trace("1: dBm -20").has_value()); // no scale
-  EXPECT_FALSE(parse_trace("dBm -20 10").has_value()); // no trace number
+  EXPECT_FALSE(parse_trace("1: -20 10").has_value());   // no unit
+  EXPECT_FALSE(parse_trace("1: dBm -20").has_value());  // no scale
+  EXPECT_FALSE(parse_trace("dBm -20 10").has_value());  // no trace number
   EXPECT_FALSE(parse_trace("1: dBm x 10").has_value()); // not a number
 }
 
@@ -1122,7 +1125,7 @@ TEST(TinySa, ATraceReplyParsesToReferenceLevelAndScale) {
 TEST(TinySa, AParseScanrawIgnoresBytesBeforeTheDataBlock) {
   // Five points, each the uint16 2688: 2688 / 32 − 174 = −90 dBm. The x byte is skipped.
   std::string block = "{";
-  for (int i = 0; i < 5; ++i) {
+  for(int i = 0; i < 5; ++i) {
     block += '\x00';
     block += static_cast<char>(2688U & 0xFFU);
     block += static_cast<char>((2688U >> 8U) & 0xFFU);
@@ -1132,7 +1135,7 @@ TEST(TinySa, AParseScanrawIgnoresBytesBeforeTheDataBlock) {
   auto const levels = parse_scanraw("{}\r\nscanraw 100000000 100000000 5\r\n" + block + "\r\nch> ", 5);
   ASSERT_TRUE(levels.has_value()) << (levels.has_value() ? "" : levels.error().message);
   ASSERT_EQ(levels->size(), 5U);
-  for (float const level : *levels) {
+  for(float const level : *levels) {
     EXPECT_FLOAT_EQ(level, -90.0F);
   }
   // A clean block with nothing before it parses the same.
@@ -1141,7 +1144,7 @@ TEST(TinySa, AParseScanrawIgnoresBytesBeforeTheDataBlock) {
   EXPECT_EQ(clean->size(), 5U);
   // No block of that length is a device error.
   EXPECT_FALSE(parse_scanraw("no block here", 5).has_value());
-  EXPECT_FALSE(parse_scanraw("{}", 5).has_value());           // the flush alone
+  EXPECT_FALSE(parse_scanraw("{}", 5).has_value());             // the flush alone
   EXPECT_FALSE(parse_scanraw(block + "extra}", 5).has_value()); // the last `}` is past the block's length
 }
 
@@ -1177,10 +1180,9 @@ TEST(TinySa, ATinySaCoercesAWindowWithStartAboveStop) {
   EXPECT_DOUBLE_EQ(std::get<double>(low->at(1).second), start0);
 
   // The window goes back to what the session found (the hardware test restores it).
-  auto const restore = session->device().write({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}},
-                                               session->progress());
+  auto const restore = session->device().write({{Id{"sweep.start"}, Value{start0}}, {Id{"sweep.stop"}, Value{stop0}}}, session->progress());
   ASSERT_TRUE(restore.has_value()) << restore.error().message;
-  for (auto const &result : restore->results) {
+  for(auto const &result : restore->results) {
     EXPECT_EQ(result.outcome, Outcome::applied) << result.id;
   }
   auto const back = session->device().read({Id{"sweep.start"}, Id{"sweep.stop"}}, session->progress());
@@ -1214,8 +1216,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackTheDisplayValues) {
   auto const ref0 = std::get<double>(before->at(0).second);
   auto const range0 = std::get<double>(before->at(1).second);
 
-  auto const report = session->device().write({{Id{"ref_level"}, Value{-30.0}}, {Id{"display.range"}, Value{80.0}}},
-                                              session->progress());
+  auto const report = session->device().write({{Id{"ref_level"}, Value{-30.0}}, {Id{"display.range"}, Value{80.0}}}, session->progress());
   ASSERT_TRUE(report.has_value()) << report.error().message;
   auto const *ref = result_for(*report, "ref_level");
   auto const *range = result_for(*report, "display.range");
@@ -1226,8 +1227,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackTheDisplayValues) {
   EXPECT_DOUBLE_EQ(std::get<double>(range->value), 100);
 
   // What the session read at its start goes back, and reads back.
-  auto const restore = session->device().write({{Id{"ref_level"}, Value{ref0}}, {Id{"display.range"}, Value{range0}}},
-                                               session->progress());
+  auto const restore = session->device().write({{Id{"ref_level"}, Value{ref0}}, {Id{"display.range"}, Value{range0}}}, session->progress());
   ASSERT_TRUE(restore.has_value()) << restore.error().message;
   auto const *ref_back = result_for(*restore, "ref_level");
   auto const *range_back = result_for(*restore, "display.range");
@@ -1248,17 +1248,13 @@ TEST(TinySa, ATinySaWindowWriteInRbwAutoReportsTheRecomputedRbwAndSweepTime) {
   auto session = open_session("ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime");
   ASSERT_TRUE(session->ok());
   // The wide window with RBW auto and the shortest sweep time (the device's own then), as the hardware test writes it.
-  auto const wide =
-      session->device().write({{Id{"sweep.start"}, Value{88e6}},
-                               {Id{"sweep.stop"}, Value{108e6}},
-                               {Id{"rbw.auto"}, Value{true}},
-                               {Id{"sweep_time"}, Value{0.003}}},
-                              session->progress());
+  auto const wide = session->device().write(
+      {{Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw.auto"}, Value{true}}, {Id{"sweep_time"}, Value{0.003}}},
+      session->progress());
   ASSERT_TRUE(wide.has_value()) << wide.error().message;
   // Narrow to 98.0–98.1 MHz: the auto RBW moves to 1 kHz and the sweep time to what 1 kHz needs; both differ from the
   // copies the wide write read back, so changed carries them.
-  auto const narrow =
-      session->device().write({{Id{"sweep.start"}, Value{98e6}}, {Id{"sweep.stop"}, Value{98.1e6}}}, session->progress());
+  auto const narrow = session->device().write({{Id{"sweep.start"}, Value{98e6}}, {Id{"sweep.stop"}, Value{98.1e6}}}, session->progress());
   ASSERT_TRUE(narrow.has_value()) << narrow.error().message;
   auto const *rbw = find_value(narrow->changed, "rbw");
   ASSERT_TRUE(rbw != nullptr) << "the window write did not report the RBW the device recomputed";
@@ -1272,15 +1268,11 @@ TEST(TinySa, ATinySaWindowWriteInRbwAutoReportsTheRecomputedRbwAndSweepTime) {
 TEST(TinySa, ATinySaRbwWriteReportsTheRecomputedSweepTime) {
   auto session = open_session("ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime");
   ASSERT_TRUE(session->ok());
-  auto const wide =
-      session->device().write({{Id{"sweep.start"}, Value{88e6}},
-                               {Id{"sweep.stop"}, Value{108e6}},
-                               {Id{"rbw.auto"}, Value{true}},
-                               {Id{"sweep_time"}, Value{0.003}}},
-                              session->progress());
+  auto const wide = session->device().write(
+      {{Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw.auto"}, Value{true}}, {Id{"sweep_time"}, Value{0.003}}},
+      session->progress());
   ASSERT_TRUE(wide.has_value()) << wide.error().message;
-  auto const narrow =
-      session->device().write({{Id{"sweep.start"}, Value{98e6}}, {Id{"sweep.stop"}, Value{98.1e6}}}, session->progress());
+  auto const narrow = session->device().write({{Id{"sweep.start"}, Value{98e6}}, {Id{"sweep.stop"}, Value{98.1e6}}}, session->progress());
   ASSERT_TRUE(narrow.has_value()) << narrow.error().message;
   // RBW 100 kHz by hand at the 100 kHz span: the device sets the sweep time below half a second (bench, 2026-12-12).
   auto const report = session->device().write({{Id{"rbw"}, Value{100e3}}}, session->progress());
@@ -1292,15 +1284,13 @@ TEST(TinySa, ATinySaRbwWriteReportsTheRecomputedSweepTime) {
 
 // The write batch the busy and runner sessions start with, replayed byte-exactly.
 Values bounded_batch(double rbw_hz, double sweep_time_s, double start_hz, double stop_hz) {
-  return {{Id{"sweep.start"}, Value{start_hz}},
-          {Id{"sweep.stop"}, Value{stop_hz}},
-          {Id{"rbw"}, Value{rbw_hz}},
-          {Id{"sweep_time"}, Value{sweep_time_s}}};
+  return {
+      {Id{"sweep.start"}, Value{start_hz}}, {Id{"sweep.stop"}, Value{stop_hz}}, {Id{"rbw"}, Value{rbw_hz}}, {Id{"sweep_time"}, Value{sweep_time_s}}};
 }
 
 Value const *provenance_value(Frame const &frame, std::string_view id) {
-  for (auto const &[value_id, value] : frame.provenance) {
-    if (value_id == id) {
+  for(auto const &[value_id, value] : frame.provenance) {
+    if(value_id == id) {
       return &value;
     }
   }
@@ -1350,8 +1340,7 @@ TEST(TinySa, ATinySaZeroSpanScanHasATimeAxis) {
   // the session's own start state: the hardware test read these five values before its write, and the replay holds the
   // read's queries (the unit test replays the session byte-exactly)
   auto const before =
-      session->device().read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"sweep_time"}},
-                             session->progress());
+      session->device().read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"sweep_time"}}, session->progress());
   ASSERT_TRUE(before.has_value()) << before.error().message;
   auto const batch = session->device().write({{Id{"sweep.start"}, Value{100e6}},
                                               {Id{"sweep.stop"}, Value{100e6}},
@@ -1361,8 +1350,7 @@ TEST(TinySa, ATinySaZeroSpanScanHasATimeAxis) {
                                              session->progress());
   ASSERT_TRUE(batch.has_value()) << batch.error().message;
   // The device's answer to the sweep time write; the frame's x ends there
-  auto const time_result = std::ranges::find_if(batch->results,
-                                                [](WriteResult const &result) { return result.id == "sweep_time"; });
+  auto const time_result = std::ranges::find_if(batch->results, [](WriteResult const &result) { return result.id == "sweep_time"; });
   ASSERT_NE(time_result, batch->results.end());
   double const held_s = std::get<double>(time_result->value);
   session->progress().pause_after_frames(1);
@@ -1382,7 +1370,7 @@ TEST(TinySa, ATinySaZeroSpanScanHasATimeAxis) {
   auto const *data = std::get_if<std::vector<float>>(&frame.channels[0].data);
   ASSERT_TRUE(data != nullptr);
   EXPECT_EQ(data->size(), 50U);
-  for (float const level : *data) {
+  for(float const level : *data) {
     EXPECT_TRUE(std::isfinite(level)) << level;
   }
   // The provenance carries the sweep's settings as always
@@ -1438,8 +1426,7 @@ TEST(TinySa, ATinySaScanPastItsEstimateExtendsBusy) {
 // The runner session, driven past its setup: the session's own batch write, then the two full reads a runner makes
 // (start, and watch beginning).
 std::unique_ptr<Session> open_runner_to_scan(std::unique_ptr<Session> session) {
-  auto const batch =
-      session->device().write(bounded_batch(3e3, 2.0, 98e6, 98.1e6), session->progress()); // the session's own setup
+  auto const batch = session->device().write(bounded_batch(3e3, 2.0, 98e6, 98.1e6), session->progress()); // the session's own setup
   EXPECT_TRUE(batch.has_value()) << (batch.has_value() ? "" : batch.error().message);
   auto const first_read = session->device().read({}, session->progress()); // the runner reads all values at start and
   EXPECT_TRUE(first_read.has_value());
@@ -1496,8 +1483,7 @@ TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
   auto const not_busy_before = session->progress().not_busy_count();
   auto const report = session->device().write({{Id{"rbw"}, Value{1000.0}}}, session->progress());
   ASSERT_TRUE(report.has_value()) << report.error().message;
-  EXPECT_EQ(session->progress().not_busy_count(), not_busy_before + 1)
-      << "the write clears busy when it has read the pending scan's output";
+  EXPECT_EQ(session->progress().not_busy_count(), not_busy_before + 1) << "the write clears busy when it has read the pending scan's output";
   EXPECT_EQ(report->settings_sequence, 3U); // session batch moved 1 to 2, this write to 3; the frame drops
   auto const *rbw = result_for(*report, "rbw");
   ASSERT_TRUE(rbw != nullptr);
@@ -1547,7 +1533,7 @@ TEST(TinySa, ATinySaStoppedScansOnlyWhenArmed) {
   ASSERT_TRUE(stopped.has_value()) << stopped.error().message; // stopped: acquire returns without a scan
   EXPECT_TRUE(session->progress().frames().empty());
   auto const armed = session->device().run("single_sweep", {}, session->progress());
-  ASSERT_TRUE(armed.has_value()) << armed.error().message; // arming sends nothing
+  ASSERT_TRUE(armed.has_value()) << armed.error().message;             // arming sends nothing
   auto const scanned = session->device().acquire(session->progress()); // no pause: it returns on its own
   ASSERT_TRUE(scanned.has_value()) << scanned.error().message;
   EXPECT_EQ(session->progress().frames().size(), 1U);
@@ -1565,7 +1551,7 @@ public:
   // What the last session left pending, ending with its prompt: read as an answer it would desync the stream.
   DrainStream() : buffer("stale scan output\r\nch> ") {}
   transport::Result<void> write(std::string_view data) override {
-    if (data == "\r") {
+    if(data == "\r") {
       streaming = false;
       buffer += "?\r\nch> "; // the shell answers the empty line; the binary stream has stopped
     } else {
@@ -1575,12 +1561,12 @@ public:
   }
   transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
     auto const pos = buffer.find(delimiter);
-    if (pos != std::string::npos) {
+    if(pos != std::string::npos) {
       std::string out = buffer.substr(0, pos + delimiter.size());
       buffer.erase(0, pos + delimiter.size());
       return out;
     }
-    if (streaming) {
+    if(streaming) {
       buffer.append(64, '\x7f'); // the running binary stream: input arrives, never a prompt
     }
     std::this_thread::sleep_for(timeout);
@@ -1594,14 +1580,14 @@ private:
   std::size_t answer_index = 0;
   // The answers of the open sequence, in the order the driver sends them (the open sends reads only)
   std::vector<std::string> answers{"version\r\ntinySA4_v1.4-347\r\nch> ",
-                                          "info\r\ntinySA ULTRA+ ZS407\r\nch> ",
-                                          "sweep\r\n88000000 108000000 450\r\nch> ",
-                                          "rbw\r\n100kHz\r\nch> ",
-                                          "attenuate\r\n30\r\nch> ",
-                                          "sweeptime\r\n192ms\r\nch> ",
-                                          "trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> ",
-                                          "vbat\r\n4275 mV\r\nch> ",
-                                          "status\r\nready\r\nch> "};
+                                   "info\r\ntinySA ULTRA+ ZS407\r\nch> ",
+                                   "sweep\r\n88000000 108000000 450\r\nch> ",
+                                   "rbw\r\n100kHz\r\nch> ",
+                                   "attenuate\r\n30\r\nch> ",
+                                   "sweeptime\r\n192ms\r\nch> ",
+                                   "trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> ",
+                                   "vbat\r\n4275 mV\r\nch> ",
+                                   "status\r\nready\r\nch> "};
 };
 
 TEST(TinySa, ATinySaDrainsPendingInputAtOpen) {
@@ -1614,8 +1600,8 @@ TEST(TinySa, ATinySaDrainsPendingInputAtOpen) {
 
 // `max_input_level` reads the model's absolute maximum, +6 dBm on an Ultra and +10 dBm on the Basic.
 TEST(TinySa, ATinySaReportsTheMaximumInputOfItsModel) {
-  for (auto const &[version, info, expected_dbm] :
-       {std::tuple{"tinySA4_v1.4-347", "tinySA ULTRA+ ZS407", 6.0}, std::tuple{"tinySA_v0.1-123", "tinySA", 10.0}}) {
+  for(auto const &[version, info, expected_dbm] :
+      {std::tuple{"tinySA4_v1.4-347", "tinySA ULTRA+ ZS407", 6.0}, std::tuple{"tinySA_v0.1-123", "tinySA", 10.0}}) {
     auto stream = std::make_unique<ScriptedStream>();
     stream->answers = {{"", "?\r\n"},
                        {"version", std::string{"version\r\n"} + version + "\r\n"},
@@ -1704,7 +1690,7 @@ TEST(TinySa, ATinySaRejectsTheControlWritesWithoutSendingAnything) {
                                    {Id{"trace[1].mode"}, Value{std::string{"bogus"}}, "not one of the trace modes"},
                                    {Id{"trigger.mode"}, Value{std::string{"bogus"}}, "not an allowed value"},
                                    {Id{"trigger.level"}, Value{std::nan("")}, "not a number"}};
-  for (auto const &item : cases) {
+  for(auto const &item : cases) {
     auto report = (*device)->write({{item.id, item.value}}, progress);
     ASSERT_TRUE(report.has_value()) << report.error().message;
     auto const *result = result_for(*report, item.id);
@@ -1720,8 +1706,8 @@ TEST(TinySa, ATinySaTheControlParametersCarryTheirTags) {
   auto session = open_session("ATinySaOpens");
   ASSERT_TRUE(session->ok());
   auto const tag_of = [&](std::string_view id) -> std::string {
-    for (auto const &parameter : session->device().schema().parameters) {
-      if (parameter.id == id) {
+    for(auto const &parameter : session->device().schema().parameters) {
+      if(parameter.id == id) {
         return parameter.tag;
       }
     }
@@ -1742,7 +1728,8 @@ struct ControlWrite {
   Id id;
   Value value;
 };
-const std::array<ControlWrite, 15> control_writes = {{
+// NOLINTNEXTLINE(cert-err58-cpp): a throw at the start of the test program ends it, which reports it
+std::array<ControlWrite, 15> const control_writes = {{
     {.id = Id{"ext_gain"}, .value = Value{5.0}},
     {.id = Id{"ext_gain"}, .value = Value{150.0}},
     {.id = Id{"lna2"}, .value = Value{"3"}},
@@ -1772,17 +1759,16 @@ struct ControlStep {
 // to keep the recording's events aligned; the caller asserts the step(s) of `setting`.
 std::vector<ControlStep> replay_control_writes_up_to(Session &session, Id const &setting) {
   std::size_t through = 0;
-  for (std::size_t i = 0; i < control_writes.size(); ++i) {
-    if (control_writes[i].id == setting) {
+  for(std::size_t i = 0; i < control_writes.size(); ++i) {
+    if(control_writes[i].id == setting) {
       through = i;
     }
   }
   std::vector<ControlStep> steps;
-  auto const before = session.device().read({Id{"ext_gain"}, Id{"lna2"}, Id{"agc"}, Id{"avoid"}, Id{"ultra"},
-                                             Id{"trace[1].mode"}, Id{"trigger.level"}},
-                                            session.progress());
+  auto const before = session.device().read(
+      {Id{"ext_gain"}, Id{"lna2"}, Id{"agc"}, Id{"avoid"}, Id{"ultra"}, Id{"trace[1].mode"}, Id{"trigger.level"}}, session.progress());
   (void)before; // the read-before only aligns the replay with the recording
-  for (std::size_t i = 0; i <= through; ++i) {
+  for(std::size_t i = 0; i <= through; ++i) {
     auto const &[id, value] = control_writes[i];
     auto report = session.device().write({{id, value}}, session.progress());
     auto back = session.device().read({id}, session.progress());
@@ -1794,8 +1780,8 @@ std::vector<ControlStep> replay_control_writes_up_to(Session &session, Id const 
 // The replayed steps of one setting.
 std::vector<ControlStep const *> control_steps_for(std::vector<ControlStep> const &steps, Id const &id) {
   std::vector<ControlStep const *> out;
-  for (auto const &step : steps) {
-    if (step.id == id) {
+  for(auto const &step : steps) {
+    if(step.id == id) {
       out.push_back(&step);
     }
   }
@@ -1828,7 +1814,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackLna2) {
   auto const all = replay_control_writes_up_to(*session, Id{"lna2"});
   auto const steps = control_steps_for(all, Id{"lna2"});
   ASSERT_EQ(steps.size(), 2U);
-  for (auto const *step : steps) {
+  for(auto const *step : steps) {
     ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
     EXPECT_EQ(step->report->results[0].outcome, Outcome::applied); // the device prints none; the copy answers
     ASSERT_TRUE(step->back.has_value());
@@ -1844,7 +1830,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackAgc) {
   auto const all = replay_control_writes_up_to(*session, Id{"agc"});
   auto const steps = control_steps_for(all, Id{"agc"});
   ASSERT_EQ(steps.size(), 2U);
-  for (auto const *step : steps) {
+  for(auto const *step : steps) {
     ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
     EXPECT_EQ(step->report->results[0].outcome, Outcome::applied);
   }
@@ -1858,7 +1844,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackAvoid) {
   auto const all = replay_control_writes_up_to(*session, Id{"avoid"});
   auto const steps = control_steps_for(all, Id{"avoid"});
   ASSERT_EQ(steps.size(), 2U);
-  for (auto const *step : steps) {
+  for(auto const *step : steps) {
     ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
     EXPECT_EQ(step->report->results[0].outcome, Outcome::applied);
   }
@@ -1872,7 +1858,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackUltra) {
   auto const all = replay_control_writes_up_to(*session, Id{"ultra"});
   auto const steps = control_steps_for(all, Id{"ultra"});
   ASSERT_EQ(steps.size(), 2U);
-  for (auto const *step : steps) {
+  for(auto const *step : steps) {
     ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
     EXPECT_EQ(step->report->results[0].outcome, Outcome::applied);
   }
@@ -1886,7 +1872,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackCalcMode) {
   auto const all = replay_control_writes_up_to(*session, Id{"trace[1].mode"});
   auto const steps = control_steps_for(all, Id{"trace[1].mode"});
   ASSERT_EQ(steps.size(), 2U);
-  for (auto const *step : steps) {
+  for(auto const *step : steps) {
     ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
     EXPECT_EQ(step->report->results[0].outcome, Outcome::applied); // the device reads the mode back
   }
@@ -1905,7 +1891,7 @@ TEST(TinySa, ATinySaWritesAndReadsBackTriggerModeAndLevel) {
   ASSERT_TRUE(level[0]->report.has_value()) << level[0]->report.error().message;
   EXPECT_EQ(level[0]->report->results[0].outcome, Outcome::applied); // the device reports none; the copy answers
   EXPECT_DOUBLE_EQ(std::get<double>(level[0]->back->at(0).second), -30.0);
-  for (auto const *step : mode) {
+  for(auto const *step : mode) {
     ASSERT_TRUE(step->report.has_value()) << step->report.error().message;
     EXPECT_EQ(step->report->results[0].outcome, Outcome::applied);
   }
@@ -1919,19 +1905,18 @@ TEST(TinySa, ATinySaWritesAndReadsBackTriggerModeAndLevel) {
 // out and the scan runs past the 2 s threshold, where the plugin announces the wait.
 std::unique_ptr<Session> open_zero_span_waiting() {
   auto session = open_session("ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait");
-  if (!session->ok()) {
+  if(!session->ok()) {
     return session;
   }
-  auto const before = session->device()
-                          .read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"attenuation"},
-                                 Id{"sweep_time"}},
-                                session->progress());
-  auto const wrote = session->device()
-                         .write({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}},
-                                 {Id{"sweep_time"}, Value{0.1}}, {Id{"trigger.level"}, Value{60.0}},
-                                 {Id{"trigger.mode"}, Value{"normal"}}},
-                                session->progress());
-  auto const first = session->device().read({}, session->progress()); // the runner's read at its start
+  auto const before = session->device().read(
+      {Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"attenuation"}, Id{"sweep_time"}}, session->progress());
+  auto const wrote = session->device().write({{Id{"sweep.center"}, Value{100e6}},
+                                              {Id{"sweep.span"}, Value{0.0}},
+                                              {Id{"sweep_time"}, Value{0.1}},
+                                              {Id{"trigger.level"}, Value{60.0}},
+                                              {Id{"trigger.mode"}, Value{"normal"}}},
+                                             session->progress());
+  auto const first = session->device().read({}, session->progress());  // the runner's read at its start
   auto const second = session->device().read({}, session->progress()); // and again when the watch begins
   // The prefix must replay cleanly or the tests below would misalign; report it so a failure names the step.
   EXPECT_TRUE(before.has_value()) << (before.has_value() ? "" : before.error().message);
@@ -2002,9 +1987,9 @@ TEST(TinySa, ATinySaCloseDuringAZeroSpanTriggerWaitReturnsAtOnce) {
 }
 
 TEST(TinySa, ATinySaRefusesToOpenADeviceItCannotUnderstand) {
-  for (auto const &[command, reply, code] : {std::tuple{"version", "version\r\nnanoVNA 1.0\r\n", Code::unsupported},
-                                             std::tuple{"sweep", "sweep\r\n88000000\r\n", Code::device_error},
-                                             std::tuple{"trace", "trace\r\nV 1 2\r\n", Code::device_error}}) {
+  for(auto const &[command, reply, code] :
+      {std::tuple{"version", "version\r\nnanoVNA 1.0\r\n", Code::unsupported}, std::tuple{"sweep", "sweep\r\n88000000\r\n", Code::device_error},
+       std::tuple{"trace", "trace\r\nV 1 2\r\n", Code::device_error}}) {
     auto stream = std::make_unique<ScriptedStream>();
     stream->answers = open_answers();
     stream->answers[command] = reply;
@@ -2020,20 +2005,31 @@ TEST(TinySa, ATinySaRejectsUnusableValuesWithoutSendingAnything) {
   ScriptedSession session;
   ASSERT_NE(session.device, nullptr);
   double const infinity = std::numeric_limits<double>::infinity();
-  Values const bad{{Id{"sweep.start"}, Value{std::string{"low"}}}, {Id{"sweep.stop"}, Value{infinity}},
-                   {Id{"sweep.span"}, Value{-1.0}}, {Id{"sweep.points"}, Value{10.5}},
-                   {Id{"rbw"}, Value{-1.0}}, {Id{"rbw.auto"}, Value{1.0}},
-                   {Id{"attenuation"}, Value{std::string{"x"}}}, {Id{"attenuation.auto"}, Value{1.0}},
-                   {Id{"sweep_time"}, Value{infinity}}, {Id{"ref_level"}, Value{std::string{"x"}}},
-                   {Id{"display.range"}, Value{infinity}}, {Id{"preamp"}, Value{std::string{"x"}}},
-                   {Id{"spur_removal"}, Value{std::string{"maybe"}}}, {Id{"ext_gain"}, Value{infinity}},
-                   {Id{"lna2"}, Value{true}}, {Id{"trace[1].mode"}, Value{std::string{"nope"}}},
-                   {Id{"trigger.mode"}, Value{std::string{"external"}}}, {Id{"trigger.level"}, Value{infinity}},
-                   {Id{"continuous"}, Value{1.0}}, {Id{"mode"}, Value{std::string{"high"}}},
-                   {Id{"generator.frequency"}, Value{std::string{"x"}}}, {Id{"generator.level"}, Value{infinity}},
+  Values const bad{{Id{"sweep.start"}, Value{std::string{"low"}}},
+                   {Id{"sweep.stop"}, Value{infinity}},
+                   {Id{"sweep.span"}, Value{-1.0}},
+                   {Id{"sweep.points"}, Value{10.5}},
+                   {Id{"rbw"}, Value{-1.0}},
+                   {Id{"rbw.auto"}, Value{1.0}},
+                   {Id{"attenuation"}, Value{std::string{"x"}}},
+                   {Id{"attenuation.auto"}, Value{1.0}},
+                   {Id{"sweep_time"}, Value{infinity}},
+                   {Id{"ref_level"}, Value{std::string{"x"}}},
+                   {Id{"display.range"}, Value{infinity}},
+                   {Id{"preamp"}, Value{std::string{"x"}}},
+                   {Id{"spur_removal"}, Value{std::string{"maybe"}}},
+                   {Id{"ext_gain"}, Value{infinity}},
+                   {Id{"lna2"}, Value{true}},
+                   {Id{"trace[1].mode"}, Value{std::string{"nope"}}},
+                   {Id{"trigger.mode"}, Value{std::string{"external"}}},
+                   {Id{"trigger.level"}, Value{infinity}},
+                   {Id{"continuous"}, Value{1.0}},
+                   {Id{"mode"}, Value{std::string{"high"}}},
+                   {Id{"generator.frequency"}, Value{std::string{"x"}}},
+                   {Id{"generator.level"}, Value{infinity}},
                    {Id{"generator.output"}, Value{1.0}}};
   auto const sent_before = session.stream->writes.size();
-  for (auto const &entry : bad) {
+  for(auto const &entry : bad) {
     auto const report = session.device->write({entry}, session.progress);
     ASSERT_TRUE(report.has_value()) << entry.first << ": " << report.error().message;
     EXPECT_EQ(report->results.at(0).outcome, Outcome::rejected) << entry.first;
@@ -2058,9 +2054,8 @@ TEST(TinySa, ATinySaDeviceSilentOnTheSecondWindowEdgeTimesOutWithTheWindowReadBa
   ScriptedSession session;
   ASSERT_NE(session.device, nullptr);
   session.stream->answers["sweep stop 100000000"] = "sweep stop 100000000\r\n"; // the start edge gets no answer
-  session.stream->answers["sweep"] = "sweep\r\n88000000 100000000 450\r\n";   // what the device holds after it
-  auto const report =
-      session.device->write({{Id{"sweep.start"}, Value{90e6}}, {Id{"sweep.stop"}, Value{100e6}}}, session.progress);
+  session.stream->answers["sweep"] = "sweep\r\n88000000 100000000 450\r\n";     // what the device holds after it
+  auto const report = session.device->write({{Id{"sweep.start"}, Value{90e6}}, {Id{"sweep.stop"}, Value{100e6}}}, session.progress);
   ASSERT_FALSE(report.has_value());
   EXPECT_EQ(report.error().code, Code::timeout);
   auto const values = session.device->read({Id{"sweep.start"}, Id{"sweep.stop"}}, session.progress);
@@ -2074,7 +2069,7 @@ constexpr char const *open_window_scan = "scanraw 88000000 108000000 450";
 
 std::string scan_reply() {
   std::string reply = std::string{open_window_scan} + "\r\n{";
-  for (int point = 0; point < 450; ++point) {
+  for(int point = 0; point < 450; ++point) {
     reply += std::string{"x\x00\x10", 3};
   }
   return reply + "}";

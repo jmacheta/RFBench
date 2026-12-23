@@ -46,16 +46,16 @@ namespace rfbench::plugins::tinysa {
  *
  * @return the open analyzer, or why the device is not one this plugin drives
  */
-[[nodiscard]] device::Result<std::unique_ptr<device::Device>>
-open_tinysa(std::unique_ptr<transport::Stream> stream, device::Host &host, device::Progress &progress);
+[[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_tinysa(std::unique_ptr<transport::Stream> stream, device::Host &host,
+                                                                          device::Progress &progress);
 
 // The driver of the tinysa plugin: name "tinysa"; discover matches USB 0483:5740 with a product starting "tinySA".
 class TinySaDriver final : public device::Driver {
 public:
   [[nodiscard]] std::string_view name() const override;
   [[nodiscard]] std::vector<device::Found> discover(device::DiscoveryContext const &context) override;
-  [[nodiscard]] device::Result<std::unique_ptr<device::Device>>
-  open(std::string_view address, device::Host &host, device::Progress &progress) override;
+  [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open(std::string_view address, device::Host &host,
+                                                                     device::Progress &progress) override;
 };
 
 } // namespace rfbench::plugins::tinysa

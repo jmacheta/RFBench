@@ -58,8 +58,7 @@ void LibreVnaDevice::apply_defaults() {
                                                                  .tracking_offset_hz = 0,
                                                                  .port = 1,
                                                                  .output = false};
-  settings.at(static_cast<std::size_t>(Mode::gen)) =
-      ModeSettings{.frequency_hz = 1e9, .level_dbm = gen_level_dbm, .port = 1, .output = false};
+  settings.at(static_cast<std::size_t>(Mode::gen)) = ModeSettings{.frequency_hz = 1e9, .level_dbm = gen_level_dbm, .port = 1, .output = false};
 }
 
 std::uint16_t LibreVnaDevice::stages_word() const {
@@ -67,7 +66,7 @@ std::uint16_t LibreVnaDevice::stages_word() const {
   // a port that is not excited takes the position after the last excited one.
   bool const full = active().sparameters == "full";
   auto const stages = static_cast<std::uint16_t>(full ? 1 : 0);
-  auto const port2_stage = static_cast<std::uint16_t>(1); // port 2 is the second excited port in full, absent in forward
+  auto const port2_stage = static_cast<std::uint16_t>(1);           // port 2 is the second excited port in full, absent in forward
   auto const idle_stage = static_cast<std::uint16_t>(full ? 2 : 1); // ports 3 and 4 are never excited
   auto const word = static_cast<unsigned>(stages) | (static_cast<unsigned>(port2_stage) << port2_stage_shift) |
                     (static_cast<unsigned>(idle_stage) << port3_stage_shift) | (static_cast<unsigned>(idle_stage) << port4_stage_shift);
@@ -76,9 +75,9 @@ std::uint16_t LibreVnaDevice::stages_word() const {
 
 Packet LibreVnaDevice::sweep_packet() const {
   ModeSettings const &held = active();
-  if (mode == Mode::vna) {
+  if(mode == Mode::vna) {
     SweepSettings settings;
-    if (held.power_sweep) {
+    if(held.power_sweep) {
       // The power sweep: the stimulus frequency is both edges, the power endpoints the excitation (GUI vna.cpp:2037).
       settings.f_start = static_cast<std::uint64_t>(std::llround(held.stimulus_freq_hz));
       settings.f_stop = settings.f_start;
@@ -101,8 +100,7 @@ Packet LibreVnaDevice::sweep_packet() const {
     settings.suppress_peaks = held.suppress_peaks;
     // The firmware's own dwell clamp runs on the previous settings (FW VNA.cpp:159), so the plugin clamps the packet's
     // to the device's limit.
-    settings.dwell_time_us =
-        static_cast<std::uint16_t>(std::llround(std::min(held.dwell_time_s * 1e6, static_cast<double>(info.max_dwell_time_us))));
+    settings.dwell_time_us = static_cast<std::uint16_t>(std::llround(std::min(held.dwell_time_s * 1e6, static_cast<double>(info.max_dwell_time_us))));
     settings.stages_word = stages_word();
     return Packet{.type = PacketType::SweepSettings, .payload = build_sweep_settings(settings)};
   }
@@ -130,9 +128,9 @@ Packet LibreVnaDevice::reference_packet() const {
   constexpr std::uint32_t output_10_mhz = 10000000U;
   constexpr std::uint32_t output_100_mhz = 100000000U;
   ReferenceSettings settings;
-  if (reference_output == "100") {
+  if(reference_output == "100") {
     settings.output_freq_hz = output_100_mhz;
-  } else if (reference_output == "10") {
+  } else if(reference_output == "10") {
     settings.output_freq_hz = output_10_mhz;
   }
   // Internal sets both bits to 0, external forces the external input, auto sets the automatic switch.
@@ -147,7 +145,7 @@ Packet LibreVnaDevice::generator_packet() const {
   settings.frequency = static_cast<std::uint64_t>(std::llround(held.frequency_hz));
   settings.cdbm_level = static_cast<std::int16_t>(std::llround(held.level_dbm * 100));
   settings.active_port = held.output ? static_cast<std::uint8_t>(held.port) : 0; // 0 is off
-  settings.apply_amplitude_correction = true; // the device adds its source correction
+  settings.apply_amplitude_correction = true;                                    // the device adds its source correction
   return Packet{.type = PacketType::Generator, .payload = build_generator(settings)};
 }
 
@@ -159,19 +157,19 @@ void LibreVnaDevice::apply_status(DeviceStatus const &status, device::Sink *sink
   // The flags the GUI maps from the status bits (GUI librevnadriver.cpp:305): source or LO1 not locked is the PLL one.
   auto const unlocked = !status.source_locked || !status.lo_locked;
   Values changes;
-  if (unlocked != pll_unlocked) {
+  if(unlocked != pll_unlocked) {
     pll_unlocked = unlocked;
     changes.emplace_back("status.pll_unlocked", unlocked);
   }
-  if (status.unlevel != level_error) {
+  if(status.unlevel != level_error) {
     level_error = status.unlevel;
     changes.emplace_back("status.level_error", level_error);
   }
-  if (status.adc_overload != adc_overload) {
+  if(status.adc_overload != adc_overload) {
     adc_overload = status.adc_overload;
     changes.emplace_back("status.adc_overload", adc_overload);
   }
-  if (!changes.empty() && sink != nullptr) {
+  if(!changes.empty() && sink != nullptr) {
     sink->changed(std::move(changes), settings_sequence);
   }
 }

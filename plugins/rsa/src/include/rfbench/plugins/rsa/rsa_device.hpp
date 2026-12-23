@@ -82,13 +82,14 @@ public:
    * @param loader loads the vendor library at the first open; a failure is tried again at the next one
    * @param list_usb lists the USB devices that open checks the serial against
    */
-  explicit RsaDriver(std::move_only_function<device::Result<Api>()> loader = [] { return load_vendor_library(library_candidates()); },
-                     std::function<std::vector<transport::UsbDevice>()> list_usb = [] { return transport::list_usb_devices(); });
+  explicit RsaDriver(
+      std::move_only_function<device::Result<Api>()> loader = [] { return load_vendor_library(library_candidates()); },
+      std::function<std::vector<transport::UsbDevice>()> list_usb = [] { return transport::list_usb_devices(); });
 
   [[nodiscard]] std::string_view name() const override;
   [[nodiscard]] std::vector<device::Found> discover(device::DiscoveryContext const &context) override;
   [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open(std::string_view address, device::Host &host,
-                                                                    device::Progress &progress) override;
+                                                                     device::Progress &progress) override;
   [[nodiscard]] bool wait_until_released(std::chrono::milliseconds timeout) override;
 
 private:

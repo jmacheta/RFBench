@@ -55,12 +55,12 @@ struct Session {
 
   explicit Session(std::filesystem::path const &file) {
     auto stream = transport::replay(file);
-    if (!stream.has_value()) {
+    if(!stream.has_value()) {
       error = stream.error().message;
       return;
     }
     auto opened = open_librecal(std::make_unique<librecal_spy::SpyStream>(std::move(*stream), sent), host, sink);
-    if (!opened.has_value()) {
+    if(!opened.has_value()) {
       error = opened.error().message;
       return;
     }
@@ -74,16 +74,14 @@ struct Session {
   }
 };
 
-std::filesystem::path recorded(char const *name) {
-  return std::filesystem::path{RFBENCH_UT_LIBRECAL_DATA} / (std::string{name} + ".jsonl");
-}
+std::filesystem::path recorded(char const *name) { return std::filesystem::path{RFBENCH_UT_LIBRECAL_DATA} / (std::string{name} + ".jsonl"); }
 
 using Exchange = std::pair<std::string, std::string>; // the command and the reply line, both without the line end
 
 // A session written here: the open of a module with all ports at none, then `more`. An empty command is a reply that
 // arrives without one.
 std::filesystem::path scripted(std::vector<Exchange> const &more, std::string const &firmware = "0.3.0") {
-  std::vector<Exchange> exchanges{{"*IDN?", "LibreCAL,LibreCAL,TEST,"+ firmware},
+  std::vector<Exchange> exchanges{{"*IDN?", "LibreCAL,LibreCAL,TEST," + firmware},
                                   {":PORTS?", "4"},
                                   {":COEFF:LIST?", "FACTORY,MINE"},
                                   {":PORT? 1", "NONE"},
@@ -94,12 +92,12 @@ std::filesystem::path scripted(std::vector<Exchange> const &more, std::string co
                                   {":TEMPerature:STABLE?", "TRUE"},
                                   {":HEATer:POWer?", "0.05"}};
   exchanges.insert(exchanges.end(), more.begin(), more.end());
-  auto const file = std::filesystem::path{::testing::TempDir()} /
-                    (std::string{::testing::UnitTest::GetInstance()->current_test_info()->name()} + ".jsonl");
+  auto const file =
+      std::filesystem::path{::testing::TempDir()} / (std::string{::testing::UnitTest::GetInstance()->current_test_info()->name()} + ".jsonl");
   std::ofstream out{file};
   out << R"({"rfbench_serial_recording":1})" << '\n';
-  for (auto const &[command, reply] : exchanges) {
-    if (!command.empty()) {
+  for(auto const &[command, reply] : exchanges) {
+    if(!command.empty()) {
       out << nlohmann::json{{"dir", "tx"}, {"data", command + "\r\n"}}.dump() << '\n';
     }
     out << nlohmann::json{{"dir", "rx"}, {"data", reply + "\r\n"}}.dump() << '\n';
@@ -115,7 +113,7 @@ Parameter const *find(Schema const &schema, Id const &id) {
 TEST(LibreCal, ALibreCalOpensWithQueriesOnlyAndDescribesItsPortsAndTables) {
   Session session{recorded("ALibreCalReadsAllValues")};
   ASSERT_NE(session.device, nullptr) << session.error;
-  for (auto const &command : *session.sent) {
+  for(auto const &command : *session.sent) {
     EXPECT_TRUE(command.contains('?')) << command;
   }
   auto const schema = session.device->schema();
@@ -132,12 +130,12 @@ TEST(LibreCal, ALibreCalOpensWithQueriesOnlyAndDescribesItsPortsAndTables) {
   auto const values = session.device->read({}, session.sink);
   ASSERT_TRUE(values.has_value()) << values.error().message;
   EXPECT_EQ(values->size(), schema.parameters.size());
-  for (auto const &[id, value] : *values) {
-    if (id == "temperature") {
+  for(auto const &[id, value] : *values) {
+    if(id == "temperature") {
       EXPECT_NEAR(std::get<double>(value), 35.0, 0.01);
-    } else if (id == "temperature.stable") {
+    } else if(id == "temperature.stable") {
       EXPECT_TRUE(std::get<bool>(value));
-    } else if (id == "coefficients.p1_open") {
+    } else if(id == "coefficients.p1_open") {
       EXPECT_TRUE(std::holds_alternative<std::monostate>(value)); // not read yet
     }
   }
@@ -201,11 +199,7 @@ TEST(LibreCal, ALibreCalWritingTheSetForgetsTheTablesOfTheOther) {
 }
 
 TEST(LibreCal, ALibreCalRefusedSwitchIsRejectedAndTheStateReadBack) {
-  Session session{scripted({{":PORT 1 SHORT", "ERROR"},
-                            {":PORT? 1", "NONE"},
-                            {":PORT? 2", "NONE"},
-                            {":PORT? 3", "NONE"},
-                            {":PORT? 4", "NONE"}})};
+  Session session{scripted({{":PORT 1 SHORT", "ERROR"}, {":PORT? 1", "NONE"}, {":PORT? 2", "NONE"}, {":PORT? 3", "NONE"}, {":PORT? 4", "NONE"}})};
   ASSERT_NE(session.device, nullptr) << session.error;
   auto const report = session.device->write({{"port[1].standard", Value{std::string{"short"}}}}, session.sink);
   ASSERT_TRUE(report.has_value()) << report.error().message;
@@ -214,15 +208,11 @@ TEST(LibreCal, ALibreCalRefusedSwitchIsRejectedAndTheStateReadBack) {
 }
 
 TEST(LibreCal, ALibreCalSwitchUndoneByALaterEntryIsCoerced) {
-  Session session{scripted({{":PORT 1 THROUGH 2", ""},
-                            {":PORT 2 OPEN", ""},
-                            {":PORT? 1", "NONE"},
-                            {":PORT? 2", "OPEN"},
-                            {":PORT? 3", "NONE"},
-                            {":PORT? 4", "NONE"}})};
+  Session session{scripted(
+      {{":PORT 1 THROUGH 2", ""}, {":PORT 2 OPEN", ""}, {":PORT? 1", "NONE"}, {":PORT? 2", "OPEN"}, {":PORT? 3", "NONE"}, {":PORT? 4", "NONE"}})};
   ASSERT_NE(session.device, nullptr) << session.error;
-  auto const report = session.device->write(
-      {{"port[1].standard", Value{std::string{"through2"}}}, {"port[2].standard", Value{std::string{"open"}}}}, session.sink);
+  auto const report =
+      session.device->write({{"port[1].standard", Value{std::string{"through2"}}}, {"port[2].standard", Value{std::string{"open"}}}}, session.sink);
   ASSERT_TRUE(report.has_value()) << report.error().message;
   EXPECT_EQ(report->results[0].outcome, Outcome::coerced);
   EXPECT_EQ(report->results[1].outcome, Outcome::applied);
@@ -238,7 +228,7 @@ TEST(LibreCal, ALibreCalWriteItCannotDoSendsNothing) {
                                              {"no.such", Value{true}}},
                                             session.sink);
   ASSERT_TRUE(report.has_value());
-  for (auto const &result : report->results) {
+  for(auto const &result : report->results) {
     EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
   }
   EXPECT_EQ(session.sent->size(), before);
@@ -297,7 +287,7 @@ TEST(LibreCal, ALibreCalMalformedOrMissingCoefficientReplyIsAnErrorAndNoValue) {
       {{{num, "2"}, {get, "START"}}, "no reply within 2 s"}, // the END never comes
       {{{num, "2"}, {get, "START"}, {"", "END"}}, ""},       // a file without its points
   };
-  for (auto const &[exchanges, message] : cases) {
+  for(auto const &[exchanges, message] : cases) {
     Session session{scripted(exchanges)};
     ASSERT_NE(session.device, nullptr) << session.error;
     auto const values = session.device->read(std::vector<Id>{"coefficients.p1_open"}, session.sink);
@@ -315,19 +305,19 @@ TEST(LibreCal, TheCoefficientParserTakesTheFileTheModuleWrites) {
 
 TEST(LibreCal, TheCoefficientParserRefusesWhatIsNotThatFile) {
   std::string const head = "# GHz S RI R 50.0\n";
-  for (auto const &[file, points] : std::initializer_list<std::pair<std::string, std::size_t>>{
-           {"1 0 0\n", 1},                       // no option line
-           {"# MHz S RI R 50.0\n1 0 0\n", 1},    // another unit
-           {head + "1 0\n", 1},                  // a short line
-           {head + "1 0 0 0\n", 1},              // a long line
-           {head + "1 0 x\n", 1},                // no number
-           {head + "1 0 nan\n", 1},              // not finite
-           {head + "2 0 0\n1 0 0\n", 2},         // falling frequency
-           {head + "1 0 0\n1 0 0\n", 2},         // repeated frequency
-           {head + "-1 0 0\n", 1},               // negative frequency
-           {head + "1 0 0\n", 2},                // fewer points than announced
-           {head, 0},                            // nothing
-       }) {
+  for(auto const &[file, points] : std::initializer_list<std::pair<std::string, std::size_t>>{
+          {"1 0 0\n", 1},                    // no option line
+          {"# MHz S RI R 50.0\n1 0 0\n", 1}, // another unit
+          {head + "1 0\n", 1},               // a short line
+          {head + "1 0 0 0\n", 1},           // a long line
+          {head + "1 0 x\n", 1},             // no number
+          {head + "1 0 nan\n", 1},           // not finite
+          {head + "2 0 0\n1 0 0\n", 2},      // falling frequency
+          {head + "1 0 0\n1 0 0\n", 2},      // repeated frequency
+          {head + "-1 0 0\n", 1},            // negative frequency
+          {head + "1 0 0\n", 2},             // fewer points than announced
+          {head, 0},                         // nothing
+      }) {
     EXPECT_FALSE(parse_coefficients(file, 1, points).has_value()) << file;
   }
 }

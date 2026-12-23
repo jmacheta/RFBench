@@ -24,7 +24,7 @@ constexpr double step_hz = 30e3;
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
   std::string const text(data, data + size); // the input as bytes of text
-  if (size < 2) {
+  if(size < 2) {
     return 0;
   }
   int const timeouts = data[0] % 3;
@@ -33,7 +33,7 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   test_support::FuzzHost host;
   test_support::FuzzSink sink{budget};
   auto opened = plugins::fsh::open_fsh(std::make_unique<test_support::FuzzStream>(input, timeouts, drops), host, sink);
-  if (!opened.has_value()) {
+  if(!opened.has_value()) {
     return 0;
   }
   Device &device = **opened;

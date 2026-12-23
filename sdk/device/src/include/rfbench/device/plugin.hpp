@@ -19,19 +19,19 @@ inline constexpr std::uint32_t abi_version = 2;
 
 // The standard library a module and the server are built with, and the export of the module's entry point.
 #ifdef _MSVC_STL_VERSION
-#  define RFBENCH_PLUGIN_GLIBCXX_RELEASE _MSVC_STL_VERSION
-#  define RFBENCH_PLUGIN_GLIBCXX_CXX11_ABI 0
-#  define RFBENCH_PLUGIN_GLIBCXX_DEBUG _ITERATOR_DEBUG_LEVEL
-#  define RFBENCH_PLUGIN_EXPORT __declspec(dllexport)
+#define RFBENCH_PLUGIN_GLIBCXX_RELEASE _MSVC_STL_VERSION
+#define RFBENCH_PLUGIN_GLIBCXX_CXX11_ABI 0
+#define RFBENCH_PLUGIN_GLIBCXX_DEBUG _ITERATOR_DEBUG_LEVEL
+#define RFBENCH_PLUGIN_EXPORT __declspec(dllexport)
 #else
-#  define RFBENCH_PLUGIN_GLIBCXX_RELEASE _GLIBCXX_RELEASE
-#  define RFBENCH_PLUGIN_GLIBCXX_CXX11_ABI _GLIBCXX_USE_CXX11_ABI
-#  ifdef _GLIBCXX_DEBUG
-#    define RFBENCH_PLUGIN_GLIBCXX_DEBUG 1
-#  else
-#    define RFBENCH_PLUGIN_GLIBCXX_DEBUG 0
-#  endif
-#  define RFBENCH_PLUGIN_EXPORT __attribute__((visibility("default")))
+#define RFBENCH_PLUGIN_GLIBCXX_RELEASE _GLIBCXX_RELEASE
+#define RFBENCH_PLUGIN_GLIBCXX_CXX11_ABI _GLIBCXX_USE_CXX11_ABI
+#ifdef _GLIBCXX_DEBUG
+#define RFBENCH_PLUGIN_GLIBCXX_DEBUG 1
+#else
+#define RFBENCH_PLUGIN_GLIBCXX_DEBUG 0
+#endif
+#define RFBENCH_PLUGIN_EXPORT __attribute__((visibility("default")))
 #endif
 
 // What rfbench_plugin_entry() returns; fields are only appended, abi_version stays first. With MSVC's library the
@@ -47,18 +47,16 @@ struct PluginRecord {
 };
 
 // Defines rfbench_plugin_entry() in one source file of the plugin, with the record of DriverType.
-#define RFBENCH_PLUGIN(DriverType)                                                                                              \
-  extern "C" RFBENCH_PLUGIN_EXPORT ::rfbench::device::PluginRecord const *rfbench_plugin_entry()                                \
-  {                                                                                                                             \
-    static ::rfbench::device::PluginRecord const record{                                                                        \
-        ::rfbench::device::abi_version,                                                                                         \
-        static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_RELEASE),                                                             \
-        static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_CXX11_ABI),                                                           \
-        static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_DEBUG),                                                               \
-        static_cast<std::uint64_t>(__cplusplus),                                                                                \
-        +[]() -> ::rfbench::device::Driver * { return new DriverType; },                                                        \
-        +[](::rfbench::device::Driver *driver) { delete driver; }};                                                             \
-    return &record;                                                                                                             \
+#define RFBENCH_PLUGIN(DriverType)                                                                                                                   \
+  extern "C" RFBENCH_PLUGIN_EXPORT ::rfbench::device::PluginRecord const *rfbench_plugin_entry() {                                                   \
+    static ::rfbench::device::PluginRecord const record{::rfbench::device::abi_version,                                                              \
+                                                        static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_RELEASE),                                  \
+                                                        static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_CXX11_ABI),                                \
+                                                        static_cast<std::uint32_t>(RFBENCH_PLUGIN_GLIBCXX_DEBUG),                                    \
+                                                        static_cast<std::uint64_t>(__cplusplus),                                                     \
+                                                        +[]() -> ::rfbench::device::Driver * { return new DriverType; },                             \
+                                                        +[](::rfbench::device::Driver *driver) { delete driver; }};                                  \
+    return &record;                                                                                                                                  \
   }
 
 // A loaded plugin module and its driver. The module is never unloaded: every object it made may outlive the loader that

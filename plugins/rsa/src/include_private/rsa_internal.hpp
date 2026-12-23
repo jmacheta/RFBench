@@ -77,17 +77,14 @@ constexpr std::array<Named, 4> detectors = {{{.id = "peak", .label = "Positive p
 // tag_value carry `vendor:`.
 constexpr std::array<Named, 2> trigger_modes = {{{.id = "auto", .label = "Auto", .value = v::freeRun, .tag_value = "auto"},
                                                  {.id = "normal", .label = "Normal", .value = v::triggered, .tag_value = "normal"}}};
-constexpr std::array<Named, 3> trigger_sources = {{{.id = "external", .label = "External", .value = v::TriggerSourceExternal,
-                                                    .tag_value = "external"},
-                                                   {.id = "video", .label = "Video (IF power)", .value = v::TriggerSourceIFPowerLevel,
-                                                    .tag_value = "video"},
-                                                   {.id = "time", .label = "Time", .value = v::TriggerSourceTime, .tag_value = "vendor:time"}}};
-constexpr std::array<Named, 3> trigger_transitions = {{{.id = "rising", .label = "Rising", .value = v::TriggerTransitionLH,
-                                                        .tag_value = "rising"},
-                                                       {.id = "falling", .label = "Falling", .value = v::TriggerTransitionHL,
-                                                        .tag_value = "falling"},
-                                                       {.id = "either", .label = "Either", .value = v::TriggerTransitionEither,
-                                                        .tag_value = "vendor:either"}}};
+constexpr std::array<Named, 3> trigger_sources = {
+    {{.id = "external", .label = "External", .value = v::TriggerSourceExternal, .tag_value = "external"},
+     {.id = "video", .label = "Video (IF power)", .value = v::TriggerSourceIFPowerLevel, .tag_value = "video"},
+     {.id = "time", .label = "Time", .value = v::TriggerSourceTime, .tag_value = "vendor:time"}}};
+constexpr std::array<Named, 3> trigger_transitions = {
+    {{.id = "rising", .label = "Rising", .value = v::TriggerTransitionLH, .tag_value = "rising"},
+     {.id = "falling", .label = "Falling", .value = v::TriggerTransitionHL, .tag_value = "falling"},
+     {.id = "either", .label = "Either", .value = v::TriggerTransitionEither, .tag_value = "vendor:either"}}};
 
 // The vertical units of the schema's unit.power: id, label and tag_value are the unit symbol.
 constexpr std::array<Named, 5> units = {{{.id = "dBm", .label = "dBm", .value = v::SpectrumVerticalUnit_dBm, .tag_value = "dBm"},
@@ -98,10 +95,11 @@ constexpr std::array<Named, 5> units = {{{.id = "dBm", .label = "dBm", .value = 
 
 // The reference, GNSS, time and power choices: the ids, the vendor's enum and the tag_values (the ones that are no
 // shared id carry `vendor:`).
-constexpr std::array<Named, 4> clock_sources = {{{.id = "internal", .label = "Internal", .value = v::FRS_INTERNAL, .tag_value = "internal"},
-                                                 {.id = "external", .label = "External (10 MHz input)", .value = v::FRS_EXTREF, .tag_value = "external"},
-                                                 {.id = "gnss", .label = "GNSS", .value = v::FRS_GNSS, .tag_value = "vendor:gnss"},
-                                                 {.id = "user", .label = "User setting", .value = v::FRS_USER, .tag_value = "vendor:user"}}};
+constexpr std::array<Named, 4> clock_sources = {
+    {{.id = "internal", .label = "Internal", .value = v::FRS_INTERNAL, .tag_value = "internal"},
+     {.id = "external", .label = "External (10 MHz input)", .value = v::FRS_EXTREF, .tag_value = "external"},
+     {.id = "gnss", .label = "GNSS", .value = v::FRS_GNSS, .tag_value = "vendor:gnss"},
+     {.id = "user", .label = "User setting", .value = v::FRS_USER, .tag_value = "vendor:user"}}};
 constexpr std::array<Named, 5> satellite_systems = {{{.id = "gps_glonass", .label = "GPS and GLONASS", .value = v::GNSS_GPS_GLONASS},
                                                      {.id = "gps_beidou", .label = "GPS and BeiDou", .value = v::GNSS_GPS_BEIDOU},
                                                      {.id = "gps", .label = "GPS", .value = v::GNSS_GPS},
@@ -149,7 +147,7 @@ inline bool unit_is_linear(v::SpectrumVerticalUnits unit) {
 // A level in dBm, the unit the API holds the reference level in, as the selected vertical unit shows it (50 ohm).
 inline double from_dbm(double dbm, v::SpectrumVerticalUnits unit) {
   double const watt = std::pow(10.0, (dbm - 30.0) / 10.0);
-  switch (unit) {
+  switch(unit) {
   case v::SpectrumVerticalUnit_Watt:
     return watt;
   case v::SpectrumVerticalUnit_Volt:
@@ -165,7 +163,7 @@ inline double from_dbm(double dbm, v::SpectrumVerticalUnits unit) {
 
 // The inverse of from_dbm; a linear value must be above 0.
 inline double to_dbm(double level, v::SpectrumVerticalUnits unit) {
-  switch (unit) {
+  switch(unit) {
   case v::SpectrumVerticalUnit_Watt:
     return (10.0 * std::log10(level)) + 30.0;
   case v::SpectrumVerticalUnit_Volt:
@@ -181,8 +179,8 @@ inline double to_dbm(double level, v::SpectrumVerticalUnits unit) {
 
 // The table entry of an id, nullptr when the table holds no such id.
 template <std::size_t Count> Named const *find_named(std::array<Named, Count> const &table, std::string_view id) {
-  for (Named const &named : table) {
-    if (id == named.id) {
+  for(Named const &named : table) {
+    if(id == named.id) {
       return &named;
     }
   }
@@ -191,8 +189,8 @@ template <std::size_t Count> Named const *find_named(std::array<Named, Count> co
 
 // The id a vendor value has in the table, "" when the table holds no such value.
 template <std::size_t Count> std::string name_of(std::array<Named, Count> const &table, int value) {
-  for (Named const &named : table) {
-    if (named.value == value) {
+  for(Named const &named : table) {
+    if(named.value == value) {
       return named.id;
     }
   }
@@ -200,9 +198,7 @@ template <std::size_t Count> std::string name_of(std::array<Named, Count> const 
 }
 
 // The text of one DEVICE_INFO field, which the library NUL-terminates within its length.
-inline std::string_view text_of(char const *field) {
-  return std::string_view{field, strnlen(field, v::DEVINFO_MAX_STRLEN)};
-}
+inline std::string_view text_of(char const *field) { return std::string_view{field, strnlen(field, v::DEVINFO_MAX_STRLEN)}; }
 
 // The zero span: the sweep time's range and default; the longest IQ block is 2.25 s at every bandwidth (bench).
 constexpr double min_sweep_time_s = 0.001;
@@ -253,8 +249,8 @@ constexpr GroupFlags power_group = 1U << 18;
 constexpr GroupFlags stream_group = 1U << 19; // the IQ stream's bandwidth and rate (IQ mode only)
 // The groups a write reads back (the entries a write can affect), the status Gets of a poll and everything an open and a
 // full read read. A write that names a clock, GNSS or GPS id reads the whole GNSS family back as well (family_groups).
-constexpr GroupFlags write_groups = center_group | settings_group | reference_group | attenuation_auto_group | attenuation_group |
-                                    preamp_group | detector_group | trigger_group | generator_group;
+constexpr GroupFlags write_groups = center_group | settings_group | reference_group | attenuation_auto_group | attenuation_group | preamp_group |
+                                    detector_group | trigger_group | generator_group;
 constexpr GroupFlags status_groups = over_temperature_group | warmup_group | alignment_group;
 constexpr GroupFlags family_groups = clock_group | gnss_group | receiver_group | position_group | correction_group | reference_time_group;
 constexpr GroupFlags poll_groups = status_groups | receiver_group | position_group | correction_group | reference_time_group | power_group;
@@ -326,19 +322,19 @@ inline GroupFlags groups_of(std::string_view id) {
 
 // Value equality: the variant has no operator==, so the alternatives are compared here.
 inline bool values_equal(device::Value const &first, device::Value const &second) {
-  if (first.index() != second.index()) {
+  if(first.index() != second.index()) {
     return false;
   }
-  if (auto const *number = std::get_if<double>(&first); number != nullptr) {
+  if(auto const *number = std::get_if<double>(&first); number != nullptr) {
     return *number == std::get<double>(second);
   }
-  if (auto const *flag = std::get_if<bool>(&first); flag != nullptr) {
+  if(auto const *flag = std::get_if<bool>(&first); flag != nullptr) {
     return *flag == std::get<bool>(second);
   }
-  if (auto const *integer = std::get_if<std::int64_t>(&first); integer != nullptr) {
+  if(auto const *integer = std::get_if<std::int64_t>(&first); integer != nullptr) {
     return *integer == std::get<std::int64_t>(second);
   }
-  if (auto const *text = std::get_if<std::string>(&first); text != nullptr) {
+  if(auto const *text = std::get_if<std::string>(&first); text != nullptr) {
     return *text == std::get<std::string>(second);
   }
   return true; // monostate
@@ -376,8 +372,7 @@ struct ReadBack {
   double attenuation_db = 0; // positive; the library's value is negative
   bool preamp = false;
   std::array<bool, 3> trace_enabled = {true, false, false};
-  std::array<v::SpectrumDetectors, 3> trace_detector = {v::SpectrumDetector_PosPeak, v::SpectrumDetector_PosPeak,
-                                                        v::SpectrumDetector_PosPeak};
+  std::array<v::SpectrumDetectors, 3> trace_detector = {v::SpectrumDetector_PosPeak, v::SpectrumDetector_PosPeak, v::SpectrumDetector_PosPeak};
   v::TriggerMode trigger_mode = v::freeRun;
   v::TriggerSource trigger_source = v::TriggerSourceExternal;
   v::TriggerTransition trigger_transition = v::TriggerTransitionLH;
@@ -424,7 +419,7 @@ struct ReadBack {
 };
 
 // The ids the acquisition updates by itself and reports with Sink::changed.
-constexpr std::array<char const *, 7> acquisition_flag_ids = {"status.adc_overrange", "status.ref_osc_unlock", "status.low_supply",
+constexpr std::array<char const *, 7> acquisition_flag_ids = {"status.adc_overrange", "status.ref_osc_unlock",  "status.low_supply",
                                                               "status.data_lost",     "status.event_overrange", "status.event_trigger",
                                                               "status.event_1pps"};
 
@@ -487,9 +482,7 @@ struct WriteCall {
 };
 
 // A call that sends something to the library (write.cpp).
-inline bool has_call(WriteCallKind kind) {
-  return kind != WriteCallKind::keep_level && kind != WriteCallKind::no_call;
-}
+inline bool has_call(WriteCallKind kind) { return kind != WriteCallKind::keep_level && kind != WriteCallKind::no_call; }
 
 // What a write accumulates as it validates, sends and reads back (write.cpp).
 struct WriteState {
@@ -569,10 +562,9 @@ public:
 
   device::Schema schema() override { return built_schema; }
   using device::Device::read;
-  device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override;
+  device::Result<device::Values> read(std::span<device::Id const> ids, device::Progress &progress) override;
   device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
-  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,
-                                     device::Progress &progress) override;
+  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments, device::Progress &progress) override;
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
@@ -615,24 +607,17 @@ private:
   // The write (write.cpp): the validation, the calls and their read-back.
   void validate_entries(device::Values const &changes, WriteState &state) const;
   [[nodiscard]] std::string check_sweep_entry(device::Id const &id, device::Value const &value, WriteState &state) const;
-  [[nodiscard]] std::string check_settings_entry(device::Id const &id, device::Value const &value, std::size_t index,
-                                                 WriteState &state) const;
+  [[nodiscard]] std::string check_settings_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
   [[nodiscard]] static std::string check_sweep_time_entry(device::Value const &value, std::size_t index, WriteState &state);
-  [[nodiscard]] static std::string check_control_entry(device::Id const &id, device::Value const &value, std::size_t index,
-                                                       WriteState &state);
-  [[nodiscard]] static std::string check_trace_entry(device::Id const &id, device::Value const &value, std::size_t index,
-                                                     WriteState &state);
-  [[nodiscard]] static std::string check_trigger_entry(device::Id const &id, device::Value const &value, std::size_t index,
-                                                       WriteState &state);
+  [[nodiscard]] static std::string check_control_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  [[nodiscard]] static std::string check_trace_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  [[nodiscard]] static std::string check_trigger_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   [[nodiscard]] std::string check_stream_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
-  [[nodiscard]] static std::string check_reference_entry(device::Id const &id, device::Value const &value, std::size_t index,
-                                                          WriteState &state);
-  [[nodiscard]] static std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index,
-                                                         WriteState &state);
+  [[nodiscard]] static std::string check_reference_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  [[nodiscard]] static std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   void reject_sweep_entries(WriteState &state) const;
   device::Result<void> send_calls(device::Values const &changes, WriteState &state);
-  static void reject_call_entries(WriteCall const &call, int status, std::string const &message, device::Values const &changes,
-                                  WriteState &state);
+  static void reject_call_entries(WriteCall const &call, int status, std::string const &message, device::Values const &changes, WriteState &state);
   void fail_generator_entries(WriteState &state, device::Values const &changes, std::optional<double> const &level_before);
   device::WriteReport build_report(device::Values const &changes, WriteState const &state, device::Values const &before);
 
@@ -677,9 +662,9 @@ private:
   std::optional<double> generator_level_copy; // the level the library cannot report while the output is off
   double display_range_db = 100;              // the plugin-side display range; the library has none
   bool continuous = true;
-  bool iq_mode = false;                       // the mode is iq: the IQ stream, no spectrum
-  bool streaming = false;                     // IQSTREAM_Start is in effect
-  bool stream_origin_set = false;             // the timestamp of the settings sequence's first block
+  bool iq_mode = false;           // the mode is iq: the IQ stream, no spectrum
+  bool streaming = false;         // IQSTREAM_Start is in effect
+  bool stream_origin_set = false; // the timestamp of the settings sequence's first block
   std::uint64_t stream_origin_ticks = 0;
   std::uint64_t stream_origin_sequence = 0;
   bool zero_span = false;                     // the span is 0: the acquisitions are IQ blocks
@@ -688,7 +673,7 @@ private:
   bool spectrum_enabled = false;
   bool spectrum_set = false; // SPECTRUM_SetEnable was called since open: the library's state is known, not assumed
   bool running = false;
-  bool busy_set = false;         // the busy state currently reported to the Progress
+  bool busy_set = false; // the busy state currently reported to the Progress
   bool low_supply_logged = false;
   std::uint64_t settings_sequence = 1;
 

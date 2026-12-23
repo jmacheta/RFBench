@@ -67,7 +67,7 @@ struct ExcitedPort {
  * @return the mean per channel and point; a point no pass carried is NaN
  */
 [[nodiscard]] std::vector<std::vector<std::complex<double>>> mean_complex(std::span<std::vector<std::complex<double>> const> sums,
-                                                                         std::span<std::uint32_t const> counts);
+                                                                          std::span<std::uint32_t const> counts);
 
 /**
  * The trace hold of the analyzer, as the GUI's trace does it (GUI trace.cpp:104): max_hold keeps the larger linear

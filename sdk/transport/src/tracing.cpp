@@ -47,9 +47,9 @@ constexpr std::uint32_t hex_digit_mask = 0xFU;
  * @return the text with CR and LF escaped, or the count and the first bytes in hexadecimal
  */
 [[nodiscard]] std::string render(std::string_view data) {
-  if (!is_text(data)) {
+  if(!is_text(data)) {
     std::string text = std::to_string(data.size()) + " bytes:";
-    for (std::size_t shown = 0; shown < data.size() && shown < shown_bytes; ++shown) {
+    for(std::size_t shown = 0; shown < data.size() && shown < shown_bytes; ++shown) {
       auto const value = static_cast<unsigned char>(data[shown]);
       text += ' ';
       text += hex_digits[value >> hex_digit_bits];
@@ -59,10 +59,10 @@ constexpr std::uint32_t hex_digit_mask = 0xFU;
   }
   std::string text;
   text.reserve(data.size());
-  for (char const byte : data) {
-    if (byte == '\r') {
+  for(char const byte : data) {
+    if(byte == '\r') {
       text += "\\r";
-    } else if (byte == '\n') {
+    } else if(byte == '\n') {
       text += "\\n";
     } else {
       text += byte;
@@ -79,7 +79,7 @@ constexpr std::uint32_t hex_digit_mask = 0xFU;
  * @return the line, cut at max_line characters and ended with "…" when it was longer
  */
 [[nodiscard]] std::string cut(std::string line) {
-  if (line.size() <= max_line) {
+  if(line.size() <= max_line) {
     return line;
   }
   line.resize(max_line - 1);
@@ -91,11 +91,11 @@ constexpr std::uint32_t hex_digit_mask = 0xFU;
 class Tracer final : public Stream {
 public:
   Tracer(std::unique_ptr<Stream> inner, std::function<void(std::string)> sink)
-    : inner(std::move(inner)), sink(std::move(sink)), last_write(std::chrono::steady_clock::now()) {}
+      : inner(std::move(inner)), sink(std::move(sink)), last_write(std::chrono::steady_clock::now()) {}
 
   [[nodiscard]] Result<void> write(std::string_view data) override {
     auto result = inner->write(data);
-    if (result.has_value()) {
+    if(result.has_value()) {
       last_write = std::chrono::steady_clock::now();
       report("> " + render(data));
     }
@@ -104,7 +104,7 @@ public:
 
   [[nodiscard]] Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
     auto result = inner->read_until(delimiter, timeout);
-    if (result.has_value()) {
+    if(result.has_value()) {
       auto const waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - last_write);
       report("< " + render(*result) + " (+" + std::to_string(waited.count()) + " ms)");
     }
@@ -124,7 +124,7 @@ private:
    * @param line the line, cut to the length the trace shows
    */
   void report(std::string line) {
-    if (sink) {
+    if(sink) {
       sink(cut(std::move(line)));
     }
   }

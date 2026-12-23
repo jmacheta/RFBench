@@ -87,8 +87,13 @@ TEST(LibreVna, ALibreVnaNetworkAnalyzerCycleDeliversTheSFrame) {
 TEST(LibreVna, ALibreVnaAverageCountMeansThePasses) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
-  write_ok(session, {{"mode", text("analyzer")}, {"sweep.center", 433.92e6}, {"sweep.span", 2e6}, {"rbw", 100e3},
-                     {"trace[1].average_count", std::int64_t{2}}, {"generator.output", false}},
+  write_ok(session,
+           {{"mode", text("analyzer")},
+            {"sweep.center", 433.92e6},
+            {"sweep.span", 2e6},
+            {"rbw", 100e3},
+            {"trace[1].average_count", std::int64_t{2}},
+            {"generator.output", false}},
            "the analyzer write");
   session.fake->sa_level = 1.0F;
   session.fake->second_pass_level = 0.5F;
@@ -140,8 +145,8 @@ TEST(LibreVna, ALibreVnaPauseKeepsTheCyclePending) {
   // The cycle stays pending and the device keeps sweeping: no SetIdle, no frame.
   EXPECT_TRUE(session.fake->device_sweeping());
   EXPECT_TRUE(session.sink.received_frames().empty());
-  bool const saw_set_idle = std::ranges::any_of(session.fake->sent_packets(),
-                                                [](Packet const &packet) { return packet.type == PacketType::SetIdle; });
+  bool const saw_set_idle =
+      std::ranges::any_of(session.fake->sent_packets(), [](Packet const &packet) { return packet.type == PacketType::SetIdle; });
   EXPECT_FALSE(saw_set_idle);
 }
 
@@ -152,7 +157,7 @@ TEST(LibreVna, ALibreVnaIdleStopsTheDevice) {
   session.fake->budget = 5;
   std::optional<Result<void>> outcome;
   std::thread acquiring{[&] { outcome = session.device->acquire(session.sink); }};
-  for (int attempt = 0; attempt < 400 && static_cast<std::size_t>(session.fake->generated_points()) < 5; ++attempt) {
+  for(int attempt = 0; attempt < 400 && static_cast<std::size_t>(session.fake->generated_points()) < 5; ++attempt) {
     std::this_thread::sleep_for(5ms);
   }
   session.sink.request(StopReason::idle);
@@ -188,9 +193,7 @@ TEST(LibreVna, ALibreVnaStatusChangeReachesTheSink) {
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   auto const changes = session.sink.received_changes();
   bool const saw_overload = std::ranges::any_of(changes, [](auto const &entry) {
-    return std::ranges::any_of(entry.first, [](auto const &value) {
-      return value.first == "status.adc_overload" && std::get<bool>(value.second);
-    });
+    return std::ranges::any_of(entry.first, [](auto const &value) { return value.first == "status.adc_overload" && std::get<bool>(value.second); });
   });
   EXPECT_TRUE(saw_overload);
   EXPECT_TRUE(std::get<bool>(read_one(session, "status.adc_overload")));
@@ -222,9 +225,8 @@ TEST(LibreVna, ALibreVnaGeneratorModeDeliversNoFrames) {
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   EXPECT_TRUE(session.sink.received_frames().empty());
   // The generator mode sends nothing but the mode switch's SetIdle and the reads of the open.
-  for (Packet const &packet : session.fake->sent_packets()) {
-    EXPECT_TRUE(packet.type == PacketType::RequestDeviceInfo || packet.type == PacketType::RequestDeviceStatus ||
-                packet.type == PacketType::SetIdle)
+  for(Packet const &packet : session.fake->sent_packets()) {
+    EXPECT_TRUE(packet.type == PacketType::RequestDeviceInfo || packet.type == PacketType::RequestDeviceStatus || packet.type == PacketType::SetIdle)
         << std::string{packet_name(packet.type)};
   }
 }
@@ -243,7 +245,7 @@ TEST(LibreVna, ALibreVnaZeroSpanFrameCarriesTimeAxis) {
   ASSERT_TRUE(points != nullptr);
   EXPECT_EQ(points->size(), 1001U);
   EXPECT_DOUBLE_EQ(points->front(), 0.0);
-  EXPECT_DOUBLE_EQ(points->at(1), 0.001);   // the fake's step is 1000 µs
+  EXPECT_DOUBLE_EQ(points->at(1), 0.001); // the fake's step is 1000 µs
   EXPECT_DOUBLE_EQ(points->back(), 1.0);
   // The network analyzer mode gets the same native time axis for free.
   Session vna;
@@ -288,12 +290,12 @@ TEST(LibreVna, ALibreVnaProgressReportsWhilePointsKeepArriving) {
 }
 
 TEST(LibreVna, AnUnplugDuringASweepOrWhileIdleEndsAcquireAsDisconnected) {
-  for (bool const continuous : {true, false}) {
+  for(bool const continuous : {true, false}) {
     Session session;
     ASSERT_TRUE(session.open()) << session.error.message;
     write_ok(session, {{"sweep.points", std::int64_t{11}}, {"continuous", continuous}}, "the sweep");
     session.fake->fail_receive = Error{.code = Code::disconnected, .message = "unplugged", .id = ""};
-    if (continuous) {
+    if(continuous) {
       session.fake->fail_receive.reset();
       session.fake->budget = 5;
       pause_mid_cycle(session, 5, session.sink);
@@ -330,8 +332,8 @@ TEST(LibreVna, ALibreVnaDatapointsDuringAReadJoinThePendingCycle) {
   session.fake->budget = 5;
   pause_mid_cycle(session, 5, session.sink); // five of the eleven points are in, the cycle pending
   session.sink.request(StopReason::none);
-  session.fake->budget = -1;                  // the generation goes on
-  session.fake->status_after_points = 2;     // the status answer waits for two points beside it
+  session.fake->budget = -1;             // the generation goes on
+  session.fake->status_after_points = 2; // the status answer waits for two points beside it
   auto const status = session.read({"status.adc_overload"});
   ASSERT_TRUE(status.has_value()) << status.error().message;
   EXPECT_FALSE(std::get<bool>(status.value().front().second));
@@ -373,14 +375,17 @@ TEST(LibreVna, AnAcquisitionLimitStopsTheContinuousRun) {
   EXPECT_EQ(session.sink.received_frames().size(), 6U);
 }
 
-
-
 // The power sweep's frame carries the per-point excitation as its dBm axis.
 TEST(LibreVna, APowerSweepFrameCarriesTheDbmAxis) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
-  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}, {"sweep.type", text("power")},
-                     {"sweep.stimulus_frequency", 1e9}, {"sweep.power_start", -30.0}, {"sweep.power_stop", -20.0}},
+  write_ok(session,
+           {{"sweep.points", std::int64_t{11}},
+            {"if_bandwidth", 10e3},
+            {"sweep.type", text("power")},
+            {"sweep.stimulus_frequency", 1e9},
+            {"sweep.power_start", -30.0},
+            {"sweep.power_stop", -20.0}},
            "the power sweep");
   session.sink.request_after_frames(1, StopReason::pause);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
@@ -403,8 +408,8 @@ TEST(LibreVna, APowerSweepFrameCarriesTheDbmAxis) {
 TEST(LibreVna, ALogSweepFrameCarriesTheDeviceFrequencies) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
-  write_ok(session, {{"sweep.start", 1e6}, {"sweep.stop", 1e9}, {"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3},
-                     {"sweep.spacing", text("log")}},
+  write_ok(session,
+           {{"sweep.start", 1e6}, {"sweep.stop", 1e9}, {"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}, {"sweep.spacing", text("log")}},
            "the log sweep");
   session.sink.request_after_frames(1, StopReason::pause);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());

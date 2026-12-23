@@ -24,16 +24,14 @@ constexpr double value_tolerance_abs = 1e-6;
 constexpr double value_tolerance_rel = 1e-9;
 
 // The equality of two values for an applied-or-coerced decision (the same tolerance as the fsh plugin).
-bool values_equal(double lhs, double rhs) {
-  return std::abs(lhs - rhs) <= value_tolerance_abs + (value_tolerance_rel * std::abs(lhs));
-}
+bool values_equal(double lhs, double rhs) { return std::abs(lhs - rhs) <= value_tolerance_abs + (value_tolerance_rel * std::abs(lhs)); }
 
 // A real out of a value: a double or an integer, nothing for the other alternatives.
 std::optional<double> real_of(Value const &value) {
-  if (auto const *number = std::get_if<double>(&value); number != nullptr) {
+  if(auto const *number = std::get_if<double>(&value); number != nullptr) {
     return *number;
   }
-  if (auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
+  if(auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
     return static_cast<double>(*integer);
   }
   return std::nullopt;
@@ -41,13 +39,13 @@ std::optional<double> real_of(Value const &value) {
 
 // Value equality for the read-back comparison; the variant's own == needs one for Table, which the SDK does not declare.
 bool value_equals(Value const &lhs, Value const &rhs) {
-  if (lhs.index() != rhs.index()) {
+  if(lhs.index() != rhs.index()) {
     return false;
   }
   return std::visit(
       [&](auto const &left) -> bool {
         using Alternative = std::decay_t<decltype(left)>;
-        if constexpr (std::is_same_v<Alternative, Table>) {
+        if constexpr(std::is_same_v<Alternative, Table>) {
           auto const &other = std::get<Table>(rhs);
           return left.columns == other.columns && left.rows == other.rows;
         } else {
@@ -59,13 +57,13 @@ bool value_equals(Value const &lhs, Value const &rhs) {
 
 // The edge of the sweep window a write entry names.
 WindowEdge window_edge_of(Id const &id) {
-  if (id == "sweep.start") {
+  if(id == "sweep.start") {
     return WindowEdge::start;
   }
-  if (id == "sweep.stop") {
+  if(id == "sweep.stop") {
     return WindowEdge::stop;
   }
-  if (id == "sweep.center") {
+  if(id == "sweep.center") {
     return WindowEdge::center;
   }
   return WindowEdge::span;
@@ -75,24 +73,24 @@ WindowEdge window_edge_of(Id const &id) {
 
 // ---- read ----
 
-Result<Values> SoapyDevice::read(std::span<const Id> ids, [[maybe_unused]] Progress &progress) {
+Result<Values> SoapyDevice::read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) {
   // Read from the device what it reports; fft_size, window and channel are plugin copies. The receive controls and the
   // sensors are refreshed with it.
   read_settings();
   refresh_sensors();
 
   Values out;
-  if (ids.empty()) {
-    for (Parameter const &param : built_schema.parameters) {
-      if (param.access != Access::write) {
+  if(ids.empty()) {
+    for(Parameter const &param : built_schema.parameters) {
+      if(param.access != Access::write) {
         out.emplace_back(param.id, value_of(param.id));
       }
     }
     return out;
   }
-  for (Id const &id : ids) {
+  for(Id const &id : ids) {
     bool const known = std::ranges::any_of(built_schema.parameters, [&](Parameter const &param) { return param.id == id; });
-    if (!known) {
+    if(!known) {
       return std::unexpected{Error{.code = Code::invalid_argument, .message = "soapy: not a parameter", .id = id}};
     }
     out.emplace_back(id, value_of(id));
@@ -105,17 +103,17 @@ Result<Values> SoapyDevice::read(std::span<const Id> ids, [[maybe_unused]] Progr
 Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress) {
   // Only close/cancel abort a write; pause and idle leave it to run.
   StopReason const stop = progress.stop_requested();
-  if (stop == StopReason::close || stop == StopReason::cancel) {
+  if(stop == StopReason::close || stop == StopReason::cancel) {
     return std::unexpected{Error{.code = Code::cancelled, .message = "soapy: the write was cancelled", .id = ""}};
   }
   WriteReport report;
   Values before;
-  for (Parameter const &param : built_schema.parameters) {
+  for(Parameter const &param : built_schema.parameters) {
     before.emplace_back(param.id, value_of(param.id));
     // A fault may have switched the output off since the clients were told: this write reports it then.
-    if (param.id == "generator.output") {
+    if(param.id == "generator.output") {
       before.back().second = Value{reported_output};
-    } else if (param.id == "generator.fault") {
+    } else if(param.id == "generator.fault") {
       before.back().second = Value{reported_fault};
     }
   }
@@ -132,11 +130,11 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   double const held_fixed_bandwidth = fixed_bandwidth;
 
   std::vector<WriteResult> results(changes.size());
-  for (auto const &[entry_index, entry] : enumerate(changes)) {
+  for(auto const &[entry_index, entry] : enumerate(changes)) {
     auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
     auto applied = apply_change(index, entry.first, entry.second, state);
-    if (!applied.has_value()) {
-      if (generator != nullptr) {
+    if(!applied.has_value()) {
+      if(generator != nullptr) {
         (void)generator->off(); // NOLINT(bugprone-unused-return-value): the write's own error is the one to report
       }
       return std::unexpected(applied.error());
@@ -146,7 +144,7 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
 
   std::string derive_error;
   bool const derived_ok = run_derivation(state, derive_error);
-  if (!derived_ok && generator != nullptr && generator->is_on()) {
+  if(!derived_ok && generator != nullptr && generator->is_on()) {
     // A write refused because the output is on leaves the autos and the fixed values as they were.
     sample_rate_auto = held_sample_rate_auto;
     bandwidth_auto = held_bandwidth_auto;
@@ -160,17 +158,17 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   fill_bandwidth_results(state, results, derived_ok, derive_error);
   fill_auto_results(state, results);
   apply_receive_chain(state, results); // the ratio and the LPF follow the rate, after the derivation
-  switch_output_on(state, results); // last: on the rate the whole write ends on
+  switch_output_on(state, results);    // last: on the rate the whole write ends on
   report.results = std::move(results);
 
   // A trace parameter change re-sizes the buffers.
-  if (state.trace_changed) {
+  if(state.trace_changed) {
     read_block = static_cast<std::size_t>(fft_size);
     prepare_trace();
   }
   // The buffered samples of a frequency, gain or antenna write carry the old settings: drop what is older than the
   // stream time now.
-  if (state.settings_moved && stream != nullptr) {
+  if(state.settings_moved && stream != nullptr) {
     mark_stale();
   }
 
@@ -180,108 +178,109 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
 
 // The write of one entry: the unknown and the read-only ids are rejected here, every other id goes to the write of what
 // it is.
-Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, Value const &value, WriteState &state) { // NOLINT(readability-function-cognitive-complexity): a flat id-to-handler dispatch, one branch per parameter; splitting it would only scatter the table
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): a flat id-to-handler dispatch, one branch per parameter; splitting it would only scatter the table
+Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, Value const &value, WriteState &state) {
   WriteResult result;
   result.id = id;
   bool const known = std::ranges::any_of(built_schema.parameters, [&](Parameter const &param) { return param.id == id; });
-  if (!known) {
+  if(!known) {
     result.outcome = Outcome::rejected;
     result.message = "not a parameter";
     return result;
   }
-  if (id == "generator.underruns" || id == "generator.fault") {
+  if(id == "generator.underruns" || id == "generator.fault") {
     result.outcome = Outcome::rejected;
     result.message = "read-only";
     return result;
   }
-  if (id.starts_with("generator.")) {
+  if(id.starts_with("generator.")) {
     return write_generator(index, id, value, state);
   }
-  if (id.starts_with("info.") || id.starts_with("status.") || id == "rf.frequency" || id == "trace.fft_size" ||
-      id == "clock.master_rate" || id == "rf.rssi") {
+  if(id.starts_with("info.") || id.starts_with("status.") || id == "rf.frequency" || id == "trace.fft_size" || id == "clock.master_rate" ||
+     id == "rf.rssi") {
     result.outcome = Outcome::rejected;
     result.message = "read-only"; // the derived values show what the device does; they are not settings
     return result;
   }
-  if (id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span") {
+  if(id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span") {
     return write_window_entry(index, id, value, state);
   }
-  if (id == "rf.sample_rate") {
+  if(id == "rf.sample_rate") {
     return write_sample_rate(index, value, state);
   }
-  if (id == "rf.bandwidth") {
+  if(id == "rf.bandwidth") {
     return write_bandwidth(index, value, state);
   }
-  if (id == "rf.sample_rate.auto" || id == "rf.bandwidth.auto") {
+  if(id == "rf.sample_rate.auto" || id == "rf.bandwidth.auto") {
     return write_auto(index, id, value, state);
   }
-  if (id == "rf.oversampling") {
+  if(id == "rf.oversampling") {
     return write_oversampling(index, value, state);
   }
-  if (id == "rf.gfir") {
+  if(id == "rf.gfir") {
     return write_gfir(index, value, state);
   }
-  if (id == "rf.dc_offset_mode") {
+  if(id == "rf.dc_offset_mode") {
     return write_dc_offset_mode(value, state);
   }
-  if (id == "rf.dc_offset.re" || id == "rf.dc_offset.im") {
+  if(id == "rf.dc_offset.re" || id == "rf.dc_offset.im") {
     return write_dc_offset_component(id, value, state);
   }
-  if (id == "rf.iq_balance.re" || id == "rf.iq_balance.im") {
+  if(id == "rf.iq_balance.re" || id == "rf.iq_balance.im") {
     return write_iq_balance_component(id, value, state);
   }
-  if (id == "rf.iq_tracking") {
+  if(id == "rf.iq_tracking") {
     return write_iq_tracking(value, state);
   }
-  if (id == "agc.mode") {
+  if(id == "agc.mode") {
     return write_agc_mode(value, state);
   }
-  if (id == "rf.freq_correction") {
+  if(id == "rf.freq_correction") {
     return write_freq_correction(value, state);
   }
-  if (id == "clock.source") {
+  if(id == "clock.source") {
     return write_clock_source(value);
   }
-  if (id == "clock.reference_rate") {
+  if(id == "clock.reference_rate") {
     return write_clock_reference_rate(value);
   }
-  if (id == "rbw") {
+  if(id == "rbw") {
     return write_rbw(index, value, state);
   }
-  if (id == "ref_level" || id == "display.range") {
+  if(id == "ref_level" || id == "display.range") {
     return write_display_value(id, value);
   }
-  if (id == "gain") {
+  if(id == "gain") {
     return write_gain(value, state);
   }
-  if (id.starts_with("gain.")) {
+  if(id.starts_with("gain.")) {
     return write_element_gain(id, value, state);
   }
-  if (id == "antenna") {
+  if(id == "antenna") {
     return write_antenna(value, state);
   }
-  if (id == "rf.mimo") {
+  if(id == "rf.mimo") {
     return write_mimo(value, state);
   }
-  if (id == "channel") {
+  if(id == "channel") {
     return write_channel(value, state);
   }
-  if (id == "trace.window") {
+  if(id == "trace.window") {
     return write_trace_window(value, state);
   }
-  if (id == "sweep.points") {
+  if(id == "sweep.points") {
     return write_points(index, value, state);
   }
-  if (id == "detector") {
+  if(id == "detector") {
     return write_detector(value);
   }
-  if (id == "trace[1].mode") {
+  if(id == "trace[1].mode") {
     return write_trace_mode(value);
   }
-  if (id == "trace[1].average_count") {
+  if(id == "trace[1].average_count") {
     return write_average_count(value);
   }
-  if (id == "sweep_time") {
+  if(id == "sweep_time") {
     return write_sweep_time(value);
   }
   result.outcome = Outcome::rejected;
@@ -293,21 +292,21 @@ WriteResult SoapyDevice::write_generator(std::size_t index, Id const &id, Value 
   WriteResult result;
   result.id = id;
   state.settings_moved = true; // a receiver looped back to the output sees the change: the buffered samples are stale
-  if (id != "generator.output") {
+  if(id != "generator.output") {
     return generator->write(id, value);
   }
   auto const *const wanted = std::get_if<bool>(&value);
-  if (wanted == nullptr) {
+  if(wanted == nullptr) {
     result.outcome = Outcome::rejected;
     result.message = "not a boolean";
     return result;
   }
-  if (*wanted) {
+  if(*wanted) {
     state.output_on_entry = index;
     return result;
   }
   state.output_on_entry.reset();
-  if (auto const stopped = generator->off(); !stopped.has_value()) {
+  if(auto const stopped = generator->off(); !stopped.has_value()) {
     result.outcome = Outcome::rejected;
     result.message = stopped.error().message;
     return result;
@@ -320,22 +319,22 @@ WriteResult SoapyDevice::write_generator(std::size_t index, Id const &id, Value 
 // Switches the output on at the receiver's rate. An idle receiver has not been given the window's rate yet, so it is
 // written first: the two share it.
 void SoapyDevice::switch_output_on(WriteState &state, std::vector<WriteResult> &results) {
-  if (!state.output_on_entry.has_value()) {
+  if(!state.output_on_entry.has_value()) {
     return;
   }
   WriteResult &result = results[*state.output_on_entry];
   Result<void> done{};
-  if (!generator->is_on()) {
-    if (stream == nullptr || !stream_active) {
+  if(!generator->is_on()) {
+    if(stream == nullptr || !stream_active) {
       done = apply_stream_settings();
     }
-    if (done.has_value()) {
+    if(done.has_value()) {
       done = switch_generator_on();
     }
   }
   result.outcome = done.has_value() ? Outcome::applied : Outcome::rejected;
   result.value = Value{generator->reads_on()};
-  if (!done.has_value()) {
+  if(!done.has_value()) {
     result.message = done.error().message;
   }
 }
@@ -349,12 +348,12 @@ WriteResult SoapyDevice::write_window_entry(std::size_t index, Id const &id, Val
   auto const number = real_of(value);
   WindowEdge const kind = window_edge_of(id);
   auto const freq_bounds = bounds_of(frequency_range);
-  if (!number.has_value() || !std::isfinite(*number)) {
+  if(!number.has_value() || !std::isfinite(*number)) {
     result.outcome = Outcome::rejected;
     result.message = "not a number";
     return result;
   }
-  if (kind == WindowEdge::span && *number < 0) {
+  if(kind == WindowEdge::span && *number < 0) {
     state.window_rejected = true; // a negative span rejects every window entry; the others follow below
     result.outcome = Outcome::rejected;
     result.message = "the window must end above its start";
@@ -362,13 +361,12 @@ WriteResult SoapyDevice::write_window_entry(std::size_t index, Id const &id, Val
   }
   // A written edge outside the device's frequency range is coerced to the nearest limit; the request stays as written
   // in the entry, so the result comparison below reports the coercion.
-  double const edge =
-      kind != WindowEdge::span && freq_bounds.has_value() ? std::clamp(*number, freq_bounds->min, freq_bounds->max) : *number;
+  double const edge = kind != WindowEdge::span && freq_bounds.has_value() ? std::clamp(*number, freq_bounds->min, freq_bounds->max) : *number;
   state.window_entries.push_back(WindowEntry{.index = index, .wanted = *number, .kind = kind});
   state.window_touched = true;
-  if (kind == WindowEdge::start) { // start keeps the stop
+  if(kind == WindowEdge::start) { // start keeps the stop
     double const stop_now = state.center + (state.span / 2);
-    if (edge > stop_now) { // the written edge wins, the other edge moves to it (smallest span 0)
+    if(edge > stop_now) { // the written edge wins, the other edge moves to it (smallest span 0)
       state.span = 0;
       state.center = edge;
       state.window_coerced = true;
@@ -377,9 +375,9 @@ WriteResult SoapyDevice::write_window_entry(std::size_t index, Id const &id, Val
       state.center = (edge + stop_now) / 2;
       state.window_coerced = false; // a later edge entry that lands as written ends the collapse
     }
-  } else if (kind == WindowEdge::stop) { // stop keeps the start
+  } else if(kind == WindowEdge::stop) { // stop keeps the start
     double const start_now = state.center - (state.span / 2);
-    if (edge < start_now) {
+    if(edge < start_now) {
       state.span = 0;
       state.center = edge;
       state.window_coerced = true;
@@ -388,7 +386,7 @@ WriteResult SoapyDevice::write_window_entry(std::size_t index, Id const &id, Val
       state.center = (start_now + edge) / 2;
       state.window_coerced = false;
     }
-  } else if (kind == WindowEdge::center) { // center keeps the span
+  } else if(kind == WindowEdge::center) { // center keeps the span
     state.center = edge;
   } else { // span keeps the center
     state.span = edge;
@@ -401,7 +399,7 @@ WriteResult SoapyDevice::write_rbw(std::size_t index, Value const &value, WriteS
   WriteResult result;
   result.id = "rbw";
   auto const number = real_of(value);
-  if (!number.has_value() || !std::isfinite(*number) || *number <= 0) {
+  if(!number.has_value() || !std::isfinite(*number) || *number <= 0) {
     result.outcome = Outcome::rejected;
     result.message = "not a positive number";
     return result;
@@ -417,12 +415,12 @@ WriteResult SoapyDevice::write_display_value(Id const &id, Value const &value) {
   WriteResult result;
   result.id = id;
   auto const number = real_of(value);
-  if (!number.has_value() || !std::isfinite(*number)) {
+  if(!number.has_value() || !std::isfinite(*number)) {
     result.outcome = Outcome::rejected;
     result.message = "not a number";
     return result;
   }
-  if (id == "ref_level") {
+  if(id == "ref_level") {
     ref_level = *number;
   } else {
     display_range = *number;
@@ -439,14 +437,14 @@ WriteResult SoapyDevice::write_gain(Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "gain";
   auto const number = real_of(value);
-  if (!number.has_value() || !std::isfinite(*number)) {
+  if(!number.has_value() || !std::isfinite(*number)) {
     result.outcome = Outcome::rejected;
     result.message = "not a number";
     return result;
   }
   std::vector<std::size_t> const channels = stream_channels();
-  for (std::size_t const channel_index : channels) {
-    if (auto const set = sdr->set_gain(soapysdr_rx, channel_index, std::clamp(*number, gain_range.min, gain_range.max)); !set.has_value()) {
+  for(std::size_t const channel_index : channels) {
+    if(auto const set = sdr->set_gain(soapysdr_rx, channel_index, std::clamp(*number, gain_range.min, gain_range.max)); !set.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = set.error().message;
       return result;
@@ -454,8 +452,8 @@ WriteResult SoapyDevice::write_gain(Value const &value, WriteState &state) {
   }
   gain = sdr->get_gain(soapysdr_rx, channels.front());
   bool channels_agree = true;
-  if (mimo) {
-    for (std::size_t const channel_index : channels) {
+  if(mimo) {
+    for(std::size_t const channel_index : channels) {
       channels_agree = channels_agree && values_equal(sdr->get_gain(soapysdr_rx, channel_index), gain);
     }
   }
@@ -474,22 +472,21 @@ WriteResult SoapyDevice::write_element_gain(Id const &id, Value const &value, Wr
   auto const number = real_of(value);
   auto const found = gain_id_to_name.find(id);
   auto const element = found == gain_id_to_name.end() ? std::ranges::end(gain_elements) : std::ranges::find(gain_elements, found->second);
-  auto const bounds = element == std::ranges::end(gain_elements)
-                          ? SoapyRange{}
-                          : gain_element_ranges[static_cast<std::size_t>(element - gain_elements.begin())];
-  if (!number.has_value() || element == std::ranges::end(gain_elements)) {
+  auto const bounds =
+      element == std::ranges::end(gain_elements) ? SoapyRange{} : gain_element_ranges[static_cast<std::size_t>(element - gain_elements.begin())];
+  if(!number.has_value() || element == std::ranges::end(gain_elements)) {
     result.outcome = Outcome::rejected;
     result.message = "not a gain element";
     return result;
   }
-  if (!std::isfinite(*number)) {
+  if(!std::isfinite(*number)) {
     result.outcome = Outcome::rejected;
     result.message = "not a number";
     return result;
   }
   std::vector<std::size_t> const channels = stream_channels();
-  for (std::size_t const channel_index : channels) {
-    if (auto const set = sdr->set_gain(soapysdr_rx, channel_index, *element, std::clamp(*number, bounds.min, bounds.max)); !set.has_value()) {
+  for(std::size_t const channel_index : channels) {
+    if(auto const set = sdr->set_gain(soapysdr_rx, channel_index, *element, std::clamp(*number, bounds.min, bounds.max)); !set.has_value()) {
       // A gain outside the element's range is coerced to the nearest limit
       result.outcome = Outcome::rejected;
       result.message = set.error().message;
@@ -498,13 +495,12 @@ WriteResult SoapyDevice::write_element_gain(Id const &id, Value const &value, Wr
   }
   element_gains[*element] = sdr->get_gain(soapysdr_rx, channels.front(), *element);
   bool channels_agree = true;
-  if (mimo) {
-    for (std::size_t const channel_index : channels) {
+  if(mimo) {
+    for(std::size_t const channel_index : channels) {
       channels_agree = channels_agree && values_equal(sdr->get_gain(soapysdr_rx, channel_index, *element), element_gains[*element]);
     }
   }
-  result.outcome =
-      channels_agree && std::abs(element_gains[*element] - *number) <= value_tolerance_abs ? Outcome::applied : Outcome::coerced;
+  result.outcome = channels_agree && std::abs(element_gains[*element] - *number) <= value_tolerance_abs ? Outcome::applied : Outcome::coerced;
   result.value = Value{element_gains[*element]};
   state.settings_moved = true;
   return result;
@@ -517,14 +513,14 @@ WriteResult SoapyDevice::write_antenna(Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "antenna";
   auto const *const text = std::get_if<std::string>(&value);
-  if (text == nullptr || !antenna_id_to_name.contains(*text)) {
+  if(text == nullptr || !antenna_id_to_name.contains(*text)) {
     result.outcome = Outcome::rejected;
     result.message = "not one of the antennas";
     return result;
   }
   std::vector<std::size_t> const channels = stream_channels();
-  for (std::size_t const channel_index : channels) {
-    if (auto const set = sdr->set_antenna(soapysdr_rx, channel_index, antenna_id_to_name[*text]); !set.has_value()) {
+  for(std::size_t const channel_index : channels) {
+    if(auto const set = sdr->set_antenna(soapysdr_rx, channel_index, antenna_id_to_name[*text]); !set.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = set.error().message;
       return result;
@@ -532,14 +528,13 @@ WriteResult SoapyDevice::write_antenna(Value const &value, WriteState &state) {
   }
   antenna = sdr->get_antenna(soapysdr_rx, channels.front());
   bool channels_agree = true;
-  if (mimo) {
-    for (std::size_t const channel_index : channels) {
+  if(mimo) {
+    for(std::size_t const channel_index : channels) {
       channels_agree = channels_agree && sdr->get_antenna(soapysdr_rx, channel_index) == antenna;
     }
   }
   auto const found = antenna_name_to_id.find(antenna);
-  result.outcome =
-      channels_agree && found != antenna_name_to_id.end() && found->second == *text ? Outcome::applied : Outcome::coerced;
+  result.outcome = channels_agree && found != antenna_name_to_id.end() && found->second == *text ? Outcome::applied : Outcome::coerced;
   result.value = found != antenna_name_to_id.end() ? Value{found->second} : Value{}; // as value_of reports it
   state.settings_moved = true;
   return result;
@@ -551,17 +546,17 @@ Result<WriteResult> SoapyDevice::write_mimo(Value const &value, WriteState &stat
   WriteResult result;
   result.id = "rf.mimo";
   auto const *const boolean = std::get_if<bool>(&value);
-  if (boolean == nullptr) {
+  if(boolean == nullptr) {
     result.outcome = Outcome::rejected;
     result.message = "not a boolean";
     return result;
   }
   result.outcome = Outcome::applied;
   result.value = Value{*boolean};
-  if (*boolean == mimo) {
+  if(*boolean == mimo) {
     return result;
   }
-  if (auto const switched = switch_stream(channel, *boolean); !switched.has_value()) {
+  if(auto const switched = switch_stream(channel, *boolean); !switched.has_value()) {
     return std::unexpected(switched.error());
   }
   state.mimo_changed = true;
@@ -574,13 +569,13 @@ Result<WriteResult> SoapyDevice::write_mimo(Value const &value, WriteState &stat
 Result<WriteResult> SoapyDevice::write_channel(Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "channel";
-  if (mimo) {
+  if(mimo) {
     result.outcome = Outcome::rejected;
     result.message = "the stream runs on both channels while rf.mimo is on";
     return result;
   }
   auto const *const integer = std::get_if<std::int64_t>(&value);
-  if (integer == nullptr) {
+  if(integer == nullptr) {
     result.outcome = Outcome::rejected;
     result.message = "not an integer";
     return result;
@@ -589,8 +584,8 @@ Result<WriteResult> SoapyDevice::write_channel(Value const &value, WriteState &s
   state.new_channel = static_cast<std::size_t>(clamped);
   result.outcome = clamped == *integer ? Outcome::applied : Outcome::coerced;
   result.value = Value{clamped};
-  if (state.new_channel != channel) {
-    if (auto const switched = switch_stream(state.new_channel, false); !switched.has_value()) {
+  if(state.new_channel != channel) {
+    if(auto const switched = switch_stream(state.new_channel, false); !switched.has_value()) {
       return std::unexpected(switched.error());
     }
     state.channel_changed = true;
@@ -603,14 +598,14 @@ WriteResult SoapyDevice::write_trace_window(Value const &value, WriteState &stat
   WriteResult result;
   result.id = "trace.window";
   auto const *const text = std::get_if<std::string>(&value);
-  if (text == nullptr || (*text != "rectangle" && *text != "hann" && *text != "blackman_harris")) {
+  if(text == nullptr || (*text != "rectangle" && *text != "hann" && *text != "blackman_harris")) {
     result.outcome = Outcome::rejected;
     result.message = "not one of the windows";
     return result;
   }
-  if (*text == "rectangle") {
+  if(*text == "rectangle") {
     window = Window::rectangle;
-  } else if (*text == "hann") {
+  } else if(*text == "hann") {
     window = Window::hann;
   } else {
     window = Window::blackman_harris;
@@ -628,7 +623,7 @@ WriteResult SoapyDevice::write_points(std::size_t index, Value const &value, Wri
   WriteResult result;
   result.id = "sweep.points";
   auto const *const integer = std::get_if<std::int64_t>(&value);
-  if (integer == nullptr) {
+  if(integer == nullptr) {
     result.outcome = Outcome::rejected;
     result.message = "not an integer";
     return result;
@@ -643,7 +638,7 @@ WriteResult SoapyDevice::write_detector(Value const &value) {
   WriteResult result;
   result.id = "detector";
   auto const *const text = std::get_if<std::string>(&value);
-  if (text == nullptr || (*text != "peak" && *text != "neg_peak" && *text != "sample" && *text != "rms")) {
+  if(text == nullptr || (*text != "peak" && *text != "neg_peak" && *text != "sample" && *text != "rms")) {
     result.outcome = Outcome::rejected;
     result.message = "not one of the detectors";
     return result;
@@ -659,7 +654,7 @@ WriteResult SoapyDevice::write_trace_mode(Value const &value) {
   WriteResult result;
   result.id = "trace[1].mode";
   auto const *const text = std::get_if<std::string>(&value);
-  if (text == nullptr || (*text != "clear_write" && *text != "max_hold" && *text != "min_hold" && *text != "average")) {
+  if(text == nullptr || (*text != "clear_write" && *text != "max_hold" && *text != "min_hold" && *text != "average")) {
     result.outcome = Outcome::rejected;
     result.message = "not one of the trace modes";
     return result;
@@ -676,7 +671,7 @@ WriteResult SoapyDevice::write_average_count(Value const &value) {
   WriteResult result;
   result.id = "trace[1].average_count";
   auto const *const integer = std::get_if<std::int64_t>(&value);
-  if (integer == nullptr) {
+  if(integer == nullptr) {
     result.outcome = Outcome::rejected;
     result.message = "not an integer";
     return result;
@@ -694,7 +689,7 @@ WriteResult SoapyDevice::write_sweep_time(Value const &value) {
   WriteResult result;
   result.id = "sweep_time";
   auto const number = real_of(value);
-  if (!number.has_value() || !std::isfinite(*number)) {
+  if(!number.has_value() || !std::isfinite(*number)) {
     result.outcome = Outcome::rejected;
     result.message = "not a number";
     return result;
@@ -712,7 +707,7 @@ WriteResult SoapyDevice::write_sample_rate(std::size_t index, Value const &value
   WriteResult result;
   result.id = "rf.sample_rate";
   auto const number = real_of(value);
-  if (!number.has_value() || !std::isfinite(*number)) {
+  if(!number.has_value() || !std::isfinite(*number)) {
     result.outcome = Outcome::rejected;
     result.message = "not a number";
     return result;
@@ -731,7 +726,7 @@ WriteResult SoapyDevice::write_bandwidth(std::size_t index, Value const &value, 
   WriteResult result;
   result.id = "rf.bandwidth";
   auto const number = real_of(value);
-  if (!number.has_value() || !std::isfinite(*number)) {
+  if(!number.has_value() || !std::isfinite(*number)) {
     result.outcome = Outcome::rejected;
     result.message = "not a number";
     return result;
@@ -750,19 +745,19 @@ WriteResult SoapyDevice::write_auto(std::size_t index, Id const &flag_id, Value 
   WriteResult result;
   result.id = flag_id;
   auto const *const text = std::get_if<bool>(&value);
-  if (text == nullptr) {
+  if(text == nullptr) {
     result.outcome = Outcome::rejected;
     result.message = "not a boolean";
     return result;
   }
-  if (flag_id == "rf.sample_rate.auto") {
+  if(flag_id == "rf.sample_rate.auto") {
     sample_rate_auto = *text;
-    if (!*text) {
+    if(!*text) {
       fixed_sample_rate = sample_rate;
     }
   } else {
     bandwidth_auto = *text;
-    if (!*text) {
+    if(!*text) {
       fixed_bandwidth = bandwidth;
     }
   }
@@ -778,7 +773,7 @@ WriteResult SoapyDevice::write_oversampling(std::size_t index, Value const &valu
   WriteResult result;
   result.id = "rf.oversampling";
   auto const *const integer = std::get_if<std::int64_t>(&value);
-  if (integer == nullptr || std::ranges::find(oversampling_ratios, *integer) == oversampling_ratios.end()) {
+  if(integer == nullptr || std::ranges::find(oversampling_ratios, *integer) == oversampling_ratios.end()) {
     result.outcome = Outcome::rejected;
     result.message = "not one of the oversampling ratios";
     return result;
@@ -793,7 +788,7 @@ WriteResult SoapyDevice::write_gfir(std::size_t index, Value const &value, Write
   WriteResult result;
   result.id = "rf.gfir";
   auto const *const text = std::get_if<bool>(&value);
-  if (text == nullptr) {
+  if(text == nullptr) {
     result.outcome = Outcome::rejected;
     result.message = "not a boolean";
     return result;
@@ -809,15 +804,15 @@ WriteResult SoapyDevice::write_dc_offset_mode(Value const &value, WriteState &st
   WriteResult result;
   result.id = "rf.dc_offset_mode";
   auto const *const text = std::get_if<bool>(&value);
-  if (text == nullptr) {
+  if(text == nullptr) {
     result.outcome = Outcome::rejected;
     result.message = "not a boolean";
     return result;
   }
-  if (has_dc_offset_mode) {
+  if(has_dc_offset_mode) {
     std::vector<std::size_t> const channels = stream_channels();
-    for (std::size_t const channel_index : channels) {
-      if (auto const set = sdr->set_dc_offset_mode(soapysdr_rx, channel_index, *text); !set.has_value()) {
+    for(std::size_t const channel_index : channels) {
+      if(auto const set = sdr->set_dc_offset_mode(soapysdr_rx, channel_index, *text); !set.has_value()) {
         result.outcome = Outcome::rejected;
         result.message = set.error().message;
         return result;
@@ -825,8 +820,8 @@ WriteResult SoapyDevice::write_dc_offset_mode(Value const &value, WriteState &st
     }
     dc_offset_mode_auto = sdr->get_dc_offset_mode(soapysdr_rx, channels.front());
     bool channels_agree = true;
-    if (mimo) {
-      for (std::size_t const channel_index : channels) {
+    if(mimo) {
+      for(std::size_t const channel_index : channels) {
         channels_agree = channels_agree && sdr->get_dc_offset_mode(soapysdr_rx, channel_index) == dc_offset_mode_auto;
       }
     }
@@ -834,12 +829,13 @@ WriteResult SoapyDevice::write_dc_offset_mode(Value const &value, WriteState &st
     result.value = Value{dc_offset_mode_auto};
   } else {
     char const *const on_text = *text ? "true" : "false";
-    if (auto const written = sdr->iio_device_attr_write("ad9361-phy", "bb_dc_offset_tracking_en", on_text); !written.has_value()) {
+    if(auto const written = sdr->iio_device_attr_write("ad9361-phy", "bb_dc_offset_tracking_en", on_text); !written.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = written.error().message;
       return result;
     }
-    (void)sdr->iio_device_attr_write("ad9361-phy", "rf_dc_offset_tracking_en", on_text); // NOLINT(bugprone-unused-return-value): the first attribute carries the read-back; the second follows it
+    // NOLINTNEXTLINE(bugprone-unused-return-value): the first attribute carries the read-back; the second follows it
+    (void)sdr->iio_device_attr_write("ad9361-phy", "rf_dc_offset_tracking_en", on_text);
     auto const back = sdr->iio_device_attr_read("ad9361-phy", "bb_dc_offset_tracking_en");
     bb_dc_offset_tracking = back.has_value() && (*back == "true" || *back == "1");
     result.outcome = bb_dc_offset_tracking == *text ? Outcome::applied : Outcome::coerced;
@@ -854,19 +850,19 @@ WriteResult SoapyDevice::write_dc_offset_component(Id const &id, Value const &va
   WriteResult result;
   result.id = id;
   auto const number = real_of(value);
-  if (!number.has_value() || !std::isfinite(*number)) {
+  if(!number.has_value() || !std::isfinite(*number)) {
     result.outcome = Outcome::rejected;
     result.message = "not a number";
     return result;
   }
-  if (id == "rf.dc_offset.re") {
+  if(id == "rf.dc_offset.re") {
     dc_offset.real(*number);
   } else {
     dc_offset.imag(*number);
   }
   std::vector<std::size_t> const channels = stream_channels();
-  for (std::size_t const channel_index : channels) {
-    if (auto const set = sdr->set_dc_offset(soapysdr_rx, channel_index, dc_offset); !set.has_value()) {
+  for(std::size_t const channel_index : channels) {
+    if(auto const set = sdr->set_dc_offset(soapysdr_rx, channel_index, dc_offset); !set.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = set.error().message;
       return result;
@@ -874,8 +870,8 @@ WriteResult SoapyDevice::write_dc_offset_component(Id const &id, Value const &va
   }
   dc_offset = sdr->get_dc_offset(soapysdr_rx, channels.front());
   bool channels_agree = true;
-  if (mimo) {
-    for (std::size_t const channel_index : channels) {
+  if(mimo) {
+    for(std::size_t const channel_index : channels) {
       channels_agree = channels_agree && sdr->get_dc_offset(soapysdr_rx, channel_index) == dc_offset;
     }
   }
@@ -891,19 +887,19 @@ WriteResult SoapyDevice::write_iq_balance_component(Id const &id, Value const &v
   WriteResult result;
   result.id = id;
   auto const number = real_of(value);
-  if (!number.has_value() || !std::isfinite(*number)) {
+  if(!number.has_value() || !std::isfinite(*number)) {
     result.outcome = Outcome::rejected;
     result.message = "not a number";
     return result;
   }
-  if (id == "rf.iq_balance.re") {
+  if(id == "rf.iq_balance.re") {
     iq_balance.real(*number);
   } else {
     iq_balance.imag(*number);
   }
   std::vector<std::size_t> const channels = stream_channels();
-  for (std::size_t const channel_index : channels) {
-    if (auto const set = sdr->set_iq_balance(soapysdr_rx, channel_index, iq_balance); !set.has_value()) {
+  for(std::size_t const channel_index : channels) {
+    if(auto const set = sdr->set_iq_balance(soapysdr_rx, channel_index, iq_balance); !set.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = set.error().message;
       return result;
@@ -911,8 +907,8 @@ WriteResult SoapyDevice::write_iq_balance_component(Id const &id, Value const &v
   }
   iq_balance = sdr->get_iq_balance(soapysdr_rx, channels.front());
   bool channels_agree = true;
-  if (mimo) {
-    for (std::size_t const channel_index : channels) {
+  if(mimo) {
+    for(std::size_t const channel_index : channels) {
       channels_agree = channels_agree && sdr->get_iq_balance(soapysdr_rx, channel_index) == iq_balance;
     }
   }
@@ -928,13 +924,12 @@ WriteResult SoapyDevice::write_iq_tracking(Value const &value, WriteState &state
   WriteResult result;
   result.id = "rf.iq_tracking";
   auto const *const text = std::get_if<bool>(&value);
-  if (text == nullptr || !iq_tracking.has_value()) {
+  if(text == nullptr || !iq_tracking.has_value()) {
     result.outcome = Outcome::rejected;
     result.message = "not offered";
     return result;
   }
-  if (auto const written = sdr->iio_device_attr_write("ad9361-phy", "quadrature_tracking_en", *text ? "true" : "false");
-      !written.has_value()) {
+  if(auto const written = sdr->iio_device_attr_write("ad9361-phy", "quadrature_tracking_en", *text ? "true" : "false"); !written.has_value()) {
     result.outcome = Outcome::rejected;
     result.message = written.error().message;
     return result;
@@ -953,20 +948,19 @@ WriteResult SoapyDevice::write_agc_mode(Value const &value, WriteState &state) {
   WriteResult result;
   result.id = "agc.mode";
   auto const *const text = std::get_if<std::string>(&value);
-  if (text == nullptr) {
+  if(text == nullptr) {
     result.outcome = Outcome::rejected;
     result.message = "not a choice";
     return result;
   }
   bool const known = *text == "manual" || *text == "slow_attack" || (agc_libiio && (*text == "fast_attack" || *text == "hybrid"));
-  if (!known) {
+  if(!known) {
     result.outcome = Outcome::rejected;
     result.message = "not one of the AGC modes";
     return result;
   }
-  if (agc_libiio) {
-    if (auto const written = sdr->iio_channel_attr_write("ad9361-phy", "voltage0", "gain_control_mode", *text);
-        !written.has_value()) {
+  if(agc_libiio) {
+    if(auto const written = sdr->iio_channel_attr_write("ad9361-phy", "voltage0", "gain_control_mode", *text); !written.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = written.error().message;
       return result;
@@ -977,7 +971,7 @@ WriteResult SoapyDevice::write_agc_mode(Value const &value, WriteState &state) {
     result.value = Value{agc_mode};
   } else {
     bool const automatic = *text == "slow_attack";
-    if (auto const set = sdr->set_gain_mode(soapysdr_rx, channel, automatic); !set.has_value()) {
+    if(auto const set = sdr->set_gain_mode(soapysdr_rx, channel, automatic); !set.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = set.error().message;
       return result;
@@ -997,18 +991,17 @@ WriteResult SoapyDevice::write_freq_correction(Value const &value, WriteState &s
   WriteResult result;
   result.id = "rf.freq_correction";
   auto const number = real_of(value);
-  if (!number.has_value() || !std::isfinite(*number)) {
+  if(!number.has_value() || !std::isfinite(*number)) {
     result.outcome = Outcome::rejected;
     result.message = "not a number";
     return result;
   }
-  if (!freq_correction_present) {
+  if(!freq_correction_present) {
     result.outcome = Outcome::rejected;
     result.message = "not offered";
     return result;
   }
-  if (auto const written = sdr->iio_device_attr_write("ad9361-phy", "xo_correction", std::to_string(*number));
-      !written.has_value()) {
+  if(auto const written = sdr->iio_device_attr_write("ad9361-phy", "xo_correction", std::to_string(*number)); !written.has_value()) {
     result.outcome = Outcome::rejected;
     result.message = written.error().message;
     return result;
@@ -1026,12 +1019,12 @@ WriteResult SoapyDevice::write_clock_source(Value const &value) {
   WriteResult result;
   result.id = "clock.source";
   auto const *const text = std::get_if<std::string>(&value);
-  if (text == nullptr || std::ranges::find(clock_sources, *text) == clock_sources.end()) {
+  if(text == nullptr || std::ranges::find(clock_sources, *text) == clock_sources.end()) {
     result.outcome = Outcome::rejected;
     result.message = "not one of the clock sources";
     return result;
   }
-  if (auto const set = sdr->set_clock_source(*text); !set.has_value()) {
+  if(auto const set = sdr->set_clock_source(*text); !set.has_value()) {
     result.outcome = Outcome::rejected;
     result.message = set.error().message;
     return result;
@@ -1048,12 +1041,12 @@ WriteResult SoapyDevice::write_clock_reference_rate(Value const &value) {
   WriteResult result;
   result.id = "clock.reference_rate";
   auto const number = real_of(value);
-  if (!number.has_value() || !std::isfinite(*number)) {
+  if(!number.has_value() || !std::isfinite(*number)) {
     result.outcome = Outcome::rejected;
     result.message = "not a number";
     return result;
   }
-  if (auto const set = sdr->set_reference_clock_rate(*number); !set.has_value()) {
+  if(auto const set = sdr->set_reference_clock_rate(*number); !set.has_value()) {
     result.outcome = Outcome::rejected;
     result.message = set.error().message;
     return result;
@@ -1068,18 +1061,18 @@ WriteResult SoapyDevice::write_clock_reference_rate(Value const &value) {
 // window with an RBW entry still derives, on the window the plugin holds. True when the device took the derivation's
 // settings.
 bool SoapyDevice::run_derivation(WriteState &state, std::string &derive_error) {
-  bool const derives = state.rbw_touched || !state.rate_entries.empty() || !state.bandwidth_entries.empty() ||
-                       !state.auto_entries.empty() || (!state.window_rejected && state.window_touched);
-  if (!derives) {
+  bool const derives = state.rbw_touched || !state.rate_entries.empty() || !state.bandwidth_entries.empty() || !state.auto_entries.empty() ||
+                       (!state.window_rejected && state.window_touched);
+  if(!derives) {
     return false; // a write that moved none of them sends nothing
   }
   Derivation const derived =
       state.window_rejected ? derive_window(center_hz, span_hz, state.rbw_target) : derive_window(state.center, state.span, state.rbw_target);
-  if (!derived.ok) {
+  if(!derived.ok) {
     derive_error = derived.rejection;
     return false;
   }
-  if (!apply_derivation(derived, derive_error)) {
+  if(!apply_derivation(derived, derive_error)) {
     // A failed Set rejects the entries; the settings are re-read, so a read shows what the device holds
     std::size_t const channel_index = stream_channels().front();
     frequency = sdr->get_frequency(soapysdr_rx, channel_index);
@@ -1087,14 +1080,14 @@ bool SoapyDevice::run_derivation(WriteState &state, std::string &derive_error) {
     bandwidth = sdr->get_bandwidth(soapysdr_rx, channel_index);
     return false;
   }
-  if (derived.span_coerced) {
+  if(derived.span_coerced) {
     state.window_coerced = true; // the fixed rate shrank the span: every window entry reads back coerced
   }
   center_hz = derived.center;
   span_hz = derived.span;
   rbw_target_hz = state.rbw_target;
   stepped = derived.stepped;
-  if (derived.fft_size != fft_size) {
+  if(derived.fft_size != fft_size) {
     fft_size = derived.fft_size;
     read_block = static_cast<std::size_t>(fft_size);
     prepare_trace();
@@ -1108,20 +1101,20 @@ void SoapyDevice::fill_window_results(WriteState const &state, std::vector<Write
                                       std::string const &derive_error) const {
   double const final_start = center_hz - (span_hz / 2);
   double const final_stop = center_hz + (span_hz / 2);
-  for (WindowEntry const &entry : state.window_entries) {
+  for(WindowEntry const &entry : state.window_entries) {
     WriteResult &result = results[entry.index];
-    if (state.window_rejected) {
+    if(state.window_rejected) {
       result.outcome = Outcome::rejected;
       result.message = "the window must end above its start";
       continue;
     }
-    if (!derived_ok) {
+    if(!derived_ok) {
       result.outcome = Outcome::rejected;
       result.message = derive_error;
       continue;
     }
     double held = 0;
-    switch (entry.kind) {
+    switch(entry.kind) {
     case WindowEdge::start:
       held = final_start;
       break;
@@ -1142,12 +1135,11 @@ void SoapyDevice::fill_window_results(WriteState const &state, std::vector<Write
 
 // The RBW results: the entry applies when the resolved RBW is the request, and is coerced to the resolved one
 // otherwise.
-void SoapyDevice::fill_rbw_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok,
-                                   std::string const &derive_error) {
+void SoapyDevice::fill_rbw_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok, std::string const &derive_error) {
   double const resolved_rbw = sample_rate > 0 && fft_size > 0 ? enbw_of(window) * sample_rate / static_cast<double>(fft_size) : 0.0;
-  for (std::size_t const index : state.rbw_entries) {
+  for(std::size_t const index : state.rbw_entries) {
     WriteResult &result = results[index];
-    if (!derived_ok) {
+    if(!derived_ok) {
       result.outcome = Outcome::rejected;
       result.message = derive_error;
       continue;
@@ -1160,7 +1152,7 @@ void SoapyDevice::fill_rbw_results(WriteState const &state, std::vector<WriteRes
 // The sweep.points results: the cap is the window's bin count as the plugin holds it after the derivation, so a
 // combined window write reports the count the delivered frame carries (the value is as read back).
 void SoapyDevice::fill_points_results(WriteState const &state, std::vector<WriteResult> &results) {
-  for (auto const &[index, wanted] : state.points_entries) {
+  for(auto const &[index, wanted] : state.points_entries) {
     WriteResult &result = results[index];
     std::int64_t const applied = std::min(points, static_cast<std::int64_t>(frame_bin_count()));
     result.outcome = applied == wanted ? Outcome::applied : Outcome::coerced;
@@ -1171,9 +1163,9 @@ void SoapyDevice::fill_points_results(WriteState const &state, std::vector<Write
 // The rf.sample_rate results: the derivation wrote the fixed rate; the read-back decides applied or coerced.
 void SoapyDevice::fill_rate_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok,
                                     std::string const &derive_error) const {
-  for (auto const &[index, wanted] : state.rate_entries) {
+  for(auto const &[index, wanted] : state.rate_entries) {
     WriteResult &result = results[index];
-    if (!derived_ok) {
+    if(!derived_ok) {
       result.outcome = Outcome::rejected;
       result.message = derive_error;
       continue;
@@ -1186,9 +1178,9 @@ void SoapyDevice::fill_rate_results(WriteState const &state, std::vector<WriteRe
 // The rf.bandwidth results: the derivation wrote the fixed bandwidth; the read-back decides applied or coerced.
 void SoapyDevice::fill_bandwidth_results(WriteState const &state, std::vector<WriteResult> &results, bool derived_ok,
                                          std::string const &derive_error) const {
-  for (auto const &[index, wanted] : state.bandwidth_entries) {
+  for(auto const &[index, wanted] : state.bandwidth_entries) {
     WriteResult &result = results[index];
-    if (!derived_ok) {
+    if(!derived_ok) {
       result.outcome = Outcome::rejected;
       result.message = derive_error;
       continue;
@@ -1200,7 +1192,7 @@ void SoapyDevice::fill_bandwidth_results(WriteState const &state, std::vector<Wr
 
 // The auto results: the flag reads back as written; the derivation ran on the write.
 void SoapyDevice::fill_auto_results(WriteState const &state, std::vector<WriteResult> &results) const {
-  for (auto const &[index, wanted] : state.auto_entries) {
+  for(auto const &[index, wanted] : state.auto_entries) {
     WriteResult &result = results[index];
     bool const now = result.id == "rf.sample_rate.auto" ? sample_rate_auto : bandwidth_auto;
     result.outcome = now == wanted ? Outcome::applied : Outcome::coerced;
@@ -1213,21 +1205,22 @@ void SoapyDevice::fill_auto_results(WriteState const &state, std::vector<WriteRe
 void SoapyDevice::apply_receive_chain(WriteState &state, std::vector<WriteResult> &results) {
   // SoapyLMS7 re-applies both directions' rates on an oversampling write, restarting the streams under the generator.
   bool const transmitting = !state.oversampling_entries.empty() && generator != nullptr && generator->is_on();
-  if (transmitting) {
+  if(transmitting) {
     generator->pause();
   }
-  for (auto const &[index, ratio] : state.oversampling_entries) {
+  for(auto const &[index, ratio] : state.oversampling_entries) {
     WriteResult &result = results[index];
-    if (auto const written = sdr->write_device_setting("OVERSAMPLING", std::to_string(ratio)); !written.has_value()) {
+    if(auto const written = sdr->write_device_setting("OVERSAMPLING", std::to_string(ratio)); !written.has_value()) {
       // The Lime module keeps a ratio it could not apply, and then every rate write fails: the previous one goes back.
-      (void)sdr->write_device_setting("OVERSAMPLING", std::to_string(oversampling)); // NOLINT(bugprone-unused-return-value): the entry is rejected either way
+      // NOLINTNEXTLINE(bugprone-unused-return-value): the entry is rejected either way
+      (void)sdr->write_device_setting("OVERSAMPLING", std::to_string(oversampling));
       result.outcome = Outcome::rejected;
       result.message = written.error().message;
       continue;
     }
     auto const back = sdr->read_device_setting("OVERSAMPLING");
     auto const read_back = back.has_value() ? parse_int(*back) : std::nullopt;
-    if (!read_back.has_value()) {
+    if(!read_back.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = "the device does not read the setting back";
       continue;
@@ -1238,20 +1231,20 @@ void SoapyDevice::apply_receive_chain(WriteState &state, std::vector<WriteResult
     state.settings_moved = true;
   }
   // SoapyLMS7 writes the transmitter's last rate after the receiver's, which moves the receiver's when the two differ.
-  if (!state.oversampling_entries.empty() && generator != nullptr) {
-    for (std::size_t const channel_index : stream_channels()) {
+  if(!state.oversampling_entries.empty() && generator != nullptr) {
+    for(std::size_t const channel_index : stream_channels()) {
       (void)sdr->set_sample_rate(soapysdr_rx, channel_index, sample_rate); // NOLINT(bugprone-unused-return-value): the read-back says what holds
     }
     sample_rate = sdr->get_sample_rate(soapysdr_rx, stream_channels().front());
   }
-  if (transmitting) {
+  if(transmitting) {
     (void)generator->resume(sample_rate); // NOLINT(bugprone-unused-return-value): a failure switches the output off and shows in generator.fault
   }
-  for (auto const &[index, requested] : state.gfir_entries) {
+  for(auto const &[index, requested] : state.gfir_entries) {
     WriteResult &result = results[index];
     char const *const key = requested ? "ENABLE_GFIR_LPF" : "DISABLE_GFIR_LPF";
     auto const written = sdr->write_setting(soapysdr_rx, channel, key, requested ? std::to_string(bandwidth) : "0");
-    if (!written.has_value()) {
+    if(!written.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = written.error().message;
       continue;
@@ -1267,19 +1260,19 @@ void SoapyDevice::apply_receive_chain(WriteState &state, std::vector<WriteResult
 // Report what changed, by id: a stream rebuild changed the schema, so the old schema's order and size are not it.
 void SoapyDevice::report_changes(WriteReport &report, Values const &before, bool stream_changed) {
   bool shapes_changed = false;
-  for (Parameter const &param : built_schema.parameters) {
+  for(Parameter const &param : built_schema.parameters) {
     Value const now = value_of(param.id);
     Value const was = [&]() -> Value {
       auto const found = std::ranges::find_if(before, [&](auto const &entry) { return entry.first == param.id; });
       return found == before.end() ? Value{} : found->second;
     }();
-    if (!value_equals(now, was)) {
+    if(!value_equals(now, was)) {
       report.changed.emplace_back(param.id, now);
       shapes_changed = shapes_changed || param.shapes_data;
     }
   }
   report.schema_changed = stream_changed; // the stream runs on another channel set: its rows and the new channels' ranges are in the schema
-  if (shapes_changed) {
+  if(shapes_changed) {
     ++settings_sequence;
     provenance_valid = false; // the frames of the new run carry the new values
   }
@@ -1288,26 +1281,23 @@ void SoapyDevice::report_changes(WriteReport &report, Values const &before, bool
   reported_fault = generator != nullptr ? generator->fault() : std::string{};
 }
 
-Result<Values> SoapyDevice::run(Id const &action, [[maybe_unused]] Values const &arguments,
-                                [[maybe_unused]] Progress &progress) {
-  if (action == "calibrate_rx" && generator != nullptr && generator->reads_on()) {
+Result<Values> SoapyDevice::run(Id const &action, [[maybe_unused]] Values const &arguments, [[maybe_unused]] Progress &progress) {
+  if(action == "calibrate_rx" && generator != nullptr && generator->reads_on()) {
     // The LimeSDR's RX calibration drives the chip's own TX path.
     return std::unexpected{Error{.code = Code::busy, .message = "soapy: switch the output off before calibrating", .id = action}};
   }
-  if (action != "calibrate_rx") {
+  if(action != "calibrate_rx") {
     return std::unexpected{Error{.code = Code::unsupported, .message = "soapy: unknown action " + action, .id = action}};
   }
-  if (!has_calibrate_rx) {
-    return std::unexpected{Error{.code = Code::unsupported,
-                                 .message = "soapy: the calibrate_rx action is not offered on this device",
-                                 .id = action}};
+  if(!has_calibrate_rx) {
+    return std::unexpected{Error{.code = Code::unsupported, .message = "soapy: the calibrate_rx action is not offered on this device", .id = action}};
   }
   // The bandwidth is the current rf.bandwidth clamped into the CALIBRATE setting's range; the action returns no values.
   // Every channel of the stream is calibrated: while rf.mimo is on, both of them.
   double const calibration_bandwidth_hz = std::clamp(bandwidth, calibrate_rx_min_hz, calibrate_rx_max_hz);
-  for (std::size_t const channel_index : stream_channels()) {
-    if (auto const written = sdr->write_setting(soapysdr_rx, channel_index, "CALIBRATE_RX", std::to_string(calibration_bandwidth_hz));
-        !written.has_value()) {
+  for(std::size_t const channel_index : stream_channels()) {
+    if(auto const written = sdr->write_setting(soapysdr_rx, channel_index, "CALIBRATE_RX", std::to_string(calibration_bandwidth_hz));
+       !written.has_value()) {
       return std::unexpected(written.error());
     }
   }

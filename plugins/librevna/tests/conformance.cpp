@@ -30,7 +30,7 @@ struct Harness {
 // One packet as the call log writes it: its name, then its payload bytes in hex.
 std::string format_packet(Packet const &packet) {
   std::string text{packet_name(packet.type)};
-  for (auto const byte : packet.payload) {
+  for(auto const byte : packet.payload) {
     text += std::format(" {:02x}", byte);
   }
   return text;
@@ -49,8 +49,8 @@ std::vector<Fixture> fixtures() {
   };
   fixture.sent = [harness] {
     std::vector<std::string> log;
-    if (harness->fake != nullptr) {
-      for (auto const &packet : harness->fake->sent_packets()) {
+    if(harness->fake != nullptr) {
+      for(auto const &packet : harness->fake->sent_packets()) {
         log.push_back(format_packet(packet));
       }
     }

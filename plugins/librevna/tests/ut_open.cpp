@@ -15,13 +15,11 @@ using namespace rfbench::librevna_test;
 using namespace rfbench::plugins::librevna;
 
 // The packet types open may send: the two reads and nothing else.
-bool is_read_only(PacketType type) {
-  return type == PacketType::RequestDeviceInfo || type == PacketType::RequestDeviceStatus;
-}
+bool is_read_only(PacketType type) { return type == PacketType::RequestDeviceInfo || type == PacketType::RequestDeviceStatus; }
 
 std::vector<std::string> sent_types(Session const &session) {
   std::vector<std::string> types;
-  for (Packet const &packet : session.fake->sent_packets()) {
+  for(Packet const &packet : session.fake->sent_packets()) {
     types.emplace_back(packet_name(packet.type));
   }
   return types;
@@ -32,14 +30,14 @@ TEST(LibreVna, ALibreVnaOpenSendsNothingThatChangesState) {
   ASSERT_TRUE(session.open()) << session.error.message;
   // Exactly the two reads, in order: no sweep, no generator, no SetIdle.
   EXPECT_EQ(sent_types(session), (std::vector<std::string>{"RequestDeviceInfo", "RequestDeviceStatus"}));
-  for (Packet const &packet : session.fake->sent_packets()) {
+  for(Packet const &packet : session.fake->sent_packets()) {
     EXPECT_TRUE(is_read_only(packet.type)) << std::string{packet_name(packet.type)};
   }
   EXPECT_TRUE(session.fake->unlisted_packets().empty());
   EXPECT_TRUE(session.fake->never_sent_packets().empty());
   // The copies start at what a fresh GUI held (recorded 2026-12-12).
-  auto const values = session.read({"mode", "sweep.start", "sweep.stop", "sweep.points", "if_bandwidth", "generator.level",
-                                    "s_parameters.select", "trace[1].average_count"});
+  auto const values = session.read(
+      {"mode", "sweep.start", "sweep.stop", "sweep.points", "if_bandwidth", "generator.level", "s_parameters.select", "trace[1].average_count"});
   ASSERT_TRUE(values.has_value()) << values.error().message;
   EXPECT_DOUBLE_EQ(std::get<double>(*find_value(values.value(), "sweep.start")), 1e6);
   EXPECT_DOUBLE_EQ(std::get<double>(*find_value(values.value(), "sweep.stop")), 6e9);
@@ -120,7 +118,7 @@ TEST(LibreVna, ALibreVnaOpenCancelsCleanly) {
   EXPECT_EQ(session.error.code, Code::cancelled);
   EXPECT_TRUE(session.device == nullptr);
   // The cancelled open changed nothing on the device: only the first read went out, and the link closed with it.
-  for (Packet const &packet : session.fake->sent_packets()) {
+  for(Packet const &packet : session.fake->sent_packets()) {
     EXPECT_TRUE(is_read_only(packet.type));
   }
 }
@@ -160,9 +158,9 @@ TEST(LibreVna, ALibreVnaOpenBuildsTheSchemaForItsMode) {
   EXPECT_EQ(schema.streams.front().id, "spectrum");
   EXPECT_EQ(schema.streams.front().channels, (std::vector<std::string>{"trace[1]"}));
   // The analyzer settings and the values every mode carries.
-  for (char const *id : {"signal_id", "dft_mode", "apply_receiver_correction", "apply_source_correction", "trace[2].enabled",
-                         "acquisition.limit", "temperature.source", "temperature.lo", "temperature.cpu", "clock.source",
-                         "reference.output", "frequency.correction", "calibration.source", "calibration.receiver"}) {
+  for(char const *id : {"signal_id", "dft_mode", "apply_receiver_correction", "apply_source_correction", "trace[2].enabled", "acquisition.limit",
+                        "temperature.source", "temperature.lo", "temperature.cpu", "clock.source", "reference.output", "frequency.correction",
+                        "calibration.source", "calibration.receiver"}) {
     EXPECT_NE(find_parameter(schema, id), nullptr) << id;
   }
 
@@ -174,8 +172,8 @@ TEST(LibreVna, ALibreVnaOpenBuildsTheSchemaForItsMode) {
   ASSERT_EQ(vna_schema.streams.size(), 1U);
   EXPECT_EQ(vna_schema.streams.front().id, "s_parameters");
   EXPECT_EQ(vna_schema.streams.front().channels, (std::vector<std::string>{"s11", "s21"}));
-  for (char const *id : {"sweep.spacing", "sweep.type", "sweep.stimulus_frequency", "sweep.power_start", "sweep.power_stop",
-                         "sweep.fixed_power", "sweep.suppress_peaks", "dwell_time", "acquisition.limit", "clock.source"}) {
+  for(char const *id : {"sweep.spacing", "sweep.type", "sweep.stimulus_frequency", "sweep.power_start", "sweep.power_stop", "sweep.fixed_power",
+                        "sweep.suppress_peaks", "dwell_time", "acquisition.limit", "clock.source"}) {
     EXPECT_NE(find_parameter(vna_schema, id), nullptr) << id;
   }
   EXPECT_EQ(find_parameter(vna_schema, "signal_id"), nullptr); // the analyzer's id

@@ -46,16 +46,16 @@ struct LibreVnaOptions {
  *
  * @return the open device, or why the device is not one this plugin drives; a failed open closes the link
  */
-[[nodiscard]] device::Result<std::unique_ptr<device::Device>>
-open_librevna(std::unique_ptr<PacketLink> link, device::Host &host, device::Progress &progress, LibreVnaOptions options = {});
+[[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_librevna(std::unique_ptr<PacketLink> link, device::Host &host,
+                                                                            device::Progress &progress, LibreVnaOptions options = {});
 
 // The driver of the librevna plugin: name "librevna"; discover lists the LibreVNAs on USB without connecting to anything.
 class LibreVnaDriver final : public device::Driver {
 public:
   [[nodiscard]] std::string_view name() const override;
   [[nodiscard]] std::vector<device::Found> discover(device::DiscoveryContext const &context) override;
-  [[nodiscard]] device::Result<std::unique_ptr<device::Device>>
-  open(std::string_view address, device::Host &host, device::Progress &progress) override;
+  [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open(std::string_view address, device::Host &host,
+                                                                     device::Progress &progress) override;
 };
 
 } // namespace rfbench::plugins::librevna

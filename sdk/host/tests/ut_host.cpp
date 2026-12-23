@@ -19,9 +19,9 @@
 #include <nlohmann/json.hpp>
 
 #ifndef _WIN32
-#  include <csignal>
-#  include <sys/wait.h>
-#  include <unistd.h>
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 #include "rfbench/device/json.hpp"
@@ -45,10 +45,9 @@ std::filesystem::path const hostile_module{RFBENCH_UT_MODULE_HOSTILE};
 class Server {
 public:
   explicit Server(std::vector<std::string> configured = {}, std::map<std::string, bool> overrides = {{"sim", true}})
-      : manager(std::make_unique<server::DeviceManager>(
-            std::vector<std::filesystem::path>{RFBENCH_UT_HOST_PLUGINS}, std::move(configured),
-            device::WatchdogTiming{.heartbeat_span = 200ms, .unresponsive_after = 100ms},
-            server::PluginHosting{.program = program, .overrides = std::move(overrides)})),
+      : manager(std::make_unique<server::DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_HOST_PLUGINS}, std::move(configured),
+                                                        device::WatchdogTiming{.heartbeat_span = 200ms, .unresponsive_after = 100ms},
+                                                        server::PluginHosting{.program = program, .overrides = std::move(overrides)})),
         client(manager->connect()), queue(manager->queue(client)) {
     std::ignore = call("hello", {{"client", "test"}, {"protocol", 1}});
   }
@@ -56,13 +55,13 @@ public:
   // The next text message that `wanted` takes; earlier ones are dropped.
   template <class Wanted> std::optional<json> next(Wanted wanted, std::chrono::milliseconds limit = 10s) {
     auto const end = steady_clock::now() + limit;
-    while (steady_clock::now() < end) {
+    while(steady_clock::now() < end) {
       auto const message = queue->pop(20ms);
-      if (message.has_value() && std::holds_alternative<json>(*message)) {
-        if (wanted(std::get<json>(*message))) {
+      if(message.has_value() && std::holds_alternative<json>(*message)) {
+        if(wanted(std::get<json>(*message))) {
           return std::optional<json>{std::in_place, std::get<json>(*message)};
         }
-      } else if (message.has_value()) {
+      } else if(message.has_value()) {
         ++frames;
       }
     }
@@ -99,7 +98,7 @@ public:
     EXPECT_TRUE(call("device.watch", {{"device", device}, {"streams", {{stream, "all"}}}}).contains("result"));
     auto const before = frames;
     auto const end = steady_clock::now() + 10s;
-    while (frames == before && steady_clock::now() < end) {
+    while(frames == before && steady_clock::now() < end) {
       std::ignore = next([](json const &) { return true; }, 20ms);
     }
     return frames != before;
@@ -116,26 +115,24 @@ public:
 // The processes this one started and has not reaped, from every thread's list.
 std::set<pid_t> children() {
   std::set<pid_t> found;
-  for (auto const &task : std::filesystem::directory_iterator{"/proc/self/task"}) {
+  for(auto const &task : std::filesystem::directory_iterator{"/proc/self/task"}) {
     std::ifstream list{task.path() / "children"};
-    for (pid_t pid = 0; list >> pid;) {
+    for(pid_t pid = 0; list >> pid;) {
       found.insert(pid);
     }
   }
   return found;
 }
 
-std::size_t descriptors() {
-  return static_cast<std::size_t>(std::distance(std::filesystem::directory_iterator{"/proc/self/fd"}, {}));
-}
+std::size_t descriptors() { return static_cast<std::size_t>(std::distance(std::filesystem::directory_iterator{"/proc/self/fd"}, {})); }
 
 bool gone(pid_t pid, std::chrono::milliseconds limit) {
   auto const end = steady_clock::now() + limit;
   // a zombie of another parent counts as gone
-  while (steady_clock::now() < end) {
+  while(steady_clock::now() < end) {
     std::ifstream stat{"/proc/" + std::to_string(pid) + "/stat"};
     std::string line;
-    if (!std::getline(stat, line) || line.find(") Z") != std::string::npos) {
+    if(!std::getline(stat, line) || line.find(") Z") != std::string::npos) {
       return true;
     }
     std::this_thread::sleep_for(10ms);
@@ -145,9 +142,9 @@ bool gone(pid_t pid, std::chrono::milliseconds limit) {
 
 // a macro, so that a failure names the line that asked
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#  define EXPECT_NO_CHILDREN() EXPECT_TRUE(children().empty()) << "a host process was left"
+#define EXPECT_NO_CHILDREN() EXPECT_TRUE(children().empty()) << "a host process was left"
 #else
-#  define EXPECT_NO_CHILDREN()
+#define EXPECT_NO_CHILDREN()
 #endif
 
 // Records what a HostedDriver's device tells its caller.
@@ -161,14 +158,12 @@ public:
     busy_left = end - steady_clock::now();
   }
   void not_busy() override { busy.emplace_back(""); }
-  [[nodiscard]] device::StopReason stop_requested() const override {
-    return frames.size() >= stop_after ? device::StopReason::pause : stop;
-  }
+  [[nodiscard]] device::StopReason stop_requested() const override { return frames.size() >= stop_after ? device::StopReason::pause : stop; }
   void frame(device::Frame frame) override { frames.push_back(std::move(frame)); }
   void changed(device::Values values, std::uint64_t sequence) override {
     changes = std::move(values);
     change_sequence = sequence;
-    if (idle_after_change) { // the last watcher leaves while the plugin's result is on its way
+    if(idle_after_change) { // the last watcher leaves while the plugin's result is on its way
       stop = device::StopReason::idle;
     }
   }
@@ -459,7 +454,7 @@ TEST(Host, TwentyOpensAndClosesLeaveNoProcessOrDescriptor) {
   auto const open_once = [&] { EXPECT_TRUE(driver.open("sim:analyzer", listener, listener).has_value()); };
   open_once(); // whatever the first one sets up stays
   auto const before = descriptors();
-  for (int i = 0; i < 20; ++i) {
+  for(int i = 0; i < 20; ++i) {
     open_once();
   }
   EXPECT_EQ(descriptors(), before);
@@ -471,13 +466,13 @@ TEST(Host, AKilledServerTakesItsHostsWithIt) {
   std::array<int, 2> ends{};
   ASSERT_EQ(::pipe(ends.data()), 0);
   pid_t const server = ::fork();
-  if (server == 0) {
+  if(server == 0) {
     Listener listener;
     auto driver = hostile();
     auto idle = driver.open("hostile:x", listener, listener);
     auto hung = driver.open("hostile:x?hang=write", listener, listener);
     auto const hosts = children();
-    for (pid_t const pid : hosts) {
+    for(pid_t const pid : hosts) {
       std::ignore = ::write(ends[1], &pid, sizeof(pid));
     }
     std::thread([&] { std::ignore = (*hung)->write({{"level", 1.0}}, listener); }).detach();
@@ -486,19 +481,19 @@ TEST(Host, AKilledServerTakesItsHostsWithIt) {
   }
   ::close(ends[1]);
   std::vector<pid_t> hosts;
-  for (pid_t pid = 0; ::read(ends[0], &pid, sizeof(pid)) == sizeof(pid);) {
+  for(pid_t pid = 0; ::read(ends[0], &pid, sizeof(pid)) == sizeof(pid);) {
     hosts.push_back(pid);
-    if (hosts.size() == 2) {
+    if(hosts.size() == 2) {
       break;
     }
   }
   ::close(ends[0]);
   ::waitpid(server, nullptr, 0);
   ASSERT_EQ(hosts.size(), 2U);
-  for (pid_t const pid : hosts) {
+  for(pid_t const pid : hosts) {
     bool const ended = gone(pid, 5s);
     EXPECT_TRUE(ended) << "host " << pid << " outlived its server";
-    if (!ended) {
+    if(!ended) {
       ::kill(pid, SIGKILL);
     }
   }
@@ -515,7 +510,7 @@ TEST(Host, AHostThatBreaksTheProtocolIsStopped) {
   // an open answered with a length beyond the limit, with a result nested too deep, and with no JSON
   std::vector<std::string> const answers{std::string("\xff\xff\xff\xff") + "J",
                                          message(R"({"result":)" + std::string(40, '[') + std::string(40, ']') + "}"), message("no")};
-  for (auto const &bytes : answers) {
+  for(auto const &bytes : answers) {
     std::ofstream{answer} << bytes; // NOLINT(cert-err33-c): a file not written fails the expectations below
     std::ofstream{script} << "#!/bin/sh\ncat '" << answer << "' >&3\nexec sleep 30\n";
     std::filesystem::permissions(script, std::filesystem::perms::owner_all);
@@ -541,18 +536,18 @@ TEST(Host, AChildInheritsNoOtherDescriptor) {
   auto spawned = transport::ChildProcess::start_with_channel("/bin/sleep", {"5"});
   ASSERT_TRUE(spawned.has_value()) << spawned.error().message;
   std::filesystem::path child;
-  for (pid_t const pid : children()) {
-    if (!before.contains(pid)) {
+  for(pid_t const pid : children()) {
+    if(!before.contains(pid)) {
       child = "/proc/" + std::to_string(pid);
     }
   }
   std::string name;
-  for (auto const end = steady_clock::now() + 2s; name != "sleep" && steady_clock::now() < end; std::this_thread::sleep_for(10ms)) {
+  for(auto const end = steady_clock::now() + 2s; name != "sleep" && steady_clock::now() < end; std::this_thread::sleep_for(10ms)) {
     std::ifstream{child / "comm"} >> name;
   }
   std::this_thread::sleep_for(100ms); // the program's own start
   std::set<std::string> held;
-  for (auto const &entry : std::filesystem::directory_iterator{child / "fd"}) {
+  for(auto const &entry : std::filesystem::directory_iterator{child / "fd"}) {
     held.insert(entry.path().filename().string());
   }
   ::close(open_in_parent);

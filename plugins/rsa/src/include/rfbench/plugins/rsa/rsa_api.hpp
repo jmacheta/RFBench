@@ -92,16 +92,8 @@ enum SpectrumVerticalUnits : int {
 
 // The trigger enums, the header's names and values (RSA_API.h 1.0.0014, the trigger chapter).
 enum TriggerMode : int { freeRun = 0, triggered = 1 };
-enum TriggerSource : int {
-  TriggerSourceExternal = 0,
-  TriggerSourceIFPowerLevel = 1,
-  TriggerSourceTime = 2
-};
-enum TriggerTransition : int {
-  TriggerTransitionLH = 1,
-  TriggerTransitionHL = 2,
-  TriggerTransitionEither = 3
-};
+enum TriggerSource : int { TriggerSourceExternal = 0, TriggerSourceIFPowerLevel = 1, TriggerSourceTime = 2 };
+enum TriggerTransition : int { TriggerTransitionLH = 1, TriggerTransitionHL = 2, TriggerTransitionEither = 3 };
 
 /** The spectrum settings and, from SPECTRUM_GetSettings, the values the library actually uses. */
 struct Spectrum_Settings {
@@ -171,8 +163,8 @@ struct IQSTRMIQINFO {
   std::uint32_t acqStatus;
 };
 static_assert(sizeof(IQSTRMIQINFO) == 40);
-static_assert(sizeof(Spectrum_Settings) == 96 && sizeof(Spectrum_Limits) == 56 && sizeof(Spectrum_TraceInfo) == 16 &&
-              sizeof(DEVICE_INFO) == 600 && sizeof(POWER_INFO) == 24);
+static_assert(sizeof(Spectrum_Settings) == 96 && sizeof(Spectrum_Limits) == 56 && sizeof(Spectrum_TraceInfo) == 16 && sizeof(DEVICE_INFO) == 600 &&
+              sizeof(POWER_INFO) == 24);
 static_assert(offsetof(Spectrum_Settings, traceLength) == 32 && offsetof(Spectrum_Settings, actualStartFreq) == 48 &&
               offsetof(Spectrum_Settings, actualNumIQSamples) == 88);
 
@@ -289,10 +281,10 @@ ReturnStatus GNSS_GetNavMessageData(int *, char const **);
   X(DEVICE_GetOverTemperatureStatus)                                                                                                                 \
   X(ALIGN_GetWarmupStatus)                                                                                                                           \
   X(ALIGN_GetAlignmentNeeded)                                                                                                                        \
-  X(ALIGN_RunAlignment)                                                                                                                               \
-  X(DEVICE_GetEventStatus)                                                                                                                            \
-  X(REFTIME_GetReferenceTimeSource)                                                                                                                   \
-  X(POWER_GetStatus)                                                                                                                                  \
+  X(ALIGN_RunAlignment)                                                                                                                              \
+  X(DEVICE_GetEventStatus)                                                                                                                           \
+  X(REFTIME_GetReferenceTimeSource)                                                                                                                  \
+  X(POWER_GetStatus)                                                                                                                                 \
   X(CONFIG_Preset)                                                                                                                                   \
   X(CONFIG_GetMinCenterFreq)                                                                                                                         \
   X(CONFIG_GetMaxCenterFreq)                                                                                                                         \
@@ -307,14 +299,14 @@ ReturnStatus GNSS_GetNavMessageData(int *, char const **);
   X(CONFIG_SetRFAttenuator)                                                                                                                          \
   X(CONFIG_GetRFAttenuator)                                                                                                                          \
   X(CONFIG_SetFrequencyReferenceSource)                                                                                                              \
-  X(CONFIG_GetFrequencyReferenceSource)                                                                                                               \
-  X(CONFIG_GetExternalRefFrequency)                                                                                                                   \
-  X(CONFIG_SetModeGnssFreqRefCorrection)                                                                                                              \
-  X(CONFIG_GetModeGnssFreqRefCorrection)                                                                                                              \
-  X(CONFIG_GetStatusGnssFreqRefCorrection)                                                                                                            \
-  X(CONFIG_SetEnableGnssTimeRefAlign)                                                                                                                 \
-  X(CONFIG_GetEnableGnssTimeRefAlign)                                                                                                                 \
-  X(CONFIG_GetStatusGnssTimeRefAlign)                                                                                                                 \
+  X(CONFIG_GetFrequencyReferenceSource)                                                                                                              \
+  X(CONFIG_GetExternalRefFrequency)                                                                                                                  \
+  X(CONFIG_SetModeGnssFreqRefCorrection)                                                                                                             \
+  X(CONFIG_GetModeGnssFreqRefCorrection)                                                                                                             \
+  X(CONFIG_GetStatusGnssFreqRefCorrection)                                                                                                           \
+  X(CONFIG_SetEnableGnssTimeRefAlign)                                                                                                                \
+  X(CONFIG_GetEnableGnssTimeRefAlign)                                                                                                                \
+  X(CONFIG_GetStatusGnssTimeRefAlign)                                                                                                                \
   X(SPECTRUM_SetEnable)                                                                                                                              \
   X(SPECTRUM_SetDefault)                                                                                                                             \
   X(SPECTRUM_SetSettings)                                                                                                                            \
@@ -359,8 +351,8 @@ ReturnStatus GNSS_GetNavMessageData(int *, char const **);
   X(TRIG_GetTriggerTransition)                                                                                                                       \
   X(TRIG_SetIFPowerTriggerLevel)                                                                                                                     \
   X(TRIG_GetIFPowerTriggerLevel)                                                                                                                     \
-  X(TRIG_SetTriggerPositionPercent)                                                                                                                 \
-  X(TRIG_GetTriggerPositionPercent)                                                                                                                 \
+  X(TRIG_SetTriggerPositionPercent)                                                                                                                  \
+  X(TRIG_GetTriggerPositionPercent)                                                                                                                  \
   X(TRKGEN_GetHwInstalled)                                                                                                                           \
   X(TRKGEN_SetEnable)                                                                                                                                \
   X(TRKGEN_GetEnable)                                                                                                                                \
@@ -368,11 +360,11 @@ ReturnStatus GNSS_GetNavMessageData(int *, char const **);
   X(TRKGEN_GetOutputLevel)                                                                                                                           \
   X(GNSS_GetHwInstalled)                                                                                                                             \
   X(GNSS_SetAntennaPower)                                                                                                                            \
-  X(GNSS_GetAntennaPower)                                                                                                                             \
-  X(GNSS_SetEnable)                                                                                                                                   \
-  X(GNSS_GetEnable)                                                                                                                                   \
-  X(GNSS_SetSatSystem)                                                                                                                                \
-  X(GNSS_GetSatSystem)                                                                                                                                \
+  X(GNSS_GetAntennaPower)                                                                                                                            \
+  X(GNSS_SetEnable)                                                                                                                                  \
+  X(GNSS_GetEnable)                                                                                                                                  \
+  X(GNSS_SetSatSystem)                                                                                                                               \
+  X(GNSS_GetSatSystem)                                                                                                                               \
   X(GNSS_GetNavMessageData)
 
 } // namespace rfbench::plugins::rsa::vendor

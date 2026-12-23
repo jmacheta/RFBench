@@ -15,8 +15,8 @@ namespace {
 
 using rfbench::test_support::hardware_requested;
 using rfbench::test_support::rf_setup;
-using rfbench::test_support::rf_setups;
 using rfbench::test_support::rf_setup_parameter;
+using rfbench::test_support::rf_setups;
 
 class HwTiers : public ::testing::Test {
 protected:
@@ -33,7 +33,7 @@ protected:
   }
 
   static void restore(char const *name, std::optional<std::string> const &saved) {
-    if (saved.has_value()) {
+    if(saved.has_value()) {
       setenv(name, saved->c_str(), 1);
     } else {
       unsetenv(name);
@@ -41,7 +41,7 @@ protected:
   }
   static std::optional<std::string> take(char const *name) {
     char const *value = std::getenv(name); // NOLINT(concurrency-mt-unsafe): the test is single-threaded
-    if (value == nullptr) {
+    if(value == nullptr) {
       return std::nullopt;
     }
     return std::string{value};

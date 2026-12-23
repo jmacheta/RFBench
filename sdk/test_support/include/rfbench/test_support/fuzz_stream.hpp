@@ -38,7 +38,7 @@ public:
    * @return nothing
    */
   [[nodiscard]] transport::Result<void> write(std::string_view) override {
-    if (gated) {
+    if(gated) {
       ++released;
     }
     return {};
@@ -50,22 +50,22 @@ public:
    * @return the bytes with the delimiter, or a timeout or disconnect when there is no delimiter
    */
   [[nodiscard]] transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds) override {
-    if (gated && released == 0) {
+    if(gated && released == 0) {
       return std::unexpected(transport::Error{.status = transport::Status::timeout, .message = "no reply released"});
     }
     auto const end = input.find(delimiter, position);
-    if (end != std::string::npos) {
+    if(end != std::string::npos) {
       std::string reply = input.substr(position, end + delimiter.size() - position);
       position = end + delimiter.size();
-      if (gated) {
+      if(gated) {
         --released;
       }
       return reply;
     }
-    if (gated) {
+    if(gated) {
       return std::unexpected(transport::Error{.status = transport::Status::timeout, .message = "no delimiter yet"});
     }
-    if (timeouts > 0) {
+    if(timeouts > 0) {
       --timeouts;
       return std::unexpected(transport::Error{.status = transport::Status::timeout, .message = "no delimiter yet"});
     }
@@ -78,7 +78,7 @@ public:
    * input to drop and the remaining input stays for the next reply.
    */
   void discard_input() override {
-    if ((drops & 1U) != 0) {
+    if((drops & 1U) != 0) {
       auto const end = input.find('\n', position);
       position = end == std::string::npos ? input.size() : end + 1;
     }

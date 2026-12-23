@@ -2,12 +2,12 @@
 #define RFBENCH_PLUGIN_LIBREVNA_LINK_HPP
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <span>
-#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -45,8 +45,7 @@ using BulkRead = std::function<int(std::span<std::uint8_t> buffer, int &transfer
  *
  * @return the packet, nothing on a timeout, or the failure of the read
  */
-[[nodiscard]] device::Result<std::optional<Packet>> receive_packet(PacketDecoder &decoder,
-                                                                   std::chrono::steady_clock::time_point &last_byte,
+[[nodiscard]] device::Result<std::optional<Packet>> receive_packet(PacketDecoder &decoder, std::chrono::steady_clock::time_point &last_byte,
                                                                    std::chrono::milliseconds timeout, BulkRead const &read,
                                                                    std::function<void()> const &after_read);
 

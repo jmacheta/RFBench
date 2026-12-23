@@ -33,23 +33,23 @@ using WallTime = std::chrono::system_clock::time_point;
 
 [[nodiscard]] inline SteadyTime steady_now() { return std::chrono::steady_clock::now(); }
 
-constexpr std::chrono::milliseconds slice{10};              // the longest sleep without a stop check
-constexpr std::chrono::milliseconds link_slice{20};         // the longest a single read of the link waits
-constexpr std::chrono::milliseconds progress_interval{250}; // between two progress reports of a cycle
-constexpr std::chrono::milliseconds command_limit{5000};    // how long a command's Ack may take
-constexpr std::chrono::milliseconds read_pass_limit{50};    // the read pass of an acquire with nothing to do
+constexpr std::chrono::milliseconds slice{10};               // the longest sleep without a stop check
+constexpr std::chrono::milliseconds link_slice{20};          // the longest a single read of the link waits
+constexpr std::chrono::milliseconds progress_interval{250};  // between two progress reports of a cycle
+constexpr std::chrono::milliseconds command_limit{5000};     // how long a command's Ack may take
+constexpr std::chrono::milliseconds read_pass_limit{50};     // the read pass of an acquire with nothing to do
 constexpr std::chrono::milliseconds observation_window{100}; // the passive look at open
-constexpr std::int64_t analyzer_points = 1001;              // the analyzer's default point count (GUI librevnadriver.cpp:556)
+constexpr std::int64_t analyzer_points = 1001;               // the analyzer's default point count (GUI librevnadriver.cpp:556)
 constexpr std::int64_t max_average_count = 65535;
-constexpr double max_input_level_dbm = 10.0;                // the user manual's limit on every port
-constexpr std::int64_t max_acquisition_limit = 65535;       // acquisition.limit counts frames in an int16-sized range
+constexpr double max_input_level_dbm = 10.0;          // the user manual's limit on every port
+constexpr std::int64_t max_acquisition_limit = 65535; // acquisition.limit counts frames in an int16-sized range
 constexpr std::uint16_t usb_vendor_id = 0x1209;
 constexpr std::uint16_t usb_product_id = 0x4121;
 
 // The three modes of the device.
 enum class Mode { vna, sa, gen };
 
-[[nodiscard]] std::string_view mode_id(Mode mode);              // `network_analyzer`, `analyzer`, `generator`
+[[nodiscard]] std::string_view mode_id(Mode mode); // `network_analyzer`, `analyzer`, `generator`
 [[nodiscard]] std::optional<Mode> mode_from_id(std::string_view id);
 
 // A choice of the schema: the option id, its UI label, the tag value and the number the device takes, 0 when the choice is the plugin's own.
@@ -79,38 +79,38 @@ inline constexpr std::array<Option, 3> trace_modes{
 struct ModeSettings {
   double start_hz = 0;
   double stop_hz = 0;
-  std::int64_t average_count = 1; // trace[1].average_count, both sweep modes
-  std::int64_t points = 0;        // sweep.points, both sweep modes
-  double if_bandwidth_hz = 0;     // network analyzer: if_bandwidth
-  double stimulus_dbm = 0;        // network analyzer: generator.level, the stimulus of the sweep
-  std::string sparameters = "forward"; // network analyzer: s_parameters.select
-  double rbw_hz = 0;              // analyzer: rbw
-  std::string detector = "peak";  // analyzer: detector
-  std::string dft_window = "kaiser"; // analyzer: dft_window
+  std::int64_t average_count = 1;         // trace[1].average_count, both sweep modes
+  std::int64_t points = 0;                // sweep.points, both sweep modes
+  double if_bandwidth_hz = 0;             // network analyzer: if_bandwidth
+  double stimulus_dbm = 0;                // network analyzer: generator.level, the stimulus of the sweep
+  std::string sparameters = "forward";    // network analyzer: s_parameters.select
+  double rbw_hz = 0;                      // analyzer: rbw
+  std::string detector = "peak";          // analyzer: detector
+  std::string dft_window = "kaiser";      // analyzer: dft_window
   std::string trace_mode = "clear_write"; // analyzer: trace[1].mode
-  double tracking_level_dbm = 0;  // analyzer: generator.level, the tracking generator's
-  double tracking_offset_hz = 0;  // analyzer: generator.offset
-  double frequency_hz = 0;        // generator mode: generator.frequency
-  double level_dbm = 0;           // generator mode: generator.level
-  std::int64_t port = 1;          // analyzer and generator mode: generator.port
-  bool output = false;            // analyzer and generator mode: generator.output
+  double tracking_level_dbm = 0;          // analyzer: generator.level, the tracking generator's
+  double tracking_offset_hz = 0;          // analyzer: generator.offset
+  double frequency_hz = 0;                // generator mode: generator.frequency
+  double level_dbm = 0;                   // generator mode: generator.level
+  std::int64_t port = 1;                  // analyzer and generator mode: generator.port
+  bool output = false;                    // analyzer and generator mode: generator.output
   // The network analyzer's settings: the log spacing, the power sweep, the dwell time and the two GUI-derived bits; the
   // defaults are the GUI's startup ones.
-  bool log_spacing = false;              // sweep.spacing: linear false, log true
-  bool power_sweep = false;             // sweep.type: frequency false, power true
-  double stimulus_freq_hz = 1e9;        // sweep.stimulus_frequency, the power sweep's fixed frequency
-  double power_start_dbm = -30;         // sweep.power_start
-  double power_stop_dbm = -10;          // sweep.power_stop
-  bool fixed_power = true;              // sweep.fixed_power
-  bool suppress_peaks = true;           // sweep.suppress_peaks
-  double dwell_time_s = 0;              // dwell_time, seconds
+  bool log_spacing = false;      // sweep.spacing: linear false, log true
+  bool power_sweep = false;      // sweep.type: frequency false, power true
+  double stimulus_freq_hz = 1e9; // sweep.stimulus_frequency, the power sweep's fixed frequency
+  double power_start_dbm = -30;  // sweep.power_start
+  double power_stop_dbm = -10;   // sweep.power_stop
+  bool fixed_power = true;       // sweep.fixed_power
+  bool suppress_peaks = true;    // sweep.suppress_peaks
+  double dwell_time_s = 0;       // dwell_time, seconds
   // The analyzer's settings: the signal ID and DFT defaults are the GUI's, the receiver correction the GUI's ARC, the
   // source correction the GUI never sets, and the PORT2 trace off until asked.
-  bool signal_id = true;                // signal_id
-  bool dft_mode = true;                 // dft_mode, the GUI's SAUseDFT
-  bool arc = true;                      // apply_receiver_correction
-  bool asc = false;                     // apply_source_correction
-  bool port2_trace = false;             // trace[2].enabled
+  bool signal_id = true;    // signal_id
+  bool dft_mode = true;     // dft_mode, the GUI's SAUseDFT
+  bool arc = true;          // apply_receiver_correction
+  bool asc = false;         // apply_source_correction
+  bool port2_trace = false; // trace[2].enabled
 };
 
 // One acquire cycle: the settings packet went out and the frame has not been delivered. The points accumulate by their
@@ -125,8 +125,8 @@ struct Cycle {
   device::Values provenance;
   std::vector<std::string> channels;
   bool zero_span = false;
-  std::int64_t points = 0;    // the points one pass carries
-  std::int64_t passes = 0;    // the passes that arrived complete
+  std::int64_t points = 0;                             // the points one pass carries
+  std::int64_t passes = 0;                             // the passes that arrived complete
   std::vector<std::vector<std::complex<double>>> sums; // [channel][point], the network analyzer
   std::vector<double> level_sums;                      // [point], the analyzer's linear levels
   std::vector<double> level2_sums;                     // [point], the analyzer's port 2 levels, trace[2]
@@ -134,8 +134,8 @@ struct Cycle {
   std::vector<std::uint32_t> counts;                   // [point], the passes each point arrived in
   std::vector<double> frequencies;                     // [point], Hz
   std::vector<double> times_us;                        // [point], the device's µs in zero span
-  bool lost = false;    // a point number was missed or repeated within a pass
-  std::uint16_t next_point = 0; // the point number the next packet should carry
+  bool lost = false;                                   // a point number was missed or repeated within a pass
+  std::uint16_t next_point = 0;                        // the point number the next packet should carry
 };
 
 // The window a write's start, stop, center and span entries end with (window.cpp).
@@ -290,15 +290,15 @@ private:
   bool pll_unlocked = false;
   bool level_error = false;
   bool adc_overload = false;
-  double temp_source_c = 0;  // temperature.source, from every DeviceStatus packet
-  double temp_lo_c = 0;      // temperature.lo
-  double temp_cpu_c = 0;     // temperature.cpu
-  std::string clock_source = "internal"; // clock.source, the device's power-on state
-  std::string reference_output = "0";        // reference.output, MHz: "0", "10", "100"
-  std::int64_t acquisition_limit = 0;        // acquisition.limit: 0 unlimited, else the frames a continuous run delivers
-  std::int64_t frames_delivered = 0;         // the count since the last start-over
-  std::optional<double> frequency_correction; // frequency.correction, ppm, monostate until a read fetches it
-  std::optional<device::Table> calibration_source;  // calibration.source, monostate until a read fetches it
+  double temp_source_c = 0;                          // temperature.source, from every DeviceStatus packet
+  double temp_lo_c = 0;                              // temperature.lo
+  double temp_cpu_c = 0;                             // temperature.cpu
+  std::string clock_source = "internal";             // clock.source, the device's power-on state
+  std::string reference_output = "0";                // reference.output, MHz: "0", "10", "100"
+  std::int64_t acquisition_limit = 0;                // acquisition.limit: 0 unlimited, else the frames a continuous run delivers
+  std::int64_t frames_delivered = 0;                 // the count since the last start-over
+  std::optional<double> frequency_correction;        // frequency.correction, ppm, monostate until a read fetches it
+  std::optional<device::Table> calibration_source;   // calibration.source, monostate until a read fetches it
   std::optional<device::Table> calibration_receiver; // calibration.receiver, monostate until a read fetches it
   std::uint64_t settings_sequence = 1;
   std::optional<Cycle> pending;

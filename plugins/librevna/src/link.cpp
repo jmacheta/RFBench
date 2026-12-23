@@ -17,8 +17,8 @@
 #include <utility>
 #include <vector>
 
-#include <nlohmann/json.hpp>
 #include <libusb-1.0/libusb.h>
+#include <nlohmann/json.hpp>
 
 namespace rfbench::plugins::librevna {
 
@@ -31,10 +31,10 @@ constexpr std::uint8_t endpoint_data_out = 0x01; // protocol data from the host
 constexpr std::uint8_t endpoint_data_in = 0x81;  // protocol data from the device
 constexpr std::uint8_t endpoint_log_in = 0x82;   // the ASCII debug log
 constexpr int interface_number = 0;
-constexpr int send_timeout_ms = 1000;  // a send is a blocking bulk transfer
-constexpr int read_slice_ms = 20;      // the longest a single read of 0x81 waits
-constexpr int log_timeout_ms = 1;      // the debug log is drained beside the data
-constexpr std::size_t read_buffer_size = 1024; // the largest packet is 308 bytes; the buffer spans several
+constexpr int send_timeout_ms = 1000;                   // a send is a blocking bulk transfer
+constexpr int read_slice_ms = 20;                       // the longest a single read of 0x81 waits
+constexpr int log_timeout_ms = 1;                       // the debug log is drained beside the data
+constexpr std::size_t read_buffer_size = 1024;          // the largest packet is 308 bytes; the buffer spans several
 constexpr std::chrono::milliseconds stale_partial{250}; // a partial packet that has not grown for this long is dropped
 
 constexpr std::string_view hex_digits = "0123456789abcdef";
@@ -42,7 +42,7 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
 [[nodiscard]] std::string to_hex(std::span<std::uint8_t const> data) {
   std::string text;
   text.reserve(data.size() * 2);
-  for (std::uint8_t const byte : data) {
+  for(std::uint8_t const byte : data) {
     text += hex_digits[byte >> 4U];
     text += hex_digits[byte & 0xFU]; // NOLINT(readability-magic-numbers): the low nibble of a byte
   }
@@ -50,15 +50,15 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
 }
 
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> from_hex(std::string_view text) {
-  if (text.size() % 2 != 0) {
+  if(text.size() % 2 != 0) {
     return std::nullopt;
   }
   std::vector<std::uint8_t> data;
   data.reserve(text.size() / 2);
-  for (std::size_t index = 0; index < text.size(); index += 2) {
+  for(std::size_t index = 0; index < text.size(); index += 2) {
     auto const high = hex_digits.find(text[index]);
     auto const low = hex_digits.find(text[index + 1]);
-    if (high == std::string_view::npos || low == std::string_view::npos) {
+    if(high == std::string_view::npos || low == std::string_view::npos) {
       return std::nullopt;
     }
     data.push_back(static_cast<std::uint8_t>((static_cast<unsigned>(high) << 4U) | static_cast<unsigned>(low)));
@@ -70,13 +70,15 @@ constexpr std::string_view hex_digits = "0123456789abcdef";
 // disconnected, any other failure an io_error with libusb_strerror in the message.
 [[nodiscard]] Error usb_error(int code, std::string_view what) {
   Code device_code = Code::io_error;
-  if (code == LIBUSB_ERROR_BUSY) {
+  if(code == LIBUSB_ERROR_BUSY) {
     device_code = Code::busy;
-  } else if (code == LIBUSB_ERROR_NO_DEVICE) {
+  } else if(code == LIBUSB_ERROR_NO_DEVICE) {
     device_code = Code::disconnected;
   }
   std::string_view const hint = code == LIBUSB_ERROR_ACCESS ? " (this user may not open the USB device: a udev rule is missing)" : "";
-  return Error{.code = device_code, .message = "librevna: " + std::string{what} + ": " + libusb_strerror(static_cast<libusb_error>(code)) + std::string{hint}, .id = ""};
+  return Error{.code = device_code,
+               .message = "librevna: " + std::string{what} + ": " + libusb_strerror(static_cast<libusb_error>(code)) + std::string{hint},
+               .id = ""};
 }
 
 // The LibreVNA on USB: interface 0 claimed, the bulk endpoints talked to. The destructor sends nothing; it releases the
@@ -96,13 +98,13 @@ public:
 
   [[nodiscard]] Result<void> send(Packet const &packet) override {
     auto wire = encode_packet(packet.type, packet.payload);
-    if (!wire.has_value()) {
+    if(!wire.has_value()) {
       return std::unexpected{wire.error()};
     }
     int transferred = 0;
     auto const wanted = static_cast<int>(wire->size());
     auto const done = libusb_bulk_transfer(handle, endpoint_data_out, wire->data(), wanted, &transferred, send_timeout_ms);
-    if (done != 0 || transferred != wanted) {
+    if(done != 0 || transferred != wanted) {
       return std::unexpected{usb_error(done != 0 ? done : LIBUSB_ERROR_IO, "sending " + std::string{packet_name(packet.type)})};
     }
     return {};
@@ -138,8 +140,8 @@ public:
 
   [[nodiscard]] Result<void> send(Packet const &packet) override {
     auto const result = inner->send(packet);
-    if (result.has_value()) {
-      if (auto const wire = encode_packet(packet.type, packet.payload); wire.has_value()) {
+    if(result.has_value()) {
+      if(auto const wire = encode_packet(packet.type, packet.payload); wire.has_value()) {
         append("tx", to_hex(*wire));
       }
     } else {
@@ -150,11 +152,11 @@ public:
 
   [[nodiscard]] Result<std::optional<Packet>> receive(std::chrono::milliseconds timeout) override {
     auto const result = inner->receive(timeout);
-    if (!result.has_value()) {
+    if(!result.has_value()) {
       append_failure(result.error());
-    } else if (result->has_value()) {
+    } else if(result->has_value()) {
       Packet const &packet = **result;
-      if (auto const wire = encode_packet(packet.type, packet.payload); wire.has_value()) {
+      if(auto const wire = encode_packet(packet.type, packet.payload); wire.has_value()) {
         append("rx", to_hex(*wire));
       }
     }
@@ -170,7 +172,7 @@ private:
   SteadyTime const start = steady_now();
 
   void append_failure(Error const &error) {
-    if (error.code != Code::timeout) {
+    if(error.code != Code::timeout) {
       append(error.code == Code::disconnected ? "eof" : "error", error.message);
     }
   }
@@ -201,24 +203,24 @@ public:
   explicit ReplayLink(std::vector<Event> events) : events{std::move(events)} {}
 
   [[nodiscard]] Result<void> send(Packet const &packet) override {
-    if (auto const gone = ended(); gone.has_value()) {
+    if(auto const gone = ended(); gone.has_value()) {
       return std::unexpected{*gone};
     }
     auto const wire = encode_packet(packet.type, packet.payload);
-    if (!wire.has_value()) {
+    if(!wire.has_value()) {
       return std::unexpected{wire.error()};
     }
-    if (next == events.size() || events[next].kind != Kind::write) {
-      return std::unexpected{Error{.code = Code::io_error,
-                                   .message = "replay: the plugin sent " + std::string{packet_name(packet.type)} + ", the recording has " +
-                                              describe_next(),
-                                   .id = ""}};
+    if(next == events.size() || events[next].kind != Kind::write) {
+      return std::unexpected{
+          Error{.code = Code::io_error,
+                .message = "replay: the plugin sent " + std::string{packet_name(packet.type)} + ", the recording has " + describe_next(),
+                .id = ""}};
     }
     Event const &event = events[next];
-    if (event.data != to_hex(*wire)) {
+    if(event.data != to_hex(*wire)) {
       return std::unexpected{Error{.code = Code::io_error,
-                                   .message = "replay line " + std::to_string(event.line) + ": the plugin sent " + std::string{packet_name(packet.type)} +
-                                              ", the recording has " + describe_next(),
+                                   .message = "replay line " + std::to_string(event.line) + ": the plugin sent " +
+                                              std::string{packet_name(packet.type)} + ", the recording has " + describe_next(),
                                    .id = ""}};
     }
     ++next;
@@ -226,26 +228,27 @@ public:
   }
 
   [[nodiscard]] Result<std::optional<Packet>> receive(std::chrono::milliseconds timeout) override {
-    if (auto const gone = ended(); gone.has_value()) {
+    if(auto const gone = ended(); gone.has_value()) {
       return std::unexpected{*gone};
     }
-    if (next == events.size() || events[next].kind != Kind::read) {
+    if(next == events.size() || events[next].kind != Kind::read) {
       std::this_thread::sleep_for(timeout); // a silent device
-      if (next < events.size() && events[next].kind == Kind::quiet) {
+      if(next < events.size() && events[next].kind == Kind::quiet) {
         ++next; // the device is silent for this receive only
       }
       return std::nullopt;
     }
     Event const &event = events[next];
     auto const wire = from_hex(event.data);
-    if (!wire.has_value()) {
+    if(!wire.has_value()) {
       return std::unexpected{Error{.code = Code::io_error, .message = "replay line " + std::to_string(event.line) + ": not hexadecimal", .id = ""}};
     }
     PacketDecoder decoder;
     decoder.feed(*wire);
     auto packet = decoder.next_packet();
-    if (!packet.has_value()) {
-      return std::unexpected{Error{.code = Code::io_error, .message = "replay line " + std::to_string(event.line) + ": the bytes are no packet", .id = ""}};
+    if(!packet.has_value()) {
+      return std::unexpected{
+          Error{.code = Code::io_error, .message = "replay line " + std::to_string(event.line) + ": the bytes are no packet", .id = ""}};
     }
     ++next;
     return packet;
@@ -259,21 +262,21 @@ private:
 
   // The errors that stay: an eof or an error event answers every later call too.
   [[nodiscard]] std::optional<Error> ended() const {
-    if (next == events.size()) {
+    if(next == events.size()) {
       return std::nullopt;
     }
     Event const &event = events[next];
-    if (event.kind == Kind::eof) {
+    if(event.kind == Kind::eof) {
       return Error{.code = Code::disconnected, .message = "replay: the recording ends with the device gone", .id = ""};
     }
-    if (event.kind == Kind::error) {
+    if(event.kind == Kind::error) {
       return Error{.code = Code::io_error, .message = event.data, .id = ""};
     }
     return std::nullopt;
   }
 
   [[nodiscard]] std::string describe_next() const {
-    if (next == events.size()) {
+    if(next == events.size()) {
       return "nothing more";
     }
     return std::string{events[next].kind == Kind::write ? "a send" : "a receive"} + " at line " + std::to_string(events[next].line);
@@ -293,7 +296,7 @@ public:
 
   [[nodiscard]] Result<std::optional<Packet>> receive(std::chrono::milliseconds timeout) override {
     auto const result = inner->receive(timeout);
-    if (result.has_value() && result->has_value()) {
+    if(result.has_value() && result->has_value()) {
       sink(line("<", **result));
     }
     return result;
@@ -308,7 +311,7 @@ private:
   [[nodiscard]] static std::string line(std::string_view direction, Packet const &packet) {
     auto const wire = encode_packet(packet.type, packet.payload);
     std::string shown = wire.has_value() ? to_hex({wire->data(), std::min<std::size_t>(wire->size(), 16)}) : std::string{};
-    if (wire.has_value() && wire->size() > 16) {
+    if(wire.has_value() && wire->size() > 16) {
       shown += "…";
     }
     return std::string{direction} + " " + std::string{packet_name(packet.type)} + " (" + std::to_string(packet.payload.size()) + " bytes: " + shown +
@@ -321,19 +324,19 @@ private:
   std::string const direction = json.value("dir", "");
   std::optional<Kind> kind;
   std::string data;
-  if (direction == "tx" || direction == "rx") {
-    if (!json.contains("hex") || !json["hex"].is_string()) {
+  if(direction == "tx" || direction == "rx") {
+    if(!json.contains("hex") || !json["hex"].is_string()) {
       return std::nullopt;
     }
     kind = direction == "tx" ? Kind::write : Kind::read;
     data = json["hex"].get<std::string>();
-  } else if (direction == "quiet" || direction == "eof") {
+  } else if(direction == "quiet" || direction == "eof") {
     kind = direction == "quiet" ? Kind::quiet : Kind::eof;
-  } else if (direction == "error") {
+  } else if(direction == "error") {
     kind = Kind::error;
     data = json.contains("data") && json["data"].is_string() ? json["data"].get<std::string>() : "error";
   }
-  if (!kind.has_value()) {
+  if(!kind.has_value()) {
     return std::nullopt;
   }
   return Event{.kind = *kind, .data = std::move(data), .line = line};
@@ -345,19 +348,19 @@ private:
 
 } // namespace
 
-Result<std::optional<Packet>> receive_packet(PacketDecoder &decoder, SteadyTime &last_byte, std::chrono::milliseconds timeout,
-                                             BulkRead const &read, std::function<void()> const &after_read) {
-  if (auto packet = decoder.next_packet()) {
+Result<std::optional<Packet>> receive_packet(PacketDecoder &decoder, SteadyTime &last_byte, std::chrono::milliseconds timeout, BulkRead const &read,
+                                             std::function<void()> const &after_read) {
+  if(auto packet = decoder.next_packet()) {
     return packet; // the last bulk read held more than one packet
   }
   auto const deadline = steady_now() + timeout;
-  while (true) {
+  while(true) {
     auto const now = steady_now();
-    if (now >= deadline) {
+    if(now >= deadline) {
       return std::nullopt;
     }
     // A partial packet that has not grown for a while is dropped: the FIFO reset can cut the stream mid-packet.
-    if (!decoder.empty() && now - last_byte >= stale_partial) {
+    if(!decoder.empty() && now - last_byte >= stale_partial) {
       decoder.discard();
     }
     auto const left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
@@ -365,14 +368,14 @@ Result<std::optional<Packet>> receive_packet(PacketDecoder &decoder, SteadyTime 
     std::array<std::uint8_t, read_buffer_size> buffer{};
     int transferred = 0;
     auto const done = read(buffer, transferred, wait_ms);
-    if (done != 0 && done != LIBUSB_ERROR_TIMEOUT) {
+    if(done != 0 && done != LIBUSB_ERROR_TIMEOUT) {
       return std::unexpected{usb_error(done, "receiving")};
     }
     // A timed out bulk transfer can still have moved bytes.
-    if (transferred > 0) {
+    if(transferred > 0) {
       last_byte = steady_now();
       decoder.feed({buffer.data(), static_cast<std::size_t>(transferred)});
-      if (auto packet = decoder.next_packet()) {
+      if(auto packet = decoder.next_packet()) {
         return packet;
       }
     }
@@ -382,39 +385,39 @@ Result<std::optional<Packet>> receive_packet(PacketDecoder &decoder, SteadyTime 
 
 Result<std::unique_ptr<PacketLink>> open_usb_link(std::string const &serial) {
   libusb_context *context = nullptr;
-  if (auto const init = libusb_init(&context); init != 0) {
+  if(auto const init = libusb_init(&context); init != 0) {
     return std::unexpected{usb_error(init, "initialising libusb")};
   }
   libusb_device **devices = nullptr;
   auto const count = libusb_get_device_list(context, &devices);
-  if (count < 0) {
+  if(count < 0) {
     libusb_exit(context);
     return std::unexpected{usb_error(static_cast<int>(count), "listing the USB devices")};
   }
   std::optional<Error> first_failure;
-  for (libusb_device *const *entry = devices; *entry != nullptr; ++entry) {
+  for(libusb_device *const *entry = devices; *entry != nullptr; ++entry) {
     libusb_device_descriptor descriptor{};
-    if (libusb_get_device_descriptor(*entry, &descriptor) != 0 || descriptor.idVendor != usb_vendor_id || descriptor.idProduct != usb_product_id ||
-        descriptor.iSerialNumber == 0) {
+    if(libusb_get_device_descriptor(*entry, &descriptor) != 0 || descriptor.idVendor != usb_vendor_id || descriptor.idProduct != usb_product_id ||
+       descriptor.iSerialNumber == 0) {
       continue;
     }
     libusb_device_handle *handle = nullptr;
     auto const opened = libusb_open(*entry, &handle);
-    if (opened != 0) {
-      if (!first_failure.has_value()) {
+    if(opened != 0) {
+      if(!first_failure.has_value()) {
         first_failure = usb_error(opened, "opening the LibreVNA");
       }
       continue;
     }
     std::array<char, 64> text{};
-    if (libusb_get_string_descriptor_ascii(handle, descriptor.iSerialNumber,
-                                           // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the libusb signature takes unsigned char*
-                                           reinterpret_cast<unsigned char *>(text.data()), static_cast<int>(text.size())) <= 0 ||
-        std::string_view{text.data()} != serial) {
+    if(libusb_get_string_descriptor_ascii(handle, descriptor.iSerialNumber,
+                                          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the libusb signature takes unsigned char*
+                                          reinterpret_cast<unsigned char *>(text.data()), static_cast<int>(text.size())) <= 0 ||
+       std::string_view{text.data()} != serial) {
       libusb_close(handle);
       continue;
     }
-    if (auto const claimed = libusb_claim_interface(handle, interface_number); claimed != 0) {
+    if(auto const claimed = libusb_claim_interface(handle, interface_number); claimed != 0) {
       libusb_close(handle);
       libusb_free_device_list(devices, 1);
       libusb_exit(context); // every other exit path releases the context; a failed claim must not leak it
@@ -425,7 +428,7 @@ Result<std::unique_ptr<PacketLink>> open_usb_link(std::string const &serial) {
   }
   libusb_free_device_list(devices, 1);
   libusb_exit(context);
-  if (first_failure.has_value()) {
+  if(first_failure.has_value()) {
     return std::unexpected{*first_failure};
   }
   return std::unexpected{Error{.code = Code::disconnected, .message = "librevna: no LibreVNA " + serial + " on USB", .id = ""}};
@@ -434,7 +437,7 @@ Result<std::unique_ptr<PacketLink>> open_usb_link(std::string const &serial) {
 Result<std::unique_ptr<PacketLink>> record_packets(std::unique_ptr<PacketLink> inner, std::filesystem::path const &file) {
   std::ofstream out{file};
   out << nlohmann::json{{"rfbench_packet_recording", 1}}.dump() << '\n' << std::flush;
-  if (!out) {
+  if(!out) {
     return unreadable("cannot write the recording " + file.string());
   }
   return std::make_unique<PacketRecorder>(std::move(inner), std::move(out));
@@ -442,30 +445,30 @@ Result<std::unique_ptr<PacketLink>> record_packets(std::unique_ptr<PacketLink> i
 
 Result<std::unique_ptr<PacketLink>> replay_link(std::filesystem::path const &file) {
   std::ifstream input{file};
-  if (!input) {
+  if(!input) {
     return unreadable("cannot read the recording " + file.string());
   }
   std::vector<Event> events;
   std::string text;
   std::size_t line = 1;
-  for (; std::getline(input, text); ++line) {
+  for(; std::getline(input, text); ++line) {
     auto const json = nlohmann::json::parse(text, nullptr, false);
-    if (!json.is_object()) {
+    if(!json.is_object()) {
       return unreadable(file.string() + " line " + std::to_string(line) + ": not a JSON object");
     }
-    if (line == 1) {
-      if (json.value("rfbench_packet_recording", 0) != 1) {
+    if(line == 1) {
+      if(json.value("rfbench_packet_recording", 0) != 1) {
         return unreadable(file.string() + " is no packet recording of this version");
       }
       continue;
     }
     auto event = event_from_line(json, line);
-    if (!event.has_value()) {
+    if(!event.has_value()) {
       return unreadable(file.string() + " line " + std::to_string(line) + ": no dir tx or rx with hex, quiet, eof or error");
     }
     events.push_back(std::move(*event));
   }
-  if (line == 1) {
+  if(line == 1) {
     return unreadable(file.string() + " is empty");
   }
   return std::make_unique<ReplayLink>(std::move(events));

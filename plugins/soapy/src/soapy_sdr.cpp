@@ -35,7 +35,7 @@ std::atomic<int> &plutosdr_sessions() {
 SoapyRangeList to_soapy_ranges(SoapySDR::RangeList const &ranges) {
   SoapyRangeList out;
   out.reserve(ranges.size());
-  for (SoapySDR::Range const &range : ranges) {
+  for(SoapySDR::Range const &range : ranges) {
     out.push_back(SoapyRange{.min = range.minimum(), .max = range.maximum(), .step = range.step()});
   }
   return out;
@@ -46,10 +46,9 @@ template <class Call> device::Result<void> call(Call &&action, char const *what)
   try {
     std::forward<Call>(action)();
     return {};
-  } catch (std::exception const &failure) {
-    return std::unexpected{device::Error{.code = device::Code::device_error,
-                                         .message = std::string{"soapy: "} + what + " failed: " + failure.what(),
-                                         .id = ""}};
+  } catch(std::exception const &failure) {
+    return std::unexpected{
+        device::Error{.code = device::Code::device_error, .message = std::string{"soapy: "} + what + " failed: " + failure.what(), .id = ""}};
   }
 }
 
@@ -57,7 +56,7 @@ template <class Call> device::Result<void> call(Call &&action, char const *what)
 template <class Value, class Call> Value guarded(Call &&action, Value fallback) {
   try {
     return std::forward<Call>(action)();
-  } catch (std::exception const &) {
+  } catch(std::exception const &) {
     return fallback;
   }
 }
@@ -70,19 +69,19 @@ public:
     // The libiio rows exist over the Ethernet transport only: a second context on a USB device resets the module's
     // pipes when it is created, so the plugin's own context is opened for `ip:` uris only. A failed open leaves the
     // libiio attributes absent, not the device unusable.
-    if (plutosdr && uri.has_value() && uri->starts_with("ip:")) {
+    if(plutosdr && uri.has_value() && uri->starts_with("ip:")) {
       iio = IioAccess::open(*uri);
     }
   }
   ~SoapySdr() override {
-    if (device != nullptr) {
+    if(device != nullptr) {
       try {
         SoapySDR::Device::unmake(device);
-      } catch (...) { // NOLINT(bugprone-empty-catch): no exception crosses the plugin boundary; the device is gone anyway
+      } catch(...) { // NOLINT(bugprone-empty-catch): no exception crosses the plugin boundary; the device is gone anyway
       }
       device = nullptr;
     }
-    if (plutosdr) {
+    if(plutosdr) {
       --plutosdr_sessions(); // the module's single context is free again
     }
   }
@@ -114,9 +113,7 @@ public:
     return SoapyRange{.min = range.minimum(), .max = range.maximum(), .step = range.step()};
   }
   std::vector<std::string> list_gains(int direction, std::size_t channel) override { return device->listGains(direction, channel); }
-  std::vector<std::string> list_antennas(int direction, std::size_t channel) override {
-    return device->listAntennas(direction, channel);
-  }
+  std::vector<std::string> list_antennas(int direction, std::size_t channel) override { return device->listAntennas(direction, channel); }
 
   double get_frequency(int direction, std::size_t channel) override { return device->getFrequency(direction, channel); }
   device::Result<void> set_frequency(int direction, std::size_t channel, double frequency_hz) override {
@@ -125,20 +122,20 @@ public:
     // therefore given the frequency first, by the LO's own call, and its turn has nothing left to do.
     constexpr double lime_lo_min_hz = 30e6; // below it LimeSuite mixes digitally
     bool const pair = rx_pair && direction == SOAPY_SDR_RX && frequency_hz >= lime_lo_min_hz;
-    if (pair && channel == 1 && pair_hz == frequency_hz) {
+    if(pair && channel == 1 && pair_hz == frequency_hz) {
       return {};
     }
     return call(
         [&] {
-          if (pair && channel == 0) {
+          if(pair && channel == 0) {
             pair_hz = 0;
             device->setFrequency(direction, 1, "RF", frequency_hz);
-            if (device->getFrequency(direction, 1, "BB") != 0) {
+            if(device->getFrequency(direction, 1, "BB") != 0) {
               device->setFrequency(direction, 1, "BB", 0);
             }
           }
           device->setFrequency(direction, channel, frequency_hz);
-          if (pair && channel == 0) {
+          if(pair && channel == 0) {
             pair_hz = frequency_hz;
           }
         },
@@ -156,9 +153,7 @@ public:
   device::Result<void> set_gain(int direction, std::size_t channel, double gain_db) override {
     return call([&] { device->setGain(direction, channel, gain_db); }, "setGain");
   }
-  double get_gain(int direction, std::size_t channel, std::string const &element) override {
-    return device->getGain(direction, channel, element);
-  }
+  double get_gain(int direction, std::size_t channel, std::string const &element) override { return device->getGain(direction, channel, element); }
   device::Result<void> set_gain(int direction, std::size_t channel, std::string const &element, double gain_db) override {
     return call([&] { device->setGain(direction, channel, element, gain_db); }, "setGain");
   }
@@ -210,7 +205,9 @@ public:
   std::vector<std::string> list_clock_sources() override {
     return guarded([&] { return device->listClockSources(); }, std::vector<std::string>{});
   }
-  std::string get_clock_source() override { return guarded([&] { return device->getClockSource(); }, std::string{}); }
+  std::string get_clock_source() override {
+    return guarded([&] { return device->getClockSource(); }, std::string{});
+  }
   device::Result<void> set_clock_source(std::string const &source) override {
     return call([&] { device->setClockSource(source); }, "setClockSource");
   }
@@ -220,7 +217,9 @@ public:
   device::Result<void> set_reference_clock_rate(double rate_hz) override {
     return call([&] { device->setReferenceClockRate(rate_hz); }, "setReferenceClockRate");
   }
-  double get_master_clock_rate() override { return guarded([&] { return device->getMasterClockRate(); }, 0.0); }
+  double get_master_clock_rate() override {
+    return guarded([&] { return device->getMasterClockRate(); }, 0.0);
+  }
 
   // The settings: a read answers nullopt when the driver throws or carries no such setting (an empty string).
   std::optional<std::string> read_setting(int direction, std::size_t channel, std::string const &key) override {
@@ -231,8 +230,7 @@ public:
         },
         std::optional<std::string>{});
   }
-  device::Result<void> write_setting(int direction, std::size_t channel, std::string const &key,
-                                     std::string const &value) override {
+  device::Result<void> write_setting(int direction, std::size_t channel, std::string const &key, std::string const &value) override {
     return call([&] { device->writeSetting(direction, channel, key, value); }, "writeSetting");
   }
   std::optional<std::string> read_device_setting(std::string const &key) override {
@@ -255,18 +253,22 @@ public:
     return guarded([&] { return device->listSensors(direction, channel); }, std::vector<std::string>{});
   }
   SoapySensorInfo sensor_info(std::string const &key) override {
-    return guarded([&] {
-      SoapySDR::ArgInfo const info = device->getSensorInfo(key);
-      return SoapySensorInfo{.is_bool = info.type == SoapySDR::ArgInfo::BOOL, .unit = info.units,
-                             .name = info.name.empty() ? info.key : info.name};
-    }, SoapySensorInfo{});
+    return guarded(
+        [&] {
+          SoapySDR::ArgInfo const info = device->getSensorInfo(key);
+          return SoapySensorInfo{
+              .is_bool = info.type == SoapySDR::ArgInfo::BOOL, .unit = info.units, .name = info.name.empty() ? info.key : info.name};
+        },
+        SoapySensorInfo{});
   }
   SoapySensorInfo sensor_info(int direction, std::size_t channel, std::string const &key) override {
-    return guarded([&] {
-      SoapySDR::ArgInfo const info = device->getSensorInfo(direction, channel, key);
-      return SoapySensorInfo{.is_bool = info.type == SoapySDR::ArgInfo::BOOL, .unit = info.units,
-                             .name = info.name.empty() ? info.key : info.name};
-    }, SoapySensorInfo{});
+    return guarded(
+        [&] {
+          SoapySDR::ArgInfo const info = device->getSensorInfo(direction, channel, key);
+          return SoapySensorInfo{
+              .is_bool = info.type == SoapySDR::ArgInfo::BOOL, .unit = info.units, .name = info.name.empty() ? info.key : info.name};
+        },
+        SoapySensorInfo{});
   }
   std::optional<std::string> read_sensor(std::string const &key) override {
     return guarded(
@@ -289,15 +291,12 @@ public:
   std::optional<std::string> iio_device_attr_read(std::string const &device_name, std::string const &attr) override {
     return iio.has_value() ? iio->device_attr_read(device_name, attr) : std::nullopt;
   }
-  device::Result<void> iio_device_attr_write(std::string const &device_name, std::string const &attr,
-                                             std::string const &value) override {
-    if (!iio.has_value()) {
+  device::Result<void> iio_device_attr_write(std::string const &device_name, std::string const &attr, std::string const &value) override {
+    if(!iio.has_value()) {
       return std::unexpected{Error{.code = Code::unsupported, .message = "soapy: no libiio context for " + device_name, .id = ""}};
     }
-    if (!iio->device_attr_write(device_name, attr, value)) {
-      return std::unexpected{Error{.code = Code::unsupported,
-                                   .message = "soapy: cannot write " + attr + " on " + device_name,
-                                   .id = ""}};
+    if(!iio->device_attr_write(device_name, attr, value)) {
+      return std::unexpected{Error{.code = Code::unsupported, .message = "soapy: cannot write " + attr + " on " + device_name, .id = ""}};
     }
     return {};
   }
@@ -305,15 +304,14 @@ public:
                                                    std::string const &attr) override {
     return iio.has_value() ? iio->channel_attr_read(device_name, channel_name, attr) : std::nullopt;
   }
-  device::Result<void> iio_channel_attr_write(std::string const &device_name, std::string const &channel_name,
-                                              std::string const &attr, std::string const &value) override {
-    if (!iio.has_value()) {
+  device::Result<void> iio_channel_attr_write(std::string const &device_name, std::string const &channel_name, std::string const &attr,
+                                              std::string const &value) override {
+    if(!iio.has_value()) {
       return std::unexpected{Error{.code = Code::unsupported, .message = "soapy: no libiio context for " + device_name, .id = ""}};
     }
-    if (!iio->channel_attr_write(device_name, channel_name, attr, value)) {
-      return std::unexpected{Error{.code = Code::unsupported,
-                                   .message = "soapy: cannot write " + attr + " on " + device_name + "." + channel_name,
-                                   .id = ""}};
+    if(!iio->channel_attr_write(device_name, channel_name, attr, value)) {
+      return std::unexpected{
+          Error{.code = Code::unsupported, .message = "soapy: cannot write " + attr + " on " + device_name + "." + channel_name, .id = ""}};
     }
     return {};
   }
@@ -323,16 +321,17 @@ public:
                                       std::map<std::string, std::string> const &kwargs) override {
     try {
       SoapySDR::Kwargs args;
-      for (auto const &[key, value] : kwargs) {
+      for(auto const &[key, value] : kwargs) {
         args[key] = value;
       }
-      SoapySDR::Stream *const stream = device->setupStream(direction, format, channels, args); // NOLINT(misc-const-correctness): the stream is activated and read through the opaque void* handle, its pointee stays non-const
-      if (direction == SOAPY_SDR_RX) {
+      // NOLINTNEXTLINE(misc-const-correctness): the stream is activated and read through the opaque void* handle, its pointee stays non-const
+      SoapySDR::Stream *const stream = device->setupStream(direction, format, channels, args);
+      if(direction == SOAPY_SDR_RX) {
         rx_pair = lime && channels.size() == 2;
         pair_hz = 0;
       }
       return static_cast<void *>(stream);
-    } catch (std::exception const &failure) {
+    } catch(std::exception const &failure) {
       return std::unexpected{Error{.code = Code::device_error, .message = std::string{"soapy: setupStream failed: "} + failure.what(), .id = ""}};
     }
   }
@@ -341,26 +340,30 @@ public:
   device::Result<void> activate_stream(void *stream) override {
     try {
       int const result = device->activateStream(static_cast<SoapySDR::Stream *>(stream), 0, 0, 0);
-      if (result != 0) {
-        return std::unexpected{Error{.code = Code::device_error, .message = "soapy: activateStream failed with code " + std::to_string(result), .id = ""}};
+      if(result != 0) {
+        return std::unexpected{
+            Error{.code = Code::device_error, .message = "soapy: activateStream failed with code " + std::to_string(result), .id = ""}};
       }
       return {};
-    } catch (std::exception const &failure) {
+    } catch(std::exception const &failure) {
       return std::unexpected{Error{.code = Code::device_error, .message = std::string{"soapy: activateStream failed: "} + failure.what(), .id = ""}};
     }
   }
   device::Result<void> deactivate_stream(void *stream) override {
     try {
       int const result = device->deactivateStream(static_cast<SoapySDR::Stream *>(stream), 0, 0);
-      if (result != 0) {
-        return std::unexpected{Error{.code = Code::device_error, .message = "soapy: deactivateStream failed with code " + std::to_string(result), .id = ""}};
+      if(result != 0) {
+        return std::unexpected{
+            Error{.code = Code::device_error, .message = "soapy: deactivateStream failed with code " + std::to_string(result), .id = ""}};
       }
       return {};
-    } catch (std::exception const &failure) {
-      return std::unexpected{Error{.code = Code::device_error, .message = std::string{"soapy: deactivateStream failed: "} + failure.what(), .id = ""}};
+    } catch(std::exception const &failure) {
+      return std::unexpected{
+          Error{.code = Code::device_error, .message = std::string{"soapy: deactivateStream failed: "} + failure.what(), .id = ""}};
     }
   }
-  StreamRead read_stream(void *stream, void *const *buffs, std::size_t num_elems, long timeout_us) override { // NOLINT(bugprone-easily-swappable-parameters): the two pointer parameters are the stream handle and the buffer list; the interface of soapy_api.hpp fixes them and every call names them
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two pointer parameters are the stream handle and the buffer list; the interface of soapy_api.hpp fixes them and every call names them
+  StreamRead read_stream(void *stream, void *const *buffs, std::size_t num_elems, long timeout_us) override {
     int flags = 0;
     long long time_ns = 0;
     int const result = device->readStream(static_cast<SoapySDR::Stream *>(stream), buffs, num_elems, flags, time_ns, timeout_us);
@@ -370,7 +373,7 @@ public:
     try {
       int flags = 0;
       return device->writeStream(static_cast<SoapySDR::Stream *>(stream), buffs, num_elems, flags, 0, timeout_us);
-    } catch (std::exception const &) {
+    } catch(std::exception const &) {
       return SOAPY_SDR_STREAM_ERROR;
     }
   }
@@ -381,22 +384,24 @@ public:
     // `readStreamStatus` reports the stream's own clock; a driver that answers nothing leaves time at 0.
     try {
       device->readStreamStatus(static_cast<SoapySDR::Stream *>(stream), chan_mask, flags, time_ns, 0);
-    } catch (std::exception const &) {
+    } catch(std::exception const &) {
       time_ns = 0; // no exception crosses the plugin boundary; a stream without a clock reads as no time
     }
-    return (flags & SOAPY_SDR_HAS_TIME) != 0 ? time_ns : 0; // NOLINT(hicpp-signed-bitwise): the library's flag constants are signed int and the stream flags arrive as int&
+    // NOLINTNEXTLINE(hicpp-signed-bitwise): the library's flag constants are signed int and the stream flags arrive as int&
+    return (flags & SOAPY_SDR_HAS_TIME) != 0 ? time_ns : 0;
   }
   void close_stream(void *stream) override {
     // closeStream throws in a driver that lost the stream, and the device destructor calls this; nothing escapes.
-    (void)call([&] { device->closeStream(static_cast<SoapySDR::Stream *>(stream)); }, "closeStream"); // NOLINT(bugprone-unused-return-value): a failed close has no caller to report to; the device is unmake'd right after
+    // NOLINTNEXTLINE(bugprone-unused-return-value): a failed close has no caller to report to; the device is unmake'd right after
+    (void)call([&] { device->closeStream(static_cast<SoapySDR::Stream *>(stream)); }, "closeStream");
   }
 
 private:
   SoapySDR::Device *device;
   bool plutosdr;
   bool lime;
-  bool rx_pair = false; // the receive stream runs on both of the LimeSDR's channels
-  double pair_hz = 0;   // the frequency channel 1 was given with channel 0
+  bool rx_pair = false;         // the receive stream runs on both of the LimeSDR's channels
+  double pair_hz = 0;           // the frequency channel 1 was given with channel 0
   std::optional<IioAccess> iio; // the plugin's libiio context; empty over USB and for the LimeSDR
 };
 
@@ -407,31 +412,31 @@ device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver,
   bool const pluto = driver == "plutosdr";
   // The module holds one libiio context per process; take the slot atomically before the make so two concurrent
   // plutosdr opens cannot both pass the check and dangle the first context.
-  if (pluto && plutosdr_sessions().fetch_add(1) > 0) {
+  if(pluto && plutosdr_sessions().fetch_add(1) > 0) {
     --plutosdr_sessions();
-    return std::unexpected{Error{.code = Code::busy,
-                                 .message = "soapy: a plutosdr device is already open; the module holds one libiio context per process",
-                                 .id = ""}};
+    return std::unexpected{
+        Error{.code = Code::busy, .message = "soapy: a plutosdr device is already open; the module holds one libiio context per process", .id = ""}};
   }
   SoapySDR::Kwargs args;
   args["driver"] = driver;
-  if (serial.has_value()) {
+  if(serial.has_value()) {
     args["serial"] = *serial;
   }
-  if (uri.has_value()) {
+  if(uri.has_value()) {
     args["uri"] = *uri;
   }
-  SoapySDR::Device *device = nullptr; // NOLINT(misc-const-correctness): the device is handed to SoapySdr, which configures and unmake's it through the non-const pointer
+  // NOLINTNEXTLINE(misc-const-correctness): the device is handed to SoapySdr, which configures and unmake's it through the non-const pointer
+  SoapySDR::Device *device = nullptr;
   try {
     device = SoapySDR::Device::make(args);
-  } catch (std::exception const &failure) {
-    if (pluto) {
+  } catch(std::exception const &failure) {
+    if(pluto) {
       --plutosdr_sessions();
     }
     return std::unexpected{Error{.code = Code::device_error, .message = std::string{"soapy: cannot make the device: "} + failure.what(), .id = ""}};
   }
-  if (device == nullptr) {
-    if (pluto) {
+  if(device == nullptr) {
+    if(pluto) {
       --plutosdr_sessions();
     }
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "soapy: no device for driver " + driver, .id = ""}};
@@ -444,10 +449,10 @@ std::vector<std::map<std::string, std::string>> enumerate_soapy(std::string cons
   try {
     // Only this driver is enumerated, so no other module's device is opened.
     SoapySDR::KwargsList const list = SoapySDR::Device::enumerate("driver=" + driver);
-    for (SoapySDR::Kwargs const &kwargs : list) {
+    for(SoapySDR::Kwargs const &kwargs : list) {
       out.push_back(kwargs);
     }
-  } catch (...) { // NOLINT(bugprone-empty-catch): enumeration failed, so discovery returns with what it has (nothing from this driver)
+  } catch(...) { // NOLINT(bugprone-empty-catch): enumeration failed, so discovery returns with what it has (nothing from this driver)
   }
   return out;
 }

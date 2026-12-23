@@ -14,8 +14,8 @@
 #include <random>
 #include <ranges>
 #include <set>
-#include <thread>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -94,11 +94,10 @@ struct Fake {
   // the sensors: the global and the channel lists, their info and their values (a test changes a value to check the poll)
   std::vector<std::string> sensors{"clock_locked", "lms7_temp"};
   std::map<std::string, s::SoapySensorInfo> sensor_infos{{"clock_locked", {.is_bool = true, .unit = "", .name = "Clock Locked"}},
-                                                          {"lms7_temp", {.is_bool = false, .unit = "C", .name = "LMS7 Temperature"}}};
+                                                         {"lms7_temp", {.is_bool = false, .unit = "C", .name = "LMS7 Temperature"}}};
   std::map<std::string, std::string> sensor_values{{"clock_locked", "true"}, {"lms7_temp", "35.0"}};
   std::vector<std::string> channel_sensors{"lo_locked"};
-  std::map<std::string, s::SoapySensorInfo> channel_sensor_infos{
-      {"lo_locked", {.is_bool = true, .unit = "", .name = "LO Locked"}}};
+  std::map<std::string, s::SoapySensorInfo> channel_sensor_infos{{"lo_locked", {.is_bool = true, .unit = "", .name = "LO Locked"}}};
   std::map<std::string, std::string> channel_sensor_values{{"lo_locked", "true"}};
   // The libiio context: present when iio_present, the attributes in iio_attrs keyed "device.attr" or
   // "device.channel.attr"; a test fills it for the Pluto over ip: and leaves it empty over usb
@@ -123,7 +122,7 @@ struct Fake {
   std::set<std::string> fail_tx;
   double tx_gain_surplus = 0;
   std::map<std::string, double> tx_gain_floor; // an element reads no lower than this
-  bool tx_drop_frequency = false; // set_frequency answers ok and keeps the old LO
+  bool tx_drop_frequency = false;              // set_frequency answers ok and keeps the old LO
   long tx_write_result = 0;
   std::chrono::microseconds tx_stall_once{0};
   // What the TX stream did
@@ -137,27 +136,27 @@ struct Fake {
   std::map<std::string, std::string> tx_setup_kwargs;
 
   // ---- read script ----
-  std::int64_t tone_bin = 0;      // the FFT bin the generated tone sits at
-  double tone_amplitude = 1.0;    // its amplitude; 1.0 with a rectangular window reads 0 dBFS
-  double tone_amplitude_mod = 0;  // the depth of the tone's amplitude modulation; the envelope is 1 + depth·cos(2π·rate·t)
-  double tone_mod_rate_hz = 0;    // the modulation rate in Hz; t runs on the fake's stream clock
-  int burst_reads = 0;            // the tone is on for the first n read_stream calls and off after; 0 keeps it on
-  double dc_amplitude = 0.0;      // a constant (DC) component at the LO, the spike the LO leakage makes
-  double noise_sigma = 0;         // the per-component sigma of the Gaussian noise added to every sample; 0 adds none
-  int overflow_nth = 0;           // the nth read_stream call returns SOAPY_SDR_OVERFLOW; 0 never
-  long read_error = 0;            // read_stream returns this code while it is not 0, as a lost device does
-  bool block_reads = false;       // read_stream waits out its timeout instead of returning data
-  long long time_jump_ns = 0;     // one read's timestamp jumps this far ahead (a drop the readStream status never reports)
-  long long time_lag_ns = 0;      // the blocks report a stream time this far behind the fake's own clock (stale samples)
-  int read_count = 0;             // read_stream calls so far
-  int setup_count = 0;            // setup_stream calls so far
-  int fail_setups = 0;            // the next n setup_stream calls fail
-  bool no_stream_time = false;    // the driver reports no stream time, as SoapyPlutoSDR
-  std::set<double> untunable;     // RX bandwidths set_bandwidth fails at
-  std::string refused_setting;    // a device setting value the write stores and then fails on, as the Lime module does
-  int activate_count = 0;         // activate_stream calls so far
-  std::string last_setup_format;  // the format of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16
-  bool cs16_stream = false;       // set by the latest setup_stream, so read() fills the buffer the way the module does
+  std::int64_t tone_bin = 0;     // the FFT bin the generated tone sits at
+  double tone_amplitude = 1.0;   // its amplitude; 1.0 with a rectangular window reads 0 dBFS
+  double tone_amplitude_mod = 0; // the depth of the tone's amplitude modulation; the envelope is 1 + depth·cos(2π·rate·t)
+  double tone_mod_rate_hz = 0;   // the modulation rate in Hz; t runs on the fake's stream clock
+  int burst_reads = 0;           // the tone is on for the first n read_stream calls and off after; 0 keeps it on
+  double dc_amplitude = 0.0;     // a constant (DC) component at the LO, the spike the LO leakage makes
+  double noise_sigma = 0;        // the per-component sigma of the Gaussian noise added to every sample; 0 adds none
+  int overflow_nth = 0;          // the nth read_stream call returns SOAPY_SDR_OVERFLOW; 0 never
+  long read_error = 0;           // read_stream returns this code while it is not 0, as a lost device does
+  bool block_reads = false;      // read_stream waits out its timeout instead of returning data
+  long long time_jump_ns = 0;    // one read's timestamp jumps this far ahead (a drop the readStream status never reports)
+  long long time_lag_ns = 0;     // the blocks report a stream time this far behind the fake's own clock (stale samples)
+  int read_count = 0;            // read_stream calls so far
+  int setup_count = 0;           // setup_stream calls so far
+  int fail_setups = 0;           // the next n setup_stream calls fail
+  bool no_stream_time = false;   // the driver reports no stream time, as SoapyPlutoSDR
+  std::set<double> untunable;    // RX bandwidths set_bandwidth fails at
+  std::string refused_setting;   // a device setting value the write stores and then fails on, as the Lime module does
+  int activate_count = 0;        // activate_stream calls so far
+  std::string last_setup_format; // the format of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16
+  bool cs16_stream = false;      // set by the latest setup_stream, so read() fills the buffer the way the module does
   // The channel set of the latest setup_stream: read() fills one buffer per channel, each with its own tone.
   std::vector<std::size_t> stream_channels;
   // The second stream channel's own tone (MIMO): a different bin and amplitude, so a test can tell the two channels'
@@ -275,13 +274,12 @@ struct Fake {
     std::scoped_lock const lock{mutex};
     driver_key = "PlutoSDR";
     hardware_key = "ADALM-PLUTO";
-    hardware_info = {{"library_version", "0.26"}, {"backend_version", "0.26"}, {"hw_serial", "10:00:00:00"},
-                     {"fw_version", "ad9363-0.36"}};
+    hardware_info = {{"library_version", "0.26"}, {"backend_version", "0.26"}, {"hw_serial", "10:00:00:00"}, {"fw_version", "ad9363-0.36"}};
     num_channels = 1;
     frequency_range = {{70e6, 6e9, 0}};
     sample_rate_range = {{25e6 / 384, 61440000, 0}}; // the module's range with libad9361 (PlutoSDR_Settings.cpp:656)
-    bandwidth_range = {{0.2e6, 0.2e6, 0}, {1e6, 1e6, 0}, {2e6, 2e6, 0}, {3e6, 3e6, 0}, {4e6, 4e6, 0},
-                       {5e6, 5e6, 0}, {6e6, 6e6, 0}, {7e6, 7e6, 0}, {8e6, 8e6, 0}, {9e6, 9e6, 0}, {10e6, 10e6, 0}};
+    bandwidth_range = {{0.2e6, 0.2e6, 0}, {1e6, 1e6, 0}, {2e6, 2e6, 0}, {3e6, 3e6, 0}, {4e6, 4e6, 0},  {5e6, 5e6, 0},
+                       {6e6, 6e6, 0},     {7e6, 7e6, 0}, {8e6, 8e6, 0}, {9e6, 9e6, 0}, {10e6, 10e6, 0}};
     gain_range = {0, 73, 1};
     gain_elements = {"PGA"};
     gain_element_ranges = {{"PGA", {0, 73, 1}}};
@@ -313,15 +311,12 @@ struct Fake {
     master_clock_rate = 0;
     device_settings.clear();
     channel_settings.clear();
-    sensors = {"xadc_temp0", "xadc_voltage0", "xadc_voltage1", "xadc_voltage2", "xadc_voltage3", "xadc_voltage4",
-               "xadc_voltage5", "xadc_voltage6", "xadc_voltage7", "xadc_voltage8", "adm1177_current0",
-               "adm1177_voltage0", "ad9361-phy_temp0", "ad9361-phy_voltage2"};
+    sensors = {"xadc_temp0",    "xadc_voltage0", "xadc_voltage1", "xadc_voltage2",    "xadc_voltage3",    "xadc_voltage4",    "xadc_voltage5",
+               "xadc_voltage6", "xadc_voltage7", "xadc_voltage8", "adm1177_current0", "adm1177_voltage0", "ad9361-phy_temp0", "ad9361-phy_voltage2"};
     sensor_infos.clear();
     sensor_values.clear();
-    for (std::string const &name : sensors) {
-      std::string const unit = name.find("temp") != std::string::npos   ? "C"
-                               : name.find("voltage") != std::string::npos ? "V"
-                                                                            : "A";
+    for(std::string const &name : sensors) {
+      std::string const unit = name.find("temp") != std::string::npos ? "C" : name.find("voltage") != std::string::npos ? "V" : "A";
       sensor_infos[name] = s::SoapySensorInfo{.is_bool = false, .unit = unit, .name = name};
       sensor_values[name] = "0.0";
     }
@@ -348,8 +343,8 @@ struct Fake {
   // True when any logged call was made with the transmit direction.
   [[nodiscard]] bool saw_tx() const {
     std::scoped_lock const lock{mutex};
-    for (Call const &call : call_log) {
-      if (call.direction == s::soapysdr_tx) {
+    for(Call const &call : call_log) {
+      if(call.direction == s::soapysdr_tx) {
         return true;
       }
     }
@@ -363,11 +358,10 @@ struct Fake {
   [[nodiscard]] std::vector<std::string> tx_writes() const {
     std::scoped_lock const lock{mutex};
     std::vector<std::string> out;
-    for (Call const &call : call_log) {
-      bool const query = call.method.starts_with("get_") || call.method.starts_with("list_") ||
-                         call.method.ends_with("_range") || call.method == "gain_range_element" ||
-                         call.method == "num_channels";
-      if (call.direction == s::soapysdr_tx && !query) {
+    for(Call const &call : call_log) {
+      bool const query = call.method.starts_with("get_") || call.method.starts_with("list_") || call.method.ends_with("_range") ||
+                         call.method == "gain_range_element" || call.method == "num_channels";
+      if(call.direction == s::soapysdr_tx && !query) {
         out.push_back(call.method);
       }
     }
@@ -382,7 +376,7 @@ struct Fake {
   [[nodiscard]] device::Result<void> tx_call(std::string const &method) {
     log(method, s::soapysdr_tx, 0);
     std::scoped_lock const lock{mutex};
-    if (fail_tx.contains(method)) {
+    if(fail_tx.contains(method)) {
       return std::unexpected{device::Error{.code = device::Code::device_error, .message = method + " refused", .id = ""}};
     }
     return {};
@@ -394,9 +388,9 @@ struct Fake {
     {
       std::scoped_lock const lock{mutex};
       result = tx_write_result;
-      if (result == 0) {
+      if(result == 0) {
         auto const *samples = static_cast<std::complex<float> const *>(buffs[0]);
-        for (std::size_t index = 0; index < num_elems && tx_samples.size() < 65536; ++index) {
+        for(std::size_t index = 0; index < num_elems && tx_samples.size() < 65536; ++index) {
           tx_samples.push_back(samples[index]);
         }
         tx_written += num_elems;
@@ -414,19 +408,18 @@ struct Fake {
   // True when every setup_stream the plugin made carried skipCal=true.
   [[nodiscard]] bool every_setup_skips_calibration() const {
     std::scoped_lock const lock{mutex};
-    if (setups.empty()) {
+    if(setups.empty()) {
       return false;
     }
-    for (SetupCall const &setup : setups) {
+    for(SetupCall const &setup : setups) {
       auto const skip = setup.kwargs.find("skipCal");
-      if (skip == setup.kwargs.end() || skip->second != "true") {
+      if(skip == setup.kwargs.end() || skip->second != "true") {
         return false;
       }
     }
     return true;
   }
-  void record_setup(std::string const &format, std::map<std::string, std::string> const &kwargs,
-                    std::vector<std::size_t> const &channels) {
+  void record_setup(std::string const &format, std::map<std::string, std::string> const &kwargs, std::vector<std::size_t> const &channels) {
     std::scoped_lock const lock{mutex};
     setups.push_back(SetupCall{.format = format, .kwargs = kwargs, .channels = channels});
     last_setup_format = format;
@@ -439,14 +432,14 @@ struct Fake {
     std::unique_lock lock{mutex};
     ++read_count;
     int const count = read_count;
-    if (block_reads) {
+    if(block_reads) {
       condition.wait_for(lock, std::chrono::microseconds(timeout_us), [this] { return !block_reads; });
       return s::StreamRead{.result = -1}; // SOAPY_SDR_TIMEOUT
     }
-    if (read_error != 0) {
+    if(read_error != 0) {
       return s::StreamRead{.result = read_error};
     }
-    if (overflow_nth != 0 && count == overflow_nth) {
+    if(overflow_nth != 0 && count == overflow_nth) {
       return s::StreamRead{.result = -4}; // SOAPY_SDR_OVERFLOW
     }
     constexpr double two_pi = 6.283185307179586;
@@ -458,35 +451,34 @@ struct Fake {
     double const rate = sample_rate > 0 ? sample_rate : 1.0;
     bool const burst_on = burst_reads == 0 || count <= static_cast<int>(burst_reads);
     auto amplitude_at = [&](std::size_t sample, double base) {
-      double const envelope = tone_amplitude_mod > 0
-                                  ? 1.0 + tone_amplitude_mod * std::cos(two_pi * tone_mod_rate_hz *
-                                                                        (block_start_s + static_cast<double>(sample) / rate))
-                                  : 1.0;
+      double const envelope =
+          tone_amplitude_mod > 0
+              ? 1.0 + tone_amplitude_mod * std::cos(two_pi * tone_mod_rate_hz * (block_start_s + static_cast<double>(sample) / rate))
+              : 1.0;
       return base * (burst_on ? envelope : 0.0);
     };
     std::size_t const buffers = stream_channels.empty() ? 1 : stream_channels.size();
-    for (std::size_t const channel : std::views::iota(std::size_t{0}, buffers)) {
-      if (buffs[channel] == nullptr) {
+    for(std::size_t const channel : std::views::iota(std::size_t{0}, buffers)) {
+      if(buffs[channel] == nullptr) {
         continue; // the plugin passed no buffer for this channel
       }
       // Each channel carries its own tone: the first the script's, the second its own, so a test can tell them apart.
       std::int64_t const bin = channel == 0 ? tone_bin : second_tone_bin;
       double const base = channel == 0 ? tone_amplitude : second_tone_amplitude;
-      for (std::size_t const sample : std::views::iota(std::size_t{0}, num_elems)) {
+      for(std::size_t const sample : std::views::iota(std::size_t{0}, num_elems)) {
         double const phase = two_pi * static_cast<double>(bin) * static_cast<double>(sample) / static_cast<double>(num_elems);
         double const ni = noise_sigma > 0 ? noise(rng) : 0.0;
         double const nq = noise_sigma > 0 ? noise(rng) : 0.0;
         double const amplitude = amplitude_at(sample, base);
         double const re = amplitude * std::cos(phase) + dc_amplitude + ni;
         double const im = amplitude * std::sin(phase) + nq;
-        if (cs16_stream) {
+        if(cs16_stream) {
           // The module's CS16 read fills interleaved I/Q int16 pairs at the device's full scale (PlutoSDR_Streaming.cpp:401-404).
           auto *out16 = static_cast<std::int16_t *>(buffs[channel]);
           out16[2 * sample] = static_cast<std::int16_t>(std::lround(re * full_scale));
           out16[(2 * sample) + 1] = static_cast<std::int16_t>(std::lround(im * full_scale));
         } else {
-          static_cast<std::complex<float> *>(buffs[channel])[sample] =
-              std::complex<float>(static_cast<float>(re), static_cast<float>(im));
+          static_cast<std::complex<float> *>(buffs[channel])[sample] = std::complex<float>(static_cast<float>(re), static_cast<float>(im));
         }
       }
     }
@@ -563,14 +555,14 @@ public:
   }
   std::vector<std::string> list_gains(int direction, std::size_t channel) override {
     fake().log("list_gains", direction, channel);
-    if (direction == s::soapysdr_tx) {
+    if(direction == s::soapysdr_tx) {
       return fake().tx_gain_elements;
     }
     return channel == 0 ? fake().gain_elements : fake().other_gain_elements;
   }
   std::vector<std::string> list_antennas(int direction, std::size_t channel) override {
     fake().log("list_antennas", direction, channel);
-    if (direction == s::soapysdr_tx) {
+    if(direction == s::soapysdr_tx) {
       return fake().tx_antennas;
     }
     return channel == 0 ? fake().antennas : fake().other_antennas;
@@ -580,10 +572,10 @@ public:
     return direction == s::soapysdr_tx ? fake().tx_frequency : fake().frequency;
   }
   device::Result<void> set_frequency(int direction, std::size_t channel, double frequency_hz) override {
-    if (direction == s::soapysdr_tx) {
+    if(direction == s::soapysdr_tx) {
       auto const done = fake().tx_call("set_frequency");
-      if (done.has_value()) {
-        if (!fake().tx_drop_frequency) {
+      if(done.has_value()) {
+        if(!fake().tx_drop_frequency) {
           fake().tx_frequency = frequency_hz;
         }
       }
@@ -599,9 +591,9 @@ public:
     return direction == s::soapysdr_tx ? fake().tx_sample_rate : fake().sample_rate;
   }
   device::Result<void> set_sample_rate(int direction, std::size_t channel, double rate_hz) override {
-    if (direction == s::soapysdr_tx) {
+    if(direction == s::soapysdr_tx) {
       auto const done = fake().tx_call("set_sample_rate");
-      if (done.has_value()) {
+      if(done.has_value()) {
         fake().tx_sample_rate = rate_hz;
       }
       return done;
@@ -615,15 +607,15 @@ public:
     return direction == s::soapysdr_tx ? fake().tx_bandwidth : fake().bandwidth;
   }
   device::Result<void> set_bandwidth(int direction, std::size_t channel, double bandwidth_hz) override {
-    if (direction == s::soapysdr_tx) {
+    if(direction == s::soapysdr_tx) {
       auto const done = fake().tx_call("set_bandwidth");
-      if (done.has_value()) {
+      if(done.has_value()) {
         fake().tx_bandwidth = bandwidth_hz;
       }
       return done;
     }
     fake().log("set_bandwidth", direction, channel);
-    if (fake().untunable.contains(bandwidth_hz)) {
+    if(fake().untunable.contains(bandwidth_hz)) {
       return std::unexpected(device::Error{.code = device::Code::device_error, .message = "soapy: setBandwidth failed", .id = ""});
     }
     fake().bandwidth = bandwidth_hz;
@@ -641,7 +633,7 @@ public:
   }
   double get_gain(int direction, std::size_t channel, std::string const &element) override {
     fake().log("get_gain_element", direction, channel);
-    if (direction == s::soapysdr_tx) {
+    if(direction == s::soapysdr_tx) {
       double const held = fake().tx_gains[element] + fake().tx_gain_surplus;
       auto const floor = fake().tx_gain_floor.find(element);
       return floor != fake().tx_gain_floor.end() ? std::max(held, floor->second) : held;
@@ -650,9 +642,9 @@ public:
     return found != fake().element_gains.end() ? found->second : 0;
   }
   device::Result<void> set_gain(int direction, std::size_t channel, std::string const &element, double gain_db) override {
-    if (direction == s::soapysdr_tx) {
+    if(direction == s::soapysdr_tx) {
       auto const done = fake().tx_call("set_gain_element");
-      if (done.has_value()) {
+      if(done.has_value()) {
         fake().tx_gains[element] = gain_db;
       }
       return done;
@@ -663,16 +655,16 @@ public:
   }
   std::string get_antenna(int direction, std::size_t channel) override {
     fake().log("get_antenna", direction, channel);
-    if (direction == s::soapysdr_tx) {
+    if(direction == s::soapysdr_tx) {
       return fake().tx_antenna;
     }
     auto const answered = fake().antenna_answers.find(channel);
     return answered != fake().antenna_answers.end() ? answered->second : fake().antenna;
   }
   device::Result<void> set_antenna(int direction, std::size_t channel, std::string const &name) override {
-    if (direction == s::soapysdr_tx) {
+    if(direction == s::soapysdr_tx) {
       auto const done = fake().tx_call("set_antenna");
-      if (done.has_value()) {
+      if(done.has_value()) {
         fake().tx_antenna = name;
       }
       return done;
@@ -683,8 +675,8 @@ public:
   }
   device::Result<void *> setup_stream(int direction, std::string const &format, std::vector<std::size_t> const &channels,
                                       std::map<std::string, std::string> const &kwargs) override {
-    if (direction == s::soapysdr_tx) {
-      if (auto const done = fake().tx_call("setup_stream"); !done.has_value()) {
+    if(direction == s::soapysdr_tx) {
+      if(auto const done = fake().tx_call("setup_stream"); !done.has_value()) {
         return std::unexpected(done.error());
       }
       fake().tx_setup_kwargs = kwargs;
@@ -695,16 +687,17 @@ public:
     fake().log("setup_stream", direction);
     fake().record_setup(format, kwargs, channels);
     ++fake().setup_count;
-    if (fake().fail_setups > 0) {
+    if(fake().fail_setups > 0) {
       --fake().fail_setups;
       return std::unexpected{device::Error{.code = device::Code::device_error, .message = "setup refused", .id = ""}};
     }
-    return reinterpret_cast<void *>(&fake()); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): a non-null sentinel handle for the opaque stream pointer
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): a non-null sentinel handle for the opaque stream pointer
+    return reinterpret_cast<void *>(&fake());
   }
   device::Result<void> activate_stream(void *stream) override {
-    if (stream == &tx_handle) {
+    if(stream == &tx_handle) {
       auto const done = fake().tx_call("activate_stream");
-      if (done.has_value()) {
+      if(done.has_value()) {
         fake().tx_stream_active = true;
         fake().tx_samples.clear();
       }
@@ -716,9 +709,9 @@ public:
     return {};
   }
   device::Result<void> deactivate_stream(void *stream) override {
-    if (stream == &tx_handle) {
+    if(stream == &tx_handle) {
       auto const done = fake().tx_call("deactivate_stream");
-      if (done.has_value()) {
+      if(done.has_value()) {
         fake().tx_stream_active = false;
       }
       return done;
@@ -739,7 +732,7 @@ public:
     return stream == &tx_handle ? fake().write(buffs, num_elems, timeout_us) : -5;
   }
   void close_stream(void *stream) override {
-    if (stream == &tx_handle) {
+    if(stream == &tx_handle) {
       fake().log("close_stream", s::soapysdr_tx, 0);
       fake().tx_stream_open = false;
       fake().tx_stream_active = false;
@@ -829,7 +822,7 @@ public:
   }
   std::optional<std::string> read_setting(int direction, std::size_t channel, std::string const &key) override {
     fake().log("read_setting", direction, channel);
-    if (fake().driver_key == "PlutoSDR") {
+    if(fake().driver_key == "PlutoSDR") {
       return std::nullopt; // the module's readSetting is empty (PlutoSDR_Settings.cpp:316-321)
     }
     auto const found = fake().channel_settings.find(key);
@@ -838,16 +831,16 @@ public:
   device::Result<void> write_setting(int direction, std::size_t channel, std::string const &key, std::string const &value) override {
     fake().log("write_setting", direction, channel);
     fake().setting_writes.emplace_back(key, value);
-    if (key == "ENABLE_GFIR_LPF") {
+    if(key == "ENABLE_GFIR_LPF") {
       fake().channel_settings[key] = value;
-    } else if (key == "DISABLE_GFIR_LPF") {
+    } else if(key == "DISABLE_GFIR_LPF") {
       fake().channel_settings["ENABLE_GFIR_LPF"] = "-1";
     }
     return {};
   }
   std::optional<std::string> read_device_setting(std::string const &key) override {
     fake().log("read_device_setting", -1);
-    if (fake().driver_key == "PlutoSDR") {
+    if(fake().driver_key == "PlutoSDR") {
       return std::nullopt; // the module's readSetting is empty (PlutoSDR_Settings.cpp:316-321)
     }
     auto const found = fake().device_settings.find(key);
@@ -857,7 +850,7 @@ public:
     fake().log("write_device_setting", -1);
     fake().setting_writes.emplace_back(key, value);
     fake().device_settings[key] = value;
-    if (value == fake().refused_setting) {
+    if(value == fake().refused_setting) {
       return std::unexpected{device::Error{.code = device::Code::device_error, .message = "setting refused", .id = ""}};
     }
     return {};
@@ -892,34 +885,32 @@ public:
   }
   std::optional<std::string> iio_device_attr_read(std::string const &device, std::string const &attr) override {
     fake().log("iio_device_attr_read", -1);
-    if (!fake().iio_present) {
+    if(!fake().iio_present) {
       return std::nullopt;
     }
     auto const found = fake().iio_attrs.find(device + "." + attr);
     return found == fake().iio_attrs.end() ? std::nullopt : std::optional<std::string>{found->second};
   }
-  device::Result<void> iio_device_attr_write(std::string const &device, std::string const &attr,
-                                             std::string const &value) override {
+  device::Result<void> iio_device_attr_write(std::string const &device, std::string const &attr, std::string const &value) override {
     fake().log("iio_device_attr_write", -1);
-    if (!fake().iio_present) {
+    if(!fake().iio_present) {
       return std::unexpected{device::Error{.code = device::Code::unsupported, .message = "no libiio context", .id = ""}};
     }
     fake().iio_attrs[device + "." + attr] = value;
     return {};
   }
-  std::optional<std::string> iio_channel_attr_read(std::string const &device, std::string const &channel,
-                                                   std::string const &attr) override {
+  std::optional<std::string> iio_channel_attr_read(std::string const &device, std::string const &channel, std::string const &attr) override {
     fake().log("iio_channel_attr_read", -1);
-    if (!fake().iio_present) {
+    if(!fake().iio_present) {
       return std::nullopt;
     }
     auto const found = fake().iio_attrs.find(device + "." + channel + "." + attr);
     return found == fake().iio_attrs.end() ? std::nullopt : std::optional<std::string>{found->second};
   }
-  device::Result<void> iio_channel_attr_write(std::string const &device, std::string const &channel,
-                                              std::string const &attr, std::string const &value) override {
+  device::Result<void> iio_channel_attr_write(std::string const &device, std::string const &channel, std::string const &attr,
+                                              std::string const &value) override {
     fake().log("iio_channel_attr_write", -1);
-    if (!fake().iio_present) {
+    if(!fake().iio_present) {
       return std::unexpected{device::Error{.code = device::Code::unsupported, .message = "no libiio context", .id = ""}};
     }
     fake().iio_attrs[device + "." + channel + "." + attr] = value;
@@ -938,16 +929,14 @@ inline std::vector<std::string> &pluto_enumerated() {
 // module's find produces (device, uri, label; no serial, no name). Empty for every other driver.
 inline std::vector<std::map<std::string, std::string>> pluto_enumerate(std::string const &driver) {
   pluto_enumerated().push_back(driver);
-  if (driver != "plutosdr") {
+  if(driver != "plutosdr") {
     return {};
   }
   return {{{"device", "PlutoSDR"}, {"uri", "usb:3.45.5"}, {"label", "PlutoSDR #0 usb:3.45.5"}},
           {{"device", "PlutoSDR"}, {"uri", "ip:libre.local"}, {"label", "PlutoSDR #0 ip:libre.local"}}};
 }
 
-inline std::unique_ptr<s::Soapy> make() {
-  return std::make_unique<FakeSoapy>();
-}
+inline std::unique_ptr<s::Soapy> make() { return std::make_unique<FakeSoapy>(); }
 
 } // namespace rfbench::plugins::soapy::fake
 

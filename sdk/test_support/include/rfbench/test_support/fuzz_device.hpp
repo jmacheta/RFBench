@@ -32,8 +32,7 @@ public:
   /**
    * @param budget how long the sequence may run before every call is told to close
    */
-  explicit FuzzSink(std::chrono::steady_clock::duration budget)
-      : deadline{std::chrono::steady_clock::now() + budget} {}
+  explicit FuzzSink(std::chrono::steady_clock::duration budget) : deadline{std::chrono::steady_clock::now() + budget} {}
 
   void report(double, std::string_view) override {}
   void busy_until(std::chrono::steady_clock::time_point, std::string_view) override {}
@@ -43,7 +42,7 @@ public:
    * @return idle after a frame, close after the budget, else none
    */
   [[nodiscard]] device::StopReason stop_requested() const override {
-    if (frames > 0) {
+    if(frames > 0) {
       return device::StopReason::idle;
     }
     return std::chrono::steady_clock::now() >= deadline ? device::StopReason::close : device::StopReason::none;

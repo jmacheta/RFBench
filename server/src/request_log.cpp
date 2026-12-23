@@ -31,8 +31,7 @@ std::int64_t elapsed_ms(steady_time begin) {
 
 // The debug line of one answer: the client, the method, its id, the outcome and the time the request took.
 std::string answer_line(ClientId const &client, RequestLog const &log, std::string_view outcome) {
-  return client + " " + log.method + " " + log.id + " " + std::string{outcome} + " " + std::to_string(elapsed_ms(log.begin)) +
-         " ms";
+  return client + " " + log.method + " " + log.id + " " + std::string{outcome} + " " + std::to_string(elapsed_ms(log.begin)) + " ms";
 }
 
 // One line of a device's frame statistics for the window that just ended.
@@ -40,9 +39,8 @@ std::string statistics_line(std::string const &device_id, std::string const &add
   auto const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - stats.window_begin).count();
   auto const frames = static_cast<double>(stats.frames);
   return device_id + " " + address + ": " + one_decimal(frames / seconds) + " frames/s, interval mean " +
-         std::to_string(std::llround(stats.interval_sum_ms / frames)) + " ms max " +
-         std::to_string(std::llround(stats.interval_max_ms)) + " ms, acquire mean " +
-         std::to_string(std::llround(stats.acquire_sum_ms / frames)) + " ms";
+         std::to_string(std::llround(stats.interval_sum_ms / frames)) + " ms max " + std::to_string(std::llround(stats.interval_max_ms)) +
+         " ms, acquire mean " + std::to_string(std::llround(stats.acquire_sum_ms / frames)) + " ms";
 }
 
 } // namespace
@@ -53,10 +51,9 @@ std::shared_ptr<SendQueue> DeviceManager::Impl::queue_of(std::weak_ptr<Client> c
   return client != nullptr ? client->queue : nullptr;
 }
 
-void DeviceManager::Impl::reply(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json result,
-                                RequestLog const &log) {
+void DeviceManager::Impl::reply(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json result, RequestLog const &log) {
   auto const client = who.lock();
-  if (client == nullptr) {
+  if(client == nullptr) {
     return; // the client is gone; the answer is dropped
   }
   auto const queued = queue_answer(client->queue, client->id, id, std::move(result), log);
@@ -65,52 +62,48 @@ void DeviceManager::Impl::reply(std::weak_ptr<Client> const &who, nlohmann::json
 
 // An event to one client; nothing when it is gone.
 void DeviceManager::Impl::reply_event(std::weak_ptr<Client> const &who, nlohmann::json message) {
-  if (auto const queue = queue_of(who)) {
+  if(auto const queue = queue_of(who)) {
     queue->push_text(std::move(message));
   }
 }
 
-void DeviceManager::Impl::reply_error(std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                      std::string const &code, std::string message, std::string target,
-                                      RequestLog const &log) {
+void DeviceManager::Impl::reply_error(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &code, std::string message,
+                                      std::string target, RequestLog const &log) {
   auto const client = who.lock();
-  if (client == nullptr) {
+  if(client == nullptr) {
     return;
   }
   auto const queued = queue_error(client->queue, client->id, id, code, std::move(message), std::move(target), log);
   logging::server_log(queued.level, queued.line);
 }
 
-QueuedAnswer DeviceManager::Impl::queue_answer(std::shared_ptr<SendQueue> const &queue, ClientId const &client,
-                                               nlohmann::json const &id, nlohmann::json result, RequestLog const &log) {
-  if (queue == nullptr) {
+QueuedAnswer DeviceManager::Impl::queue_answer(std::shared_ptr<SendQueue> const &queue, ClientId const &client, nlohmann::json const &id,
+                                               nlohmann::json result, RequestLog const &log) {
+  if(queue == nullptr) {
     return {}; // the client is gone; the answer is dropped
   }
   queue->push_text(nlohmann::json{{"id", id}, {"result", std::move(result)}});
   return QueuedAnswer{.line = answer_line(client, log, "ok"), .level = device::Level::debug};
 }
 
-QueuedAnswer DeviceManager::Impl::queue_error(std::shared_ptr<SendQueue> const &queue, ClientId const &client,
-                                              nlohmann::json const &id, std::string const &code, std::string message,
-                                              std::string target, RequestLog const &log) {
-  if (queue == nullptr) {
+QueuedAnswer DeviceManager::Impl::queue_error(std::shared_ptr<SendQueue> const &queue, ClientId const &client, nlohmann::json const &id,
+                                              std::string const &code, std::string message, std::string target, RequestLog const &log) {
+  if(queue == nullptr) {
     return {}; // the client is gone; the answer is dropped
   }
-  std::string line = client + " " + log.method + " " + log.id + " " + code + " " +
-                     std::to_string(elapsed_ms(log.begin)) + " ms: " + message;
+  std::string line = client + " " + log.method + " " + log.id + " " + code + " " + std::to_string(elapsed_ms(log.begin)) + " ms: " + message;
   nlohmann::json body{{"code", code}, {"message", std::move(message)}};
-  if (!target.empty()) {
+  if(!target.empty()) {
     body["target"] = std::move(target);
   }
   queue->push_text(nlohmann::json{{"id", id}, {"error", std::move(body)}});
   return QueuedAnswer{.line = std::move(line), .level = device::Level::warning};
 }
 
-QueuedAnswer DeviceManager::Impl::refuse(std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                         std::string const &code, std::string message, RequestLog const &log,
-                                         std::string target) {
+QueuedAnswer DeviceManager::Impl::refuse(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &code, std::string message,
+                                         RequestLog const &log, std::string target) {
   auto const client = who.lock();
-  if (client == nullptr) {
+  if(client == nullptr) {
     return {};
   }
   return queue_error(client->queue, client->id, id, code, std::move(message), std::move(target), log);
@@ -118,16 +111,16 @@ QueuedAnswer DeviceManager::Impl::refuse(std::weak_ptr<Client> const &who, nlohm
 
 // Writes the line of an answer that was queued under the manager mutex.
 void DeviceManager::Impl::write_answer(QueuedAnswer const &queued) {
-  if (!queued.line.empty()) {
+  if(!queued.line.empty()) {
     logging::server_log(queued.level, queued.line);
   }
 }
 
 // Queues an event for every watcher of the entry; the mutex must be held.
 void DeviceManager::Impl::push_to_watchers(DeviceEntry const &entry, nlohmann::json const &message) {
-  for (ClientId const &watcher : entry.watchers) {
+  for(ClientId const &watcher : entry.watchers) {
     auto const found = clients.find(watcher);
-    if (found != clients.end()) {
+    if(found != clients.end()) {
       found->second->queue->push_text(message);
     }
   }
@@ -135,11 +128,11 @@ void DeviceManager::Impl::push_to_watchers(DeviceEntry const &entry, nlohmann::j
 
 // The frame statistics thread: every 10 s one line per open device that has watchers and whose window holds a frame.
 void DeviceManager::Impl::stats_loop() {
-  for (;;) {
+  for(;;) {
     {
       std::unique_lock lock{stats_mutex};
       stats_cv.wait_for(lock, stats_period, [this] { return stats_stopping; });
-      if (stats_stopping) {
+      if(stats_stopping) {
         return;
       }
     }
@@ -147,15 +140,15 @@ void DeviceManager::Impl::stats_loop() {
     {
       std::scoped_lock const lock{mutex};
       auto const now = clock.now();
-      for (auto const &[id, entry] : devices) {
-        if (entry->watchers.empty() || entry->stats.frames == 0) {
+      for(auto const &[id, entry] : devices) {
+        if(entry->watchers.empty() || entry->stats.frames == 0) {
           continue; // nothing came and nothing is expected
         }
         lines.push_back(statistics_line(entry->id, entry->address, entry->stats));
         entry->stats.new_window(now);
       }
     }
-    for (std::string const &line : lines) {
+    for(std::string const &line : lines) {
       logging::server_log(device::Level::info, line); // outside the manager mutex
     }
   }
@@ -167,7 +160,7 @@ void DeviceManager::Impl::stop_stats() {
     stats_stopping = true;
   }
   stats_cv.notify_all();
-  if (stats.joinable()) {
+  if(stats.joinable()) {
     stats.join();
   }
 }

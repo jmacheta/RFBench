@@ -26,10 +26,10 @@ struct CalibrationRun {
   std::mutex mutex;
   std::condition_variable changed; // a call of the run finished, a frame came, or one of the flags below was set
   bool cancelled = false;
-  std::string lost;                             // the device that closed itself, empty while both are there
-  std::shared_ptr<device::Frame const> frame;   // the VNA's last raw frame that has not been looked at
+  std::string lost;                              // the device that closed itself, empty while both are there
+  std::shared_ptr<device::Frame const> frame;    // the VNA's last raw frame that has not been looked at
   std::chrono::steady_clock::time_point arrived; // when `frame` came
-  std::atomic<bool> finished{false};            // its thread has left the manager alone
+  std::atomic<bool> finished{false};             // its thread has left the manager alone
 
   void cancel() {
     std::scoped_lock const lock{mutex};

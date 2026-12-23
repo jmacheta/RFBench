@@ -29,7 +29,7 @@ constexpr std::size_t const max_message_bytes = std::size_t{32} << 20U;
 struct WsClient {
   ClientId id;
   std::shared_ptr<SendQueue> queue;
-  std::string peer;           // "<address>:<port>" at connect, for the line of a client leaving
+  std::string peer;                     // "<address>:<port>" at connect, for the line of a client leaving
   struct mg_connection *conn = nullptr; // owned by civetweb; valid until the close handler returns
   std::atomic_bool stopping{false};
   std::jthread sender;
@@ -46,7 +46,7 @@ struct WsClient {
  */
 std::string peer_of(struct mg_connection *conn) {
   auto const *const info = mg_get_request_info(conn);
-  if (info == nullptr) {
+  if(info == nullptr) {
     return "unknown";
   }
   return std::string{info->remote_addr} + ":" + std::to_string(info->remote_port);
@@ -83,7 +83,7 @@ private:
 };
 
 HttpServer::Impl::~Impl() {
-  if (ctx != nullptr) {
+  if(ctx != nullptr) {
     mg_stop(ctx); // closes every connection; each close handler stops its client
     ctx = nullptr;
   }
@@ -93,7 +93,7 @@ HttpServer::Impl::~Impl() {
     std::scoped_lock const lock{mutex};
     left.assign(clients.begin(), clients.end());
   }
-  for (WsClient *client : left) {
+  for(WsClient *client : left) {
     stop_client(client);
   }
 }
@@ -135,31 +135,30 @@ void HttpServer::Impl::ws_ready(struct mg_connection *conn, void *cbdata) {
 int HttpServer::Impl::ws_data(struct mg_connection *conn, int bits, char *data, size_t data_len, void *cbdata) {
   auto *self = static_cast<Impl *>(cbdata);
   auto *client = static_cast<WsClient *>(mg_get_user_connection_data(conn));
-  if (client == nullptr) {
+  if(client == nullptr) {
     return 1;
   }
   unsigned const opcode = static_cast<unsigned>(bits) & websocket_opcode_mask;
   bool const last = (static_cast<unsigned>(bits) & websocket_fin) != 0;
   // The protocol sends only text to the server; keep the connection open for anything else, a ping between the
   // fragments of a message included.
-  if (opcode == MG_WEBSOCKET_OPCODE_TEXT) {
+  if(opcode == MG_WEBSOCKET_OPCODE_TEXT) {
     client->fragments.clear();
-  } else if (opcode != MG_WEBSOCKET_OPCODE_CONTINUATION || !client->fragmented) {
+  } else if(opcode != MG_WEBSOCKET_OPCODE_CONTINUATION || !client->fragmented) {
     return 1;
   }
-  if (data_len > max_message_bytes - client->fragments.size()) {
+  if(data_len > max_message_bytes - client->fragments.size()) {
     return 0; // closes the connection
   }
   client->fragments.append(data, data_len);
   client->fragmented = !last;
-  if (!last) {
+  if(!last) {
     return 1;
   }
   std::string const payload = std::exchange(client->fragments, {});
   auto const message = nlohmann::json::parse(payload, nullptr, false);
-  if (message.is_discarded()) {
-    client->queue->push_text({{"id", nullptr},
-                              {"error", {{"code", "bad_request"}, {"message", "the message is not valid JSON"}}}});
+  if(message.is_discarded()) {
+    client->queue->push_text({{"id", nullptr}, {"error", {{"code", "bad_request"}, {"message", "the message is not valid JSON"}}}});
     return 1;
   }
   self->manager.request(client->id, message);
@@ -169,7 +168,7 @@ int HttpServer::Impl::ws_data(struct mg_connection *conn, int bits, char *data, 
 void HttpServer::Impl::ws_close(const struct mg_connection *conn, void *cbdata) {
   auto *self = static_cast<Impl *>(cbdata);
   auto *client = static_cast<WsClient *>(mg_get_user_connection_data(conn));
-  if (client != nullptr) {
+  if(client != nullptr) {
     self->stop_client(client);
   }
 }
@@ -183,7 +182,7 @@ void HttpServer::Impl::ws_close(const struct mg_connection *conn, void *cbdata) 
 void HttpServer::Impl::stop_client(WsClient *client) {
   client->stopping.store(true);
   manager.disconnect(client->id);
-  if (client->sender.joinable()) {
+  if(client->sender.joinable()) {
     client->sender.join();
   }
   {
@@ -202,29 +201,29 @@ void HttpServer::Impl::stop_client(WsClient *client) {
  * @param client the client to send for
  */
 void HttpServer::Impl::send_messages(WsClient &client) {
-  while (!client.stopping.load(std::memory_order_acquire)) {
+  while(!client.stopping.load(std::memory_order_acquire)) {
     auto const message = client.queue->pop(std::chrono::milliseconds(100));
-    if (!message.has_value()) {
+    if(!message.has_value()) {
       // The wait ran out or the queue closed; a message pushed after the close is dropped, as the protocol says.
       continue;
     }
-    if (std::holds_alternative<EncodedFrame>(*message)) {
+    if(std::holds_alternative<EncodedFrame>(*message)) {
       auto const &frame = std::get<EncodedFrame>(*message);
-      if (std::cmp_less(mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_BINARY, frame->data(), frame->size()), frame->size())) {
+      if(std::cmp_less(mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_BINARY, frame->data(), frame->size()), frame->size())) {
         break; // the client is gone, or took only a part: nothing may follow a cut message
       }
       continue;
     }
     auto const &text_message = std::get<nlohmann::json>(*message);
     std::string const text = text_message.dump();
-    if (std::cmp_less(mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size()), text.size())) {
+    if(std::cmp_less(mg_websocket_write(client.conn, MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size()), text.size())) {
       break;
     }
   }
 }
 
-device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string const &bind, std::uint16_t port,
-                                             std::filesystem::path const &webui, std::chrono::milliseconds ping) {
+device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string const &bind, std::uint16_t port, std::filesystem::path const &webui,
+                                             std::chrono::milliseconds ping) {
   std::string const listening = bind + ":" + std::to_string(port);
   // Windows: civetweb answers 404 for every file below a short (8.3) path, so it gets the full one.
   std::error_code unresolved;
@@ -236,20 +235,31 @@ device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string
   // The pings find a client whose network went silent; without them it would hold control for hours. The request
   // timeout ends a send that makes no progress, behind which the pings of a client that stopped reading would wait.
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays): mg_start takes a null-terminated C array
-  const char *options[] = {"listening_ports", listening.c_str(), "num_threads", "8", "document_root",
-                           root.c_str(),      "enable_directory_listing", "no", "tcp_nodelay", "1",
-                           "websocket_timeout_ms", ping_ms.c_str(), "enable_websocket_ping_pong", "yes",
-                           "request_timeout_ms", "10000", nullptr};
+  char const *options[] = {"listening_ports",
+                           listening.c_str(),
+                           "num_threads",
+                           "8",
+                           "document_root",
+                           root.c_str(),
+                           "enable_directory_listing",
+                           "no",
+                           "tcp_nodelay",
+                           "1",
+                           "websocket_timeout_ms",
+                           ping_ms.c_str(),
+                           "enable_websocket_ping_pong",
+                           "yes",
+                           "request_timeout_ms",
+                           "10000",
+                           nullptr};
   mg_context *ctx = mg_start(nullptr, nullptr, options);
-  if (ctx == nullptr) {
-    return std::unexpected(
-        device::Error{.code = device::Code::io_error, .message = "civetweb could not listen on " + listening, .id = {}});
+  if(ctx == nullptr) {
+    return std::unexpected(device::Error{.code = device::Code::io_error, .message = "civetweb could not listen on " + listening, .id = {}});
   }
   std::array<mg_server_port, 1> bound{};
-  if (mg_get_server_ports(ctx, 1, bound.data()) < 1) {
+  if(mg_get_server_ports(ctx, 1, bound.data()) < 1) {
     mg_stop(ctx);
-    return std::unexpected(
-        device::Error{.code = device::Code::io_error, .message = "civetweb reports no listening port for " + listening, .id = {}});
+    return std::unexpected(device::Error{.code = device::Code::io_error, .message = "civetweb reports no listening port for " + listening, .id = {}});
   }
   auto impl = std::make_unique<Impl>(manager, ctx, static_cast<std::uint16_t>(bound[0].port));
   mg_set_websocket_handler(ctx, "/ws", nullptr, &Impl::ws_ready, &Impl::ws_data, &Impl::ws_close, impl.get());
@@ -262,8 +272,6 @@ HttpServer::HttpServer(HttpServer &&) noexcept = default;
 HttpServer &HttpServer::operator=(HttpServer &&) noexcept = default;
 HttpServer::~HttpServer() = default;
 
-std::uint16_t HttpServer::port() const {
-  return impl->port();
-}
+std::uint16_t HttpServer::port() const { return impl->port(); }
 
 } // namespace rfbench::server

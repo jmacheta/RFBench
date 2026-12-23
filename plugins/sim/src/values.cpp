@@ -52,13 +52,9 @@ constexpr std::array specs = {
     Spec{.id = "continuous", .type = Type::boolean, .shapes = false, .analyzer = true},
     Spec{.id = "tone.frequency", .type = Type::real, .shapes = false, .analyzer = true, .generator = true, .iq = true},
     Spec{.id = "tone.level", .type = Type::real, .shapes = false, .analyzer = true, .generator = true, .iq = true},
-    Spec{
-        .id = "noise_floor", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true,
-        .generator = true, .iq = true},
+    Spec{.id = "noise_floor", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true, .generator = true, .iq = true},
     Spec{.id = "max_input_level", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true},
-    Spec{
-        .id = "enbw_ratio", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true,
-        .generator = true, .iq = true},
+    Spec{.id = "enbw_ratio", .type = Type::real, .shapes = false, .read_only = true, .analyzer = true, .generator = true, .iq = true},
     Spec{.id = "generator.frequency", .type = Type::real, .generator = true},
     Spec{.id = "generator.level", .type = Type::real, .generator = true},
     Spec{.id = "generator.output", .type = Type::boolean, .generator = true},
@@ -71,38 +67,37 @@ constexpr std::array specs = {
 
 // A real as a finite double; non-finite values are rejected (a device would silently misinterpret them).
 std::optional<double> as_real(Value const &value) {
-  if (auto const *real = std::get_if<double>(&value); real != nullptr) {
-    if (std::isfinite(*real)) {
+  if(auto const *real = std::get_if<double>(&value); real != nullptr) {
+    if(std::isfinite(*real)) {
       return *real;
     }
     return std::nullopt;
   }
-  if (auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
+  if(auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
     return static_cast<double>(*integer);
   }
   return std::nullopt;
 }
 
 std::optional<std::int64_t> as_integer(Value const &value) {
-  if (auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
+  if(auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
     return *integer;
   }
-  if (auto const *real = std::get_if<double>(&value);
-      real != nullptr && std::isfinite(*real) && std::floor(*real) == *real) { // inf -> int64 is UB
+  if(auto const *real = std::get_if<double>(&value); real != nullptr && std::isfinite(*real) && std::floor(*real) == *real) { // inf -> int64 is UB
     return static_cast<std::int64_t>(*real);
   }
   return std::nullopt;
 }
 
 std::optional<bool> as_bool(Value const &value) {
-  if (auto const *boolean = std::get_if<bool>(&value); boolean != nullptr) {
+  if(auto const *boolean = std::get_if<bool>(&value); boolean != nullptr) {
     return *boolean;
   }
   return std::nullopt;
 }
 
 std::optional<std::string> as_choice(Value const &value) {
-  if (auto const *text = std::get_if<std::string>(&value); text != nullptr) {
+  if(auto const *text = std::get_if<std::string>(&value); text != nullptr) {
     return *text;
   }
   return std::nullopt;
@@ -110,13 +105,13 @@ std::optional<std::string> as_choice(Value const &value) {
 
 // Value equality; the variant's own == needs one for Table, which the SDK does not declare.
 bool value_equals(Value const &first, Value const &second) {
-  if (first.index() != second.index()) {
+  if(first.index() != second.index()) {
     return false;
   }
   return std::visit(
       [&](auto const &value) -> bool {
         using Alternative = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<Alternative, Table>) {
+        if constexpr(std::is_same_v<Alternative, Table>) {
           auto const &other = std::get<Table>(second);
           return value.columns == other.columns && value.rows == other.rows;
         } else {
@@ -127,9 +122,7 @@ bool value_equals(Value const &first, Value const &second) {
 }
 
 // The entries of one write that move the sweep window; an inverted window is coerced onto the written edge.
-bool is_window_id(std::string_view id) {
-  return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span";
-}
+bool is_window_id(std::string_view id) { return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span"; }
 
 /**
  * Returns the nearest allowed value on a log scale; the simulator coerces RBW this way.
@@ -141,11 +134,11 @@ bool is_window_id(std::string_view id) {
  */
 double nearest_on_log_scale(double wanted, std::vector<double> const &allowed) {
   double best = allowed.front();
-  if (wanted > 0) {
+  if(wanted > 0) {
     double best_distance = std::numeric_limits<double>::infinity();
-    for (double const value : allowed) {
+    for(double const value : allowed) {
       double const distance = std::abs(std::log(value) - std::log(wanted));
-      if (distance < best_distance) {
+      if(distance < best_distance) {
         best = value;
         best_distance = distance;
       }
@@ -155,10 +148,9 @@ double nearest_on_log_scale(double wanted, std::vector<double> const &allowed) {
 }
 
 IdInfo inspect(std::string_view id, Mode mode) {
-  for (Spec const &row : specs) {
-    if (row.id == id) {
-      bool const in_mode =
-          (mode == Mode::analyzer && row.analyzer) || (mode == Mode::generator && row.generator) || (mode == Mode::iq && row.iq);
+  for(Spec const &row : specs) {
+    if(row.id == id) {
+      bool const in_mode = (mode == Mode::analyzer && row.analyzer) || (mode == Mode::generator && row.generator) || (mode == Mode::iq && row.iq);
       return IdInfo{.type = row.type, .exists = in_mode, .shapes = row.shapes, .read_only = row.read_only};
     }
   }
@@ -179,20 +171,20 @@ IdInfo inspect(std::string_view id, Mode mode) {
  */
 WindowPlan plan_window(Values const &changes, double current_start, double current_stop) {
   WindowPlan plan{.start = current_start, .stop = current_stop};
-  for (auto const &[id, value] : changes) {
+  for(auto const &[id, value] : changes) {
     auto const wanted = as_real(value);
-    if (id == "sweep.span" && wanted.has_value() && *wanted < 0) {
+    if(id == "sweep.span" && wanted.has_value() && *wanted < 0) {
       plan.rejected = true; // the write inverts without a written edge entry
       continue;
     }
-    if (!is_window_id(id) || !wanted.has_value()) {
+    if(!is_window_id(id) || !wanted.has_value()) {
       continue;
     }
-    if (id == "sweep.start") {
+    if(id == "sweep.start") {
       plan.start = std::clamp(*wanted, 0.0, max_frequency_hz);
-    } else if (id == "sweep.stop") {
+    } else if(id == "sweep.stop") {
       plan.stop = std::clamp(*wanted, 0.0, max_frequency_hz);
-    } else if (id == "sweep.center") { // the center keeps the current span, clamped to the schema range
+    } else if(id == "sweep.center") { // the center keeps the current span, clamped to the schema range
       double const width = plan.stop - plan.start;
       plan.start = std::clamp(*wanted - (width / 2), 0.0, max_frequency_hz);
       plan.stop = std::clamp(*wanted + (width / 2), 0.0, max_frequency_hz);
@@ -201,14 +193,14 @@ WindowPlan plan_window(Values const &changes, double current_start, double curre
       plan.start = std::clamp(middle - (*wanted / 2), 0.0, max_frequency_hz);
       plan.stop = std::clamp(middle + (*wanted / 2), 0.0, max_frequency_hz);
     }
-    if (plan.start > plan.stop) { // only an edge entry can invert the window; it wins, the other edge moves to it
-      if (id == "sweep.start") {
+    if(plan.start > plan.stop) { // only an edge entry can invert the window; it wins, the other edge moves to it
+      if(id == "sweep.start") {
         plan.stop = plan.start;
       } else {
         plan.start = plan.stop;
       }
       plan.coerced = true;
-    } else if (id == "sweep.start" || id == "sweep.stop") {
+    } else if(id == "sweep.start" || id == "sweep.stop") {
       plan.coerced = false; // a later edge entry that lands as written ends the collapse
     }
   }

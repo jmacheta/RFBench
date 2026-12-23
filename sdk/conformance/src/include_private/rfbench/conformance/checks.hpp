@@ -84,10 +84,10 @@ inline bool close_enough(double a, double b, Tolerance const &tolerance) {
  * @return the number, or nothing when the value is not a number
  */
 inline std::optional<double> as_number(device::Value const &value) {
-  if (std::holds_alternative<double>(value)) {
+  if(std::holds_alternative<double>(value)) {
     return std::get<double>(value);
   }
-  if (std::holds_alternative<std::int64_t>(value)) {
+  if(std::holds_alternative<std::int64_t>(value)) {
     return static_cast<double>(std::get<std::int64_t>(value));
   }
   return std::nullopt;

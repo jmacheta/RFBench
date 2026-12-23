@@ -12,11 +12,11 @@
 #include <vector>
 
 #ifdef _WIN32
-#  include <windows.h>
+#include <windows.h>
 
-#  include <system_error>
+#include <system_error>
 #else
-#  include <dlfcn.h>
+#include <dlfcn.h>
 #endif
 
 namespace rfbench::plugins::rsa {
@@ -41,7 +41,7 @@ struct Resolver {
   template <class Pointer> void resolve(Pointer &slot, char const *name) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the symbols are void *
     slot = reinterpret_cast<Pointer>(find_symbol(name));
-    if (slot == nullptr && missing.empty()) {
+    if(slot == nullptr && missing.empty()) {
       missing = std::string{name} + " not found";
     }
   }
@@ -53,14 +53,15 @@ std::expected<void *, std::string> open_candidate(std::string const &path) {
   // the directory of a full path is searched too; a bare name goes through the default search order
   DWORD const flags = path.find('\\') != std::string::npos ? LOAD_WITH_ALTERED_SEARCH_PATH : 0;
   HMODULE const handle = LoadLibraryExA(path.c_str(), nullptr, flags);
-  if (handle == nullptr) {
+  if(handle == nullptr) {
     return std::unexpected{path + ": " + std::system_category().message(static_cast<int>(GetLastError()))};
   }
   return static_cast<void *>(handle);
 }
 
 void *find_function(void *handle, char const *name) {
-  return reinterpret_cast<void *>(GetProcAddress(static_cast<HMODULE>(handle), name)); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): GetProcAddress returns FARPROC
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): GetProcAddress returns FARPROC
+  return reinterpret_cast<void *>(GetProcAddress(static_cast<HMODULE>(handle), name));
 }
 #else
 void *find_function(void *handle, char const *name) {
@@ -76,7 +77,7 @@ std::expected<void *, std::string> open_candidate(std::string const &path) {
   std::ignore = dlopen("libusb-1.0.so.0", RTLD_NOW | RTLD_GLOBAL);
   std::string const cyusb = path.substr(0, path.rfind('/') + 1) + "libcyusb_shared.so";
   // NOLINTBEGIN(concurrency-mt-unsafe): the loader keeps the error text per thread
-  if (dlopen(cyusb.c_str(), RTLD_NOW | RTLD_GLOBAL) == nullptr) {
+  if(dlopen(cyusb.c_str(), RTLD_NOW | RTLD_GLOBAL) == nullptr) {
     return std::unexpected{std::string{dlerror()}};
   }
   // The sanitizer runtimes abort a process that loads a library with RTLD_DEEPBIND.
@@ -85,8 +86,9 @@ std::expected<void *, std::string> open_candidate(std::string const &path) {
 #else
   constexpr int bind_flags = RTLD_DEEPBIND;
 #endif
-  void *const handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL | bind_flags); // NOLINT(misc-const-correctness): dlsym takes void *, the pointee stays non-const
-  if (handle == nullptr) {
+  // NOLINTNEXTLINE(misc-const-correctness): dlsym takes void *, the pointee stays non-const
+  void *const handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL | bind_flags);
+  if(handle == nullptr) {
     return std::unexpected{std::string{dlerror()}};
   }
   // NOLINTEND(concurrency-mt-unsafe)
@@ -103,7 +105,7 @@ resolve_api(std::function<void *(char const *)> find_symbol) { // NOLINT(perform
 #define X(name) resolver.resolve(api.name, #name);
   RFBENCH_RSA_FUNCTIONS(X)
 #undef X
-  if (!resolver.missing.empty()) {
+  if(!resolver.missing.empty()) {
     return std::unexpected{resolver.missing};
   }
   return api;
@@ -111,26 +113,25 @@ resolve_api(std::function<void *(char const *)> find_symbol) { // NOLINT(perform
 
 device::Result<Api> load_vendor_library(std::vector<std::string> const &candidates) {
   std::string errors;
-  for (std::string const &candidate : candidates) {
+  for(std::string const &candidate : candidates) {
     auto handle = open_candidate(candidate);
-    if (handle.has_value()) {
+    if(handle.has_value()) {
       auto api = resolve_api([&](char const *name) { return find_function(*handle, name); });
-      if (api.has_value()) {
+      if(api.has_value()) {
         return api.value();
       }
       handle = std::unexpected{api.error() + " in " + candidate};
     }
     errors += (errors.empty() ? "" : "; ") + handle.error();
   }
-  return std::unexpected{device::Error{.code = device::Code::unsupported,
-                                       .message = "cannot load the Tektronix RSA API (" + errors + "): install it from tek.com",
-                                       .id = {}}};
+  return std::unexpected{device::Error{
+      .code = device::Code::unsupported, .message = "cannot load the Tektronix RSA API (" + errors + "): install it from tek.com", .id = {}}};
 }
 
 // ---- vendor statuses ----
 
 Kind classify(int status) {
-  switch (status) {
+  switch(status) {
   case v::errorNotConnected:
   case v::errorDisconnectedDeviceRemoved:
   case v::errorDisconnectedDeviceNodeChangedAndRemoved:
@@ -160,12 +161,10 @@ Kind classify(int status) {
 }
 
 // A status that ends a write with an Error instead of rejecting entries.
-bool ends_write(Kind kind) {
-  return kind == Kind::disconnected || kind == Kind::unsupported || kind == Kind::timeout || kind == Kind::transfer;
-}
+bool ends_write(Kind kind) { return kind == Kind::disconnected || kind == Kind::unsupported || kind == Kind::timeout || kind == Kind::transfer; }
 
 Code code_of(Kind kind) {
-  switch (kind) {
+  switch(kind) {
   case Kind::disconnected:
     return Code::disconnected;
   case Kind::unsupported:
@@ -192,7 +191,7 @@ Error status_error(Api const &api, std::string_view function, int status, Id id)
 
 // The error of one vendor call: nothing when the status was noError.
 Result<void> RsaDevice::check(std::string_view function, int status, Id const &id) const {
-  if (status == v::noError) {
+  if(status == v::noError) {
     return {};
   }
   return std::unexpected{status_error(api, function, status, id)};

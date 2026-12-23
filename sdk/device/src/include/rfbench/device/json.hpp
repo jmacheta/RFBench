@@ -1,8 +1,8 @@
 #ifndef RFBENCH_DEVICE_JSON_HPP
 #define RFBENCH_DEVICE_JSON_HPP
 
-#include <nlohmann/json.hpp>
 #include <chrono>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <utility>

@@ -39,7 +39,7 @@ public:
     {
       std::scoped_lock const lock{mutex};
       std::size_t const count = samples_of(*block.frame);
-      if (!waiting.empty() && samples + count > max_samples) {
+      if(!waiting.empty() && samples + count > max_samples) {
         waiting.clear();
         samples = 0;
         lost = true;
@@ -53,7 +53,7 @@ public:
   // Waits for a block; nullopt once a stop is requested.
   std::optional<Popped> pop(std::stop_token const &stop) {
     std::unique_lock lock{mutex};
-    if (!ready.wait(lock, stop, [this] { return !waiting.empty(); }) || stop.stop_requested()) {
+    if(!ready.wait(lock, stop, [this] { return !waiting.empty(); }) || stop.stop_requested()) {
       return std::nullopt;
     }
     Popped popped{.block = std::move(waiting.front()), .lost = std::exchange(lost, false)};
@@ -65,7 +65,7 @@ public:
 private:
   static std::size_t samples_of(device::Frame const &frame) {
     std::size_t count = 0;
-    for (auto const &channel : frame.channels) {
+    for(auto const &channel : frame.channels) {
       count += std::visit([](auto const &data) { return data.size(); }, channel.data);
     }
     return count;

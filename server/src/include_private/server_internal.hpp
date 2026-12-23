@@ -24,14 +24,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include "../calibration.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/device/runner.hpp"
 #include "rfbench/measure/measure.hpp"
-#include "rfbench/transport/usb_serial.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/logging.hpp"
-#include "../calibration.hpp"
+#include "rfbench/transport/usb_serial.hpp"
 
 // The server core's internal interface: the DeviceManager::Impl class, the structs and helpers more than one source
 // file shares, and the constants; everything else stays file-local. The sources are split by concern:
@@ -54,7 +54,7 @@ using steady_time = std::chrono::steady_clock::time_point;
 
 // The name of a Level as the device.log event spells it.
 inline std::string level_name(device::Level level) {
-  switch (level) {
+  switch(level) {
   case device::Level::trace:
     return "trace";
   case device::Level::debug:
@@ -74,15 +74,15 @@ inline std::string level_name(device::Level level) {
 inline std::filesystem::path user_data_directory(std::string_view name) {
   char const *const xdg = std::getenv("XDG_DATA_HOME");
   std::filesystem::path base;
-  if (xdg != nullptr && *xdg != '\0') {
+  if(xdg != nullptr && *xdg != '\0') {
     base = xdg;
   }
 #ifdef _WIN32
-  else if (wchar_t const *const local = _wgetenv(L"LOCALAPPDATA"); local != nullptr) {
+  else if(wchar_t const *const local = _wgetenv(L"LOCALAPPDATA"); local != nullptr) {
     base = local;
   }
 #else
-  else if (char const *const home = std::getenv("HOME"); home != nullptr) {
+  else if(char const *const home = std::getenv("HOME"); home != nullptr) {
     base = std::filesystem::path{home} / ".local" / "share";
   }
 #endif
@@ -107,20 +107,20 @@ struct RequestLog {
 
 // One answer queued under the manager mutex, with the line its log gets once the mutex is released.
 struct QueuedAnswer {
-  std::string line;                            // empty when nothing was answered
-  device::Level level = device::Level::debug;  // warning for a refusal
+  std::string line;                           // empty when nothing was answered
+  device::Level level = device::Level::debug; // warning for a refusal
 };
 
 // The frame statistics of one device for the window that has not been logged yet.
 struct FrameStats {
-  steady_time window_begin{};         // when the window started, with the first watcher
-  std::uint64_t frames = 0;           // frames since then
-  double interval_sum_ms = 0;         // sum of the times between two frames
-  double interval_max_ms = 0;         // the longest of them
-  double acquire_sum_ms = 0;          // sum of the times from the start of an acquire to a frame
-  steady_time last_frame{};           // when the last frame came
+  steady_time window_begin{}; // when the window started, with the first watcher
+  std::uint64_t frames = 0;   // frames since then
+  double interval_sum_ms = 0; // sum of the times between two frames
+  double interval_max_ms = 0; // the longest of them
+  double acquire_sum_ms = 0;  // sum of the times from the start of an acquire to a frame
+  steady_time last_frame{};   // when the last frame came
   bool has_last_frame = false;
-  steady_time acquire_begin{};        // when the running acquire began
+  steady_time acquire_begin{}; // when the running acquire began
 
   // Starts a new window at a moment; the acquire that is running keeps its start.
   void new_window(steady_time now) {
@@ -188,14 +188,10 @@ public:
     void schema(device::Schema schema, device::Values values, std::uint64_t settings_sequence) override {
       manager.on_schema(entry, std::move(schema), values, settings_sequence);
     }
-    void values(device::Values values, std::uint64_t settings_sequence) override {
-      manager.on_values(entry, values, settings_sequence);
-    }
+    void values(device::Values values, std::uint64_t settings_sequence) override { manager.on_values(entry, values, settings_sequence); }
     void frame(std::shared_ptr<device::Frame const> frame) override { manager.on_frame(entry, std::move(frame)); }
     void acquire_started() override { manager.on_acquire_started(entry); }
-    void busy(std::optional<steady_time> until, std::string note) override {
-      manager.on_busy(entry, until, std::move(note));
-    }
+    void busy(std::optional<steady_time> until, std::string note) override { manager.on_busy(entry, until, std::move(note)); }
     void unresponsive(std::optional<steady_time> since) override { manager.on_unresponsive(entry, since); }
     void progress(device::OperationId operation, double fraction, std::string note) override {
       manager.on_progress(entry, operation, fraction, std::move(note));
@@ -211,11 +207,11 @@ public:
   class PluginHost final : public device::Host {
   public:
     PluginHost(Impl &manager, std::weak_ptr<DeviceEntry> entry, std::string plugin, std::weak_ptr<Client> client)
-      : manager(manager), entry(std::move(entry)), plugin(std::move(plugin)), opening(std::move(client)) {}
+        : manager(manager), entry(std::move(entry)), plugin(std::move(plugin)), opening(std::move(client)) {}
 
     void log(device::Level level, std::string message) override {
       logging::plugin_log(plugin, level, message); // the logger writes outside the manager mutex
-      if (level == device::Level::trace) {
+      if(level == device::Level::trace) {
         return; // device traffic stays in the server log; the clients get debug and above
       }
       manager.send_log(entry.lock(), level_name(level), std::move(message), opening);
@@ -246,7 +242,7 @@ public:
 
   // One open device: its runner, its events, its watchers, its controller and its cache.
   struct DeviceEntry {
-    std::string id;     // <plugin>_<serial> or <plugin>_<n>
+    std::string id; // <plugin>_<serial> or <plugin>_<n>
     std::string address;
     std::string plugin;
     std::string label;
@@ -260,9 +256,9 @@ public:
     FrameStats stats;
     std::vector<OpenWaiter> opening;
     std::shared_ptr<device::PluginLibrary> library;
-    bool dead = false; // the device closed itself; no request joins it any more
-    bool closing = false; // device.close took it; it keeps its id and address until the runner has closed
-    std::shared_ptr<CalibrationRun> calibrating; // the calibration that uses the device; nobody else writes to it
+    bool dead = false;                              // the device closed itself; no request joins it any more
+    bool closing = false;                           // device.close took it; it keeps its id and address until the runner has closed
+    std::shared_ptr<CalibrationRun> calibrating;    // the calibration that uses the device; nobody else writes to it
     std::unique_ptr<ActiveCalibration> calibration; // the correction of a VNA's frames
     // Opens that arrived while it was closing; they run once it has left the table.
     std::vector<std::function<void()>> after_close;
@@ -285,15 +281,11 @@ public:
     OpenProgress(Impl &manager, std::shared_ptr<DeviceEntry> entry) : manager(manager), entry(std::move(entry)) {}
 
     void report(double fraction, std::string_view note) override {
-      manager.send_opening(entry,
-                           {{"fraction", manager.fraction_json(fraction)}, {"until", nlohmann::json{}}},
-                           std::string{note});
+      manager.send_opening(entry, {{"fraction", manager.fraction_json(fraction)}, {"until", nlohmann::json{}}}, std::string{note});
     }
 
     void busy_until(steady_time expected_end, std::string_view note) override {
-      manager.send_opening(entry,
-                           {{"fraction", nlohmann::json{}}, {"until", manager.until_json(expected_end)}},
-                           std::string{note});
+      manager.send_opening(entry, {{"fraction", nlohmann::json{}}, {"until", manager.until_json(expected_end)}}, std::string{note});
     }
 
     void not_busy() override {}
@@ -327,11 +319,11 @@ public:
 
   std::mutex mutex;
   std::map<ClientId, std::shared_ptr<Client>> clients;
-  std::map<std::string, std::shared_ptr<DeviceEntry>> devices;    // device id -> entry
-  std::map<std::string, std::weak_ptr<DeviceEntry>> by_address;   // address -> entry, open or being opened
-  std::map<std::string, device::Found> discovered;                // address -> what discovery said last, kept for the run
-  std::set<std::string> probed;                                   // addresses the open asked its plugin's discovery about
-  std::map<std::string, std::string> address_ids;                 // address -> the id a device without serial got
+  std::map<std::string, std::shared_ptr<DeviceEntry>> devices;  // device id -> entry
+  std::map<std::string, std::weak_ptr<DeviceEntry>> by_address; // address -> entry, open or being opened
+  std::map<std::string, device::Found> discovered;              // address -> what discovery said last, kept for the run
+  std::set<std::string> probed;                                 // addresses the open asked its plugin's discovery about
+  std::map<std::string, std::string> address_ids;               // address -> the id a device without serial got
   // Keyed by the operation's protocol id (oN), set before run(), so the done callback can always find and erase it.
   std::map<std::string, std::shared_ptr<Operation>> operations;
   std::uint64_t next_client = 1;
@@ -370,27 +362,24 @@ public:
   [[nodiscard]] ClientId connect();
   [[nodiscard]] std::shared_ptr<SendQueue> queue(ClientId const &client);
   void request(ClientId const &client, nlohmann::json const &message);
-  void dispatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                std::string const &method, nlohmann::json const &params, RequestLog const &log);
-  void do_hello(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
+  void dispatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                 nlohmann::json const &params, RequestLog const &log);
+  void do_hello(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params,
+                RequestLog const &log);
   void disconnect(ClientId const &client);
 
   // The answering and the logging of requests, and the frame statistics thread (request_log.cpp).
   [[nodiscard]] static std::shared_ptr<SendQueue> queue_of(std::weak_ptr<Client> const &who);
-  static void reply(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json result,
-                    RequestLog const &log);
+  static void reply(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json result, RequestLog const &log);
   static void reply_event(std::weak_ptr<Client> const &who, nlohmann::json message);
-  static void reply_error(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &code,
-                          std::string message, std::string target, RequestLog const &log);
-  [[nodiscard]] static QueuedAnswer queue_answer(std::shared_ptr<SendQueue> const &queue, ClientId const &client,
-                                                 nlohmann::json const &id, nlohmann::json result, RequestLog const &log);
-  [[nodiscard]] static QueuedAnswer queue_error(std::shared_ptr<SendQueue> const &queue, ClientId const &client,
-                                                nlohmann::json const &id, std::string const &code, std::string message,
-                                                std::string target, RequestLog const &log);
-  [[nodiscard]] static QueuedAnswer refuse(std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                           std::string const &code, std::string message, RequestLog const &log,
-                                           std::string target = "");
+  static void reply_error(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &code, std::string message,
+                          std::string target, RequestLog const &log);
+  [[nodiscard]] static QueuedAnswer queue_answer(std::shared_ptr<SendQueue> const &queue, ClientId const &client, nlohmann::json const &id,
+                                                 nlohmann::json result, RequestLog const &log);
+  [[nodiscard]] static QueuedAnswer queue_error(std::shared_ptr<SendQueue> const &queue, ClientId const &client, nlohmann::json const &id,
+                                                std::string const &code, std::string message, std::string target, RequestLog const &log);
+  [[nodiscard]] static QueuedAnswer refuse(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &code, std::string message,
+                                           RequestLog const &log, std::string target = "");
   static void write_answer(QueuedAnswer const &queued);
   void push_to_watchers(DeviceEntry const &entry, nlohmann::json const &message);
   void stats_loop();
@@ -400,8 +389,8 @@ public:
   void do_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log);
   void discover_round(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log);
   [[nodiscard]] static auto listing_key(std::string const &address, std::string const &label);
-  void finish_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                       std::shared_ptr<std::vector<device::Found>> const &found, RequestLog const &log);
+  void finish_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::shared_ptr<std::vector<device::Found>> const &found,
+                       RequestLog const &log);
   [[nodiscard]] device::Found const *discovered_of(std::string const &address);
   [[nodiscard]] device::DiscoveryContext discovery_context(std::vector<std::string> configured_addresses);
   void probe_serial(std::string const &address, std::shared_ptr<device::PluginLibrary> const &library);
@@ -412,36 +401,29 @@ public:
   void send_log(std::shared_ptr<DeviceEntry> const &entry, std::string level, std::string message,
                 std::optional<std::weak_ptr<Client>> const &opening);
   [[nodiscard]] std::shared_ptr<std::mutex> open_mutex(std::string const &plugin);
-  [[nodiscard]] std::string next_device_id(std::string const &plugin, std::string const &serial,
-                                           std::string const &address);
-  [[nodiscard]] static QueuedAnswer answer_open(std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                                DeviceEntry &entry, RequestLog const &log);
-  std::shared_ptr<DeviceEntry> start_open(std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                          std::string const &address,
-                                          std::shared_ptr<device::PluginLibrary> const &library,
-                                          std::string const &plugin, RequestLog const &log);
-  void do_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &address,
-               RequestLog const &log);
+  [[nodiscard]] std::string next_device_id(std::string const &plugin, std::string const &serial, std::string const &address);
+  [[nodiscard]] static QueuedAnswer answer_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, DeviceEntry &entry,
+                                                RequestLog const &log);
+  std::shared_ptr<DeviceEntry> start_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &address,
+                                          std::shared_ptr<device::PluginLibrary> const &library, std::string const &plugin, RequestLog const &log);
+  void do_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &address, RequestLog const &log);
   void run_open(std::shared_ptr<DeviceEntry> const &entry);
   void finish_close(std::shared_ptr<DeviceEntry> const &entry);
   void fail_open(std::shared_ptr<DeviceEntry> const &entry, device::Error const &error);
-  void do_close(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
-                RequestLog const &log);
-  void do_take_control(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                       std::string const &device_id, RequestLog const &log);
-  void do_release_control(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                          std::string const &device_id, RequestLog const &log);
+  void do_close(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id, RequestLog const &log);
+  void do_take_control(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
+                       RequestLog const &log);
+  void do_release_control(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
+                          RequestLog const &log);
   void on_closed(DeviceEntry &entry, std::optional<device::Error> reason);
 
   // Watch and the frame fan-out, and the runner's data events (watch.cpp).
-  [[nodiscard]] static std::map<device::Id, std::string> watch_modes(DeviceEntry const &entry,
-                                                                     nlohmann::json const &params, std::string &why);
-  void do_watch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
-  void do_unwatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                  std::string const &device_id, RequestLog const &log);
-  [[nodiscard]] static nlohmann::json values_event(DeviceEntry const &entry, device::Values const &values,
-                                                   std::uint64_t sequence);
+  [[nodiscard]] static std::map<device::Id, std::string> watch_modes(DeviceEntry const &entry, nlohmann::json const &params, std::string &why);
+  void do_watch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
+                nlohmann::json const &params, RequestLog const &log);
+  void do_unwatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
+                  RequestLog const &log);
+  [[nodiscard]] static nlohmann::json values_event(DeviceEntry const &entry, device::Values const &values, std::uint64_t sequence);
   static void merge_values(Cache &cache, device::Values const &values, std::uint64_t sequence);
   [[nodiscard]] static nlohmann::json fraction_json(double fraction);
   [[nodiscard]] nlohmann::json until_json(std::optional<steady_time> until) const;
@@ -454,41 +436,35 @@ public:
   void on_progress(DeviceEntry &entry, device::OperationId operation, double fraction, std::string note);
 
   // The computed spectra of IQ streams (spectrum.cpp).
-  void feed_spectra(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame,
-                    std::vector<std::shared_ptr<SpectrumJob>> &retired);
+  void feed_spectra(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame, std::vector<std::shared_ptr<SpectrumJob>> &retired);
   void run_spectrum(std::stop_token const &stop, DeviceEntry &entry, SpectrumJob &job);
   void deliver_spectrum(DeviceEntry &entry, SpectrumJob const &job, std::shared_ptr<device::Frame const> const &frame);
 
   // Layer 2: measure.set, measure.reset and the memory methods, and the processed frames (measure_requests.cpp).
-  void do_measure(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                  std::string const &method, std::string const &device_id, nlohmann::json const &params,
-                  RequestLog const &log);
+  void do_measure(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
+                  std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
   static void drop_measures(DeviceEntry &entry, ClientId const &client);
-  [[nodiscard]] static EncodedFrame measured_frame(DeviceEntry &entry, ClientId const &client,
-                                                   std::shared_ptr<device::Frame const> const &frame,
+  [[nodiscard]] static EncodedFrame measured_frame(DeviceEntry &entry, ClientId const &client, std::shared_ptr<device::Frame const> const &frame,
                                                    measure::Memory &memory, nlohmann::json const &input_extra);
   // The stop on fail of one stream: the write of the continuous parameter.
   static void stop_continuous_run(DeviceEntry &entry, std::string const &stream, std::string const &reason);
 
   // The reads, writes, actions and cancels that reach the device (write_action.cpp).
-  void do_read(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
-               nlohmann::json const &params, RequestLog const &log);
-  void do_write(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
-                nlohmann::json const &params, RequestLog const &log);
-  void do_run(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-              std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
-  void do_cancel(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params,
-                 RequestLog const &log);
+  void do_read(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id, nlohmann::json const &params,
+               RequestLog const &log);
+  void do_write(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id, nlohmann::json const &params,
+                RequestLog const &log);
+  void do_run(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
+              nlohmann::json const &params, RequestLog const &log);
+  void do_cancel(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params, RequestLog const &log);
 
   // Calibration with an electronic module and the correction of the frames (calibration.cpp). The mutex is held for
   // label_calibration, publish_calibration and calibrate_frame.
-  void do_calibration(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                      std::string const &method, std::string const &device_id, nlohmann::json const &params,
-                      RequestLog const &log);
+  void do_calibration(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
+                      std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
   static void label_calibration(DeviceEntry &entry, device::Values &values, bool announce = false);
   void publish_calibration(DeviceEntry &entry);
-  [[nodiscard]] static std::shared_ptr<device::Frame const>
-  calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
+  [[nodiscard]] static std::shared_ptr<device::Frame const> calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);
   void stop_calibrations();
 
   class Sequence; // the thread of one calibration or port detection

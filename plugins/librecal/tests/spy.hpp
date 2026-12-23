@@ -21,7 +21,7 @@ public:
 
   transport::Result<void> write(std::string_view data) override {
     std::string_view command = data;
-    while (command.ends_with('\n') || command.ends_with('\r')) {
+    while(command.ends_with('\n') || command.ends_with('\r')) {
       command.remove_suffix(1);
     }
     sent->emplace_back(command);

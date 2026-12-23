@@ -23,26 +23,26 @@ Error stopped() { return Error{.code = Code::cancelled, .message = "librevna: st
 
 // Grows the cycle's per-point arrays to `size`; the frequencies and times of a point that has not arrived are NaN.
 void grow_cycle(Cycle &cycle, std::size_t size) {
-  if (cycle.counts.size() < size) {
+  if(cycle.counts.size() < size) {
     cycle.counts.resize(size, 0);
   }
-  if (cycle.level_sums.size() < size) {
+  if(cycle.level_sums.size() < size) {
     cycle.level_sums.resize(size, 0);
   }
-  if (cycle.level2_sums.size() < size) {
+  if(cycle.level2_sums.size() < size) {
     cycle.level2_sums.resize(size, 0);
   }
-  if (cycle.power_dbm.size() < size) {
+  if(cycle.power_dbm.size() < size) {
     cycle.power_dbm.resize(size, nan());
   }
-  if (cycle.frequencies.size() < size) {
+  if(cycle.frequencies.size() < size) {
     cycle.frequencies.resize(size, nan());
   }
-  if (cycle.times_us.size() < size) {
+  if(cycle.times_us.size() < size) {
     cycle.times_us.resize(size, nan());
   }
-  for (auto &channel : cycle.sums) {
-    if (channel.size() < size) {
+  for(auto &channel : cycle.sums) {
+    if(channel.size() < size) {
       channel.resize(size, {0.0, 0.0});
     }
   }
@@ -51,90 +51,88 @@ void grow_cycle(Cycle &cycle, std::size_t size) {
 } // namespace
 
 void LibreVnaDevice::accumulate_datapoint(VnaDatapoint const &point, Cycle &cycle) {
-  if (cycle.passes >= cycle.settings.average_count) {
+  if(cycle.passes >= cycle.settings.average_count) {
     return; // the mean is over the cycle's passes; passes beyond it do not join
   }
-  if (!std::cmp_less(point.point_num, cycle.points)) {
+  if(!std::cmp_less(point.point_num, cycle.points)) {
     cycle.lost = true;
     return;
   }
   auto const index = static_cast<std::size_t>(point.point_num);
-  if (point.point_num != cycle.next_point) {
+  if(point.point_num != cycle.next_point) {
     cycle.lost = true;
   }
   cycle.next_point = static_cast<std::uint16_t>(point.point_num + 1);
-  if (cycle.sums.empty()) {
+  if(cycle.sums.empty()) {
     cycle.sums.resize(cycle.channels.size());
   }
   grow_cycle(cycle, index + 1);
   cycle.counts.at(index) += 1;
   cycle.frequencies.at(index) = static_cast<double>(point.frequency_or_us);
   cycle.power_dbm.at(index) = static_cast<double>(point.cdbm) / 100.0; // the excitation the firmware reports per point
-  if (cycle.zero_span) {
+  if(cycle.zero_span) {
     cycle.times_us.at(index) = static_cast<double>(point.frequency_or_us);
   }
   auto const values = sparameters_of(point, excited_ports(cycle.settings.sparameters));
-  for (std::size_t channel = 0; channel < cycle.sums.size(); ++channel) {
+  for(std::size_t channel = 0; channel < cycle.sums.size(); ++channel) {
     cycle.sums.at(channel).at(index) += values.at(channel);
   }
-  if (point.point_num + 1 == cycle.points) {
+  if(point.point_num + 1 == cycle.points) {
     cycle.passes += 1;
     cycle.next_point = 0;
   }
 }
 
 void LibreVnaDevice::accumulate_result(SpectrumAnalyzerPoint const &point, Cycle &cycle) {
-  if (cycle.passes >= cycle.settings.average_count) {
+  if(cycle.passes >= cycle.settings.average_count) {
     return;
   }
-  if (!std::cmp_less(point.point_num, cycle.points)) {
+  if(!std::cmp_less(point.point_num, cycle.points)) {
     cycle.lost = true;
     return;
   }
   auto const index = static_cast<std::size_t>(point.point_num);
-  if (point.point_num != cycle.next_point) {
+  if(point.point_num != cycle.next_point) {
     cycle.lost = true;
   }
   cycle.next_point = static_cast<std::uint16_t>(point.point_num + 1);
   grow_cycle(cycle, index + 1);
   cycle.counts.at(index) += 1;
   cycle.frequencies.at(index) = static_cast<double>(point.frequency_or_us);
-  if (cycle.zero_span) {
+  if(cycle.zero_span) {
     cycle.times_us.at(index) = static_cast<double>(point.frequency_or_us);
   }
   cycle.level_sums.at(index) += point.levels.at(0);  // port 1, linear, the device's receiver correction applied
   cycle.level2_sums.at(index) += point.levels.at(1); // port 2, trace[2]
-  if (point.point_num + 1 == cycle.points) {
+  if(point.point_num + 1 == cycle.points) {
     cycle.passes += 1;
     cycle.next_point = 0;
   }
 }
 
-bool LibreVnaDevice::acquisition_limit_reached() const {
-  return continuous && acquisition_limit > 0 && frames_delivered >= acquisition_limit;
-}
+bool LibreVnaDevice::acquisition_limit_reached() const { return continuous && acquisition_limit > 0 && frames_delivered >= acquisition_limit; }
 
 Result<bool> LibreVnaDevice::begin_cycle(device::Sink &sink) {
-  if ((!continuous && !armed) || acquisition_limit_reached()) {
+  if((!continuous && !armed) || acquisition_limit_reached()) {
     // Nothing starts a cycle: no arm, or the limit is reached — the device is idle by then (the cycle ended with
     // SetIdle) and acquire does its read passes; a write of the limit or `continuous`, a mode switch or an arm starts
     // the count over.
-    if (auto const done = read_pass(sink); !done.has_value()) {
+    if(auto const done = read_pass(sink); !done.has_value()) {
       return std::unexpected{done.error()};
     }
     return false;
   }
-  if (auto const done = start_cycle(sink); !done.has_value()) {
+  if(auto const done = start_cycle(sink); !done.has_value()) {
     return std::unexpected{done.error()};
   }
   return true;
 }
 
 Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
-  if (pending.has_value() || sweeping) {
+  if(pending.has_value() || sweeping) {
     // A sweep a session left running is dropped, the stale datapoints are discarded.
     link->discard_input();
-    if (auto const done = set_idle(); !done.has_value()) {
+    if(auto const done = set_idle(); !done.has_value()) {
       pending.reset();
       sweeping = false;
       return done;
@@ -152,7 +150,7 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   cycle.sequence = settings_sequence;
   cycle.settings = active();
   cycle.provenance = provenance_now();
-  if (mode == Mode::vna) {
+  if(mode == Mode::vna) {
     cycle.channels = sparameter_channels(cycle.settings.sparameters);
   } else {
     cycle.channels = cycle.settings.port2_trace ? std::vector<std::string>{"trace[1]", "trace[2]"} : std::vector<std::string>{"trace[1]"};
@@ -163,7 +161,7 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
                                                : cycle.settings.start_hz == cycle.settings.stop_hz;
   cycle.points = cycle.settings.points;
   pending = std::move(cycle); // before the settings packet: its own datapoints join it
-  if (auto const done = command(sweep_packet(), &sink); !done.has_value()) {
+  if(auto const done = command(sweep_packet(), &sink); !done.has_value()) {
     pending.reset();
     return done;
   }
@@ -181,30 +179,30 @@ void LibreVnaDevice::report_progress(Cycle const &cycle, device::Sink &sink) {
 }
 
 Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
-  while (pending.has_value()) {
-    if (pending->passes >= pending->settings.average_count) {
+  while(pending.has_value()) {
+    if(pending->passes >= pending->settings.average_count) {
       return true; // the cycle's passes are all in
     }
-    if (sink.stop_requested() != StopReason::none) {
+    if(sink.stop_requested() != StopReason::none) {
       return false; // the caller's stop switch handles it; the cycle stays pending
     }
     auto const received = link->receive(link_slice);
     auto const now = steady_now();
-    if (!received.has_value()) {
+    if(!received.has_value()) {
       pending.reset();
       sweeping = false;
       return std::unexpected{received.error()};
     }
-    if (now - pending->last_progress >= progress_interval) {
+    if(now - pending->last_progress >= progress_interval) {
       pending->last_progress = now;
       report_progress(pending.value(), sink);
     }
-    if (received->has_value()) {
+    if(received->has_value()) {
       pending->last_packet = now;
       handle_packet(received->value(), &sink);
       continue;
     }
-    if (now - pending->last_packet >= options.stall_limit) {
+    if(now - pending->last_packet >= options.stall_limit) {
       std::ignore = set_idle(); // best effort
       pending.reset();
       sweeping = false;
@@ -215,14 +213,14 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
 }
 
 Result<void> LibreVnaDevice::finish_cycle(device::Sink &sink) {
-  if (!pending.has_value()) {
+  if(!pending.has_value()) {
     return {}; // wait_for_cycle delivers true only with a cycle in; the guard keeps the access checked
   }
   Cycle const cycle = std::move(pending.value());
   pending.reset();
   sweeping = false;
   armed = false;
-  if (auto const done = set_idle(); !done.has_value()) {
+  if(auto const done = set_idle(); !done.has_value()) {
     // The device goes idle, the stimulus off; set_idle does not ask the caller's stop.
     return done;
   }
@@ -233,16 +231,15 @@ Result<void> LibreVnaDevice::finish_cycle(device::Sink &sink) {
 
 Result<void> LibreVnaDevice::read_pass(device::Sink &sink) {
   auto const deadline = steady_now() + read_pass_limit;
-  while (steady_now() < deadline) {
-    if (sink.stop_requested() != StopReason::none) {
+  while(steady_now() < deadline) {
+    if(sink.stop_requested() != StopReason::none) {
       return {};
     }
-    auto const received =
-        link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - steady_now())));
-    if (!received.has_value()) {
+    auto const received = link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - steady_now())));
+    if(!received.has_value()) {
       return std::unexpected{received.error()};
     }
-    if (received->has_value()) {
+    if(received->has_value()) {
       handle_packet(received->value(), &sink);
     }
   }
@@ -264,26 +261,26 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
   powers.resize(size, nan());
   // A power sweep's axis is the per-point excitation in dBm; a log sweep's frequencies do not lie on a grid, so
   // frequency_axis carries them as the device's list.
-  if (cycle.zero_span) {
+  if(cycle.zero_span) {
     frame.x = time_axis(times);
-  } else if (cycle.settings.power_sweep) {
+  } else if(cycle.settings.power_sweep) {
     frame.x = power_axis(powers);
   } else {
     frame.x = frequency_axis(frequencies);
   }
   std::vector<std::uint32_t> counts = cycle.counts;
   counts.resize(size, 0);
-  if (mode == Mode::vna) {
+  if(mode == Mode::vna) {
     std::vector<std::vector<std::complex<double>>> sums = cycle.sums;
     sums.resize(cycle.channels.size());
-    for (auto &channel : sums) {
+    for(auto &channel : sums) {
       channel.resize(size, {0.0, 0.0});
     }
     auto const means = mean_complex(sums, counts);
-    for (std::size_t index = 0; index < cycle.channels.size(); ++index) {
+    for(std::size_t index = 0; index < cycle.channels.size(); ++index) {
       std::vector<std::complex<float>> data;
       data.reserve(size);
-      for (std::complex<double> const &value : means.at(index)) {
+      for(std::complex<double> const &value : means.at(index)) {
         data.emplace_back(static_cast<float>(std::real(value)), static_cast<float>(std::imag(value)));
       }
       frame.channels.push_back(Channel{.id = cycle.channels.at(index), .unit = "", .data = std::move(data)});
@@ -295,18 +292,18 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
     apply_trace_hold(cycle.settings.trace_mode, means, trace_hold); // the hold lives on the linear levels
     std::vector<float> levels;
     levels.reserve(trace_hold.size());
-    for (float const &held : trace_hold) {
+    for(float const &held : trace_hold) {
       levels.push_back(to_dbm(held));
     }
     frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(levels)});
-    if (cycle.settings.port2_trace) {
+    if(cycle.settings.port2_trace) {
       // `trace[2]` is written fresh: the plugin's hold modes apply to trace[1] only.
       std::vector<double> level2_sums = cycle.level2_sums;
       level2_sums.resize(size, 0);
       auto const means2 = mean_per_point(level2_sums, counts);
       std::vector<float> levels2;
       levels2.reserve(size);
-      for (double const &mean : means2) {
+      for(double const &mean : means2) {
         levels2.push_back(to_dbm(static_cast<float>(mean)));
       }
       frame.channels.push_back(Channel{.id = "trace[2]", .unit = "dBm", .data = std::move(levels2)});
@@ -324,8 +321,8 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
 
 Result<void> LibreVnaDevice::acquire(device::Sink &sink) {
   Current const guard{*this, &sink};
-  while (true) {
-    switch (sink.stop_requested()) {
+  while(true) {
+    switch(sink.stop_requested()) {
     case StopReason::close:
     case StopReason::cancel:
       pending.reset();
@@ -334,8 +331,8 @@ Result<void> LibreVnaDevice::acquire(device::Sink &sink) {
     case StopReason::pause:
       return {};
     case StopReason::idle:
-      if (pending.has_value() || sweeping) {
-        if (auto const done = set_idle(); !done.has_value()) {
+      if(pending.has_value() || sweeping) {
+        if(auto const done = set_idle(); !done.has_value()) {
           return done;
         }
         pending.reset();
@@ -345,26 +342,26 @@ Result<void> LibreVnaDevice::acquire(device::Sink &sink) {
     case StopReason::none:
       break;
     }
-    if (mode == Mode::gen) {
+    if(mode == Mode::gen) {
       return read_pass(sink); // the generator mode delivers no frames
     }
-    if (!pending.has_value()) {
+    if(!pending.has_value()) {
       auto const begun = begin_cycle(sink);
-      if (!begun.has_value()) {
+      if(!begun.has_value()) {
         return std::unexpected{begun.error()};
       }
-      if (!begun.value()) {
+      if(!begun.value()) {
         return {};
       }
     }
     auto const finished = wait_for_cycle(sink);
-    if (!finished.has_value()) {
+    if(!finished.has_value()) {
       return std::unexpected{finished.error()};
     }
-    if (!finished.value()) {
+    if(!finished.value()) {
       continue; // a stop ended the wait; the top of the loop handles it
     }
-    if (auto const done = finish_cycle(sink); !done.has_value()) {
+    if(auto const done = finish_cycle(sink); !done.has_value()) {
       return done;
     }
   }

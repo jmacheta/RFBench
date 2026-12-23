@@ -34,7 +34,7 @@ struct FshSettings {
   std::string detector;   // APE, POS, NEG, SAMP or RMS
   std::string trace_mode; // WRIT, MAXH, MINH or AVER
   std::int64_t sweep_count = 1;
-  double ref_level = 0;          // in the selected unit (DBM, DBUV, …)
+  double ref_level = 0; // in the selected unit (DBM, DBUV, …)
   double ref_level_offset_db = 0;
   double display_range_db = 0;
   double attenuation_db = 0;
@@ -45,8 +45,8 @@ struct FshSettings {
   std::string trigger_source; // IMM, EXT, INT or VID
   std::string trigger_slope;  // POS or NEG
   double impedance_ohm = 0;
-  std::string reference; // INT or EXT
-  std::string unit;      // the level unit, the manual's spelling
+  std::string reference;        // INT or EXT
+  std::string unit;             // the level unit, the manual's spelling
   double freq_offset_hz = 0;    // field 23, the frequency offset the window replies carry
   double ref_position_pct = 0;  // field 24, the display reference position in %, whole numbers
   std::string y_scale;          // field 25, LOG or LIN
@@ -63,12 +63,12 @@ struct FshFlags {
 // What the continuous status poll reads in one line.
 struct FshPoll {
   FshFlags flags;
-  double ref_level = 0;     // in the selected unit
+  double ref_level = 0; // in the selected unit
   double display_range_db = 0;
-  std::string unit;         // the level unit, the manual's spelling
-  bool gps_receiver = false;   // the GPS receiver is on (field 6)
-  bool gps_connected = false;  // the receiver is connected to a GPS signal (field 7)
-  double gps_correction = 0;   // the frequency correction factor (field 8)
+  std::string unit;           // the level unit, the manual's spelling
+  bool gps_receiver = false;  // the GPS receiver is on (field 6)
+  bool gps_connected = false; // the receiver is connected to a GPS signal (field 7)
+  double gps_correction = 0;  // the frequency correction factor (field 8)
   std::string trigger_source; // IMM, EXT, INT or VID (field 9)
   std::string trigger_slope;  // POS or NEG (field 10)
   double impedance_ohm = 0;   // 50 or 75 (field 11)
@@ -77,17 +77,17 @@ struct FshPoll {
 
 // The 11 values of the network analyzer settings query, in the order.
 struct FshNanSettings {
-  double center_hz = 0;         // field 1
-  double span_hz = 0;           // field 2
-  double if_bandwidth_hz = 0;   // field 3
-  double sweep_time_s = 0;      // field 4
-  bool sweep_time_auto = false; // field 5
-  std::int64_t sweep_count = 1; // field 6
-  std::string trace_mode;       // field 7: WRIT, MAXH, MINH or AVER
-  std::string s_parameter;      // field 8: S11, S21, S12 or S22
-  double tg_level_dbm = 0;      // field 9: the tracking generator's level
+  double center_hz = 0;          // field 1
+  double span_hz = 0;            // field 2
+  double if_bandwidth_hz = 0;    // field 3
+  double sweep_time_s = 0;       // field 4
+  bool sweep_time_auto = false;  // field 5
+  std::int64_t sweep_count = 1;  // field 6
+  std::string trace_mode;        // field 7: WRIT, MAXH, MINH or AVER
+  std::string s_parameter;       // field 8: S11, S21, S12 or S22
+  double tg_level_dbm = 0;       // field 9: the tracking generator's level
   bool user_calibration = false; // field 10
-  bool continuous = false;      // field 11
+  bool continuous = false;       // field 11
 };
 
 // What the network analyzer's status poll reads in one line: the two flags and the eleven settings fields.
@@ -156,7 +156,8 @@ struct FshOptions {
 /**
  * Takes the reply of the continuous status poll apart.
  *
- * @param reply the two status flags, the reference level in the selected unit, the display range in dB, the level unit, the three GPS state values, and the trigger source, slope, impedance and reference source, separated by `;`
+ * @param reply the two status flags, the reference level in the selected unit, the display range in dB, the level unit, the three GPS state values,
+ * and the trigger source, slope, impedance and reference source, separated by `;`
  *
  * @return the flags, the two display values, the unit, the GPS state and the four settings fields 17-20, or Code::device_error naming the reply
  */
@@ -257,16 +258,16 @@ struct FshOptions {
  *
  * @return the open analyzer, or why the device is not one this plugin drives
  */
-[[nodiscard]] device::Result<std::unique_ptr<device::Device>>
-open_fsh(std::unique_ptr<transport::Stream> stream, device::Host &host, device::Progress &progress, FshOptions options = {});
+[[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_fsh(std::unique_ptr<transport::Stream> stream, device::Host &host,
+                                                                       device::Progress &progress, FshOptions options = {});
 
 // The driver of the fsh plugin: name "fsh"; discover asks configured addresses for their identity and lists FSHs on USB.
 class FshDriver final : public device::Driver {
 public:
   [[nodiscard]] std::string_view name() const override;
   [[nodiscard]] std::vector<device::Found> discover(device::DiscoveryContext const &context) override;
-  [[nodiscard]] device::Result<std::unique_ptr<device::Device>>
-  open(std::string_view address, device::Host &host, device::Progress &progress) override;
+  [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open(std::string_view address, device::Host &host,
+                                                                     device::Progress &progress) override;
 };
 
 } // namespace rfbench::plugins::fsh

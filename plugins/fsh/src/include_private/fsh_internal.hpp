@@ -7,9 +7,9 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <optional>
@@ -76,38 +76,79 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 2> reference
 constexpr std::array<std::pair<std::string_view, std::string_view>, 2> display_scales{{{"LOG", "log"}, {"LIN", "linear"}}};
 // The measured S-parameter as the manual spells it, with the choice id the schema shows; the settings query's field 8
 // also answers S11 and S21 on an instrument whose port allows them.
-constexpr std::array<std::pair<std::string_view, std::string_view>, 2> nan_selects{
-    {{"S12", "transmission"}, {"S22", "reflection"}}};
+constexpr std::array<std::pair<std::string_view, std::string_view>, 2> nan_selects{{{"S12", "transmission"}, {"S22", "reflection"}}};
 // The units of UNIT:POW as the manual spells them, with the symbol the instrument shows. Which of them the schema
 // offers follows the axis unit (unit_names).
-constexpr std::array<std::pair<std::string_view, std::string_view>, 9> units{
-    {{"DBM", "dBm"}, {"DBUV", "dBµV"}, {"DBMV", "dBmV"}, {"V", "V"}, {"W", "W"},
-     {"DUVM", "dBµV/m"}, {"DUAM", "dBµA/m"}, {"V_M", "V/m"}, {"W_M2", "W/m²"}}};
+constexpr std::array<std::pair<std::string_view, std::string_view>, 9> units{{{"DBM", "dBm"},
+                                                                              {"DBUV", "dBµV"},
+                                                                              {"DBMV", "dBmV"},
+                                                                              {"V", "V"},
+                                                                              {"W", "W"},
+                                                                              {"DUVM", "dBµV/m"},
+                                                                              {"DUAM", "dBµA/m"},
+                                                                              {"V_M", "V/m"},
+                                                                              {"W_M2", "W/m²"}}};
 // The ids of the parameters, in schema order.
-constexpr std::array<std::string_view, 49> readable{
-    "mode",          "sweep.start",         "sweep.stop",       "sweep.center",     "sweep.span",    "sweep.points",
-    "freq.offset",   "sweep.center_step",   "rbw",              "rbw.auto",         "vbw",           "vbw.auto",
-    "detector",      "trace[1].mode",       "trace[1].average_count", "unit.power", "ref_level",     "ref_level.offset",
-    "display.range", "display.scale",       "display.ref_position", "attenuation",  "attenuation.auto",
-    "max_input_level", "preamp",        "sweep_time",       "sweep_time.auto",  "continuous",
-    "trigger.source", "trigger.level",      "trigger.slope",    "input_impedance",  "clock.source",
-    "correction.transducer[1].state", "correction.transducer[1].select", "correction.transducer[1].unit",
-    "correction.transducer[2].state", "correction.transducer[2].select", "correction.transducer[2].unit",
-    "options",       "power_source",        "battery_percent",
-    "gps.receiver",  "position.latitude",   "position.longitude", "position.altitude",
-    "position.fix",  "position.satellites", "gps.correction"};
+constexpr std::array<std::string_view, 49> readable{"mode",
+                                                    "sweep.start",
+                                                    "sweep.stop",
+                                                    "sweep.center",
+                                                    "sweep.span",
+                                                    "sweep.points",
+                                                    "freq.offset",
+                                                    "sweep.center_step",
+                                                    "rbw",
+                                                    "rbw.auto",
+                                                    "vbw",
+                                                    "vbw.auto",
+                                                    "detector",
+                                                    "trace[1].mode",
+                                                    "trace[1].average_count",
+                                                    "unit.power",
+                                                    "ref_level",
+                                                    "ref_level.offset",
+                                                    "display.range",
+                                                    "display.scale",
+                                                    "display.ref_position",
+                                                    "attenuation",
+                                                    "attenuation.auto",
+                                                    "max_input_level",
+                                                    "preamp",
+                                                    "sweep_time",
+                                                    "sweep_time.auto",
+                                                    "continuous",
+                                                    "trigger.source",
+                                                    "trigger.level",
+                                                    "trigger.slope",
+                                                    "input_impedance",
+                                                    "clock.source",
+                                                    "correction.transducer[1].state",
+                                                    "correction.transducer[1].select",
+                                                    "correction.transducer[1].unit",
+                                                    "correction.transducer[2].state",
+                                                    "correction.transducer[2].select",
+                                                    "correction.transducer[2].unit",
+                                                    "options",
+                                                    "power_source",
+                                                    "battery_percent",
+                                                    "gps.receiver",
+                                                    "position.latitude",
+                                                    "position.longitude",
+                                                    "position.altitude",
+                                                    "position.fix",
+                                                    "position.satellites",
+                                                    "gps.correction"};
 // The ids of the network analyzer mode's schema, in schema order; the analyzer mode carries `readable`.
 constexpr std::array<std::string_view, 12> nan_readable{
-    "mode",               "sweep.start",        "sweep.stop",   "sweep.points",   "if_bandwidth",
-    "s_parameters.select", "generator.level",   "calibration.active", "continuous",
-    "options",            "power_source",       "battery_percent"};
+    "mode",       "sweep.start", "sweep.stop",   "sweep.points",   "if_bandwidth", "s_parameters.select", "generator.level", "calibration.active",
+    "continuous", "options",     "power_source", "battery_percent"};
 
 // The network analyzer settings query and the status poll of the network analyzer flow: the poll holds the two status
 // numbers before the eleven fields, one round trip. Every query in them answers in `NAN`.
 inline constexpr std::string_view nan_settings_query =
     "FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?";
-inline constexpr std::string_view nan_status_poll =
-    "STAT:QUES?;:STAT:QUES:POW?;:FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;:DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?";
+inline constexpr std::string_view nan_status_poll = "STAT:QUES?;:STAT:QUES:POW?;:FREQ:CENT?;:FREQ:SPAN?;:BAND?;:SWE:TIME?;:SWE:TIME:AUTO?;:SWE:COUN?;"
+                                                    ":DISP:TRAC:MODE?;:MEAS:FUNC:SEL?;:SOUR:TG:POW?;:CAL:MODE?;:INIT:CONT?";
 
 // Whether a trigger source waits for a signal trigger the FSH may never see: the external input or the video trigger;
 // the immediate and the internal source start their sweep on their own.
@@ -127,10 +168,10 @@ inline std::unexpected<device::Error> cancelled(std::string what) {
 // A reply without its surrounding whitespace.
 inline std::string_view trim(std::string_view text) {
   auto const space = [](char character) { return character == ' ' || character == '\t' || character == '\r' || character == '\n'; };
-  while (!text.empty() && space(text.front())) {
+  while(!text.empty() && space(text.front())) {
     text.remove_prefix(1);
   }
-  while (!text.empty() && space(text.back())) {
+  while(!text.empty() && space(text.back())) {
     text.remove_suffix(1);
   }
   return text;
@@ -139,10 +180,10 @@ inline std::string_view trim(std::string_view text) {
 // A reply split at a separator, every part trimmed.
 inline std::vector<std::string_view> split(std::string_view text, char separator) {
   std::vector<std::string_view> parts;
-  for (std::size_t start = 0;;) {
+  for(std::size_t start = 0;;) {
     auto const end = text.find(separator, start);
     parts.push_back(trim(text.substr(start, end == std::string_view::npos ? end : end - start)));
-    if (end == std::string_view::npos) {
+    if(end == std::string_view::npos) {
       return parts;
     }
     start = end + 1;
@@ -165,12 +206,12 @@ inline bool nan_trace_complete(std::string_view reply) {
 // A number the way the FSH's SCPI answers it, without a leading '+'; nullopt when the text is no number.
 inline std::optional<double> parse_number(std::string_view text) {
   text = trim(text);
-  if (text.starts_with('+')) {
+  if(text.starts_with('+')) {
     text.remove_prefix(1);
   }
   double value = 0;
   auto const [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
-  if (ec != std::errc{} || end != text.data() + text.size()) {
+  if(ec != std::errc{} || end != text.data() + text.size()) {
     return std::nullopt;
   }
   return value;
@@ -186,20 +227,19 @@ inline std::string format(char const *pattern, double value) {
 
 // A Value as a number, whether it holds a real or an integer.
 inline std::optional<double> real_of(device::Value const &value) {
-  if (auto const *number = std::get_if<double>(&value); number != nullptr) {
+  if(auto const *number = std::get_if<double>(&value); number != nullptr) {
     return *number;
   }
-  if (auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
+  if(auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
     return static_cast<double>(*integer);
   }
   return std::nullopt;
 }
 
 // The id a name of one of the tables above maps to, nullopt when the table holds no such name.
-template <class Table>
-std::optional<std::string_view> find_name(Table const &table, std::string_view key) {
-  for (auto const &[name, id] : table) {
-    if (name == key) {
+template <class Table> std::optional<std::string_view> find_name(Table const &table, std::string_view key) {
+  for(auto const &[name, id] : table) {
+    if(name == key) {
       return id;
     }
   }
@@ -207,10 +247,9 @@ std::optional<std::string_view> find_name(Table const &table, std::string_view k
 }
 
 // The name a table holds for one id, nullopt when it holds no such id.
-template <class Table>
-std::optional<std::string_view> find_scpi(Table const &table, std::string_view id) {
-  for (auto const &[name, value] : table) {
-    if (value == id) {
+template <class Table> std::optional<std::string_view> find_scpi(Table const &table, std::string_view id) {
+  for(auto const &[name, value] : table) {
+    if(value == id) {
       return name;
     }
   }
@@ -218,19 +257,17 @@ std::optional<std::string_view> find_scpi(Table const &table, std::string_view i
 }
 
 // The symbol a unit name of the manual shows on the instrument; DBM for a name no table holds.
-inline std::string_view unit_label(std::string_view scpi) {
-  return find_name(units, scpi).value_or("dBm");
-}
+inline std::string_view unit_label(std::string_view scpi) { return find_name(units, scpi).value_or("dBm"); }
 
 // Value equality: the variant has no operator== because Table has none, so the alternatives are compared here.
 inline bool value_equals(device::Value const &left, device::Value const &right) {
-  if (left.index() != right.index()) {
+  if(left.index() != right.index()) {
     return false;
   }
   return std::visit(
       [&](auto const &first) -> bool {
         using T = std::decay_t<decltype(first)>;
-        if constexpr (std::is_same_v<T, device::Table>) {
+        if constexpr(std::is_same_v<T, device::Table>) {
           auto const &second = std::get<device::Table>(right);
           return first.columns == second.columns && first.rows == second.rows;
         } else {
@@ -248,24 +285,21 @@ constexpr double value_tolerance_rel = 1e-9;
 inline bool same_value(device::Value const &requested, device::Value const &read_back) {
   auto const requested_number = real_of(requested);
   auto const read_back_number = real_of(read_back);
-  if (requested_number.has_value() && read_back_number.has_value() && requested.index() == read_back.index()) {
-    return std::abs(*requested_number - *read_back_number) <=
-           value_tolerance_abs + (value_tolerance_rel * std::abs(*requested_number));
+  if(requested_number.has_value() && read_back_number.has_value() && requested.index() == read_back.index()) {
+    return std::abs(*requested_number - *read_back_number) <= value_tolerance_abs + (value_tolerance_rel * std::abs(*requested_number));
   }
   return value_equals(requested, read_back);
 }
 
 // The message of a mode that is neither the analyzer's nor the network analyzer's.
-inline std::string mode_message(std::string_view reply) {
-  return "the FSH is in the mode " + std::string{reply} + "; write mode analyzer to return";
-}
+inline std::string mode_message(std::string_view reply) { return "the FSH is in the mode " + std::string{reply} + "; write mode analyzer to return"; }
 
 // The mode copy an `INST?` reply names, nullopt for a third mode.
 inline std::optional<std::string> mode_of(std::string_view reply) {
-  if (reply == "SAN") {
+  if(reply == "SAN") {
     return "analyzer";
   }
-  if (reply == "NAN") {
+  if(reply == "NAN") {
     return "network_analyzer";
   }
   return std::nullopt;
@@ -283,14 +317,14 @@ inline std::string nan_channel_id(std::string_view scpi) {
 // a prefix of at least three letters, as the GPS quality does.
 inline std::string calibration_state(std::string_view cal_stat, bool user_calibration) {
   auto const prefix = [](std::string_view reply, std::string_view name) {
-    if (reply.size() < 3 || reply.size() > name.size()) {
+    if(reply.size() < 3 || reply.size() > name.size()) {
       return false;
     }
     return std::ranges::equal(reply, name.substr(0, reply.size()), [](char given, char manual) {
       return std::tolower(static_cast<unsigned char>(given)) == std::tolower(static_cast<unsigned char>(manual));
     });
   };
-  if (prefix(trim(cal_stat), "APPROXIMATED")) {
+  if(prefix(trim(cal_stat), "APPROXIMATED")) {
     return "approximated";
   }
   return user_calibration ? "user" : "factory";
@@ -305,7 +339,7 @@ struct Identity {
 
 inline std::optional<Identity> read_idn(std::string_view reply) {
   auto const parts = split(reply, ',');
-  if (parts.size() != 4 || parts[0] != "Rohde&Schwarz" || std::ranges::find(models, parts[1]) == models.end()) {
+  if(parts.size() != 4 || parts[0] != "Rohde&Schwarz" || std::ranges::find(models, parts[1]) == models.end()) {
     return std::nullopt;
   }
   return Identity{.model = std::string{parts[1]}, .serial = std::string{parts[2]}, .firmware = std::string{parts[3]}};
@@ -323,7 +357,7 @@ struct Pending {
   std::string unit; // the level symbol the trace comes in, captured at the start
   device::Values provenance;
   double estimate_s = 0; // T
-  bool waiting = false; // the trigger source waits for a signal trigger: the wait is bounded only by the user
+  bool waiting = false;  // the trigger source waits for a signal trigger: the wait is bounded only by the user
   bool lost = false;
   SteadyTime last_report;
   FshFlags flags;
@@ -404,8 +438,8 @@ struct WriteState {
   std::array<bool, 2> select_sent{false, false}; // the SEL commands the FSH accepted
   std::array<bool, 2> state_sent{false, false};  // the state commands it accepted
   bool sent = false;                             // a command went to the device
-  bool shapes_sent = false;                     // a command of a shapes_data parameter went
-  bool gps_sent = false;                        // the accepted receiver switch command went (write.cpp)
+  bool shapes_sent = false;                      // a command of a shapes_data parameter went
+  bool gps_sent = false;                         // the accepted receiver switch command went (write.cpp)
 };
 
 // What a read must re-query on the device for the ids it was asked for (read.cpp); the two settings flags belong to
@@ -424,13 +458,13 @@ class FshDevice final : public device::Device {
 public:
   FshDevice(std::unique_ptr<transport::Stream> stream, FshOptions options)
       : options{options}, raw_stream{stream.get()},
-        scpi{std::move(stream), transport::ScpiDialect{.terminator = "\n", .error_query = "SYST:ERR?",
-                                                       .errors = transport::ScpiErrors::queue,
-                                                       .timeout = std::chrono::milliseconds(5000)},
+        scpi{std::move(stream),
+             transport::ScpiDialect{
+                 .terminator = "\n", .error_query = "SYST:ERR?", .errors = transport::ScpiErrors::queue, .timeout = std::chrono::milliseconds(5000)},
              // A pause or idle waits for the reply in flight: an aborted query's late reply would become the next
              // one's.
              [this] {
-               if (current == nullptr) {
+               if(current == nullptr) {
                  return false;
                }
                auto const stop = current->stop_requested();
@@ -438,14 +472,14 @@ public:
              }} {}
 
   ~FshDevice() override {
-    if (pending.has_value()) {
+    if(pending.has_value()) {
       std::ignore = scpi.write("ABOR"); // leaves no running measurement behind; the reply of an awaited query is not read
     }
-    if (real32) {
+    if(real32) {
       std::ignore = scpi.write("FORM ASC"); // the watch's format ends with the watch
       real32 = false;
     }
-    if (sweeping) {
+    if(sweeping) {
       std::ignore = scpi.write("INIT:CONT ON"); // the watch's sweep state ends at the front panel's normal state
     }
   }
@@ -464,23 +498,20 @@ public:
    *
    * @return the open analyzer, or why the device is not one this plugin drives
    */
-  [[nodiscard]] static device::Result<std::unique_ptr<device::Device>>
-  open_device(std::unique_ptr<transport::Stream> stream, device::Host &host, device::Progress &progress, FshOptions options);
+  [[nodiscard]] static device::Result<std::unique_ptr<device::Device>> open_device(std::unique_ptr<transport::Stream> stream, device::Host &host,
+                                                                                   device::Progress &progress, FshOptions options);
 
   device::Schema schema() override { return built_schema; }
   using device::Device::read;
-  device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override;
+  device::Result<device::Values> read(std::span<device::Id const> ids, device::Progress &progress) override;
   device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
-  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,
-                                     device::Progress &progress) override;
+  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments, device::Progress &progress) override;
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
   // Makes the running call's Progress the one the Scpi abort callback asks.
   struct Current {
-    Current(FshDevice &device, device::Progress &progress) : owner{&device}, previous{device.current} {
-      device.current = &progress;
-    }
+    Current(FshDevice &device, device::Progress &progress) : owner{&device}, previous{device.current} { device.current = &progress; }
     ~Current() { owner->current = previous; }
     Current(Current const &) = delete;
     Current &operator=(Current const &) = delete;
@@ -501,8 +532,7 @@ private:
   [[nodiscard]] static device::Result<void> stopped(device::Progress &progress);
 
   // The marker result actions (read.cpp): the run of frequency_counter, noise_marker and ndb_down.
-  device::Result<device::Values> run_marker_action(device::Id const &action, device::Values const &arguments,
-                                                   device::Progress &progress);
+  device::Result<device::Values> run_marker_action(device::Id const &action, device::Values const &arguments, device::Progress &progress);
   [[nodiscard]] static device::Result<MarkerState> parse_marker_save(std::string_view reply);
   void restore_marker_state(MarkerState const &found, bool continuous_before);
   device::Result<void> wait_marker_sweep(device::Progress &progress);
@@ -545,25 +575,21 @@ private:
   [[nodiscard]] device::Schema build_nan_schema() const;
 
   // The write (write.cpp): the validation, the window plan, the commands, their sending and their read-back.
-  [[nodiscard]] std::string check_entry(device::Id const &id, device::Value const &value, bool write_selects = false,
-                                        bool state_write = false, bool nan = false) const;
+  [[nodiscard]] std::string check_entry(device::Id const &id, device::Value const &value, bool write_selects = false, bool state_write = false,
+                                        bool nan = false) const;
   [[nodiscard]] static std::string check_nan_entry(device::Id const &id, device::Value const &value);
-  [[nodiscard]] std::string check_transducer_entry(device::Id const &id, device::Value const &value,
-                                                   bool write_selects) const;
+  [[nodiscard]] std::string check_transducer_entry(device::Id const &id, device::Value const &value, bool write_selects) const;
   [[nodiscard]] std::string check_choice_entry(device::Id const &id, device::Value const &value, bool state_write) const;
   void validate_entries(device::Values const &changes, WriteState &state, bool state_write, bool nan) const;
   [[nodiscard]] WindowPlan plan_window(device::Values const &changes, WriteState const &state, bool nan) const;
-  static void add_transducer_commands(device::Values const &changes, WriteState const &state,
-                                      std::vector<WriteCommand> &commands);
-  [[nodiscard]] std::vector<WriteCommand> plan_commands(device::Values const &changes, WriteState const &state,
-                                                        WindowPlan const &window, bool nan) const;
-  [[nodiscard]] std::vector<WriteCommand> plan_nan_commands(device::Values const &changes, WriteState const &state,
-                                                            WindowPlan const &window) const;
+  static void add_transducer_commands(device::Values const &changes, WriteState const &state, std::vector<WriteCommand> &commands);
+  [[nodiscard]] std::vector<WriteCommand> plan_commands(device::Values const &changes, WriteState const &state, WindowPlan const &window,
+                                                        bool nan) const;
+  [[nodiscard]] std::vector<WriteCommand> plan_nan_commands(device::Values const &changes, WriteState const &state, WindowPlan const &window) const;
   [[nodiscard]] bool shapes_id(std::string_view id) const;
   device::Result<void> drop_pending_measurement(WriteState const &state);
   device::Result<bool> apply_mode_write(device::Progress &progress, std::string_view target);
-  device::Result<void> send_commands(device::Values const &changes, std::vector<WriteCommand> const &commands,
-                                     WriteState &state);
+  device::Result<void> send_commands(device::Values const &changes, std::vector<WriteCommand> const &commands, WriteState &state);
   device::Result<void> read_back_transducers(device::Values const &changes, WriteState const &state);
   void apply_continuous(device::Values const &changes, WriteState const &state);
   device::Result<void> reread_settings_after_write(device::WriteReport &report);
@@ -606,8 +632,8 @@ private:
   device::Result<void> poll_nan_status(device::Sink &sink);
   std::optional<device::Result<std::pair<std::string, std::string>>> ask_nan_trace_pair(device::Sink &sink);
   device::Result<void> finish_nan_measurement(device::Sink &sink, Pending &measurement, std::string const &reply_text);
-  [[nodiscard]] static device::Result<device::Frame> nan_frame_of(NanTrace const &taken, std::vector<float> magnitudes,
-                                                                  std::vector<float> phases, WallTime start, WallTime end);
+  [[nodiscard]] static device::Result<device::Frame> nan_frame_of(NanTrace const &taken, std::vector<float> magnitudes, std::vector<float> phases,
+                                                                  WallTime start, WallTime end);
 
   FshOptions options;
   transport::Stream *raw_stream; // the stream scpi owns, for the block reads; declared before scpi so it is set first
@@ -619,15 +645,16 @@ private:
   std::string options_text;
   double max_frequency_hz = fsh20_max_frequency_hz;
   FshSettings settings;
-  FshNanSettings nan_settings; // the plugin's copy of the network analyzer settings query
-  std::string cal_status;      // the reply of CAL:STAT? after the last measurement; empty until one ran
+  FshNanSettings nan_settings;                       // the plugin's copy of the network analyzer settings query
+  std::string cal_status;                            // the reply of CAL:STAT? after the last measurement; empty until one ran
   std::vector<FshTransducerFile> transducer_catalog; // the `MMEM:CAT?` files
   std::array<TransducerState, 2> transducers;        // the plugin's copy of the two transducers
   std::string mode = "analyzer";
   bool mode_unreported = false; // a read synced the mode and left the change for the next acquire's mode check
   bool mode_check_done = false; // the mode check ran in this acquire call
   bool mode_changed = false;    // check_mode reported a mode change: the call runs the flow of the new mode
-  bool spectrum_unread = false; // the open found the network analyzer mode: the transducers and the GPS state are read when the analyzer mode is first entered
+  bool spectrum_unread =
+      false; // the open found the network analyzer mode: the transducers and the GPS state are read when the analyzer mode is first entered
   std::string power_source = "mains";
   std::optional<double> battery_percent;
   bool continuous = true;
@@ -635,7 +662,7 @@ private:
   std::uint64_t sequence = 1;
   SteadyTime last_status{};
 
-  FshGpsState gps_state;   // the plugin's copy of the GPS state line
+  FshGpsState gps_state;       // the plugin's copy of the GPS state line
   FshGpsPosition gps_position; // and of the position line, reset while the receiver is off or not connected
 
   std::optional<Pending> pending;
@@ -643,12 +670,12 @@ private:
   SteadyTime await_since{};
   std::optional<std::string> reply; // the reply of the awaited query once read, not yet used
 
-  bool sweeping = false;      // the INIT:CONT ON of this watch is in effect
-  bool real32 = false;        // the instrument is in FORM REAL,32
-  SteadyTime sweep_started{}; // when the wait for the next frame began
-  std::optional<TraceRead> trace; // a trace read in progress
+  bool sweeping = false;                   // the INIT:CONT ON of this watch is in effect
+  bool real32 = false;                     // the instrument is in FORM REAL,32
+  SteadyTime sweep_started{};              // when the wait for the next frame began
+  std::optional<TraceRead> trace;          // a trace read in progress
   std::optional<device::Frame> held_frame; // a frame finished by read, write or run
-  FshFlags last_flags; // the flags of the last status poll
+  FshFlags last_flags;                     // the flags of the last status poll
 };
 
 } // namespace rfbench::plugins::fsh

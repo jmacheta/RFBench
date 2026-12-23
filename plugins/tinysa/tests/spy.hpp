@@ -20,20 +20,19 @@ namespace transport = rfbench::transport;
 // means the spy's log, as the FSH tests do). The replay itself refuses a write the recording does not hold.
 class SpyStream final : public transport::Stream {
 public:
-  explicit SpyStream(std::unique_ptr<transport::Stream> inner_stream,
-                     std::shared_ptr<std::vector<std::string>> shared_writes = nullptr)
+  explicit SpyStream(std::unique_ptr<transport::Stream> inner_stream, std::shared_ptr<std::vector<std::string>> shared_writes = nullptr)
       : inner{std::move(inner_stream)}, shared{std::move(shared_writes)} {}
 
   transport::Result<void> write(std::string_view data) override {
     writes.emplace_back(data);
-    if (shared != nullptr) {
+    if(shared != nullptr) {
       shared->emplace_back(data);
     }
     return inner->write(data);
   }
   transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
     auto reply = inner->read_until(delimiter, timeout);
-    if (reply.has_value()) {
+    if(reply.has_value()) {
       replies.push_back(*reply);
     }
     return reply;

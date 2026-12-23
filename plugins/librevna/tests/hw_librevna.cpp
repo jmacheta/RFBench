@@ -39,8 +39,9 @@ using Clock = std::chrono::steady_clock;
 constexpr double stimulus_dbm = -30.0; // port 1 through 3 dB into port 2; the level rule allows ≤ −20 dBm, the tests stay at −30
 
 std::optional<std::filesystem::path> record_dir() {
-  char const *value = std::getenv("RFBENCH_RECORD_DIR"); // NOLINT(concurrency-mt-unsafe): the bench tests are single-threaded, so getenv never races
-  if (value == nullptr || std::string_view{value}.empty()) {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): the bench tests are single-threaded, so getenv never races
+  char const *value = std::getenv("RFBENCH_RECORD_DIR");
+  if(value == nullptr || std::string_view{value}.empty()) {
     return std::nullopt;
   }
   return std::filesystem::path{value};
@@ -51,31 +52,31 @@ double seconds_since(Clock::time_point since) { return std::chrono::duration<dou
 // The same value, entry by entry: the alternatives a librevna read holds (text, flag, integer, number) are compared
 // within their type; the rest only ever arrives as monostate, which is equal to itself.
 bool same_value(Value const &left, Value const &right) {
-  if (left.index() != right.index()) {
+  if(left.index() != right.index()) {
     return false;
   }
-  if (auto const *text = std::get_if<std::string>(&left); text != nullptr) {
+  if(auto const *text = std::get_if<std::string>(&left); text != nullptr) {
     return *text == std::get<std::string>(right);
   }
-  if (auto const *flag = std::get_if<bool>(&left); flag != nullptr) {
+  if(auto const *flag = std::get_if<bool>(&left); flag != nullptr) {
     return *flag == std::get<bool>(right);
   }
-  if (auto const *integer = std::get_if<std::int64_t>(&left); integer != nullptr) {
+  if(auto const *integer = std::get_if<std::int64_t>(&left); integer != nullptr) {
     return *integer == std::get<std::int64_t>(right);
   }
-  if (auto const *number = std::get_if<double>(&left); number != nullptr) {
+  if(auto const *number = std::get_if<double>(&left); number != nullptr) {
     return *number == std::get<double>(right);
   }
   return true;
 }
 
 bool same_values(Values const &left, Values const &right) {
-  if (left.size() != right.size()) {
+  if(left.size() != right.size()) {
     return false;
   }
-  for (auto const &[id, value] : left) {
+  for(auto const &[id, value] : left) {
     auto const found = std::ranges::find(right, id, &Values::value_type::first);
-    if (found == right.end() || !same_value(found->second, value)) {
+    if(found == right.end() || !same_value(found->second, value)) {
       return false;
     }
   }
@@ -86,13 +87,13 @@ bool same_values(Values const &left, Values const &right) {
 class LibreVnaHardware : public ::testing::Test {
 protected:
   void SetUp() override {
-    if (!test_support::hardware_requested()) {
+    if(!test_support::hardware_requested()) {
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 is not set";
     }
     DiscoveryContext context;
     context.usb = transport::list_usb_devices();
     auto const found = driver.discover(context);
-    if (found.empty()) {
+    if(found.empty()) {
       GTEST_SKIP() << "no LibreVNA (USB 1209:4121 with a serial) on the bus";
     }
     ASSERT_EQ(found.size(), 1U);
@@ -101,7 +102,7 @@ protected:
   }
 
   void TearDown() override {
-    if (device != nullptr) {
+    if(device != nullptr) {
       switch_outputs_off();
       settle(); // let the device settle: a stimulus that is still on goes off
       device.reset();
@@ -111,7 +112,7 @@ protected:
   // The tracking generator or the generator of the mode the device is in, off.
   void switch_outputs_off() {
     auto const schema = device->schema();
-    if (find_parameter(schema, "generator.output") != nullptr) {
+    if(find_parameter(schema, "generator.output") != nullptr) {
       auto const report = device->write({{"generator.output", false}}, sink);
       EXPECT_TRUE(report.has_value());
     }
@@ -119,7 +120,7 @@ protected:
 
   Result<std::unique_ptr<Device>> open_address(std::string const &where) {
     std::string full = where;
-    if (auto const dir = record_dir(); dir.has_value()) {
+    if(auto const dir = record_dir(); dir.has_value()) {
       std::filesystem::create_directories(dir.value());
       full += "?record=" + (dir.value() / (std::string{::testing::UnitTest::GetInstance()->current_test_info()->name()} + ".jsonl")).string();
     }
@@ -129,7 +130,7 @@ protected:
   // Opens the device; false with the failure reported when the open fails, so the test body stops at its ASSERT.
   bool open() {
     auto opened = open_address(address);
-    if (!opened.has_value()) {
+    if(!opened.has_value()) {
       ADD_FAILURE() << opened.error().message;
       return false;
     }
@@ -140,20 +141,29 @@ protected:
   void write_ok(Values const &changes, char const *what) {
     auto const report = device->write(changes, sink);
     ASSERT_TRUE(report.has_value()) << what << ": " << report.error().message;
-    for (auto const &result : report.value().results) {
+    for(auto const &result : report.value().results) {
       EXPECT_NE(result.outcome, Outcome::rejected) << what << ": " << result.id << ": " << result.message;
     }
   }
 
   void standard_network_analyzer_write() {
-    write_ok({{"mode", Value{std::string{"network_analyzer"}}}, {"sweep.start", 400e6}, {"sweep.stop", 500e6}, {"sweep.points", std::int64_t{101}},
-              {"if_bandwidth", 10e3}, {"trace[1].average_count", std::int64_t{1}}, {"generator.level", stimulus_dbm}},
+    write_ok({{"mode", Value{std::string{"network_analyzer"}}},
+              {"sweep.start", 400e6},
+              {"sweep.stop", 500e6},
+              {"sweep.points", std::int64_t{101}},
+              {"if_bandwidth", 10e3},
+              {"trace[1].average_count", std::int64_t{1}},
+              {"generator.level", stimulus_dbm}},
              "the standard network analyzer write");
   }
 
   void standard_analyzer_write() {
-    write_ok({{"mode", Value{std::string{"analyzer"}}}, {"sweep.center", 433.92e6}, {"sweep.span", 2e6}, {"rbw", 100e3},
-              {"detector", Value{std::string{"peak"}}}, {"trace[1].average_count", std::int64_t{1}}},
+    write_ok({{"mode", Value{std::string{"analyzer"}}},
+              {"sweep.center", 433.92e6},
+              {"sweep.span", 2e6},
+              {"rbw", 100e3},
+              {"detector", Value{std::string{"peak"}}},
+              {"trace[1].average_count", std::int64_t{1}}},
              "the standard analyzer write");
   }
 
@@ -166,7 +176,7 @@ protected:
     EXPECT_TRUE(acquired.has_value()) << (acquired.has_value() ? "" : acquired.error().message);
     last_sweep_s = seconds_since(started);
     auto frames = one.received_frames();
-    if (frames.empty()) {
+    if(frames.empty()) {
       return std::nullopt;
     }
     return std::move(frames.front());
@@ -182,7 +192,7 @@ protected:
   [[nodiscard]] bool read_bool(char const *id) {
     auto const values = device->read({id}, sink);
     EXPECT_TRUE(values.has_value());
-    if (!values.has_value() || values.value().empty()) {
+    if(!values.has_value() || values.value().empty()) {
       return true;
     }
     return std::get<bool>(values.value().front().second);
@@ -207,16 +217,16 @@ TEST_F(LibreVnaHardware, ALibreVnaIsDiscoveredAndOpens) {
   EXPECT_TRUE(schema.device_label.starts_with("LibreVNA ")) << schema.device_label;
   auto const values = device->read({}, sink);
   ASSERT_TRUE(values.has_value()) << values.error().message;
-  for (auto const &parameter : schema.parameters) {
+  for(auto const &parameter : schema.parameters) {
     EXPECT_NE(find_value(values.value(), parameter.id), nullptr) << "no value for " << parameter.id;
   }
-  for (auto const *flag : {"status.pll_unlocked", "status.level_error", "status.adc_overload"}) {
+  for(auto const *flag : {"status.pll_unlocked", "status.level_error", "status.adc_overload"}) {
     EXPECT_NE(find_value(values.value(), flag), nullptr) << flag;
   }
   // The identity the device reports.
   auto const text_of = [](Values const &held, char const *id) {
     auto const *found = find_value(held, id);
-    if (found == nullptr || !std::holds_alternative<std::string>(*found)) {
+    if(found == nullptr || !std::holds_alternative<std::string>(*found)) {
       return std::string{"?"};
     }
     return std::get<std::string>(*found);
@@ -264,7 +274,7 @@ TEST_F(LibreVnaHardware, ALibreVnaSweepsTheNetworkAnalyzerOnce) {
   ASSERT_GE(frame->channels.size(), 2U);
   EXPECT_EQ(frame->channels.at(0).id, "s11");
   EXPECT_EQ(frame->channels.at(1).id, "s21");
-  for (auto const &channel : frame->channels) {
+  for(auto const &channel : frame->channels) {
     auto const *points = std::get_if<std::vector<std::complex<float>>>(&channel.data);
     ASSERT_TRUE(points != nullptr) << channel.id;
     EXPECT_EQ(points->size(), 101U);
@@ -284,7 +294,7 @@ TEST_F(LibreVnaHardware, ALibreVnaReadsBackAndCoercesEverySetting) {
   standard_network_analyzer_write();
   auto const report = device->write({{"if_bandwidth", 0.001}, {"sweep.points", std::int64_t{1}}, {"generator.level", -90.0}}, sink);
   ASSERT_TRUE(report.has_value());
-  for (auto const &result : report.value().results) {
+  for(auto const &result : report.value().results) {
     EXPECT_EQ(result.outcome, Outcome::coerced) << result.id;
   }
   auto const window = device->write({{"sweep.start", 500e6}, {"sweep.stop", 400e6}}, sink);
@@ -307,7 +317,7 @@ TEST_F(LibreVnaHardware, ALibreVnaReadsBackAndCoercesEverySetting) {
 
 TEST_F(LibreVnaHardware, ALibreVnaSwitchesModes) {
   ASSERT_TRUE(open());
-  for (auto const *mode : {"analyzer", "network_analyzer", "analyzer", "generator", "analyzer"}) {
+  for(auto const *mode : {"analyzer", "network_analyzer", "analyzer", "generator", "analyzer"}) {
     auto const report = device->write({{"mode", Value{std::string{mode}}}}, sink);
     ASSERT_TRUE(report.has_value()) << mode << ": " << report.error().message;
     auto const values = device->read({"mode"}, sink);
@@ -341,8 +351,11 @@ TEST_F(LibreVnaHardware, ALibreVnaWritesBackTheS12AndS22Traces) {
 // off.
 TEST_F(LibreVnaHardware, ALibreVnaDrivesTheGeneratorAndLeavesItOff) {
   ASSERT_TRUE(open());
-  write_ok({{"mode", Value{std::string{"generator"}}}, {"generator.frequency", 433.92e6}, {"generator.level", stimulus_dbm},
-            {"generator.port", Value{std::string{"port2"}}}, {"generator.output", true}},
+  write_ok({{"mode", Value{std::string{"generator"}}},
+            {"generator.frequency", 433.92e6},
+            {"generator.level", stimulus_dbm},
+            {"generator.port", Value{std::string{"port2"}}},
+            {"generator.output", true}},
            "the generator on");
   auto const generating = device->read({"generator.output", "generator.frequency"}, sink);
   ASSERT_TRUE(generating.has_value());
@@ -382,7 +395,7 @@ TEST_F(LibreVnaHardware, ALibreVnaCloseDuringASweepReturnsWithin200Ms) {
 // Advanced tier: the S21 median is a measurement over the known RF path, so the test runs only with the setup
 // librevna_thru.
 TEST_F(LibreVnaHardware, ALibreVnaMeasuresTheThruOfPortOneToPortTwo) {
-  if (!test_support::rf_setup("librevna_thru")) {
+  if(!test_support::rf_setup("librevna_thru")) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_thru is not set: port 1 through 3 dB to port 2 is not cabled";
   }
   ASSERT_TRUE(open());
@@ -393,7 +406,7 @@ TEST_F(LibreVnaHardware, ALibreVnaMeasuresTheThruOfPortOneToPortTwo) {
   ASSERT_TRUE(s21 != nullptr);
   std::vector<float> levels;
   levels.reserve(s21->size());
-  for (auto const &point : *s21) {
+  for(auto const &point : *s21) {
     levels.push_back(20.0F * std::log10(std::abs(point)));
   }
   std::ranges::sort(levels);
@@ -408,7 +421,7 @@ public:
   void values(Values values, std::uint64_t settings_sequence) override {
     std::scoped_lock const lock{mutex};
     sequences.push_back(settings_sequence);
-    for (auto &entry : values) {
+    for(auto &entry : values) {
       seen.push_back(std::move(entry));
     }
     condition.notify_all();
@@ -454,7 +467,7 @@ TEST_F(LibreVnaHardware, ALibreVnaRunsInARunnerForSixtySeconds) {
   std::mutex failure_mutex;
   std::string failure;
   auto const remember = [&](Result<WriteReport> const &report) {
-    if (!report.has_value()) {
+    if(!report.has_value()) {
       std::scoped_lock const lock{failure_mutex};
       failure = report.error().message;
     }
@@ -466,7 +479,7 @@ TEST_F(LibreVnaHardware, ALibreVnaRunsInARunnerForSixtySeconds) {
     std::scoped_lock const lock{failure_mutex};
     EXPECT_EQ(state.load(), 1) << failure;
   }
-  while (seconds_since(start) < 30.0) {
+  while(seconds_since(start) < 30.0) {
     std::this_thread::sleep_for(100ms);
   }
   state = 0;
@@ -478,14 +491,15 @@ TEST_F(LibreVnaHardware, ALibreVnaRunsInARunnerForSixtySeconds) {
     std::scoped_lock const lock{recorder.mutex};
     frames_after_off = recorder.frames;
   }
-  while (seconds_since(start) < 55.0) {
+  while(seconds_since(start) < 55.0) {
     std::this_thread::sleep_for(100ms);
   }
   {
     std::scoped_lock const lock{recorder.mutex};
     EXPECT_EQ(recorder.frames, frames_after_off) << "frames came after continuous went off";
     EXPECT_TRUE(std::ranges::is_sorted(recorder.sequences));
-    EXPECT_TRUE(std::ranges::any_of(recorder.seen, [](auto const &entry) { return entry.first == "if_bandwidth" && std::get<double>(entry.second) == 20e3; }));
+    EXPECT_TRUE(std::ranges::any_of(recorder.seen,
+                                    [](auto const &entry) { return entry.first == "if_bandwidth" && std::get<double>(entry.second) == 20e3; }));
   }
   EXPECT_FALSE(recorder.unresponsive_reported.load());
   runner->close();
@@ -497,9 +511,15 @@ TEST_F(LibreVnaHardware, ALibreVnaRunsInARunnerForSixtySeconds) {
 TEST_F(LibreVnaHardware, ALibreVnaWritesBackEveryNewSetting) {
   ASSERT_TRUE(open());
   standard_network_analyzer_write();
-  write_ok({{"sweep.spacing", Value{std::string{"log"}}}, {"sweep.type", Value{std::string{"power"}}}, {"sweep.stimulus_frequency", 1e9},
-            {"sweep.power_start", -30.0}, {"sweep.power_stop", -20.0}, {"sweep.fixed_power", false}, {"sweep.suppress_peaks", false},
-            {"dwell_time", 0.001}, {"acquisition.limit", std::int64_t{5}}},
+  write_ok({{"sweep.spacing", Value{std::string{"log"}}},
+            {"sweep.type", Value{std::string{"power"}}},
+            {"sweep.stimulus_frequency", 1e9},
+            {"sweep.power_start", -30.0},
+            {"sweep.power_stop", -20.0},
+            {"sweep.fixed_power", false},
+            {"sweep.suppress_peaks", false},
+            {"dwell_time", 0.001},
+            {"acquisition.limit", std::int64_t{5}}},
            "the network analyzer's new settings");
   auto const back = device->read({"sweep.spacing", "sweep.type", "sweep.stimulus_frequency", "sweep.power_start", "sweep.power_stop",
                                   "sweep.fixed_power", "sweep.suppress_peaks", "dwell_time", "acquisition.limit"},
@@ -515,17 +535,26 @@ TEST_F(LibreVnaHardware, ALibreVnaWritesBackEveryNewSetting) {
   EXPECT_DOUBLE_EQ(std::get<double>(back.value().at(7).second), 0.001);
   EXPECT_EQ(std::get<std::int64_t>(back.value().at(8).second), 5);
   // Every written value goes back to its default, so the test leaves the state it found.
-  write_ok({{"sweep.spacing", Value{std::string{"linear"}}}, {"sweep.type", Value{std::string{"frequency"}}},
-            {"sweep.stimulus_frequency", 1e9}, {"sweep.power_start", -30.0}, {"sweep.power_stop", -10.0}, {"sweep.fixed_power", true},
-            {"sweep.suppress_peaks", true}, {"dwell_time", 0.0}, {"acquisition.limit", std::int64_t{0}}},
+  write_ok({{"sweep.spacing", Value{std::string{"linear"}}},
+            {"sweep.type", Value{std::string{"frequency"}}},
+            {"sweep.stimulus_frequency", 1e9},
+            {"sweep.power_start", -30.0},
+            {"sweep.power_stop", -10.0},
+            {"sweep.fixed_power", true},
+            {"sweep.suppress_peaks", true},
+            {"dwell_time", 0.0},
+            {"acquisition.limit", std::int64_t{0}}},
            "the network analyzer's defaults back");
   standard_analyzer_write();
-  write_ok({{"signal_id", false}, {"dft_mode", false}, {"apply_receiver_correction", false}, {"apply_source_correction", true},
-            {"trace[2].enabled", true}, {"sweep.points", std::int64_t{501}}},
+  write_ok({{"signal_id", false},
+            {"dft_mode", false},
+            {"apply_receiver_correction", false},
+            {"apply_source_correction", true},
+            {"trace[2].enabled", true},
+            {"sweep.points", std::int64_t{501}}},
            "the analyzer's new settings");
-  auto const sa_back = device->read({"signal_id", "dft_mode", "apply_receiver_correction", "apply_source_correction", "trace[2].enabled",
-                                     "sweep.points"},
-                                    sink);
+  auto const sa_back =
+      device->read({"signal_id", "dft_mode", "apply_receiver_correction", "apply_source_correction", "trace[2].enabled", "sweep.points"}, sink);
   ASSERT_TRUE(sa_back.has_value());
   EXPECT_FALSE(std::get<bool>(sa_back.value().at(0).second));
   EXPECT_FALSE(std::get<bool>(sa_back.value().at(1).second));
@@ -533,8 +562,12 @@ TEST_F(LibreVnaHardware, ALibreVnaWritesBackEveryNewSetting) {
   EXPECT_TRUE(std::get<bool>(sa_back.value().at(3).second));
   EXPECT_TRUE(std::get<bool>(sa_back.value().at(4).second));
   EXPECT_EQ(std::get<std::int64_t>(sa_back.value().at(5).second), 501);
-  write_ok({{"signal_id", true}, {"dft_mode", true}, {"apply_receiver_correction", true}, {"apply_source_correction", false},
-            {"trace[2].enabled", false}, {"sweep.points", std::int64_t{1001}}},
+  write_ok({{"signal_id", true},
+            {"dft_mode", true},
+            {"apply_receiver_correction", true},
+            {"apply_source_correction", false},
+            {"trace[2].enabled", false},
+            {"sweep.points", std::int64_t{1001}}},
            "the analyzer's defaults back");
   write_ok({{"clock.source", Value{std::string{"auto"}}}, {"reference.output", Value{std::string{"10"}}}}, "the reference");
   auto const reference = device->read({"clock.source", "reference.output"}, sink);
@@ -562,8 +595,11 @@ TEST_F(LibreVnaHardware, ALibreVnaSweepsLogAndPowerAndPort2) {
   EXPECT_NEAR(frequencies->back(), 500e6, 1.0);
   EXPECT_LT(frequencies->at(frequencies->size() / 2), 450e6) << "the log spacing sits below the linear middle";
   std::println("[M] log sweep: middle point {:.1f} MHz (linear middle 450)", frequencies->at(frequencies->size() / 2) / 1e6);
-  write_ok({{"sweep.spacing", Value{std::string{"linear"}}}, {"sweep.type", Value{std::string{"power"}}}, {"sweep.stimulus_frequency", 1e9},
-            {"sweep.power_start", -30.0}, {"sweep.power_stop", -20.0}},
+  write_ok({{"sweep.spacing", Value{std::string{"linear"}}},
+            {"sweep.type", Value{std::string{"power"}}},
+            {"sweep.stimulus_frequency", 1e9},
+            {"sweep.power_start", -30.0},
+            {"sweep.power_stop", -20.0}},
            "the power sweep");
   auto const power_frame = sweep_once();
   ASSERT_TRUE(power_frame.has_value());
@@ -592,7 +628,7 @@ TEST_F(LibreVnaHardware, ALibreVnaReadsTemperaturesAndCorrectionAndTables) {
   ASSERT_TRUE(open());
   auto const values = device->read({}, sink);
   ASSERT_TRUE(values.has_value());
-  for (auto const *id : {"temperature.source", "temperature.lo", "temperature.cpu"}) {
+  for(auto const *id : {"temperature.source", "temperature.lo", "temperature.cpu"}) {
     auto const *found = find_value(values.value(), id);
     ASSERT_NE(found, nullptr) << id;
     auto const temperature = std::get<double>(*found);
@@ -605,7 +641,7 @@ TEST_F(LibreVnaHardware, ALibreVnaReadsTemperaturesAndCorrectionAndTables) {
   auto const ppm = std::get<double>(*correction);
   std::println("[M] frequency.correction = {:.3f} ppm", ppm);
   EXPECT_TRUE(std::isfinite(ppm));
-  for (auto const *id : {"calibration.source", "calibration.receiver"}) {
+  for(auto const *id : {"calibration.source", "calibration.receiver"}) {
     auto const *table = find_value(values.value(), id);
     ASSERT_NE(table, nullptr) << id;
     ASSERT_TRUE(std::holds_alternative<Table>(*table)) << id;
@@ -623,7 +659,7 @@ TEST_F(LibreVnaHardware, ALibreVnaArmsSingleSweeps) {
   standard_network_analyzer_write();
   write_ok({{"continuous", false}}, "continuous off");
   std::vector<double> durations;
-  for (int round = 0; round < 5; ++round) {
+  for(int round = 0; round < 5; ++round) {
     auto const began = Clock::now();
     ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
     TestSink one;
@@ -635,7 +671,7 @@ TEST_F(LibreVnaHardware, ALibreVnaArmsSingleSweeps) {
   }
   std::ranges::sort(durations);
   std::println("[M] armed single sweeps: {}", durations.size());
-  for (double duration : durations) {
+  for(double duration : durations) {
     std::println("[M]   {:.3f} s", duration);
   }
   std::println("[M] median {:.3f} s — the baseline is what ALibreVnaSweepsTheNetworkAnalyzerOnce logs in this run",
@@ -648,21 +684,21 @@ TEST_F(LibreVnaHardware, ALibreVnaArmsSingleSweeps) {
 // Advanced tier: the thru is linear, so the power sweep's S21 stays flat over −40…−20 dBm within the tolerance the run
 // states; the stimulus endpoints stay at or below −20 dBm (the bench's level rule).
 TEST_F(LibreVnaHardware, ALibreVnaPowerSweepOfTheThruStaysFlat) {
-  if (!test_support::rf_setup("librevna_thru")) {
+  if(!test_support::rf_setup("librevna_thru")) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_thru is not set: port 1 through 3 dB to port 2 is not cabled";
   }
   ASSERT_TRUE(open());
   standard_network_analyzer_write();
-  write_ok({{"sweep.type", Value{std::string{"power"}}}, {"sweep.stimulus_frequency", 1e9}, {"sweep.power_start", -40.0},
-            {"sweep.power_stop", -20.0}},
-           "the power sweep");
+  write_ok(
+      {{"sweep.type", Value{std::string{"power"}}}, {"sweep.stimulus_frequency", 1e9}, {"sweep.power_start", -40.0}, {"sweep.power_stop", -20.0}},
+      "the power sweep");
   auto const frame = sweep_once();
   ASSERT_TRUE(frame.has_value());
   auto const *s21 = std::get_if<std::vector<std::complex<float>>>(&frame->channels.at(1).data);
   ASSERT_TRUE(s21 != nullptr);
   std::vector<float> levels;
   levels.reserve(s21->size());
-  for (auto const &point : *s21) {
+  for(auto const &point : *s21) {
     levels.push_back(20.0F * std::log10(std::abs(point)));
   }
   std::ranges::sort(levels);
@@ -678,24 +714,30 @@ TEST_F(LibreVnaHardware, ALibreVnaPowerSweepOfTheThruStaysFlat) {
 // receiver through the thru — the port-1 receiver sees only the return path — so the measure is on trace[2]; the run
 // states the measure.
 TEST_F(LibreVnaHardware, ALibreVnaSignalIdMovesTheImageLines) {
-  if (!test_support::rf_setup("librevna_thru")) {
+  if(!test_support::rf_setup("librevna_thru")) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_thru is not set: port 1 through 3 dB to port 2 is not cabled";
   }
   ASSERT_TRUE(open());
-  write_ok({{"mode", Value{std::string{"analyzer"}}}, {"sweep.center", 1e9}, {"sweep.span", 200e6}, {"rbw", 100e3},
-            {"detector", Value{std::string{"peak"}}}, {"generator.output", true}, {"generator.level", stimulus_dbm},
-            {"generator.port", Value{std::string{"port1"}}}, {"trace[1].average_count", std::int64_t{1}},
+  write_ok({{"mode", Value{std::string{"analyzer"}}},
+            {"sweep.center", 1e9},
+            {"sweep.span", 200e6},
+            {"rbw", 100e3},
+            {"detector", Value{std::string{"peak"}}},
+            {"generator.output", true},
+            {"generator.level", stimulus_dbm},
+            {"generator.port", Value{std::string{"port1"}}},
+            {"trace[1].average_count", std::int64_t{1}},
             {"trace[2].enabled", true}},
            "the analyzer with the tracking generator");
   auto const trace_of = [&](bool signal_id, char const *what) {
     write_ok({{"signal_id", signal_id}}, what);
     auto const frame = sweep_once();
     EXPECT_TRUE(frame.has_value()) << what;
-    if (!frame.has_value() || frame->channels.size() < 2U) {
+    if(!frame.has_value() || frame->channels.size() < 2U) {
       return std::vector<float>{};
     }
     auto const *levels = std::get_if<std::vector<float>>(&frame->channels.at(1).data); // trace[2]: the stimulus arrives there
-    if (levels == nullptr) {
+    if(levels == nullptr) {
       return std::vector<float>{};
     }
     return *levels;
@@ -706,7 +748,7 @@ TEST_F(LibreVnaHardware, ALibreVnaSignalIdMovesTheImageLines) {
     auto const median = sorted.at(sorted.size() / 2);
     std::vector<double> deviations;
     deviations.reserve(levels.size());
-    for (float const level : levels) {
+    for(float const level : levels) {
       deviations.push_back(std::abs(static_cast<double>(level) - median));
     }
     std::ranges::sort(deviations);
@@ -725,8 +767,7 @@ TEST_F(LibreVnaHardware, ALibreVnaSignalIdMovesTheImageLines) {
   // The stimulus level: the median of the port-2 trace stays within the tolerance the run states.
   EXPECT_LT(std::abs(std::get<0>(stats_on) - std::get<0>(stats_off)), 1.5) << "the stimulus level stays with signal ID on";
   // The image measure: the median absolute deviation of the trace, which the aliased images inflate with the bit off.
-  std::println("[M] image measure (MAD of trace[2]): off {:.2f} dB, on {:.2f} dB", std::get<3>(stats_off),
-               std::get<3>(stats_on));
+  std::println("[M] image measure (MAD of trace[2]): off {:.2f} dB, on {:.2f} dB", std::get<3>(stats_off), std::get<3>(stats_on));
   write_ok({{"trace[2].enabled", false}}, "trace 2 off");
   settle();
 }

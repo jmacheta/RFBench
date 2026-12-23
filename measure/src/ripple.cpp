@@ -36,18 +36,17 @@ constexpr double infinity = std::numeric_limits<double>::infinity();
  *
  * @return the level, or nullopt
  */
-std::optional<double> ripple_level(device::Channel const &channel, std::size_t point, SFormat format,
-                                   std::vector<double> const &levels) {
-  if (auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
+std::optional<double> ripple_level(device::Channel const &channel, std::size_t point, SFormat format, std::vector<double> const &levels) {
+  if(auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
     double const value = (*values)[point];
     return std::isfinite(value) ? std::optional<double>{value} : std::nullopt;
   }
   auto const *const values = std::get_if<std::vector<std::complex<float>>>(&channel.data);
-  if (values == nullptr || point >= values->size()) {
+  if(values == nullptr || point >= values->size()) {
     return std::nullopt;
   }
-  if (format == SFormat::delay || format == SFormat::unwrap) {
-    if (point >= levels.size()) {
+  if(format == SFormat::delay || format == SFormat::unwrap) {
+    if(point >= levels.size()) {
       return std::nullopt;
     }
     double const level = levels[point];
@@ -70,25 +69,24 @@ std::optional<double> ripple_level(device::Channel const &channel, std::size_t p
  *
  * @return the band's result, whether it was judged, and whether it could not be for a point without a value
  */
-std::tuple<RippleBandResult, bool, bool> ripple_band(RippleBandSpec const &band, std::vector<double> const &coords,
-                                              device::Channel const &channel, SFormat format,
-                                              std::vector<double> const &levels) {
+std::tuple<RippleBandResult, bool, bool> ripple_band(RippleBandSpec const &band, std::vector<double> const &coords, device::Channel const &channel,
+                                                     SFormat format, std::vector<double> const &levels) {
   RippleBandResult entry{.f1 = band.f1, .f2 = band.f2, .max = band.max};
   double low = 0;
   double high = 0;
   bool any = false;
   bool gap = false;
   auto const *const real = std::get_if<std::vector<float>>(&channel.data);
-  for (auto [point, at_x] : enumerate(coords)) {
-    if (at_x < band.f1 || at_x > band.f2) {
+  for(auto [point, at_x] : enumerate(coords)) {
+    if(at_x < band.f1 || at_x > band.f2) {
       continue;
     }
     gap = gap || (real != nullptr && std::isnan((*real)[static_cast<std::size_t>(point)]));
     auto const value = ripple_level(channel, static_cast<std::size_t>(point), format, levels);
-    if (!value.has_value()) {
+    if(!value.has_value()) {
       continue;
     }
-    if (!any) {
+    if(!any) {
       low = high = value.value();
       any = true;
     }
@@ -98,11 +96,11 @@ std::tuple<RippleBandResult, bool, bool> ripple_band(RippleBandSpec const &band,
   // A band holding an SWR of +∞ measures an infinite ripple, even when every one of its points is +∞.
   double const measured = high == infinity ? infinity : high - low;
   // A band not checked everywhere gives no PASS; a failure in the points it has stays one.
-  if (gap && (!any || measured <= band.max)) {
+  if(gap && (!any || measured <= band.max)) {
     entry.reason = "the trace has no value at points of the band";
     return {entry, false, true};
   }
-  if (!any) {
+  if(!any) {
     entry.reason = "the band holds no points";
     return {entry, false, false};
   }
@@ -113,37 +111,36 @@ std::tuple<RippleBandResult, bool, bool> ripple_band(RippleBandSpec const &band,
 
 } // namespace
 
-std::optional<std::string> check_ripple(std::vector<RippleTableSpec> const &tables,
-                                        std::optional<std::pair<double, double>> const &window) {
-  if (tables.size() > max_tables) {
+std::optional<std::string> check_ripple(std::vector<RippleTableSpec> const &tables, std::optional<std::pair<double, double>> const &window) {
+  if(tables.size() > max_tables) {
     return "more than 8 ripple tables";
   }
   std::set<std::string> ids;
-  for (auto const &table : tables) {
-    if (table.id.empty() || !ids.insert(table.id).second) {
+  for(auto const &table : tables) {
+    if(table.id.empty() || !ids.insert(table.id).second) {
       return "a ripple id is empty or used twice";
     }
     std::string const prefix = "ripple " + table.id + ": ";
-    if (table.trace_no < 1 || table.trace_no > last_trace) {
+    if(table.trace_no < 1 || table.trace_no > last_trace) {
       return prefix + "trace_no is not within 1-6";
     }
-    if (table.bands.empty()) {
+    if(table.bands.empty()) {
       return prefix + "a table needs at least one band";
     }
-    if (table.bands.size() > max_bands) {
+    if(table.bands.size() > max_bands) {
       return prefix + "a table holds more than 64 bands";
     }
-    for (auto [index, band] : enumerate(table.bands)) {
-      if (!std::isfinite(band.f1) || !std::isfinite(band.f2) || !std::isfinite(band.max)) {
+    for(auto [index, band] : enumerate(table.bands)) {
+      if(!std::isfinite(band.f1) || !std::isfinite(band.f2) || !std::isfinite(band.max)) {
         return prefix + "bands are not {f1, f2, max} numbers";
       }
-      if (!(band.f1 < band.f2)) {
+      if(!(band.f1 < band.f2)) {
         return prefix + "a band needs f1 below f2";
       }
-      if (band.max < 0) {
+      if(band.max < 0) {
         return prefix + "the max ripple is not a number of at least 0";
       }
-      if (window.has_value() && (band.f2 < window->first || band.f1 > window->second)) {
+      if(window.has_value() && (band.f2 < window->first || band.f1 > window->second)) {
         return prefix + "band " + std::to_string(index + 1) + " is outside the span";
       }
     }
@@ -152,26 +149,25 @@ std::optional<std::string> check_ripple(std::vector<RippleTableSpec> const &tabl
 }
 
 std::optional<RippleReport> evaluate_ripple(device::Frame const &frame, std::vector<RippleTableSpec> const &tables,
-                                            std::vector<std::optional<std::size_t>> const &places,
-                                            DelayAperture const &aperture) {
-  if (tables.empty()) {
+                                            std::vector<std::optional<std::size_t>> const &places, DelayAperture const &aperture) {
+  if(tables.empty()) {
     return std::nullopt;
   }
   RippleReport report;
-  for (auto [index, table] : enumerate(tables)) {
+  for(auto [index, table] : enumerate(tables)) {
     RippleTableResult result;
     result.id = table.id;
     result.name = table.name;
     report.tables.push_back(std::move(result));
     RippleTableResult &out = report.tables.back();
     auto const place = places[static_cast<std::size_t>(index)];
-    if (!place.has_value() || place.value() >= frame.channels.size()) {
+    if(!place.has_value() || place.value() >= frame.channels.size()) {
       out.reason = "the table's trace delivers no channel";
       continue;
     }
     device::Channel const &channel = frame.channels[place.value()];
     bool const complex_channel = std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
-    if (!complex_channel && table.format != SFormat::logmag) {
+    if(!complex_channel && table.format != SFormat::logmag) {
       out.reason = "the format needs a complex channel";
       continue;
     }
@@ -179,32 +175,32 @@ std::optional<RippleReport> evaluate_ripple(device::Frame const &frame, std::vec
     std::vector<double> const coords = x_values(frame.x, data_points(channel));
     // A `delay` table measures the stream's group delay, an `unwrap` table the channel's unwrapped phase.
     std::vector<double> levels;
-    if (complex_channel && table.format == SFormat::delay) {
+    if(complex_channel && table.format == SFormat::delay) {
       levels = group_delay(channel, coords, aperture);
-    } else if (complex_channel && table.format == SFormat::unwrap) {
+    } else if(complex_channel && table.format == SFormat::unwrap) {
       levels = unwrapped_phase(channel);
     }
     bool evaluated = false;
     bool failed = false;
     bool gap = false;
-    for (auto const &band : table.bands) {
+    for(auto const &band : table.bands) {
       auto [entry, held, unchecked] = ripple_band(band, coords, channel, table.format, levels);
       gap = gap || unchecked;
       evaluated = evaluated || held;
       failed = failed || (held && !entry.passed);
       out.bands.push_back(std::move(entry));
     }
-    if (gap && !failed) {
+    if(gap && !failed) {
       out.reason = "the trace has no value at points of the table";
       continue;
     }
-    if (!evaluated) {
+    if(!evaluated) {
       out.reason = "no band holds a point";
       continue;
     }
     out.evaluated = true;
     out.passed = !failed;
-    if (failed) {
+    if(failed) {
       report.passed = false;
     }
   }

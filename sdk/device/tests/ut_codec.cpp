@@ -24,10 +24,10 @@ namespace {
 // Compares two table cells; NaN doubles are equal to NaN, which variant equality refuses.
 void expect_scalar_equal(Scalar const &expected, Scalar const &actual) {
   ASSERT_EQ(expected.index(), actual.index());
-  if (expected.index() != actual.index()) {
+  if(expected.index() != actual.index()) {
     return;
   }
-  switch (expected.index()) {
+  switch(expected.index()) {
   case 0:
     break; // monostate
   case 1:
@@ -39,7 +39,7 @@ void expect_scalar_equal(Scalar const &expected, Scalar const &actual) {
   case 3: {
     auto const expected_double = std::get<double>(expected);
     auto const actual_double = std::get<double>(actual);
-    if (std::isnan(expected_double)) {
+    if(std::isnan(expected_double)) {
       EXPECT_TRUE(std::isnan(actual_double));
     } else {
       EXPECT_EQ(expected_double, actual_double);
@@ -57,10 +57,10 @@ void expect_scalar_equal(Scalar const &expected, Scalar const &actual) {
 // Compares two values alternative by alternative; Value has no operator== because Table does not.
 void expect_value_equal(Value const &expected, Value const &actual) {
   ASSERT_EQ(expected.index(), actual.index());
-  if (expected.index() != actual.index()) {
+  if(expected.index() != actual.index()) {
     return;
   }
-  switch (expected.index()) {
+  switch(expected.index()) {
   case 0:
     break; // monostate
   case 1:
@@ -72,7 +72,7 @@ void expect_value_equal(Value const &expected, Value const &actual) {
   case 3: {
     auto const expected_double = std::get<double>(expected);
     auto const actual_double = std::get<double>(actual);
-    if (std::isnan(expected_double)) {
+    if(std::isnan(expected_double)) {
       EXPECT_TRUE(std::isnan(actual_double));
     } else {
       EXPECT_EQ(expected_double, actual_double);
@@ -96,9 +96,9 @@ void expect_value_equal(Value const &expected, Value const &actual) {
     auto const &actual_table = std::get<Table>(actual);
     EXPECT_EQ(expected_table.columns, actual_table.columns);
     ASSERT_EQ(expected_table.rows.size(), actual_table.rows.size());
-    for (std::size_t row = 0; row < expected_table.rows.size(); ++row) {
+    for(std::size_t row = 0; row < expected_table.rows.size(); ++row) {
       ASSERT_EQ(expected_table.rows[row].size(), actual_table.rows[row].size());
-      for (std::size_t cell = 0; cell < expected_table.rows[row].size(); ++cell) {
+      for(std::size_t cell = 0; cell < expected_table.rows[row].size(); ++cell) {
         expect_scalar_equal(expected_table.rows[row][cell], actual_table.rows[row][cell]);
       }
     }
@@ -132,7 +132,7 @@ std::string header_message(json const &header) {
   auto const text = header.dump();
   std::string message;
   auto const length = static_cast<std::uint32_t>(text.size());
-  for (std::uint32_t shift = 0; shift < 32; shift += 8) {
+  for(std::uint32_t shift = 0; shift < 32; shift += 8) {
     message.push_back(static_cast<char>((length >> shift) & 0xFFU));
   }
   message.append(text);
@@ -143,7 +143,7 @@ std::string header_message(json const &header) {
 // The four little-endian bytes of the header length at the message start.
 std::uint32_t message_header_length(std::string const &message) {
   std::uint32_t header_length = 0;
-  for (std::size_t i = 0; i < 4; ++i) {
+  for(std::size_t i = 0; i < 4; ++i) {
     header_length |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[i])) << (8 * i);
   }
   return header_length;
@@ -152,7 +152,7 @@ std::uint32_t message_header_length(std::string const &message) {
 // Values hold Table, which has no operator==, so the variant equality does not reach them; compare entry by entry.
 void expect_values_equal(Values const &expected, Values const &actual) {
   ASSERT_EQ(expected.size(), actual.size());
-  for (std::size_t i = 0; i < expected.size(); ++i) {
+  for(std::size_t i = 0; i < expected.size(); ++i) {
     EXPECT_EQ(expected[i].first, actual[i].first);
     expect_value_equal(expected[i].second, actual[i].second);
   }
@@ -167,7 +167,7 @@ TEST(Codec, EveryValueAlternativeRoundTrips) {
   };
   auto const nan = std::numeric_limits<double>::quiet_NaN();
   auto const inf = std::numeric_limits<double>::infinity();
-  const std::vector<RoundTrip> cases = {
+  std::vector<RoundTrip> const cases = {
       {Value{std::monostate{}}, Type::real},
       {Value{true}, Type::boolean},
       {Value{static_cast<std::int64_t>(4611686018427387903LL)}, Type::integer},  // 2^62 - 1
@@ -187,12 +187,12 @@ TEST(Codec, EveryValueAlternativeRoundTrips) {
       {Value{Bytes{std::byte{0xFFU}, std::byte{0x80U}}}, Type::bytes},
       {Value{Bytes{std::byte{0x01U}, std::byte{0x02U}, std::byte{0x03U}}}, Type::bytes},
       {Value{Bytes{std::byte{0x01U}, std::byte{0x02U}, std::byte{0x03U}, std::byte{0x04U}}}, Type::bytes},
-      {Value{Table{.columns = {"frequency", "level"},
-                   .rows = {{Scalar{std::monostate{}}, Scalar{true}, Scalar{static_cast<std::int64_t>(42)}, Scalar{3.5},
-                             Scalar{std::string{"txt"}}}}}},
+      {Value{
+           Table{.columns = {"frequency", "level"},
+                 .rows = {{Scalar{std::monostate{}}, Scalar{true}, Scalar{static_cast<std::int64_t>(42)}, Scalar{3.5}, Scalar{std::string{"txt"}}}}}},
        Type::table},
   };
-  for (std::size_t i = 0; i < cases.size(); ++i) {
+  for(std::size_t i = 0; i < cases.size(); ++i) {
     SCOPED_TRACE(static_cast<int>(i));
     auto const &[value, type] = cases[i];
     auto const encoded = to_json(value);
@@ -200,10 +200,10 @@ TEST(Codec, EveryValueAlternativeRoundTrips) {
     auto const decoded = value_from_json(parsed, type);
     ASSERT_TRUE(decoded.has_value()) << (decoded ? "" : decoded.error().message);
     expect_value_equal(value, *decoded);
-    if (std::holds_alternative<double>(value) && std::isfinite(std::get<double>(value))) {
+    if(std::holds_alternative<double>(value) && std::isfinite(std::get<double>(value))) {
       EXPECT_TRUE(parsed.is_number_float()) << "a finite double must read back as a double";
     }
-    if (std::holds_alternative<std::int64_t>(value)) {
+    if(std::holds_alternative<std::int64_t>(value)) {
       EXPECT_TRUE(parsed.is_number_integer());
     }
   }
@@ -283,8 +283,7 @@ TEST(Codec, ASchemaWithEveryFieldRoundTrips) {
 
   Schema schema;
   schema.device_label = "Test device (v1.2.3)";
-  schema.groups = {Group{.id = "settings", .label = "Settings", .parent = "root"},
-                   Group{.id = "plots", .label = "Plots", .parent = "root"}};
+  schema.groups = {Group{.id = "settings", .label = "Settings", .parent = "root"}, Group{.id = "plots", .label = "Plots", .parent = "root"}};
   schema.parameters = {choice_param, int_param};
   schema.actions = {action};
   schema.streams = {stream};
@@ -358,12 +357,12 @@ TEST(Codec, ASchemaWithAnyFieldOfAnotherKindIsRefused) {
   // Every node below the root is replaced by a value of another kind: a number by a text, all else by a number.
   auto const flat = schema.flatten();
   std::set<std::string> paths;
-  for (auto const &[leaf, value] : flat.items()) {
-    for (json::json_pointer path{leaf}; !path.empty(); path = path.parent_pointer()) {
+  for(auto const &[leaf, value] : flat.items()) {
+    for(json::json_pointer path{leaf}; !path.empty(); path = path.parent_pointer()) {
       paths.insert(path.to_string());
     }
   }
-  for (auto const &path : paths) {
+  for(auto const &path : paths) {
     json broken = schema;
     auto &node = broken[json::json_pointer{path}];
     node = node.is_number() ? json("five") : json(5);
@@ -396,11 +395,11 @@ TEST(Codec, ATwoChannelFrameEncodesByteForByte) {
   auto const message = encode_frame(frame, "d1");
 
   std::uint32_t header_length = 0;
-  for (std::size_t i = 0; i < 4; ++i) {
+  for(std::size_t i = 0; i < 4; ++i) {
     header_length |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[i])) << (8 * i);
   }
   auto const header = json::parse(message.substr(4, header_length));
-  const json expected_header = {
+  json const expected_header = {
       {"device", "d1"},
       {"stream", "spectrum"},
       {"sequence", 42},
@@ -410,8 +409,7 @@ TEST(Codec, ATwoChannelFrameEncodesByteForByte) {
       {"device_sweep_count", 1234},
       {"x", {{"start", 1000000.0}, {"stop", 2000000.0}, {"count", 3}, {"unit", "Hz"}}},
       {"y", nullptr},
-      {"channels", {{{"id", "trace[1]"}, {"unit", "dBm"}, {"complex", false}},
-                    {{"id", "rx[2]"}, {"unit", ""}, {"complex", true}}}},
+      {"channels", {{{"id", "trace[1]"}, {"unit", "dBm"}, {"complex", false}}, {{"id", "rx[2]"}, {"unit", ""}, {"complex", true}}}},
       {"provenance", {{"rbw", 3000.0}, {"span", 1000000.0}}},
       {"info", {{"battery", 87}}},
       {"complete", false},
@@ -422,7 +420,7 @@ TEST(Codec, ATwoChannelFrameEncodesByteForByte) {
   EXPECT_EQ(header, expected_header);
 
   auto const pad = (4 - (header_length % 4)) % 4;
-  for (std::size_t i = 0; i < pad; ++i) {
+  for(std::size_t i = 0; i < pad; ++i) {
     EXPECT_EQ(message[4 + header_length + i], '\0') << "the pad bytes are zero";
   }
   std::string expected_data;
@@ -500,8 +498,7 @@ TEST(Codec, AFrameWithAYAxisSizesTheChannels) {
   frame.time = frame.time_start;
   frame.x = Axis{.points = Grid{.start = 100.0, .stop = 200.0, .count = 2}, .unit = "Hz"};
   frame.y = Axis{.points = Grid{.start = 0.0, .stop = 2.0, .count = 3}, .unit = "s"};
-  frame.channels =
-      {Channel{.id = "trace[1]", .unit = "dBm", .data = std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F}}}; // 2 × 3 values
+  frame.channels = {Channel{.id = "trace[1]", .unit = "dBm", .data = std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F}}}; // 2 × 3 values
   auto const message = encode_frame(frame, "d1");
 
   auto const header_length = message_header_length(message);
@@ -513,8 +510,7 @@ TEST(Codec, AFrameWithAYAxisSizesTheChannels) {
   ASSERT_TRUE(decoded->second.y.has_value());
   ASSERT_TRUE(std::holds_alternative<Grid>(decoded->second.y->points));
   EXPECT_EQ(std::get<Grid>(decoded->second.y->points).count, 3U);
-  EXPECT_EQ(std::get<std::vector<float>>(decoded->second.channels[0].data),
-            (std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F}));
+  EXPECT_EQ(std::get<std::vector<float>>(decoded->second.channels[0].data), (std::vector<float>{1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F}));
 }
 
 TEST(Codec, NumbersWithoutTypeDecodeByTheirForm) {
@@ -539,7 +535,7 @@ TEST(Codec, ATypedDecodeRejectsTheWrongJsonType) {
     std::string text;
     std::string found;
   };
-  const std::vector<WrongType> cases = {
+  std::vector<WrongType> const cases = {
       {Type::boolean, "1", "number"},
       {Type::integer, "1.5", "number"},
       {Type::real, "true", "boolean"},
@@ -563,7 +559,7 @@ TEST(Codec, ATypedDecodeRejectsTheWrongJsonType) {
       {Type::table, R"({"columns": ["a"], "rows": [[{}]]})", "object"},
       {Type::table, R"({"columns": ["a"], "rows": [[18446744073709551615]]})", "table cell"},
   };
-  for (std::size_t i = 0; i < cases.size(); ++i) {
+  for(std::size_t i = 0; i < cases.size(); ++i) {
     SCOPED_TRACE(static_cast<int>(i));
     auto const decoded = value_from_json(json::parse(cases[i].text), cases[i].type);
     ASSERT_FALSE(decoded.has_value());
@@ -582,7 +578,7 @@ TEST(Codec, ATruncatedFrameIsRejected) {
   auto const message = encode_frame(frame, "d1");
 
   std::uint32_t header_length = 0;
-  for (std::size_t i = 0; i < 4; ++i) {
+  for(std::size_t i = 0; i < 4; ++i) {
     header_length |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[i])) << (8 * i);
   }
   auto const pad = (4 - (header_length % 4)) % 4;
@@ -610,7 +606,7 @@ TEST(Codec, ATruncatedFrameIsRejected) {
 
 TEST(Codec, AFrameTimeWithAnEmptyFractionIsRejected) {
   // A header written by hand: the time holds "." with no digits, which the decoder must refuse.
-  const json header = {
+  json const header = {
       {"device", "d1"},
       {"stream", "s"},
       {"sequence", 1},
@@ -636,7 +632,7 @@ TEST(Codec, AFrameTimeWithAnEmptyFractionIsRejected) {
 
 TEST(Codec, AFrameAxisWithoutStopIsRejected) {
   // The axis holds start but no stop: the decoder refuses it with invalid_argument, it does not throw from json::at.
-  const json header = {
+  json const header = {
       {"device", "d1"},
       {"stream", "s"},
       {"sequence", 1},
@@ -683,7 +679,7 @@ TEST(Codec, AHeaderWithABrokenFieldIsRejected) {
   }();
   ASSERT_TRUE(decode_frame(header_message(base)).has_value()) << "the unbroken header decodes";
 
-  const std::vector<std::pair<std::string, std::function<void(json &)>>> cases = {
+  std::vector<std::pair<std::string, std::function<void(json &)>>> const cases = {
       {"a missing x", [](json &header) { header.erase("x"); }},
       {"a missing channels", [](json &header) { header.erase("channels"); }},
       {"a missing provenance", [](json &header) { header.erase("provenance"); }},
@@ -699,10 +695,8 @@ TEST(Codec, AHeaderWithABrokenFieldIsRejected) {
       {"points that are not an array", [](json &header) { header["x"] = {{"points", 1}, {"unit", "Hz"}}; }},
       {"a point that is not a number", [](json &header) { header["x"] = {{"points", {"a"}}, {"unit", "Hz"}}; }},
       {"a channel that is not an object", [](json &header) { header["channels"] = {1}; }},
-      {"a channel unit that is not a text",
-       [](json &header) { header["channels"] = {{{"id", "c"}, {"unit", 1}, {"complex", false}}}; }},
-      {"a complex that is not a boolean",
-       [](json &header) { header["channels"] = {{{"id", "c"}, {"unit", ""}, {"complex", 1}}}; }},
+      {"a channel unit that is not a text", [](json &header) { header["channels"] = {{{"id", "c"}, {"unit", 1}, {"complex", false}}}; }},
+      {"a complex that is not a boolean", [](json &header) { header["channels"] = {{{"id", "c"}, {"unit", ""}, {"complex", 1}}}; }},
       {"a channel without its data", [](json &header) { header["channels"] = {{{"id", "c"}, {"unit", ""}, {"complex", false}}}; }},
       {"axis counts past 64 bits",
        [](json &header) {
@@ -716,7 +710,7 @@ TEST(Codec, AHeaderWithABrokenFieldIsRejected) {
       {"an overload that is not a boolean", [](json &header) { header["overload"] = 1; }},
       {"a sweep count that is not a number", [](json &header) { header["device_sweep_count"] = "1"; }},
   };
-  for (auto const &[what, mutate] : cases) {
+  for(auto const &[what, mutate] : cases) {
     SCOPED_TRACE(what);
     auto header = base;
     mutate(header);
@@ -764,7 +758,7 @@ TEST(Codec, AFrameWithoutDeviceSweepCountEncodesNull) {
   // device_sweep_count stays empty: the header carries null and the frame comes back without one
   auto const message = encode_frame(frame, "d1");
   std::uint32_t header_length = 0;
-  for (std::size_t i = 0; i < 4; ++i) {
+  for(std::size_t i = 0; i < 4; ++i) {
     header_length |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[i])) << (8 * i);
   }
   auto const header = json::parse(message.substr(4, header_length));

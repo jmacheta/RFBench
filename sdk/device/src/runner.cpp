@@ -32,9 +32,9 @@ using SteadyTime = std::chrono::steady_clock::time_point;
 template <class T, class F> Result<T> guard_call(Id id, F &&call) {
   try {
     return std::forward<F>(call)(); // a T becomes a Result<T>; a Result<T> passes through
-  } catch (std::exception const &e) {
+  } catch(std::exception const &e) {
     return std::unexpected(Error{.code = Code::device_error, .message = e.what(), .id = std::move(id)});
-  } catch (...) {
+  } catch(...) {
     return std::unexpected(Error{.code = Code::device_error, .message = "the device threw an exception", .id = std::move(id)});
   }
 }
@@ -43,10 +43,9 @@ template <class T, class F> Result<T> guard_call(Id id, F &&call) {
 
 class DeviceRunner::Impl {
 public:
-  Impl(std::shared_ptr<PluginLibrary> library, std::unique_ptr<Device> device, std::unique_ptr<Host> host,
-       RunnerEvents &events, Clock const &clock, WatchdogTiming const &watchdog)
-    : library(std::move(library)), device(std::move(device)), host(std::move(host)), events(events), clock(clock),
-      watchdog_timing(watchdog) {}
+  Impl(std::shared_ptr<PluginLibrary> library, std::unique_ptr<Device> device, std::unique_ptr<Host> host, RunnerEvents &events, Clock const &clock,
+       WatchdogTiming const &watchdog)
+      : library(std::move(library)), device(std::move(device)), host(std::move(host)), events(events), clock(clock), watchdog_timing(watchdog) {}
 
   Impl(Impl const &) = delete;
   Impl &operator=(Impl const &) = delete;
@@ -67,7 +66,7 @@ public:
       closing = true;
     }
     condition.notify_all();
-    if (runner.joinable()) {
+    if(runner.joinable()) {
       runner.join();
     }
     {
@@ -75,7 +74,7 @@ public:
       watchdog_stop = true;
     }
     condition.notify_all();
-    if (watchdog.joinable()) {
+    if(watchdog.joinable()) {
       watchdog.join();
     }
   }
@@ -107,23 +106,23 @@ public:
     command.action = std::move(action);
     command.arguments = std::move(arguments);
     command.done_values = std::move(done);
-    const auto operation = command.operation;
+    auto const operation = command.operation;
     enqueue(std::move(command));
     return operation;
   }
 
   void cancel(OperationId operation) {
-    if (operation == 0) { // 0 is the acquire loop; run() never hands it out
+    if(operation == 0) { // 0 is the acquire loop; run() never hands it out
       return;
     }
     {
       std::scoped_lock const lock{mutex};
-      if (running_op.has_value() && *running_op == operation) {
+      if(running_op.has_value() && *running_op == operation) {
         cancel_op = operation;
         return;
       }
-      for (auto &command : queue) {
-        if (command.operation == operation) {
+      for(auto &command : queue) {
+        if(command.operation == operation) {
           command.cancelled = true;
           return;
         }
@@ -135,10 +134,10 @@ public:
   void watch() {
     {
       std::scoped_lock const lock{mutex};
-      if (closing || fatal) {
+      if(closing || fatal) {
         return;
       }
-      if (++watch_count == 1) {
+      if(++watch_count == 1) {
         Command read;
         read.kind = Command::Kind::internal_read;
         read.operation = next_op_locked();
@@ -154,7 +153,7 @@ public:
   void unwatch() {
     {
       std::scoped_lock const lock{mutex};
-      if (watch_count > 0) {
+      if(watch_count > 0) {
         --watch_count;
       }
     }
@@ -179,11 +178,11 @@ private:
   class CallProgress final : public Progress {
   public:
     CallProgress(Impl &owner, OperationId operation, bool reports_progress)
-      : owner(owner), operation(operation), reports_progress(reports_progress) {}
+        : owner(owner), operation(operation), reports_progress(reports_progress) {}
 
     void report(double fraction, std::string_view note) override {
       owner.heartbeat();
-      if (reports_progress) {
+      if(reports_progress) {
         owner.events.progress(operation, fraction, std::string{note});
       }
     }
@@ -219,9 +218,7 @@ private:
 
     void frame(Frame frame) override { owner.emit_frame(std::move(frame)); }
 
-    void changed(Values values, std::uint64_t settings_sequence) override {
-      owner.emit_changed(std::move(values), settings_sequence);
-    }
+    void changed(Values values, std::uint64_t settings_sequence) override { owner.emit_changed(std::move(values), settings_sequence); }
 
     void schema_changed() override { owner.mark_schema_pending(); }
 
@@ -248,20 +245,20 @@ private:
   // The first stop that holds: close, cancel (the running command), idle then pause (in acquire), else none.
   [[nodiscard]] StopReason stop_for(OperationId operation, bool in_acquire) {
     std::scoped_lock const lock{mutex};
-    if (closing) {
+    if(closing) {
       return StopReason::close;
     }
-    if (cancel_op.has_value() && *cancel_op == operation) {
+    if(cancel_op.has_value() && *cancel_op == operation) {
       return StopReason::cancel;
     }
-    if (in_acquire) {
+    if(in_acquire) {
       StopReason reason = StopReason::none;
-      if (watch_count == 0) {
+      if(watch_count == 0) {
         reason = StopReason::idle;
-      } else if (!queue.empty() || schema_pending) {
+      } else if(!queue.empty() || schema_pending) {
         reason = StopReason::pause;
       }
-      if (reason != StopReason::none) {
+      if(reason != StopReason::none) {
         acquire_last_stop = reason; // the runner learns what the plugin last returned on
       }
       return reason;
@@ -275,9 +272,9 @@ private:
   }
 
   void heartbeat_locked() {
-    if (call_active) {
+    if(call_active) {
       auto expected = clock.now() + watchdog_timing.heartbeat_span;
-      if (busy_floor.has_value() && *busy_floor > expected) {
+      if(busy_floor.has_value() && *busy_floor > expected) {
         expected = *busy_floor;
       }
       expected_end = expected;
@@ -307,7 +304,7 @@ private:
     std::shared_ptr<Frame const> shared;
     {
       std::scoped_lock const lock{mutex};
-      if (frame.settings_sequence != 0) {
+      if(frame.settings_sequence != 0) {
         current_settings_sequence = frame.settings_sequence;
       }
       frame.sequence = ++stream_sequences[frame.stream];
@@ -320,7 +317,7 @@ private:
   void emit_changed(Values values, std::uint64_t settings_sequence) {
     {
       std::scoped_lock const lock{mutex};
-      if (settings_sequence != 0) {
+      if(settings_sequence != 0) {
         current_settings_sequence = settings_sequence;
       }
       heartbeat_locked();
@@ -340,7 +337,7 @@ private:
   }
 
   void log(Level level, std::string message) {
-    if (host != nullptr) {
+    if(host != nullptr) {
       host->log(level, std::move(message));
     }
   }
@@ -368,7 +365,7 @@ private:
     return result;
   }
 
-  [[nodiscard]] Result<Values> call_read(std::span<const Id> ids) {
+  [[nodiscard]] Result<Values> call_read(std::span<Id const> ids) {
     begin_call(0);
     CallProgress progress{*this, 0, false};
     auto result = guard_call<Values>("", [&] { return device->read(ids, progress); });
@@ -387,63 +384,62 @@ private:
   [[nodiscard]] Result<Values> call_run(Command const &command) {
     begin_call(command.operation);
     CallProgress progress{*this, command.operation, true};
-    auto result = guard_call<Values>(command.action,
-                                     [&] { return device->run(command.action, command.arguments, progress); });
+    auto result = guard_call<Values>(command.action, [&] { return device->run(command.action, command.arguments, progress); });
     end_call();
     return result;
   }
 
   void execute(Command &command) {
-    if (command.cancelled) {
+    if(command.cancelled) {
       complete_cancelled(command, "the runner cancelled");
       return;
     }
-    switch (command.kind) {
+    switch(command.kind) {
     case Command::Kind::internal_read:
       emit_all_values("the watch read failed: ");
       break;
     case Command::Kind::read: {
       auto result = call_read(command.ids);
-      if (command.done_values) {
+      if(command.done_values) {
         command.done_values(std::move(result));
       }
       break;
     }
     case Command::Kind::write: {
       auto result = call_write(command);
-      if (!result.has_value()) {
+      if(!result.has_value()) {
         // The device may have taken a part of it: the owner gets what the plugin holds now.
-        if (result.error().code != Code::disconnected && !is_closing()) {
+        if(result.error().code != Code::disconnected && !is_closing()) {
           emit_all_values("the read after a failed write failed: ");
         }
-        if (command.done_write) {
+        if(command.done_write) {
           command.done_write(std::move(result));
         }
         break;
       }
-      const std::uint64_t sequence = result->settings_sequence;
-      if (sequence != 0) {
+      std::uint64_t const sequence = result->settings_sequence;
+      if(sequence != 0) {
         std::scoped_lock const lock{mutex};
         current_settings_sequence = sequence;
       }
-      if (result->schema_changed) {
+      if(result->schema_changed) {
         auto schema = call_schema();
         auto values = call_read({});
-        if (schema.has_value() && values.has_value()) {
+        if(schema.has_value() && values.has_value()) {
           events.schema(std::move(*schema), std::move(*values), sequence);
         } else {
           log(Level::error, "the re-read after a schema change failed");
         }
       }
       events.values(result->changed, sequence);
-      if (command.done_write) {
+      if(command.done_write) {
         command.done_write(std::move(result));
       }
       break;
     }
     case Command::Kind::run: {
       auto result = call_run(command);
-      if (command.done_values) {
+      if(command.done_values) {
         command.done_values(std::move(result));
       }
       break;
@@ -454,7 +450,7 @@ private:
   // read({}), emitted as values; a failure is logged with `failure` before its message.
   void emit_all_values(std::string const &failure) {
     auto result = call_read({});
-    if (result.has_value()) {
+    if(result.has_value()) {
       events.values(std::move(*result), settings_sequence());
     } else {
       log(Level::error, failure + result.error().message);
@@ -467,19 +463,19 @@ private:
   }
 
   // Completes a command that will not reach the device; clears the running mark the main loop set when popping it.
-  void complete_cancelled(Command &command, const char *why) {
+  void complete_cancelled(Command &command, char const *why) {
     {
       std::scoped_lock const lock{mutex};
-      if (running_op.has_value() && *running_op == command.operation) {
+      if(running_op.has_value() && *running_op == command.operation) {
         running_op = std::nullopt;
       }
     }
     Error error{.code = Code::cancelled, .message = why, .id = command.action};
-    if (command.kind == Command::Kind::write) {
-      if (command.done_write) {
+    if(command.kind == Command::Kind::write) {
+      if(command.done_write) {
         command.done_write(std::unexpected(std::move(error)));
       }
-    } else if (command.done_values) {
+    } else if(command.done_values) {
       command.done_values(std::unexpected(std::move(error)));
     }
   }
@@ -491,7 +487,7 @@ private:
       watchdog_stop = true;
     }
     condition.notify_all();
-    if (watchdog.joinable()) {
+    if(watchdog.joinable()) {
       watchdog.join();
     }
   }
@@ -501,9 +497,9 @@ private:
     auto schema = call_schema();
     std::optional<Error> start_error;
     Values values;
-    if (schema.has_value()) {
+    if(schema.has_value()) {
       auto read = call_read({});
-      if (read.has_value()) {
+      if(read.has_value()) {
         values = std::move(*read);
       } else {
         start_error = read.error();
@@ -511,17 +507,17 @@ private:
     } else {
       start_error = schema.error();
     }
-    if (start_error.has_value()) {
+    if(start_error.has_value()) {
       bool emit_closed = false;
       {
         std::scoped_lock const lock{mutex};
         fatal = true;
-        if (!closing && !closed_emitted) {
+        if(!closing && !closed_emitted) {
           closed_emitted = true;
           emit_closed = true;
         }
       }
-      if (emit_closed) {
+      if(emit_closed) {
         halt_watchdog(); // closed is the last event
         events.closed(start_error);
       }
@@ -552,38 +548,38 @@ private:
       std::scoped_lock const lock{mutex};
       schema_pending_now = schema_pending;
       schema_pending = false;
-      const bool returned_on_pause = acquire_last_stop == StopReason::pause || schema_pending_now;
-      if (result.has_value() && returned_on_pause) {
+      bool const returned_on_pause = acquire_last_stop == StopReason::pause || schema_pending_now;
+      if(result.has_value() && returned_on_pause) {
         // When the watch count reaches 0 before the next acquire, it is called once more with the idle request already
         // in place before the runner goes idle; the next acquire consumes this otherwise.
         pending_idle_acquire = true;
       }
-      if (result.has_value()) {
+      if(result.has_value()) {
         acquire_backoff = retry_first;
         // A call that ran into a pause is taken up again at once; one that returned without a stop (a device that
         // waits, or that saw idle) after 1 s.
         acquire_deadline = clock.now() + (returned_on_pause ? std::chrono::nanoseconds::zero() : retry_first);
-      } else if (result.error().code == Code::disconnected) {
+      } else if(result.error().code == Code::disconnected) {
         disconnected = true;
         disconnect_error = result.error();
         fatal = true;
-      } else if (!closing) { // the error of an acquire that close() stopped is no failure
+      } else if(!closing) { // the error of an acquire that close() stopped is no failure
         error_log = "acquire failed: " + result.error().message;
         acquire_deadline = clock.now() + acquire_backoff;
         acquire_backoff = std::min(acquire_backoff * 2, std::chrono::nanoseconds{retry_max});
       }
     }
-    if (error_log.has_value()) {
+    if(error_log.has_value()) {
       log(Level::error, std::move(*error_log)); // never under the runner's lock
     }
-    if (disconnected) {
+    if(disconnected) {
       device.reset(); // the runner closes the device; the Host stays until close()
       closed_emitted = true;
       halt_watchdog(); // closed is the last event
       events.closed(disconnect_error);
       return;
     }
-    if (schema_pending_now) {
+    if(schema_pending_now) {
       reread_schema();
     }
   }
@@ -591,7 +587,7 @@ private:
   void reread_schema() {
     auto schema = call_schema();
     auto values = call_read({});
-    if (schema.has_value() && values.has_value()) {
+    if(schema.has_value() && values.has_value()) {
       events.schema(std::move(*schema), std::move(*values), settings_sequence());
     } else {
       log(Level::error, "the re-read after a schema change failed");
@@ -601,22 +597,22 @@ private:
   // The runner thread.
   void run() {
     emit_initial_state();
-    for (;;) {
+    for(;;) {
       std::unique_lock lock{mutex};
       condition.wait_for(lock, wait_pass, [this] { return closing || (!fatal && has_work_locked()); });
-      if (closing) {
+      if(closing) {
         std::deque<Command> pending;
         pending.swap(queue);
         lock.unlock();
-        for (auto &command : pending) {
+        for(auto &command : pending) {
           complete_cancelled(command, "the runner closed");
         }
         break;
       }
-      if (fatal) {
+      if(fatal) {
         continue;
       }
-      if (!queue.empty()) {
+      if(!queue.empty()) {
         Command command = std::move(queue.front());
         queue.pop_front();
         running_op = command.operation; // a cancel arriving before the call starts must already find it running
@@ -626,12 +622,12 @@ private:
         execute(command);
         continue;
       }
-      if (watch_count == 0 && pending_idle_acquire) {
+      if(watch_count == 0 && pending_idle_acquire) {
         lock.unlock();
         acquire_once(); // stop_requested() is already idle; the plugin cleans up and returns
         continue;
       }
-      if (watch_count > 0 && (acquire_now || clock.now() >= acquire_deadline)) {
+      if(watch_count > 0 && (acquire_now || clock.now() >= acquire_deadline)) {
         lock.unlock();
         acquire_once();
         continue;
@@ -639,7 +635,7 @@ private:
     }
     device.reset();
     host.reset();
-    if (!closed_emitted) {
+    if(!closed_emitted) {
       halt_watchdog(); // closed is the last event
       events.closed(std::nullopt);
     }
@@ -652,23 +648,23 @@ private:
   // The watchdog thread: only it emits unresponsive. It polls on the 10 ms pass and never sleeps past it; the predicate
   // stays false while it works, so an active call does not turn the poll into a spin.
   void watchdog_loop() {
-    for (;;) {
+    for(;;) {
       std::unique_lock lock{mutex};
       condition.wait_for(lock, wait_pass, [this] { return watchdog_stop; });
-      if (watchdog_stop) {
+      if(watchdog_stop) {
         return;
       }
-      if (closing || fatal) { // no unresponsive event during a close or after closed(error): closed is the last event
+      if(closing || fatal) { // no unresponsive event during a close or after closed(error): closed is the last event
         continue;
       }
-      if (unresponsive_reported && (!call_active || heartbeat_sequence != reported_heartbeat_sequence)) {
+      if(unresponsive_reported && (!call_active || heartbeat_sequence != reported_heartbeat_sequence)) {
         unresponsive_reported = false;
         lock.unlock();
         events.unresponsive(std::nullopt);
         continue;
       }
-      if (call_active && !unresponsive_reported && expected_end != SteadyTime::max()) {
-        if (clock.now() >= expected_end + watchdog_timing.unresponsive_after) {
+      if(call_active && !unresponsive_reported && expected_end != SteadyTime::max()) {
+        if(clock.now() >= expected_end + watchdog_timing.unresponsive_after) {
           unresponsive_reported = true;
           reported_heartbeat_sequence = heartbeat_sequence;
           auto const since = expected_end;
@@ -682,7 +678,8 @@ private:
   std::shared_ptr<PluginLibrary> library;
   std::unique_ptr<Device> device;
   std::unique_ptr<Host> host;
-  // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members): the runner borrows the events and the clock that outlive it; pointers would only add checks that can never fail
+  // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members): the runner borrows the events and the clock that outlive it; pointers would only
+  // add checks that can never fail
   RunnerEvents &events;
   Clock const &clock;
   // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
@@ -692,7 +689,7 @@ private:
   std::condition_variable condition;
   std::deque<Command> queue;
   bool closing = false;
-  bool fatal = false;      // closed(error) was emitted; commands wait for close()
+  bool fatal = false; // closed(error) was emitted; commands wait for close()
   bool closed_emitted = false;
   bool watchdog_stop = false;
   int watch_count = 0;
@@ -720,17 +717,15 @@ private:
   std::jthread watchdog;
 };
 
-DeviceRunner::DeviceRunner(std::shared_ptr<PluginLibrary> library, std::unique_ptr<Device> device, std::unique_ptr<Host> host,
-                           RunnerEvents &events, Clock const &clock, WatchdogTiming const &watchdog)
-  : impl(std::make_unique<Impl>(std::move(library), std::move(device), std::move(host), events, clock, watchdog)) {
+DeviceRunner::DeviceRunner(std::shared_ptr<PluginLibrary> library, std::unique_ptr<Device> device, std::unique_ptr<Host> host, RunnerEvents &events,
+                           Clock const &clock, WatchdogTiming const &watchdog)
+    : impl(std::make_unique<Impl>(std::move(library), std::move(device), std::move(host), events, clock, watchdog)) {
   impl->start();
 }
 
 DeviceRunner::~DeviceRunner() { impl->close(); }
 
-void DeviceRunner::read(std::vector<Id> ids, std::move_only_function<void(Result<Values>)> done) {
-  impl->post_read(std::move(ids), std::move(done));
-}
+void DeviceRunner::read(std::vector<Id> ids, std::move_only_function<void(Result<Values>)> done) { impl->post_read(std::move(ids), std::move(done)); }
 
 void DeviceRunner::write(Values changes, std::move_only_function<void(Result<WriteReport>)> done) {
   impl->post_write(std::move(changes), std::move(done));

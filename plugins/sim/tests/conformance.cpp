@@ -30,13 +30,12 @@ std::vector<Fixture> fixtures() {
   analyzer.label = "sim_analyzer";
   analyzer.name = "sim";
   analyzer.module = RFBENCH_UT_MODULE_SIM;
-  analyzer.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &) {
-    return make_sim_analyzer(clock(), options);
-  };
+  analyzer.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &) { return make_sim_analyzer(clock(), options); };
   analyzer.x_units = {{"spectrum", "Hz"}};
   analyzer.running = rfbench::conformance::Running{.values = {{"continuous", rfbench::device::Value{true}}}, .action = std::nullopt};
   analyzer.safe_writes = {
-      {"sweep.points", rfbench::device::Value{std::int64_t{201}}, rfbench::device::Value{std::int64_t{1}}, "the device accepts it and coerces out-of-range values"},
+      {"sweep.points", rfbench::device::Value{std::int64_t{201}}, rfbench::device::Value{std::int64_t{1}},
+       "the device accepts it and coerces out-of-range values"},
       {"rbw", rfbench::device::Value{10000.0}, rfbench::device::Value{1.0e12}, "the device accepts it and coerces out-of-range values"},
       {"trace[1].mode", rfbench::device::Value{std::string{"max_hold"}}, std::nullopt, "an in-range write the device accepts"},
       {"continuous", rfbench::device::Value{false}, std::nullopt, "an in-range write the device accepts"},
@@ -72,7 +71,7 @@ std::vector<Fixture> fixtures() {
       {"iq.sample_rate", rfbench::device::Value{2.0e6}, std::nullopt, "an in-range write the device accepts"},
   };
   iq_mode.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"},
-                 {Check::stop, "cancel", "covered by sim_analyzer"}};
+                      {Check::stop, "cancel", "covered by sim_analyzer"}};
 
   return {analyzer, vna, iq_mode};
 }

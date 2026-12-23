@@ -4,21 +4,23 @@
 // The POSIX names the tests use, on Windows too: the environment, the process id, and loopback sockets.
 
 #ifdef _WIN32
-#  include <winsock2.h>
-#  include <ws2tcpip.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
 
-#  include <process.h>
-#  pragma comment(lib, "ws2_32.lib")
+#include <process.h>
+#pragma comment(lib, "ws2_32.lib")
 
-#  include <cstdlib>
+#include <cstdlib>
+#include <string_view>
 #else
-#  include <arpa/inet.h>
-#  include <netinet/in.h>
-#  include <poll.h>
-#  include <sys/socket.h>
-#  include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
-#  include <cstdlib>
+#include <cstdlib>
+#include <string_view>
 #endif
 
 #ifdef _WIN32
@@ -43,6 +45,7 @@ inline int const winsock_started = [] {
 
 using socket_t = SOCKET;
 inline int close_socket(socket_t descriptor) { return closesocket(descriptor); }
+inline auto send_text(socket_t descriptor, std::string_view text) { return ::send(descriptor, text.data(), static_cast<int>(text.size()), 0); }
 
 } // namespace rfbench::test_support
 #else
@@ -50,6 +53,7 @@ namespace rfbench::test_support {
 
 using socket_t = int;
 inline int close_socket(socket_t descriptor) { return ::close(descriptor); }
+inline auto send_text(socket_t descriptor, std::string_view text) { return ::send(descriptor, text.data(), text.size(), 0); }
 
 } // namespace rfbench::test_support
 #endif

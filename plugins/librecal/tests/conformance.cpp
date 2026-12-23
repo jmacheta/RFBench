@@ -26,11 +26,11 @@ std::vector<Fixture> fixtures() {
   fixture.label = "librecal";
   fixture.name = "librecal";
   fixture.module = RFBENCH_UT_MODULE_LIBRECAL;
-  fixture.open = [sent](Check check, rfbench::device::Host &host, rfbench::device::Progress &progress)
-      -> rfbench::device::Result<std::unique_ptr<rfbench::device::Device>> {
+  fixture.open = [sent](Check check, rfbench::device::Host &host,
+                        rfbench::device::Progress &progress) -> rfbench::device::Result<std::unique_ptr<rfbench::device::Device>> {
     std::string const name = check == Check::write ? "ALibreCalSwitchesAPort" : "ALibreCalReadsAllValues";
     auto replayed = transport::replay(std::filesystem::path{RFBENCH_UT_LIBRECAL_DATA} / (name + ".jsonl"));
-    if (!replayed.has_value()) {
+    if(!replayed.has_value()) {
       return std::unexpected(rfbench::device::to_device_error(replayed.error()));
     }
     sent->clear();
@@ -39,11 +39,10 @@ std::vector<Fixture> fixtures() {
   };
   fixture.sent = [sent] { return *sent; };
   fixture.read_only = {
-      {"*IDN?", "identity query"},         {":PORTS?", "port count query"},
-      {":COEFF:LIST?", "set list query"},  {":PORT? 1", "port state query"},
-      {":PORT? 2", "port state query"},    {":PORT? 3", "port state query"},
-      {":PORT? 4", "port state query"},    {":TEMP?", "temperature query"},
-      {":TEMPerature:STABLE?", "stability query"}, {":HEATer:POWer?", "heater query"},
+      {"*IDN?", "identity query"},        {":PORTS?", "port count query"},  {":COEFF:LIST?", "set list query"},
+      {":PORT? 1", "port state query"},   {":PORT? 2", "port state query"}, {":PORT? 3", "port state query"},
+      {":PORT? 4", "port state query"},   {":TEMP?", "temperature query"},  {":TEMPerature:STABLE?", "stability query"},
+      {":HEATer:POWer?", "heater query"},
   };
   fixture.safe_writes = {{.id = "port[1].standard",
                           .value = Value{std::string{"open"}},

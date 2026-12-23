@@ -39,8 +39,7 @@ Result<bool> wait_for(int descriptor, short events, std::chrono::milliseconds ti
     return system_error("poll");
   }
   auto const revents = static_cast<unsigned>(request.revents);
-  auto const failure_events =
-      static_cast<unsigned>(POLLERR) | static_cast<unsigned>(POLLHUP) | static_cast<unsigned>(POLLNVAL);
+  auto const failure_events = static_cast<unsigned>(POLLERR) | static_cast<unsigned>(POLLHUP) | static_cast<unsigned>(POLLNVAL);
   if(ready > 0 && (revents & failure_events) != 0 && (revents & static_cast<unsigned>(events)) == 0) {
     return std::unexpected{Error{.status = Status::disconnected, .message = "the connection is gone"}};
   }

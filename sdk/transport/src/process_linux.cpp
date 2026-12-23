@@ -1,6 +1,7 @@
 // ChildProcess and Channel on Linux: fork and execve with the parent-death signal, and a socket pair. The signal is tied to
 // the thread that forks, so one thread that lives as long as the process forks every program.
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <charconv>
 #include <condition_variable>
@@ -10,7 +11,6 @@
 #include <future>
 #include <mutex>
 #include <string_view>
-#include <array>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -25,7 +25,8 @@
 #include "posix_io.hpp"
 #include "rfbench/transport/process.hpp"
 
-// NOLINTBEGIN(readability-redundant-declaration,cppcoreguidelines-avoid-non-const-global-variables): POSIX declares environ as a non-const global; that is the interface, and the program reads it only
+// NOLINTBEGIN(readability-redundant-declaration,cppcoreguidelines-avoid-non-const-global-variables): POSIX declares environ as a non-const global;
+// that is the interface, and the program reads it only
 extern char **environ;
 // NOLINTEND(readability-redundant-declaration,cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -49,7 +50,7 @@ void on_spawner(std::function<void()> task) {
   static Spawner *const spawner = [] {
     auto *const created = new Spawner; // NOLINT(cppcoreguidelines-owning-memory): the thread uses it until the process ends
     std::thread([created] {
-      while (true) {
+      while(true) {
         std::unique_lock lock{created->mutex};
         created->queued.wait(lock, [created] { return !created->tasks.empty(); });
         auto next = std::move(created->tasks.front());
@@ -90,8 +91,8 @@ namespace {
 
 // channel < 0: standard input, output and error on /dev/null; else the channel at descriptor 3 and the output inherited.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): arguments and environment are both string lists
-Result<int> spawn(std::filesystem::path const &program, std::vector<std::string> const &arguments,
-                  std::vector<std::string> const &environment, int channel) {
+Result<int> spawn(std::filesystem::path const &program, std::vector<std::string> const &arguments, std::vector<std::string> const &environment,
+                  int channel) {
   // everything the child needs is made before fork, which in a threaded program allows only async-signal-safe calls afterwards
   std::string const path = program.string();
   std::vector<std::string> variables = environment;
@@ -114,7 +115,8 @@ Result<int> spawn(std::filesystem::path const &program, std::vector<std::string>
     envp.push_back(variable.data());
   }
   envp.push_back(nullptr);
-  int const null = ::open("/dev/null", O_RDWR | O_CLOEXEC); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; without O_CREAT no mode follows the flags
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; without O_CREAT no mode follows the flags
+  int const null = ::open("/dev/null", O_RDWR | O_CLOEXEC);
   if(null < 0) {
     return posix::system_error("open /dev/null");
   }
@@ -123,10 +125,11 @@ Result<int> spawn(std::filesystem::path const &program, std::vector<std::string>
   int failure = 0;
   on_spawner([&] {
     child = ::fork();
-    if (child == 0) {
+    if(child == 0) {
       // a program with a channel may hang in a library that ignores SIGTERM, and nobody is left to insist
-      ::prctl(PR_SET_PDEATHSIG, channel < 0 ? SIGTERM : SIGKILL); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): prctl's interface is variadic
-      if (::getppid() != parent) { // the parent ended before prctl
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): prctl's interface is variadic
+      ::prctl(PR_SET_PDEATHSIG, channel < 0 ? SIGTERM : SIGKILL);
+      if(::getppid() != parent) { // the parent ended before prctl
         ::_exit(exec_failed_status);
       }
       ::setpgid(0, 0); // a Ctrl+C in the terminal reaches the parent only, which then stops its programs
@@ -134,11 +137,11 @@ Result<int> spawn(std::filesystem::path const &program, std::vector<std::string>
       ::sigemptyset(&none);
       ::sigprocmask(SIG_SETMASK, &none, nullptr); // NOLINT(concurrency-mt-unsafe): the child has one thread
       ::dup2(null, STDIN_FILENO);
-      if (channel < 0) {
+      if(channel < 0) {
         ::dup2(null, STDOUT_FILENO);
         ::dup2(null, STDERR_FILENO);
       } else {
-        if (channel == channel_descriptor) {
+        if(channel == channel_descriptor) {
           ::fcntl(channel, F_SETFD, 0); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): fcntl's interface is variadic
         } else {
           ::dup2(channel, channel_descriptor);
@@ -151,7 +154,7 @@ Result<int> spawn(std::filesystem::path const &program, std::vector<std::string>
     failure = errno;
   });
   ::close(null);
-  if (child < 0) {
+  if(child < 0) {
     errno = failure;
     return posix::system_error("start " + path);
   }
@@ -164,7 +167,7 @@ Result<int> spawn(std::filesystem::path const &program, std::vector<std::string>
 Result<ChildProcess> ChildProcess::start(std::filesystem::path const &program, std::vector<std::string> const &arguments,
                                          std::vector<std::string> const &environment) {
   auto const child = spawn(program, arguments, environment, -1);
-  if (!child.has_value()) {
+  if(!child.has_value()) {
     return std::unexpected{child.error()};
   }
   return ChildProcess{*child};
@@ -172,17 +175,17 @@ Result<ChildProcess> ChildProcess::start(std::filesystem::path const &program, s
 
 Result<Spawned> ChildProcess::start_with_channel(std::filesystem::path const &program, std::vector<std::string> arguments) {
   std::array<int, 2> ends{};
-  if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends.data()) != 0) {
+  if(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends.data()) != 0) {
     return posix::system_error("socketpair");
   }
   Channel mine{ends[0]};
   Channel const theirs{ends[1]}; // closed here once the child has it
   arguments.emplace_back(std::to_string(channel_descriptor));
-  if (::access(program.c_str(), X_OK) != 0) { // the fork would succeed and only the exec would fail
+  if(::access(program.c_str(), X_OK) != 0) { // the fork would succeed and only the exec would fail
     return posix::system_error("start " + program.string());
   }
   auto const child = spawn(program, arguments, {}, ends[1]);
-  if (!child.has_value()) {
+  if(!child.has_value()) {
     return std::unexpected{child.error()};
   }
   return Spawned{.process = ChildProcess{*child}, .channel = std::move(mine)};
@@ -191,8 +194,8 @@ Result<Spawned> ChildProcess::start_with_channel(std::filesystem::path const &pr
 Result<Channel> Channel::inherited(std::string_view argument) {
   int descriptor = -1;
   auto const parsed = std::from_chars(argument.data(), argument.data() + argument.size(), descriptor);
-  if (parsed.ec != std::errc{} || parsed.ptr != argument.data() + argument.size() ||
-      ::fcntl(descriptor, F_SETFD, FD_CLOEXEC) != 0) { // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): fcntl's interface is variadic
+  if(parsed.ec != std::errc{} || parsed.ptr != argument.data() + argument.size() ||
+     ::fcntl(descriptor, F_SETFD, FD_CLOEXEC) != 0) { // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): fcntl's interface is variadic
     return std::unexpected{Error{.status = Status::failed, .message = "no channel " + std::string{argument}}};
   }
   return Channel{descriptor};
@@ -206,7 +209,7 @@ Channel &Channel::operator=(Channel &&other) noexcept {
 }
 
 Channel::~Channel() {
-  if (handle >= 0) {
+  if(handle >= 0) {
     ::close(static_cast<int>(handle));
   }
 }
@@ -214,17 +217,17 @@ Channel::~Channel() {
 // NOLINTNEXTLINE(readability-make-member-function-const): it moves bytes through the channel
 Result<std::size_t> Channel::read_some(std::span<char> buffer, std::chrono::milliseconds timeout) {
   auto const ready = posix::wait_for(static_cast<int>(handle), POLLIN, timeout);
-  if (!ready.has_value()) {
+  if(!ready.has_value()) {
     return std::unexpected{ready.error()};
   }
-  if (!*ready) {
+  if(!*ready) {
     return 0;
   }
   ssize_t const count = ::recv(static_cast<int>(handle), buffer.data(), buffer.size(), MSG_DONTWAIT);
-  if (count > 0) {
+  if(count > 0) {
     return static_cast<std::size_t>(count);
   }
-  if (count < 0 && (errno == EAGAIN || errno == EINTR)) {
+  if(count < 0 && (errno == EAGAIN || errno == EINTR)) {
     return 0;
   }
   return std::unexpected{Error{.status = Status::disconnected, .message = "the channel was closed"}};
@@ -232,20 +235,20 @@ Result<std::size_t> Channel::read_some(std::span<char> buffer, std::chrono::mill
 
 // NOLINTNEXTLINE(readability-make-member-function-const): it moves bytes through the channel
 Result<void> Channel::write_all(std::string_view data, std::chrono::milliseconds timeout) {
-  while (!data.empty()) {
+  while(!data.empty()) {
     ssize_t const count = ::send(static_cast<int>(handle), data.data(), data.size(), MSG_DONTWAIT | MSG_NOSIGNAL);
-    if (count >= 0) {
+    if(count >= 0) {
       data.remove_prefix(static_cast<std::size_t>(count));
       continue;
     }
-    if (errno != EAGAIN && errno != EINTR) {
+    if(errno != EAGAIN && errno != EINTR) {
       return posix::system_error("write to the channel");
     }
     auto const ready = posix::wait_for(static_cast<int>(handle), POLLOUT, timeout);
-    if (!ready.has_value()) {
+    if(!ready.has_value()) {
       return std::unexpected{ready.error()};
     }
-    if (!*ready) {
+    if(!*ready) {
       return std::unexpected{Error{.status = Status::timeout, .message = "the other end does not read"}};
     }
   }

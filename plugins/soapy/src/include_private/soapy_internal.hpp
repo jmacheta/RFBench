@@ -91,7 +91,7 @@ constexpr double enbw_blackman_harris = 2.0;
 
 // The equivalent noise bandwidth of a window in bins.
 [[nodiscard]] inline double enbw_of(Window window) {
-  switch (window) {
+  switch(window) {
   case Window::rectangle:
     return enbw_rectangle;
   case Window::hann:
@@ -127,8 +127,8 @@ struct Bounds {
 // The LO, sample rate, bandwidth and FFT size one window and RBW derive.
 struct Derivation {
   bool ok = false;
-  std::string rejection;     // why the window entries are rejected, when the derivation cannot place the window
-  double center = 0;         // the window the derivation ran on
+  std::string rejection; // why the window entries are rejected, when the derivation cannot place the window
+  double center = 0;     // the window the derivation ran on
   double span = 0;
   double lo = 0;             // the LO frequency; the first step's LO when the window is stepped
   double rate = 0;           // the sample rate; the step rate when the window is stepped
@@ -187,10 +187,10 @@ struct WriteState {
   std::vector<std::pair<std::size_t, bool>> auto_entries;
   std::vector<std::pair<std::size_t, std::int64_t>> oversampling_entries;
   std::vector<std::pair<std::size_t, bool>> gfir_entries;
-  double center = 0;   // the window the entries have moved it to
+  double center = 0; // the window the entries have moved it to
   double span = 0;
-  double rbw_target = 0; // the requested RBW; the resolved one reads back
-  bool window_coerced = false;   // an inversion or a clamp: every window entry reads back coerced
+  double rbw_target = 0;        // the requested RBW; the resolved one reads back
+  bool window_coerced = false;  // an inversion or a clamp: every window entry reads back coerced
   bool window_rejected = false; // a negative span: every window entry is rejected and nothing is sent
   bool window_touched = false;
   bool rbw_touched = false;
@@ -199,7 +199,7 @@ struct WriteState {
   bool mimo_changed = false; // the rf.mimo toggle rebuilt the stream on another channel set
   bool trace_changed = false;
   std::optional<std::size_t> output_on_entry; // a generator.output true entry: applied last, on the final rate
-  bool settings_moved = false; // a frequency, gain or antenna write: the buffered samples are stale
+  bool settings_moved = false;                // a frequency, gain or antenna write: the buffered samples are stale
 };
 
 // The device: one SoapySDR RX stream delivered as an iq and a trace stream, and the generator. Every method runs on the
@@ -221,23 +221,19 @@ public:
   [[nodiscard]] bool offers_mimo() const;
 
   // The RX channels the stream runs on: both {0, 1} when rf.mimo is on, the selected channel otherwise.
-  [[nodiscard]] std::vector<std::size_t> stream_channels() const {
-    return mimo ? std::vector<std::size_t>{0, 1} : std::vector<std::size_t>{channel};
-  }
+  [[nodiscard]] std::vector<std::size_t> stream_channels() const { return mimo ? std::vector<std::size_t>{0, 1} : std::vector<std::size_t>{channel}; }
 
   device::Schema schema() override { return built_schema; }
   using device::Device::read;
-  device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override;
+  device::Result<device::Values> read(std::span<device::Id const> ids, device::Progress &progress) override;
   device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
-  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,
-                                     device::Progress &progress) override;
+  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments, device::Progress &progress) override;
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
   device::Result<void> acquire_run(device::Sink &sink);
   // The generator's entries of a write; generator.output false switches off where it stands, true is applied last.
-  [[nodiscard]] device::WriteResult write_generator(std::size_t index, device::Id const &id, device::Value const &value,
-                                                    WriteState &state);
+  [[nodiscard]] device::WriteResult write_generator(std::size_t index, device::Id const &id, device::Value const &value, WriteState &state);
   void switch_output_on(WriteState &state, std::vector<device::WriteResult> &results);
   [[nodiscard]] device::Result<void> switch_generator_on();
 
@@ -289,10 +285,9 @@ private:
   [[nodiscard]] device::Values provenance_now();
   // The write of one entry, dispatched by what the entry is; each returns what the device did with it, and the channel
   // write propagates the failure of its rebuild (read_write.cpp).
-  [[nodiscard]] device::Result<device::WriteResult> apply_change(std::size_t index, device::Id const &id,
-                                                                 device::Value const &value, WriteState &state);
-  [[nodiscard]] device::WriteResult write_window_entry(std::size_t index, device::Id const &id, device::Value const &value,
-                                                       WriteState &state);
+  [[nodiscard]] device::Result<device::WriteResult> apply_change(std::size_t index, device::Id const &id, device::Value const &value,
+                                                                 WriteState &state);
+  [[nodiscard]] device::WriteResult write_window_entry(std::size_t index, device::Id const &id, device::Value const &value, WriteState &state);
   static device::WriteResult write_rbw(std::size_t index, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_display_value(device::Id const &id, device::Value const &value);
   [[nodiscard]] device::WriteResult write_gain(device::Value const &value, WriteState &state);
@@ -311,8 +306,7 @@ private:
   // write.
   [[nodiscard]] device::WriteResult write_sample_rate(std::size_t index, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_bandwidth(std::size_t index, device::Value const &value, WriteState &state);
-  [[nodiscard]] device::WriteResult write_auto(std::size_t index, device::Id const &flag_id, device::Value const &value,
-                                               WriteState &state);
+  [[nodiscard]] device::WriteResult write_auto(std::size_t index, device::Id const &flag_id, device::Value const &value, WriteState &state);
   static device::WriteResult write_oversampling(std::size_t index, device::Value const &value, WriteState &state);
   static device::WriteResult write_gfir(std::size_t index, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_dc_offset_mode(device::Value const &value, WriteState &state);
@@ -325,8 +319,7 @@ private:
   [[nodiscard]] device::WriteResult write_clock_reference_rate(device::Value const &value);
   // The result filling of the rate, bandwidth and auto entries after the derivation and the receive-chain writes
   // (read_write.cpp).
-  void fill_rate_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
-                         std::string const &derive_error) const;
+  void fill_rate_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok, std::string const &derive_error) const;
   void fill_bandwidth_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
                               std::string const &derive_error) const;
   void fill_auto_results(WriteState const &state, std::vector<device::WriteResult> &results) const;
@@ -335,8 +328,7 @@ private:
   bool run_derivation(WriteState &state, std::string &derive_error);
   void fill_window_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
                            std::string const &derive_error) const;
-  void fill_rbw_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
-                        std::string const &derive_error);
+  void fill_rbw_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok, std::string const &derive_error);
   void fill_points_results(WriteState const &state, std::vector<device::WriteResult> &results);
   void report_changes(device::WriteReport &report, device::Values const &before, bool stream_changed);
   // The trace hold, average and frames (acquire.cpp). The hold and average state has one slot per stream channel.
@@ -364,8 +356,8 @@ private:
   // One step of the sweep: its LO placed outside the sub-window, the block read and its FFT cropped to the sub-window,
   // appended to the frame's bins, the step's progress to the sink. `dropped` says a stop ended the step; the error
   // carries set_frequency's or the read's failure.
-  [[nodiscard]] device::Result<void> sweep_step(std::size_t step, SweepPlan const &plan, device::Sink &sink,
-                                                std::vector<std::vector<float>> &bins, bool &dropped);
+  [[nodiscard]] device::Result<void> sweep_step(std::size_t step, SweepPlan const &plan, device::Sink &sink, std::vector<std::vector<float>> &bins,
+                                                bool &dropped);
   [[nodiscard]] device::Frame make_stepped_trace_frame(double start, double stop, std::vector<std::vector<float>> bins);
 
   std::unique_ptr<Soapy> sdr;
@@ -389,12 +381,12 @@ private:
   SoapyRangeList sample_rate_range;
   SoapyRangeList bandwidth_range;
   SoapyRange gain_range;
-  std::vector<std::string> gain_elements;              // the device's element names, in order
-  std::vector<std::string> gain_ids;                   // their sanitized ids, parallel to gain_elements
-  std::vector<SoapyRange> gain_element_ranges;         // parallel to gain_elements
-  std::map<std::string, std::string> gain_id_to_name;  // sanitized "gain.<x>" id -> device name
-  std::vector<std::string> antennas;                   // the device's antenna names
-  std::vector<std::string> antenna_ids;                // their sanitized ids, parallel to antennas
+  std::vector<std::string> gain_elements;                // the device's element names, in order
+  std::vector<std::string> gain_ids;                     // their sanitized ids, parallel to gain_elements
+  std::vector<SoapyRange> gain_element_ranges;           // parallel to gain_elements
+  std::map<std::string, std::string> gain_id_to_name;    // sanitized "gain.<x>" id -> device name
+  std::vector<std::string> antennas;                     // the device's antenna names
+  std::vector<std::string> antenna_ids;                  // their sanitized ids, parallel to antennas
   std::map<std::string, std::string> antenna_id_to_name; // sanitized id -> device name
   std::map<std::string, std::string> antenna_name_to_id; // device name -> sanitized id (unique_ids keeps collisions apart)
 
@@ -420,22 +412,22 @@ private:
   std::vector<std::string> clock_sources;
   std::string clock_source;
   double reference_clock_rate_hz = 0;
-  double master_clock_rate_hz = 0;   // the device's master clock rate, read-only
-  bool has_oversampling = false;     // the Lime's OVERSAMPLING setting
-  std::int64_t oversampling = 0;     // its value, 0 = auto
-  bool has_gfir = false;             // the Lime's GFIR settings
-  bool gfir_on = false;              // the current ENABLE_GFIR_LPF state
-  bool has_calibrate_rx = false;     // the device carries the CALIBRATE setting (the Lime)
+  double master_clock_rate_hz = 0; // the device's master clock rate, read-only
+  bool has_oversampling = false;   // the Lime's OVERSAMPLING setting
+  std::int64_t oversampling = 0;   // its value, 0 = auto
+  bool has_gfir = false;           // the Lime's GFIR settings
+  bool gfir_on = false;            // the current ENABLE_GFIR_LPF state
+  bool has_calibrate_rx = false;   // the device carries the CALIBRATE setting (the Lime)
   // The libiio rows (Pluto over ip:): each present when its attribute reads at open
-  bool pluto_dc_offset_mode = false;  // the Pluto's DC offset tracking, through bb_dc_offset_tracking_en
-  bool bb_dc_offset_tracking = false; // its value
-  std::optional<bool> iq_tracking;    // the libiio quadrature_tracking_en value; nothing when the attribute is absent
+  bool pluto_dc_offset_mode = false;    // the Pluto's DC offset tracking, through bb_dc_offset_tracking_en
+  bool bb_dc_offset_tracking = false;   // its value
+  std::optional<bool> iq_tracking;      // the libiio quadrature_tracking_en value; nothing when the attribute is absent
   bool freq_correction_present = false; // the libiio xo_correction exists
   double freq_correction_value = 0;     // its value, in the attribute's own unit
-  bool rssi_present = false;          // the libiio rssi of ad9361-phy voltage0 exists
-  std::optional<double> rssi;          // its value, none until read
-  bool agc_libiio = false;             // the libiio gain_control_mode exists (ip:): all four choices
-  std::string agc_mode = "manual";     // the libiio gain_control_mode value, over ip:
+  bool rssi_present = false;            // the libiio rssi of ad9361-phy voltage0 exists
+  std::optional<double> rssi;           // its value, none until read
+  bool agc_libiio = false;              // the libiio gain_control_mode exists (ip:): all four choices
+  std::string agc_mode = "manual";      // the libiio gain_control_mode value, over ip:
   // The autos: on, the derivation picks the rate and the bandwidth; off, the fixed values are the settings
   bool sample_rate_auto = true;
   bool bandwidth_auto = true;
@@ -453,7 +445,7 @@ private:
   // The sweep window and the RBW, plugin-side; the LO, the rate and the FFT size derive from them
   double center_hz = default_frequency_hz;
   double span_hz = default_span_hz;
-  double rbw_target_hz = default_rbw_hz; // the requested RBW; the value reads back as the resolved one
+  double rbw_target_hz = default_rbw_hz;      // the requested RBW; the value reads back as the resolved one
   double sweep_time_s = default_sweep_time_s; // the zero-span sweep's length; it shapes the zero-span frame only
 
   // The display values, plugin-side
@@ -490,12 +482,12 @@ private:
   // The stream and its buffers, reused across frames
   void *stream = nullptr;
   bool stream_active = false;
-  bool mimo = false; // rf.mimo: the stream runs on both RX channels {0, 1} as one stream
-  std::size_t read_block = 0; // samples read per read_stream call, == fft_size
+  bool mimo = false;                             // rf.mimo: the stream runs on both RX channels {0, 1} as one stream
+  std::size_t read_block = 0;                    // samples read per read_stream call, == fft_size
   std::vector<std::complex<float>> read_buffer;  // the first stream channel's block
   std::vector<std::complex<float>> read_buffer2; // the second stream channel's block, when rf.mimo is on
-  std::vector<std::int16_t> cs16_buffer; // the CS16 read buffer: 2 * read_block interleaved I/Q int16
-  std::vector<std::int16_t> cs16_buffer2; // the second stream channel's, when rf.mimo is on
+  std::vector<std::int16_t> cs16_buffer;         // the CS16 read buffer: 2 * read_block interleaved I/Q int16
+  std::vector<std::int16_t> cs16_buffer2;        // the second stream channel's, when rf.mimo is on
   std::vector<std::complex<float>> fft_buffer;
   std::vector<float> window_coefficients; // the window's coefficients of the current size, computed once
   double window_gain = 1.0;               // the sum of window_coefficients, the trace's normalisation
@@ -511,8 +503,8 @@ private:
   std::optional<std::chrono::steady_clock::time_point> host_origin;
   double host_stream_s = 0; // stream time delivered since the origin
   double host_least_lag_s = 0;
-  long long stale_before_ns = 0;               // drop the blocks before this stream time (after a settings write)
-  device::Values provenance;                   // the shapes_data values of the current settings sequence, built once
+  long long stale_before_ns = 0; // drop the blocks before this stream time (after a settings write)
+  device::Values provenance;     // the shapes_data values of the current settings sequence, built once
   bool provenance_valid = false;
 
   device::Schema built_schema;

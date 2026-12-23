@@ -46,7 +46,7 @@ public:
   void not_busy() override {}
   [[nodiscard]] StopReason stop_requested() const override {
     std::scoped_lock const lock{mutex};
-    if (stop_after_frames != 0 && frames.size() >= stop_after_frames) {
+    if(stop_after_frames != 0 && frames.size() >= stop_after_frames) {
       return frame_stop;
     }
     return stop;
@@ -122,7 +122,7 @@ struct Session {
 
 private:
   bool finish(Result<std::unique_ptr<Device>> opened) {
-    if (!opened.has_value()) {
+    if(!opened.has_value()) {
       error = opened.error();
       return false;
     }
@@ -139,8 +139,8 @@ inline Value const *find_value(Values const &values, std::string_view id) {
 // The packets of one type the plugin sent.
 inline std::vector<Packet> sent_of_type(Session const &session, PacketType type) {
   std::vector<Packet> found;
-  for (Packet const &packet : session.fake->sent_packets()) {
-    if (packet.type == type) {
+  for(Packet const &packet : session.fake->sent_packets()) {
+    if(packet.type == type) {
       found.push_back(packet);
     }
   }
@@ -156,7 +156,7 @@ inline Parameter const *find_parameter(Schema const &schema, std::string_view id
 inline Value read_one(Session &session, std::string const &id) {
   auto const values = session.read({id});
   EXPECT_TRUE(values.has_value()) << (values.has_value() ? "" : values.error().message);
-  if (!values.has_value()) {
+  if(!values.has_value()) {
     return {};
   }
   auto const found = find_value(values.value(), id);
@@ -170,7 +170,7 @@ inline Value text(std::string value) { return Value{std::move(value)}; }
 inline void write_ok(Session &session, Values const &changes, char const *what) {
   auto const report = session.write(changes);
   ASSERT_TRUE(report.has_value()) << what << ": " << (report.has_value() ? "" : report.error().message);
-  for (auto const &result : report.value().results) {
+  for(auto const &result : report.value().results) {
     EXPECT_NE(result.outcome, Outcome::rejected) << what << ": " << result.id << ": " << result.message;
   }
 }
@@ -179,7 +179,7 @@ inline void write_ok(Session &session, Values const &changes, char const *what) 
 inline void pause_mid_cycle(Session &session, std::int64_t count, TestSink &sink) {
   std::optional<Result<void>> outcome;
   std::thread acquiring{[&] { outcome = session.device->acquire(sink); }};
-  for (int attempt = 0; attempt < 400 && session.fake->generated_points() < count; ++attempt) {
+  for(int attempt = 0; attempt < 400 && session.fake->generated_points() < count; ++attempt) {
     std::this_thread::sleep_for(5ms);
   }
   sink.request(StopReason::pause);

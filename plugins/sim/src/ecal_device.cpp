@@ -36,16 +36,14 @@ Bench &bench() {
 }
 
 // A value of the given size behind a delay.
-Complex delayed(double size, double delay_s, double frequency_hz) {
-  return std::polar(1.0, -two_pi * frequency_hz * delay_s) * size;
-}
+Complex delayed(double size, double delay_s, double frequency_hz) { return std::polar(1.0, -two_pi * frequency_hz * delay_s) * size; }
 
 // NOLINTBEGIN(readability-magic-numbers): sizes and delays of the simulated standards and cables, any values far from ideal
 Complex reflection(std::string const &standard, double frequency_hz) {
-  if (standard == "open") {
+  if(standard == "open") {
     return delayed(0.97, 40e-12, frequency_hz);
   }
-  if (standard == "short") {
+  if(standard == "short") {
     return delayed(-0.93, 30e-12, frequency_hz);
   }
   return delayed(standard == "load" || standard == "none" ? 0.06 : 0.0, 100e-12, frequency_hz);
@@ -61,9 +59,7 @@ std::array<Complex, 4> through(double frequency_hz) {
 
 class SimEcal final : public Device {
 public:
-  explicit SimEcal(SimOptions options) : options(std::move(options)) {
-    set_ecal_switches({"none", "none", "none", "none"});
-  }
+  explicit SimEcal(SimOptions options) : options(std::move(options)) { set_ecal_switches({"none", "none", "none", "none"}); }
 
   Schema schema() override {
     Schema schema;
@@ -78,14 +74,13 @@ public:
       schema.parameters.push_back(std::move(parameter));
       return &schema.parameters.back();
     };
-    for (auto const port : iota(std::size_t{1}, ecal_port_count + 1)) {
-      auto *const standard =
-          add("port[" + std::to_string(port) + "].standard", Type::choice, Access::read_write, "ecal.port_standard");
-      for (std::string const id : {"none", "open", "short", "load"}) {
+    for(auto const port : iota(std::size_t{1}, ecal_port_count + 1)) {
+      auto *const standard = add("port[" + std::to_string(port) + "].standard", Type::choice, Access::read_write, "ecal.port_standard");
+      for(std::string const id : {"none", "open", "short", "load"}) {
         standard->choices.push_back({.id = id, .label = id, .tag_value = ""});
       }
-      for (auto const other : iota(std::size_t{1}, ecal_port_count + 1)) {
-        if (other != port) {
+      for(auto const other : iota(std::size_t{1}, ecal_port_count + 1)) {
+        if(other != port) {
           std::string const id = "through" + std::to_string(other);
           standard->choices.push_back({.id = id, .label = id, .tag_value = ""});
         }
@@ -94,7 +89,7 @@ public:
     add("temperature.stable", Type::boolean, Access::read, "ecal.stable");
     add("coefficients.set", Type::choice, Access::read_write, "ecal.coefficient_set")->choices = {
         {.id = "FACTORY", .label = "FACTORY", .tag_value = ""}};
-    for (auto const &name : table_names()) {
+    for(auto const &name : table_names()) {
       add("coefficients." + name, Type::table, Access::read, "ecal.coefficients")->columns =
           name.ends_with("through")
               ? std::vector<std::string>{"frequency", "s11_re", "s11_im", "s21_re", "s21_im", "s12_re", "s12_im", "s22_re", "s22_im"}
@@ -106,49 +101,49 @@ public:
   using Device::read;
   Result<Values> read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) override {
     std::vector<Id> wanted{ids.begin(), ids.end()};
-    if (wanted.empty()) { // the tables are read by id only
-      for (auto const &parameter : schema().parameters) {
-        if (parameter.type != Type::table) {
+    if(wanted.empty()) { // the tables are read by id only
+      for(auto const &parameter : schema().parameters) {
+        if(parameter.type != Type::table) {
           wanted.push_back(parameter.id);
         }
       }
     }
     Values values;
-    for (Id const &id : wanted) {
+    for(Id const &id : wanted) {
       values.emplace_back(id, value_of(id));
     }
     return values;
   }
 
   Result<WriteReport> write(Values const &changes, [[maybe_unused]] Progress &progress) override {
-    if (++writes == options.fail_write) {
+    if(++writes == options.fail_write) {
       return std::unexpected(Error{.code = Code::io_error, .message = "sim: the module did not answer", .id = ""});
     }
     auto switches = ecal_switches();
     WriteReport report;
     report.settings_sequence = 1;
-    for (auto const &[id, value] : changes) {
+    for(auto const &[id, value] : changes) {
       auto const *const text = std::get_if<std::string>(&value);
       std::size_t const port = port_of(id);
       WriteResult result{.id = id, .outcome = Outcome::rejected, .value = value_of(id), .message = "sim: not a switch"};
-      if (port != 0 && text != nullptr) {
+      if(port != 0 && text != nullptr) {
         // A through sets both ends; either end leaving it frees the other.
         std::string &held = switches.at(port - 1);
-        if (held.starts_with("through")) {
+        if(held.starts_with("through")) {
           switches.at(static_cast<std::size_t>(held.back() - '1')) = "none";
         }
         held = *text;
-        if (text->starts_with("through")) {
+        if(text->starts_with("through")) {
           switches.at(static_cast<std::size_t>(text->back() - '1')) = "through" + std::to_string(port);
         }
         result = WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
-      } else if (id == "coefficients.set" && text != nullptr && *text == "FACTORY") {
+      } else if(id == "coefficients.set" && text != nullptr && *text == "FACTORY") {
         result = WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
       }
       report.results.push_back(std::move(result));
     }
     set_ecal_switches(switches);
-    for (auto const &[id, value] : changes) {
+    for(auto const &[id, value] : changes) {
       report.changed.emplace_back(id, value_of(id));
     }
     return report;
@@ -163,13 +158,13 @@ public:
 private:
   static std::vector<std::string> table_names() {
     std::vector<std::string> names;
-    for (auto const port : iota(std::size_t{1}, ecal_port_count + 1)) {
-      for (std::string const standard : {"open", "short", "load"}) {
+    for(auto const port : iota(std::size_t{1}, ecal_port_count + 1)) {
+      for(std::string const standard : {"open", "short", "load"}) {
         names.push_back("p" + std::to_string(port) + "_" + standard);
       }
     }
-    for (auto const first : iota(std::size_t{1}, ecal_port_count + 1)) {
-      for (auto const second : iota(first + 1, ecal_port_count + 1)) {
+    for(auto const first : iota(std::size_t{1}, ecal_port_count + 1)) {
+      for(auto const second : iota(first + 1, ecal_port_count + 1)) {
         names.push_back("p" + std::to_string(first) + std::to_string(second) + "_through");
       }
     }
@@ -177,8 +172,8 @@ private:
   }
 
   static std::size_t port_of(Id const &id) {
-    for (auto const port : iota(std::size_t{1}, ecal_port_count + 1)) {
-      if (id == "port[" + std::to_string(port) + "].standard") {
+    for(auto const port : iota(std::size_t{1}, ecal_port_count + 1)) {
+      if(id == "port[" + std::to_string(port) + "].standard") {
         return port;
       }
     }
@@ -186,26 +181,26 @@ private:
   }
 
   [[nodiscard]] Value value_of(Id const &id) const {
-    if (std::size_t const port = port_of(id); port != 0) {
+    if(std::size_t const port = port_of(id); port != 0) {
       return ecal_switches().at(port - 1);
     }
-    if (id == "temperature.stable") {
+    if(id == "temperature.stable") {
       return !options.unstable;
     }
-    if (id == "coefficients.set") {
+    if(id == "coefficients.set") {
       return std::string{"FACTORY"};
     }
     Table table;
     bool const two_port = id.ends_with("through");
     std::string const standard = id.substr(id.find('_') + 1);
-    for (auto const point : iota(std::size_t{0}, table_points)) {
+    for(auto const point : iota(std::size_t{0}, table_points)) {
       double const frequency = table_stop_hz * static_cast<double>(point) / static_cast<double>(table_points - 1);
       std::vector<Scalar> row{Scalar{frequency}};
       auto const put = [&row](Complex const &value) {
         row.emplace_back(value.real());
         row.emplace_back(value.imag());
       };
-      if (two_port) {
+      if(two_port) {
         std::ranges::for_each(through(frequency), put);
       } else {
         put(reflection(standard, frequency));
@@ -232,17 +227,15 @@ void set_ecal_switches(std::array<std::string, ecal_port_count> const &switches)
 }
 
 // NOLINTBEGIN(readability-magic-numbers,readability-identifier-length): the simulated cables, and a to d of a 2 x 2 inverse
-std::array<Complex, 4> ecal_presents(std::array<std::size_t, 2> const &cabled,
-                                     std::array<std::string, ecal_port_count> const &switches, double frequency_hz) {
-  bool const any_switched = std::ranges::any_of(cabled, [&](std::size_t port) {
-    return port != 0 && switches.at(port - 1) != "none";
-  });
-  if (!any_switched) {
+std::array<Complex, 4> ecal_presents(std::array<std::size_t, 2> const &cabled, std::array<std::string, ecal_port_count> const &switches,
+                                     double frequency_hz) {
+  bool const any_switched = std::ranges::any_of(cabled, [&](std::size_t port) { return port != 0 && switches.at(port - 1) != "none"; });
+  if(!any_switched) {
     return band_pass_s_parameters(frequency_hz);
   }
   auto const at_end = [&](std::size_t port) { return port == 0 ? Complex{0.9} : reflection(switches.at(port - 1), frequency_hz); };
   auto const [first, second] = cabled;
-  if (first != 0 && second != 0 && switches.at(first - 1) == "through" + std::to_string(second)) {
+  if(first != 0 && second != 0 && switches.at(first - 1) == "through" + std::to_string(second)) {
     auto const thru = through(frequency_hz);
     return first < second ? thru : std::array{thru[3], thru[2], thru[1], thru[0]};
   }

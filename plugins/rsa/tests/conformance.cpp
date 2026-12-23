@@ -35,16 +35,50 @@ std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
   commands.push_back({"SPECTRUM_GetTraceType(0)", "a getter of the vendor library"});
   commands.push_back({"SPECTRUM_GetTraceType(1)", "a getter of the vendor library"});
   commands.push_back({"SPECTRUM_GetTraceType(2)", "a getter of the vendor library"});
-  for (char const *name : {"DEVICE_Disconnect", "DEVICE_GetAPIVersion", "DEVICE_Search", "DEVICE_GetErrorString",
-                           "DEVICE_GetEventStatus", "DEVICE_GetInfo", "DEVICE_GetOverTemperatureStatus", "POWER_GetStatus",
-                           "REFTIME_GetReferenceTimeSource", "SPECTRUM_GetLimits", "IQBLK_GetMinIQBandwidth", "IQBLK_GetMaxIQBandwidth", "IQSTREAM_GetMinAcqBandwidth", "IQSTREAM_GetMaxAcqBandwidth", "SPECTRUM_GetSettings", "SPECTRUM_GetTraceInfo", "ALIGN_GetAlignmentNeeded", "ALIGN_GetWarmupStatus", "CONFIG_GetAutoAttenuationEnable",
-                           "CONFIG_GetCenterFreq", "CONFIG_GetEnableGnssTimeRefAlign", "CONFIG_GetExternalRefFrequency",
-                           "CONFIG_GetFrequencyReferenceSource", "CONFIG_GetMaxCenterFreq", "CONFIG_GetMinCenterFreq",
-                           "CONFIG_GetModeGnssFreqRefCorrection", "CONFIG_GetReferenceLevel", "CONFIG_GetRFAttenuator",
-                           "CONFIG_GetRFPreampEnable", "CONFIG_GetStatusGnssFreqRefCorrection", "CONFIG_GetStatusGnssTimeRefAlign",
-                           "GNSS_GetAntennaPower", "GNSS_GetEnable", "GNSS_GetHwInstalled", "GNSS_GetNavMessageData", "GNSS_GetSatSystem",
-                           "TRIG_GetIFPowerTriggerLevel", "TRIG_GetTriggerMode", "TRIG_GetTriggerPositionPercent", "TRIG_GetTriggerSource",
-                           "TRIG_GetTriggerTransition", "TRKGEN_GetEnable", "TRKGEN_GetHwInstalled", "TRKGEN_GetOutputLevel"}) {
+  for(char const *name : {"DEVICE_Disconnect",
+                          "DEVICE_GetAPIVersion",
+                          "DEVICE_Search",
+                          "DEVICE_GetErrorString",
+                          "DEVICE_GetEventStatus",
+                          "DEVICE_GetInfo",
+                          "DEVICE_GetOverTemperatureStatus",
+                          "POWER_GetStatus",
+                          "REFTIME_GetReferenceTimeSource",
+                          "SPECTRUM_GetLimits",
+                          "IQBLK_GetMinIQBandwidth",
+                          "IQBLK_GetMaxIQBandwidth",
+                          "IQSTREAM_GetMinAcqBandwidth",
+                          "IQSTREAM_GetMaxAcqBandwidth",
+                          "SPECTRUM_GetSettings",
+                          "SPECTRUM_GetTraceInfo",
+                          "ALIGN_GetAlignmentNeeded",
+                          "ALIGN_GetWarmupStatus",
+                          "CONFIG_GetAutoAttenuationEnable",
+                          "CONFIG_GetCenterFreq",
+                          "CONFIG_GetEnableGnssTimeRefAlign",
+                          "CONFIG_GetExternalRefFrequency",
+                          "CONFIG_GetFrequencyReferenceSource",
+                          "CONFIG_GetMaxCenterFreq",
+                          "CONFIG_GetMinCenterFreq",
+                          "CONFIG_GetModeGnssFreqRefCorrection",
+                          "CONFIG_GetReferenceLevel",
+                          "CONFIG_GetRFAttenuator",
+                          "CONFIG_GetRFPreampEnable",
+                          "CONFIG_GetStatusGnssFreqRefCorrection",
+                          "CONFIG_GetStatusGnssTimeRefAlign",
+                          "GNSS_GetAntennaPower",
+                          "GNSS_GetEnable",
+                          "GNSS_GetHwInstalled",
+                          "GNSS_GetNavMessageData",
+                          "GNSS_GetSatSystem",
+                          "TRIG_GetIFPowerTriggerLevel",
+                          "TRIG_GetTriggerMode",
+                          "TRIG_GetTriggerPositionPercent",
+                          "TRIG_GetTriggerSource",
+                          "TRIG_GetTriggerTransition",
+                          "TRKGEN_GetEnable",
+                          "TRKGEN_GetHwInstalled",
+                          "TRKGEN_GetOutputLevel"}) {
     commands.push_back({name, "a getter of the vendor library"});
   }
   return commands;
@@ -86,7 +120,7 @@ std::vector<Fixture> fixtures() {
   iq_mode.label = "rsa_iq";
   iq_mode.open = [open = fixture.open](Check check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
     auto device = open(check, host, progress);
-    if (device.has_value()) {
+    if(device.has_value()) {
       EXPECT_TRUE((*device)->write({{"mode", Value{std::string{"iq"}}}}, progress).has_value());
     }
     return device;

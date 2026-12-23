@@ -6,23 +6,22 @@
 
 #include "rfbench/test_support/posix.hpp"
 #ifdef _WIN32
-#  include <windows.h>
-#  define popen _popen
-#  define pclose _pclose
-#  define WIFEXITED(status) true
-#  define WEXITSTATUS(status) (status)
+#include <windows.h>
+#define popen _popen
+#define pclose _pclose
+#define WIFEXITED(status) true
+#define WEXITSTATUS(status) (status)
 #else
-#  include <spawn.h>
-#  include <sys/wait.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #endif
-
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <condition_variable>
-#include <cstdint>
 #include <csignal>
+#include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -30,9 +29,9 @@
 #include <optional>
 #include <sstream>
 #include <string>
-#include <utility>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -58,13 +57,13 @@ public:
   // Quoted arguments are enough for the test's own: none holds a quote or ends in a backslash.
   bool start(std::vector<std::string> const &arguments) {
     std::string line;
-    for (std::string const &argument : arguments) {
+    for(std::string const &argument : arguments) {
       line += "\"" + argument + "\" ";
     }
     STARTUPINFOA startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION started{};
-    if (CreateProcessA(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &startup, &started) == FALSE) {
+    if(CreateProcessA(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &startup, &started) == FALSE) {
       return false;
     }
     CloseHandle(started.hThread);
@@ -76,14 +75,14 @@ public:
   // The exit code once the child has ended.
   [[nodiscard]] std::optional<int> exit_code() {
     DWORD code = 0;
-    if (process == nullptr || WaitForSingleObject(process, 0) != WAIT_OBJECT_0 || GetExitCodeProcess(process, &code) == FALSE) {
+    if(process == nullptr || WaitForSingleObject(process, 0) != WAIT_OBJECT_0 || GetExitCodeProcess(process, &code) == FALSE) {
       return std::nullopt;
     }
     CloseHandle(std::exchange(process, nullptr));
     return static_cast<int>(code);
   }
   ~Child() {
-    if (process != nullptr) {
+    if(process != nullptr) {
       TerminateProcess(process, 1);
       WaitForSingleObject(process, INFINITE);
       CloseHandle(process);
@@ -97,7 +96,7 @@ private:
   bool start(std::vector<std::string> arguments) {
     std::vector<char *> argv;
     argv.reserve(arguments.size() + 1);
-    for (std::string &argument : arguments) {
+    for(std::string &argument : arguments) {
       argv.push_back(argument.data());
     }
     argv.push_back(nullptr);
@@ -107,14 +106,14 @@ private:
   // The exit code once the child has ended; -1 for an end by a signal.
   [[nodiscard]] std::optional<int> exit_code() {
     int status = 0;
-    if (pid <= 0 || waitpid(pid, &status, WNOHANG) != pid) {
+    if(pid <= 0 || waitpid(pid, &status, WNOHANG) != pid) {
       return std::nullopt;
     }
     pid = -1; // reaped: the destructor must not signal a reused pid
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
   }
   ~Child() {
-    if (pid > 0) {
+    if(pid > 0) {
       kill(pid, SIGKILL);
       waitpid(pid, nullptr, 0);
     }
@@ -159,8 +158,8 @@ protected:
   // Polls until the serve child ended or the exit limit passed; a shutdown regression fails the test instead of hanging it.
   std::optional<int> child_ended() {
     auto const begin = std::chrono::steady_clock::now();
-    while (std::chrono::steady_clock::now() - begin < exit_limit) {
-      if (auto const code = child.exit_code(); code.has_value()) {
+    while(std::chrono::steady_clock::now() - begin < exit_limit) {
+      if(auto const code = child.exit_code(); code.has_value()) {
         return code;
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -193,12 +192,12 @@ int run_rfb(std::string const &arguments, std::string &output) {
 #endif
   // NOLINTNEXTLINE(cert-env33-c): the test runs the built rfb binary on a fixed command line and collects its output
   FILE *const pipe = popen(command.c_str(), "r");
-  if (pipe == nullptr) {
+  if(pipe == nullptr) {
     output = "popen failed";
     return -1;
   }
   std::array<char, 1024> line{};
-  while (fgets(line.data(), line.size(), pipe) != nullptr) {
+  while(fgets(line.data(), line.size(), pipe) != nullptr) {
     output += line.data();
   }
   int const status = pclose(pipe);
@@ -214,13 +213,12 @@ int run_rfb(std::string const &arguments, std::string &output) {
  *
  * @return the file's content
  */
-std::string wait_for_line(std::filesystem::path const &file, std::string const &text,
-                          std::chrono::steady_clock::time_point end) {
-  for (;;) {
-    const std::ifstream input{file};
+std::string wait_for_line(std::filesystem::path const &file, std::string const &text, std::chrono::steady_clock::time_point end) {
+  for(;;) {
+    std::ifstream const input{file};
     std::ostringstream held;
     held << input.rdbuf();
-    if (held.str().find(text) != std::string::npos || std::chrono::steady_clock::now() >= end) {
+    if(held.str().find(text) != std::string::npos || std::chrono::steady_clock::now() >= end) {
       return held.str();
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -228,15 +226,14 @@ std::string wait_for_line(std::filesystem::path const &file, std::string const &
 }
 
 std::uint16_t Rfb::spawn_serve(std::vector<std::string> const &extra) {
-  std::vector<std::string> arguments{RFBENCH_RFB, "serve", "--port", "0", "--webui", webui.string(),
-                                     "--log-file", log_file().string()};
+  std::vector<std::string> arguments{RFBENCH_RFB, "serve", "--port", "0", "--webui", webui.string(), "--log-file", log_file().string()};
   arguments.insert(arguments.end(), extra.begin(), extra.end());
   EXPECT_TRUE(child.start(arguments));
   std::string const listening = "listening on 127.0.0.1:";
   // The comma ends the port: only a whole line has it, never one still being written.
   std::string const held = wait_for_line(log_file(), ", web UI ", std::chrono::steady_clock::now() + connect_limit);
   auto const found = held.find(listening);
-  if (found == std::string::npos) {
+  if(found == std::string::npos) {
     ADD_FAILURE() << "rfb serve did not say it listens:\n" << held;
     return 0;
   }
@@ -254,7 +251,7 @@ TEST_F(Rfb, RfbDevicesListsTheSimDevice) {
   ASSERT_NE(pipe, nullptr);
   std::string output;
   std::array<char, 1024> line{};
-  while (fgets(line.data(), line.size(), pipe) != nullptr) {
+  while(fgets(line.data(), line.size(), pipe) != nullptr) {
     output += line.data();
   }
   int const status = pclose(pipe);
@@ -265,7 +262,7 @@ TEST_F(Rfb, RfbDevicesListsTheSimDevice) {
   bool found = false;
   std::istringstream stream{output};
   std::string row;
-  while (std::getline(stream, row)) {
+  while(std::getline(stream, row)) {
     found = found || row.starts_with("sim:analyzer");
   }
   EXPECT_TRUE(found) << output;
@@ -292,20 +289,20 @@ TEST_F(Rfb, RfbServeAnswersHelloAndServesTheWebUi) {
 TEST_F(Rfb, RfbHelpListsEveryOption) {
   std::string serve_help;
   EXPECT_EQ(run_rfb("serve --help", serve_help), 0) << serve_help;
-  for (char const *option : {"--port", "--bind", "--plugins", "--webui", "--address", "--log-level", "--log-file", "--help"}) {
+  for(char const *option : {"--port", "--bind", "--plugins", "--webui", "--address", "--log-level", "--log-file", "--help"}) {
     EXPECT_NE(serve_help.find(option), std::string::npos) << "serve --help misses " << option << ":\n" << serve_help;
   }
   // Every option's help line says its default.
-  for (char const *text : {"(default: 8080)", "(default: 127.0.0.1)", "(default: webui/ next to the executable)",
-                           "(default: plugins/ next to the executable)", "(default: info)", "(default: none)"}) {
+  for(char const *text : {"(default: 8080)", "(default: 127.0.0.1)", "(default: webui/ next to the executable)",
+                          "(default: plugins/ next to the executable)", "(default: info)", "(default: none)"}) {
     EXPECT_NE(serve_help.find(text), std::string::npos) << "serve --help misses the default " << text << ":\n" << serve_help;
   }
   std::string devices_help;
   EXPECT_EQ(run_rfb("devices --help", devices_help), 0) << devices_help;
-  for (char const *option : {"--plugins", "--address", "--log-level", "--log-file", "--help"}) {
+  for(char const *option : {"--plugins", "--address", "--log-level", "--log-file", "--help"}) {
     EXPECT_NE(devices_help.find(option), std::string::npos) << "devices --help misses " << option << ":\n" << devices_help;
   }
-  for (char const *text : {"(default: plugins/ next to the executable)", "(default: info)", "(default: none)"}) {
+  for(char const *text : {"(default: plugins/ next to the executable)", "(default: info)", "(default: none)"}) {
     EXPECT_NE(devices_help.find(text), std::string::npos) << "devices --help misses the default " << text << ":\n" << devices_help;
   }
 }
@@ -320,7 +317,7 @@ TEST_F(Rfb, RfbServeEndsWithTheErrorWhenThePortIsTaken) {
   // A socket of this test holds the port, so civetweb cannot listen on it (exit code 1).
   auto const sock = socket(AF_INET, SOCK_STREAM, 0);
   ASSERT_GE(sock, 0);
-  struct sockaddr_in address {};
+  struct sockaddr_in address{};
   address.sin_family = AF_INET;
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the socket API takes struct sockaddr*; a sockaddr_in is not one
@@ -378,22 +375,21 @@ TEST_F(Rfb, RfbDebugLevelLogsARequest) {
   ASSERT_TRUE(ended.has_value()) << "the serve child did not end within the exit limit";
   EXPECT_EQ(ended.value(), 0);
 
-  const std::ifstream input{log_file()};
+  std::ifstream const input{log_file()};
   std::ostringstream held;
   held << input.rdbuf();
   // Every line is "<time> <level> [logger] <message>"; the message is what the test compares.
   std::vector<std::string> messages;
   std::istringstream lines{held.str()};
   std::string line;
-  while (std::getline(lines, line)) {
+  while(std::getline(lines, line)) {
     auto const text = line.find("] ");
-    if (text != std::string::npos) {
+    if(text != std::string::npos) {
       messages.push_back(line.substr(text + 2));
     }
   }
   EXPECT_TRUE(std::ranges::find(messages, std::string{"c1 hello 1"}) != messages.end()) << held.str();
-  EXPECT_TRUE(std::ranges::any_of(messages, [](std::string const &message) { return message.starts_with("c1 hello 1 ok "); }))
-      << held.str();
+  EXPECT_TRUE(std::ranges::any_of(messages, [](std::string const &message) { return message.starts_with("c1 hello 1 ok "); })) << held.str();
 }
 
 TEST_F(Rfb, RfbServeEndsWithin2SecondsOnSigint) {

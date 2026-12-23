@@ -49,8 +49,7 @@ std::vector<std::string_view> words_of(std::string_view line) {
   constexpr std::string_view blanks = " \t\r";
   line = line.substr(0, line.find('!'));
   std::vector<std::string_view> words;
-  for (auto begin = line.find_first_not_of(blanks); begin != std::string_view::npos;
-       begin = line.find_first_not_of(blanks, begin)) {
+  for(auto begin = line.find_first_not_of(blanks); begin != std::string_view::npos; begin = line.find_first_not_of(blanks, begin)) {
     auto const end = std::min(line.find_first_of(blanks, begin), line.size());
     words.push_back(line.substr(begin, end - begin));
     begin = end;
@@ -66,12 +65,12 @@ std::vector<std::string_view> words_of(std::string_view line) {
  * @return the number, or nullopt
  */
 std::optional<double> number(std::string_view word) {
-  if (word.starts_with('+')) {
+  if(word.starts_with('+')) {
     word.remove_prefix(1);
   }
   double value = 0;
   auto const [end, error] = std::from_chars(word.data(), word.data() + word.size(), value);
-  if (error != std::errc{} || end != word.data() + word.size() || !std::isfinite(value)) {
+  if(error != std::errc{} || end != word.data() + word.size() || !std::isfinite(value)) {
     return std::nullopt;
   }
   return value;
@@ -87,33 +86,32 @@ std::optional<double> number(std::string_view word) {
 std::expected<Options, std::string> options_of(std::vector<std::string_view> words) {
   words.front().remove_prefix(1);
   Options options;
-  for (std::size_t index = 0; index < words.size(); ++index) {
+  for(std::size_t index = 0; index < words.size(); ++index) {
     std::string word{words[index]};
-    std::ranges::transform(word, word.begin(), [](char letter) {
-      return letter >= 'a' && letter <= 'z' ? static_cast<char>(letter - 'a' + 'A') : letter;
-    });
-    if (word.empty() || word == "S") {
+    std::ranges::transform(word, word.begin(),
+                           [](char letter) { return letter >= 'a' && letter <= 'z' ? static_cast<char>(letter - 'a' + 'A') : letter; });
+    if(word.empty() || word == "S") {
       continue;
     }
-    if (word == "HZ") {
+    if(word == "HZ") {
       options.unit = 1;
-    } else if (word == "KHZ") {
+    } else if(word == "KHZ") {
       options.unit = 1e3;
-    } else if (word == "MHZ") {
+    } else if(word == "MHZ") {
       options.unit = 1e6;
-    } else if (word == "GHZ") {
+    } else if(word == "GHZ") {
       options.unit = 1e9;
-    } else if (word == "MA") {
+    } else if(word == "MA") {
       options.notation = Notation::magnitude_angle;
-    } else if (word == "DB") {
+    } else if(word == "DB") {
       options.notation = Notation::db_angle;
-    } else if (word == "RI") {
+    } else if(word == "RI") {
       options.notation = Notation::real_imag;
-    } else if (word == "R" && index + 1 < words.size()) {
-      if (number(words[++index]) != reference_ohm) {
+    } else if(word == "R" && index + 1 < words.size()) {
+      if(number(words[++index]) != reference_ohm) {
         return std::unexpected("the reference impedance is not 50 ohm");
       }
-    } else if (word == "Y" || word == "Z" || word == "H" || word == "G") {
+    } else if(word == "Y" || word == "Z" || word == "H" || word == "G") {
       return std::unexpected("only S-parameters are supported");
     } else {
       return std::unexpected("the option line is not understood");
@@ -132,7 +130,7 @@ std::expected<Options, std::string> options_of(std::vector<std::string_view> wor
  * @return the value
  */
 std::complex<double> value_of(double first, double second, Notation notation) {
-  if (notation == Notation::real_imag) {
+  if(notation == Notation::real_imag) {
     return {first, second};
   }
   double const magnitude = notation == Notation::db_angle ? std::pow(10.0, first / 20.0) : first;
@@ -149,33 +147,32 @@ std::complex<double> value_of(double first, double second, Notation notation) {
  *
  * @return the line's point, nullopt where the noise data begins, or why the line is refused
  */
-std::expected<std::optional<FixturePoint>, std::string> point_of(std::vector<std::string_view> const &words,
-                                                                 Options const &options,
+std::expected<std::optional<FixturePoint>, std::string> point_of(std::vector<std::string_view> const &words, Options const &options,
                                                                  std::vector<FixturePoint> const &points) {
   std::array<double, network_numbers> values{};
-  for (auto [index, word] : enumerate(words)) {
+  for(auto [index, word] : enumerate(words)) {
     auto const read = number(word);
-    if (!read.has_value()) {
+    if(!read.has_value()) {
       return std::unexpected("not a number");
     }
-    if (static_cast<std::size_t>(index) < values.size()) {
+    if(static_cast<std::size_t>(index) < values.size()) {
       values[static_cast<std::size_t>(index)] = read.value();
     }
   }
   FixturePoint point{.f = values[0] * options.unit};
-  if (words.size() == noise_numbers && !points.empty() && point.f <= points.back().f) {
+  if(words.size() == noise_numbers && !points.empty() && point.f <= points.back().f) {
     return std::nullopt; // the noise data starts at a frequency the network data has passed
   }
-  if (words.size() != network_numbers) {
+  if(words.size() != network_numbers) {
     return std::unexpected("a two-port line holds 9 numbers");
   }
-  if (point.f < 0 || (!points.empty() && point.f <= points.back().f)) {
+  if(point.f < 0 || (!points.empty() && point.f <= points.back().f)) {
     return std::unexpected("the frequencies are not ascending from 0");
   }
-  for (auto [index, value] : enumerate(point.s)) {
+  for(auto [index, value] : enumerate(point.s)) {
     auto const first = 1 + (2 * static_cast<std::size_t>(index));
     value = value_of(values[first], values[first + 1], options.notation);
-    if (!std::isfinite(value.real()) || !std::isfinite(value.imag())) {
+    if(!std::isfinite(value.real()) || !std::isfinite(value.imag())) {
       return std::unexpected("not a number");
     }
   }
@@ -188,42 +185,40 @@ std::expected<std::vector<FixturePoint>, std::string> parse_s2p(std::string_view
   std::vector<FixturePoint> points;
   std::optional<Options> options;
   std::size_t line_number = 0;
-  auto const refuse = [&line_number](std::string_view why) {
-    return std::unexpected(std::format("line {}: {}", line_number, why));
-  };
-  for (auto const part : std::views::split(text, '\n')) {
+  auto const refuse = [&line_number](std::string_view why) { return std::unexpected(std::format("line {}: {}", line_number, why)); };
+  for(auto const part : std::views::split(text, '\n')) {
     ++line_number;
     auto const words = words_of(std::string_view{part.begin(), part.end()});
-    if (words.empty()) {
+    if(words.empty()) {
       continue;
     }
-    if (words.front().starts_with('[')) {
+    if(words.front().starts_with('[')) {
       return refuse("Touchstone 2 is not supported");
     }
-    if (words.front().starts_with('#')) {
-      if (options.has_value()) {
+    if(words.front().starts_with('#')) {
+      if(options.has_value()) {
         continue; // the format ignores a further option line
       }
       auto const read = options_of(words);
-      if (!read.has_value()) {
+      if(!read.has_value()) {
         return refuse(read.error());
       }
       options = read.value();
       continue;
     }
-    if (!options.has_value()) {
+    if(!options.has_value()) {
       return refuse("data before the option line");
     }
     auto const point = point_of(words, *options, points);
-    if (!point.has_value()) {
+    if(!point.has_value()) {
       return refuse(point.error());
     }
-    if (!point->has_value()) {
+    if(!point->has_value()) {
       break;
     }
     points.push_back(point->value());
   }
-  if (points.empty()) {
+  if(points.empty()) {
     return refuse("the file holds no data");
   }
   return points;

@@ -42,6 +42,7 @@ using rfbench::device::Id;
 using rfbench::device::Level;
 using rfbench::device::Outcome;
 using rfbench::device::Parameter;
+using rfbench::device::parse_address;
 using rfbench::device::Progress;
 using rfbench::device::Result;
 using rfbench::device::Schema;
@@ -54,7 +55,6 @@ using rfbench::device::Value;
 using rfbench::device::Values;
 using rfbench::device::WriteReport;
 using rfbench::device::WriteResult;
-using rfbench::device::parse_address;
 
 // How long the "slow" action runs: past the lowered watchdog spans of the event tests, inside their wait limit.
 constexpr auto slow_run = std::chrono::milliseconds(1000);
@@ -100,7 +100,7 @@ public:
     broken.type = Type::real;
     broken.access = Access::read_write;
     schema.parameters.push_back(std::move(broken));
-    if (loses_replies) {
+    if(loses_replies) {
       Parameter generator;
       generator.id = "generator.output";
       generator.label = "Output";
@@ -120,7 +120,7 @@ public:
     fail.label = "Fail";
     fail.description = "Fails with a device error.";
     schema.actions.push_back(std::move(fail));
-    if (signals) {
+    if(signals) {
       Parameter rbw;
       rbw.id = "rbw";
       rbw.label = "RBW";
@@ -128,9 +128,9 @@ public:
       rbw.tag = "spectrum.rbw";
       rbw.shapes_data = true;
       schema.parameters.push_back(std::move(rbw));
-      for (char const *id : {"tones", "burst", "am", "reflection"}) {
+      for(char const *id : {"tones", "burst", "am", "reflection"}) {
         Id const channel = std::string_view{id} == "reflection" ? "s11" : "c"; // S11 is what reads as a reflection
-        schema.streams.push_back(Stream{.id = id, .label = id, .kind = StreamKind::trace, .channels = {channel}, .group = ""});
+        schema.streams.push_back(Stream{.id = id, .label = id, .kind = StreamKind::trace, .channels = {channel}, .group = "", .source = {}});
       }
     }
     return schema;
@@ -144,13 +144,13 @@ public:
    *
    * @return no values, or the error
    */
-  Result<Values> read(std::span<const Id> ids, [[maybe_unused]] Progress &progress) override {
-    for (Id const &id : ids) {
-      if (id == "broken") {
+  Result<Values> read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) override {
+    for(Id const &id : ids) {
+      if(id == "broken") {
         return std::unexpected(Error{.code = Code::device_error, .message = "the device refused the read", .id = "broken"});
       }
     }
-    if (loses_replies) {
+    if(loses_replies) {
       return Values{{"generator.output", Value{output}}};
     }
     return Values{};
@@ -165,19 +165,18 @@ public:
    * @return the report, or the error
    */
   Result<WriteReport> write(Values const &changes, [[maybe_unused]] Progress &progress) override {
-    if (loses_replies) { // the device takes the change and its reply never comes
+    if(loses_replies) { // the device takes the change and its reply never comes
       output = true;
       return std::unexpected(Error{.code = Code::timeout, .message = "no reply", .id = "generator.output"});
     }
-    for (auto const &change : changes) {
-      if (change.first == "broken") {
+    for(auto const &change : changes) {
+      if(change.first == "broken") {
         return std::unexpected(Error{.code = Code::device_error, .message = "the device refused the write", .id = "broken"});
       }
     }
     WriteReport report;
-    for (auto const &change : changes) {
-      report.results.push_back(
-          WriteResult{.id = change.first, .outcome = Outcome::applied, .value = change.second, .message = ""});
+    for(auto const &change : changes) {
+      report.results.push_back(WriteResult{.id = change.first, .outcome = Outcome::applied, .value = change.second, .message = ""});
       report.changed.push_back(change);
     }
     report.settings_sequence = ++sequence;
@@ -194,11 +193,11 @@ public:
    * @return no values, or the error
    */
   Result<Values> run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) override {
-    if (action == "fail") {
+    if(action == "fail") {
       return std::unexpected(Error{.code = Code::device_error, .message = "the action failed", .id = "fail"});
     }
     auto const end = std::chrono::steady_clock::now() + slow_run;
-    while (std::chrono::steady_clock::now() < end && progress.stop_requested() == StopReason::none) {
+    while(std::chrono::steady_clock::now() < end && progress.stop_requested() == StopReason::none) {
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     return Values{};
@@ -212,18 +211,18 @@ public:
    * @return nothing, or the error
    */
   Result<void> acquire(Sink &sink) override {
-    if (signals) {
+    if(signals) {
       emit_signals(sink, sequence);
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
       return {};
     }
-    if (disconnects) {
+    if(disconnects) {
       return std::unexpected(Error{.code = Code::disconnected, .message = "the device went away", .id = ""});
     }
-    if (!reports_sweep) {
+    if(!reports_sweep) {
       return {}; // the runner calls acquire again a second later
     }
-    while (sink.stop_requested() == StopReason::none) {
+    while(sink.stop_requested() == StopReason::none) {
       sink.report(0.5, "sweeping");
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
@@ -240,8 +239,7 @@ private:
    */
   static void emit_signals(Sink &sink, std::uint64_t sequence) {
     constexpr std::size_t count = 101;
-    auto const emit = [&sink, sequence](char const *stream, std::string const &unit, double stop, std::string const &x_unit,
-                              auto data) {
+    auto const emit = [&sink, sequence](char const *stream, std::string const &unit, double stop, std::string const &x_unit, auto data) {
       Frame frame;
       frame.stream = stream;
       frame.settings_sequence = sequence;
@@ -257,8 +255,8 @@ private:
     tones[50] = -60.0F;
     std::vector<float> burst(count, -80.0F);
     std::vector<float> modulated(count);
-    for (std::size_t index = 0; index < count; ++index) {
-      if ((index >= 10 && index < 20) || (index >= 50 && index < 60)) {
+    for(std::size_t index = 0; index < count; ++index) {
+      if((index >= 10 && index < 20) || (index >= 50 && index < 60)) {
         burst[index] = -10.0F;
       }
       double const time = static_cast<double>(index) / 100.0;
@@ -271,8 +269,8 @@ private:
   }
 
   bool reports_sweep;
-  bool disconnects; // acquire reports the device gone
-  bool signals;     // acquire delivers the measurement signals
+  bool disconnects;   // acquire reports the device gone
+  bool signals;       // acquire delivers the measurement signals
   bool loses_replies; // a write switches the output on and answers with a timeout
   bool output = false;
   std::uint64_t sequence = 1;
@@ -287,10 +285,10 @@ private:
  * @return the flag, or the error
  */
 Result<bool> option_flag(std::string const &key, std::string_view value) {
-  if (value == "0") {
+  if(value == "0") {
     return false;
   }
-  if (value == "1") {
+  if(value == "1") {
     return true;
   }
   return std::unexpected(Error{.code = Code::invalid_argument, .message = "evtest: " + key + " must be 0 or 1", .id = ""});
@@ -313,11 +311,10 @@ public:
    */
   [[nodiscard]] std::vector<Found> discover(DiscoveryContext const &context) override {
     std::vector<Found> found;
-    for (auto const &listing : listings) {
+    for(auto const &listing : listings) {
       std::string const address = std::string{"evtest:"} + std::string{listing.locator};
       bool const in_use = std::ranges::any_of(context.open, [&](std::string const &open) { return open == address; });
-      found.push_back(Found{.address = address, .label = std::string{listing.label}, .serial = std::string{listing.serial},
-                            .in_use = in_use});
+      found.push_back(Found{.address = address, .label = std::string{listing.label}, .serial = std::string{listing.serial}, .in_use = in_use});
     }
     return found;
   }
@@ -334,48 +331,46 @@ public:
    */
   [[nodiscard]] Result<std::unique_ptr<Device>> open(std::string_view address, Host &host, Progress &progress) override {
     auto const parsed = parse_address(address);
-    if (!parsed.has_value()) {
+    if(!parsed.has_value()) {
       return std::unexpected(parsed.error());
     }
     bool opening = false;
     bool logging = false;
     bool reports_sweep = false;
-    for (auto const &[key, value] : parsed->options) {
-      if (key == "throw") { // 1: an exception with a text, 2: one without
-        if (value == "1") {
+    for(auto const &[key, value] : parsed->options) {
+      if(key == "throw") { // 1: an exception with a text, 2: one without
+        if(value == "1") {
           throw std::runtime_error("the plugin lost its library");
         }
         throw 2; // NOLINT(hicpp-exception-baseclass): what a plugin may do
       }
       bool *target = nullptr;
-      if (key == "opening") {
+      if(key == "opening") {
         target = &opening;
-      } else if (key == "log") {
+      } else if(key == "log") {
         target = &logging;
-      } else if (key == "progress") {
+      } else if(key == "progress") {
         target = &reports_sweep;
       }
-      if (target == nullptr) {
-        return std::unexpected(
-            Error{.code = Code::invalid_argument, .message = "evtest: unknown option " + key, .id = ""});
+      if(target == nullptr) {
+        return std::unexpected(Error{.code = Code::invalid_argument, .message = "evtest: unknown option " + key, .id = ""});
       }
       auto const flag = option_flag(key, value);
-      if (!flag.has_value()) {
+      if(!flag.has_value()) {
         return std::unexpected(flag.error());
       }
       *target = *flag;
     }
-    if (opening) {
+    if(opening) {
       progress.report(0.25, "opening");
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
       progress.report(0.75, "almost open");
     }
-    if (logging) {
+    if(logging) {
       host.log(Level::trace, "the traffic stays in the server log");
       host.log(Level::warning, "the device warns while it opens");
     }
-    return std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop", parsed->locator == "signals",
-                                        parsed->locator == "lost");
+    return std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop", parsed->locator == "signals", parsed->locator == "lost");
   }
 };
 

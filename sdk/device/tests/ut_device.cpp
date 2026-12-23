@@ -93,7 +93,7 @@ TEST(DeviceAddress, ParseAddressDecodesPercentEncoding) {
 }
 
 TEST(DeviceAddress, ParseAddressRejectsAnAddressWithoutPlugin) {
-  for (auto const &address : {std::string{"/dev/ttyACM1"}, std::string{":analyzer"}}) {
+  for(auto const &address : {std::string{"/dev/ttyACM1"}, std::string{":analyzer"}}) {
     auto const parsed = parse_address(address);
     ASSERT_FALSE(parsed.has_value()) << address;
     EXPECT_EQ(parsed.error().code, Code::invalid_argument) << address;
@@ -102,7 +102,7 @@ TEST(DeviceAddress, ParseAddressRejectsAnAddressWithoutPlugin) {
 
 // Parts the address grammar demands: a locator, and a key=value after every '?' or '&'.
 TEST(DeviceAddress, ParseAddressRejectsAnIncompleteAddress) {
-  for (auto const &address : {"sim:x?a=1&", "sim:x?a=1&&b=2", "sim:x?=1", "sim:x?noequals", "sim:", "sim:x?"}) {
+  for(auto const &address : {"sim:x?a=1&", "sim:x?a=1&&b=2", "sim:x?=1", "sim:x?noequals", "sim:", "sim:x?"}) {
     auto const parsed = parse_address(address);
     ASSERT_FALSE(parsed.has_value()) << address;
     EXPECT_EQ(parsed.error().code, Code::invalid_argument) << address;
@@ -128,14 +128,10 @@ TEST_P(TransportStatusMap, TransportStatusesMapToCodes) {
   EXPECT_EQ(error.id, "");
 }
 
-INSTANTIATE_TEST_SUITE_P(DeviceModel,
-                         TransportStatusMap,
-                         ::testing::Values(StatusMapCase{Status::timeout, Code::timeout},
-                                           StatusMapCase{Status::disconnected, Code::disconnected},
-                                           StatusMapCase{Status::in_use, Code::busy},
-                                           StatusMapCase{Status::aborted, Code::cancelled},
-                                           StatusMapCase{Status::device, Code::device_error},
-                                           StatusMapCase{Status::failed, Code::io_error}));
+INSTANTIATE_TEST_SUITE_P(DeviceModel, TransportStatusMap,
+                         ::testing::Values(StatusMapCase{Status::timeout, Code::timeout}, StatusMapCase{Status::disconnected, Code::disconnected},
+                                           StatusMapCase{Status::in_use, Code::busy}, StatusMapCase{Status::aborted, Code::cancelled},
+                                           StatusMapCase{Status::device, Code::device_error}, StatusMapCase{Status::failed, Code::io_error}));
 
 TEST(DevicePlugin, ALibraryLoadsATestModuleAndCreatesItsDriver) {
   auto const library = PluginLibrary::load(RFBENCH_UT_MODULE_OK);
@@ -152,8 +148,7 @@ TEST(DevicePlugin, ALibraryRefusesAModuleWithAnotherAbiVersion) {
   EXPECT_EQ(library.error().code, Code::unsupported);
   std::string const &message = library.error().message;
   // The message names the field and both values, each labelled with its side.
-  EXPECT_NE(message.find("abi_version: plugin " + std::to_string(abi_version + 1) + ", server " + std::to_string(abi_version)),
-            std::string::npos)
+  EXPECT_NE(message.find("abi_version: plugin " + std::to_string(abi_version + 1) + ", server " + std::to_string(abi_version)), std::string::npos)
       << message;
 }
 

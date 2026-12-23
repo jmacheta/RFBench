@@ -36,7 +36,7 @@ struct SerialPort::Impl {
   Impl(Impl &&) = delete;
   Impl &operator=(Impl &&) = delete;
   ~Impl() {
-    if (has_original) {
+    if(has_original) {
       std::ignore = SetCommState(port, &original); // a port that is gone cannot be restored
     }
     CloseHandle(port);
@@ -54,18 +54,18 @@ struct SerialPort::Impl {
    * @return the bytes transferred, which on a timeout is what arrived before the cancel
    */
   [[nodiscard]] Result<std::size_t> finish(BOOL started, OVERLAPPED &transfer, std::chrono::milliseconds timeout, char const *what) const {
-    if (started == FALSE) {
-      if (DWORD const code = GetLastError(); code != ERROR_IO_PENDING) {
+    if(started == FALSE) {
+      if(DWORD const code = GetLastError(); code != ERROR_IO_PENDING) {
         return system_error(what, code);
       }
       constexpr std::chrono::milliseconds longest{INFINITE - 1};
-      if (WaitForSingleObject(done, static_cast<DWORD>(std::min(timeout, longest).count())) == WAIT_TIMEOUT) {
+      if(WaitForSingleObject(done, static_cast<DWORD>(std::min(timeout, longest).count())) == WAIT_TIMEOUT) {
         CancelIoEx(port, &transfer);
       }
     }
     DWORD count = 0;
-    if (GetOverlappedResult(port, &transfer, &count, TRUE) == FALSE) {
-      if (DWORD const code = GetLastError(); code != ERROR_OPERATION_ABORTED) {
+    if(GetOverlappedResult(port, &transfer, &count, TRUE) == FALSE) {
+      if(DWORD const code = GetLastError(); code != ERROR_OPERATION_ABORTED) {
         return system_error(what, code);
       }
     }
@@ -79,20 +79,20 @@ SerialPort &SerialPort::operator=(SerialPort &&other) noexcept = default;
 SerialPort::~SerialPort() = default;
 
 Result<SerialPort> SerialPort::open(std::string const &path, unsigned baud) {
-  if (std::ranges::find(speeds, baud) == speeds.end()) {
+  if(std::ranges::find(speeds, baud) == speeds.end()) {
     return std::unexpected{Error{.status = Status::failed, .message = "unsupported baud rate " + std::to_string(baud)}};
   }
   // COM10 and above open only with the device namespace
   std::string const device = path.starts_with("\\\\") ? path : "\\\\.\\" + path;
-  HANDLE const port = CreateFileW(win32::widen(device).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
-                                  FILE_FLAG_OVERLAPPED, nullptr);
-  if (port == INVALID_HANDLE_VALUE) {
+  HANDLE const port =
+      CreateFileW(win32::widen(device).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+  if(port == INVALID_HANDLE_VALUE) {
     return system_error("open " + path, GetLastError());
   }
   auto impl = std::make_unique<Impl>(port); // closes the port on every return below
   DCB settings{};
   settings.DCBlength = sizeof(settings);
-  if (GetCommState(port, &settings) == FALSE) {
+  if(GetCommState(port, &settings) == FALSE) {
     return system_error("configure " + path, GetLastError());
   }
   impl->original = settings;
@@ -119,23 +119,22 @@ Result<SerialPort> SerialPort::open(std::string const &path, unsigned baud) {
                         .ReadTotalTimeoutConstant = MAXDWORD - 1,
                         .WriteTotalTimeoutMultiplier = 0,
                         .WriteTotalTimeoutConstant = 0};
-  if (SetCommState(port, &settings) == FALSE || SetCommTimeouts(port, &timeouts) == FALSE ||
-      PurgeComm(port, PURGE_RXCLEAR | PURGE_TXCLEAR) == FALSE) {
+  if(SetCommState(port, &settings) == FALSE || SetCommTimeouts(port, &timeouts) == FALSE || PurgeComm(port, PURGE_RXCLEAR | PURGE_TXCLEAR) == FALSE) {
     return system_error("configure " + path, GetLastError());
   }
   return SerialPort{std::move(impl)};
 }
 
 Result<void> SerialPort::write(std::string_view data) {
-  while (!data.empty()) {
+  while(!data.empty()) {
     OVERLAPPED transfer{};
     transfer.hEvent = impl->done;
     BOOL const started = WriteFile(impl->port, data.data(), static_cast<DWORD>(data.size()), nullptr, &transfer);
     auto const written = impl->finish(started, transfer, write_timeout, "write");
-    if (!written.has_value()) {
+    if(!written.has_value()) {
       return std::unexpected{written.error()};
     }
-    if (*written == 0) {
+    if(*written == 0) {
       return std::unexpected{Error{.status = Status::timeout, .message = "the port does not accept data"}};
     }
     data.remove_prefix(*written);

@@ -7,7 +7,7 @@
 #include <tuple>
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
-  if (size == 0) {
+  if(size == 0) {
     return 0;
   }
   std::string const text(data + 1, data + size);

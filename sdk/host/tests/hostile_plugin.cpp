@@ -17,7 +17,7 @@ namespace {
 using namespace rfbench::device;
 
 [[noreturn]] void hang() {
-  while (true) {
+  while(true) {
     std::this_thread::sleep_for(std::chrono::hours{1});
   }
 }
@@ -33,10 +33,10 @@ public:
   Hostile &operator=(Hostile &&) = delete;
 
   ~Hostile() override {
-    if (option("hang") == "close") {
+    if(option("hang") == "close") {
       hang();
     }
-    if (auto const file = option("linger"); !file.empty()) {
+    if(auto const file = option("linger"); !file.empty()) {
       ++sessions_ending;
       std::thread([file] {
         std::this_thread::sleep_for(std::chrono::seconds{4});
@@ -50,9 +50,8 @@ public:
   Schema schema() override {
     Schema schema;
     schema.device_label = "Hostile";
-    schema.parameters = {{.id = "level", .label = "Level", .type = Type::real},
-                         {.id = "points", .label = "Points", .type = Type::real_array}};
-    if (extended) {
+    schema.parameters = {{.id = "level", .label = "Level", .type = Type::real}, {.id = "points", .label = "Points", .type = Type::real_array}};
+    if(extended) {
       schema.parameters.push_back({.id = "extra", .label = "Extra", .type = Type::real});
     }
     schema.actions = {{.id = "count", .label = "Count", .results = {{.id = "steps", .type = Type::real_array}}}};
@@ -62,25 +61,25 @@ public:
   // NOLINTEND(clang-diagnostic-missing-designated-field-initializers)
 
   using Device::read;
-  Result<Values> read(std::span<const Id> /*ids*/, Progress &progress) override {
+  Result<Values> read(std::span<Id const> /*ids*/, Progress &progress) override {
     progress.busy_until(std::chrono::steady_clock::now() + std::chrono::seconds{1}, "reading");
     progress.not_busy();
     host.log(Level::info, "read");
     Values values{{"level", level}, {"points", std::vector<double>{1.0, 2.0}}};
-    if (extended) {
+    if(extended) {
       values.emplace_back("extra", std::numeric_limits<double>::infinity());
     }
     return values;
   }
 
   Result<WriteReport> write(Values const &changes, Progress & /*progress*/) override {
-    if (option("hang") == "write") {
+    if(option("hang") == "write") {
       std::ignore = std::signal(SIGTERM, SIG_IGN); // as a vendor library may
       hang();
     }
     WriteReport report;
     report.settings_sequence = ++sequence;
-    for (auto const &[id, value] : changes) {
+    for(auto const &[id, value] : changes) {
       level = std::get<double>(value); // a number that crossed as an integer would throw here
       report.results.push_back({.id = id, .outcome = Outcome::coerced, .value = value, .message = "as asked"});
       report.changed.emplace_back(id, value);
@@ -91,32 +90,32 @@ public:
   }
 
   Result<Values> run(Id const &action, Values const & /*arguments*/, Progress &progress) override {
-    if (action != "count") {
+    if(action != "count") {
       return std::unexpected(Error{.code = Code::unsupported, .message = "no such action", .id = action});
     }
     progress.report(0.5, "half");
-    while (option("wait") == "cancel" && progress.stop_requested() == StopReason::none) {
+    while(option("wait") == "cancel" && progress.stop_requested() == StopReason::none) {
       std::this_thread::sleep_for(std::chrono::milliseconds{5});
     }
-    if (progress.stop_requested() == StopReason::cancel) {
+    if(progress.stop_requested() == StopReason::cancel) {
       return std::unexpected(Error{.code = Code::cancelled, .message = "cancelled", .id = action});
     }
     return Values{{"steps", std::vector<double>{3.0}}};
   }
 
   Result<void> acquire(Sink &sink) override {
-    if (option("hang") == "acquire") {
+    if(option("hang") == "acquire") {
       hang();
     }
-    if (option("abort") == "acquire") {
+    if(option("abort") == "acquire") {
       std::abort();
     }
-    if (option("wait") == "pause") { // the level says which stop this call saw
+    if(option("wait") == "pause") { // the level says which stop this call saw
       sink.changed({{"level", static_cast<double>(sink.stop_requested())}}, ++sequence);
       return {};
     }
     sink.changed({{"level", ++level}}, ++sequence);
-    while (sink.stop_requested() == StopReason::none) {
+    while(sink.stop_requested() == StopReason::none) {
       Frame frame;
       frame.stream = "trace";
       frame.settings_sequence = sequence;
@@ -147,8 +146,8 @@ public:
   [[nodiscard]] std::string_view name() const override { return "hostile"; }
 
   [[nodiscard]] std::vector<Found> discover(DiscoveryContext const &context) override {
-    for (auto const &address : context.configured) {
-      if (address == "hostile:discover") {
+    for(auto const &address : context.configured) {
+      if(address == "hostile:discover") {
         hang();
       }
     }
@@ -157,20 +156,20 @@ public:
 
   [[nodiscard]] Result<std::unique_ptr<Device>> open(std::string_view address, Host &host, Progress &progress) override {
     auto parsed = parse_address(address);
-    if (!parsed.has_value()) {
+    if(!parsed.has_value()) {
       return std::unexpected(parsed.error());
     }
-    if (parsed->options["hang"] == "open") {
+    if(parsed->options["hang"] == "open") {
       hang();
     }
     progress.report(0.25, "opening");
     host.log(Level::warning, "opened");
-    if (parsed->options["mark"] == "1") {
+    if(parsed->options["mark"] == "1") {
       std::ofstream{host.data_directory() / "opened"} << "done"; // NOLINT(cert-err33-c): the test looks for it
     }
     bool const fails = parsed->options["fail"] == "open";
     auto device = std::make_unique<Hostile>(std::move(*parsed), host);
-    if (fails) {
+    if(fails) {
       return std::unexpected(Error{.code = Code::device_error, .message = "no answer after the connect", .id = ""});
     }
     return device;
@@ -178,7 +177,7 @@ public:
 
   [[nodiscard]] bool wait_until_released(std::chrono::milliseconds timeout) override {
     auto const end = std::chrono::steady_clock::now() + timeout;
-    while (sessions_ending != 0 && std::chrono::steady_clock::now() < end) {
+    while(sessions_ending != 0 && std::chrono::steady_clock::now() < end) {
       std::this_thread::sleep_for(std::chrono::milliseconds{10});
     }
     return sessions_ending == 0;

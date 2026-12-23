@@ -38,9 +38,9 @@ Schema SimDevice::schema_for(Mode mode) const {
   Schema schema{};
   schema.device_label = "Simulated analyzer (sim)";
   auto add = [&](Parameter parameter) { schema.parameters.push_back(std::move(parameter)); };
-  if (mode == Mode::analyzer) {
+  if(mode == Mode::analyzer) {
     schema.groups.push_back(Group{.id = "spectrum", .label = "Spectrum", .parent = ""});
-  } else if (mode == Mode::generator) {
+  } else if(mode == Mode::generator) {
     schema.groups.push_back(Group{.id = "generator", .label = "Generator", .parent = ""});
   } else {
     schema.groups.push_back(Group{.id = "iq", .label = "IQ", .parent = ""});
@@ -52,15 +52,12 @@ Schema SimDevice::schema_for(Mode mode) const {
     parameter.tag = "device.mode";
     parameter.shapes_data = true;
     parameter.choices = {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""},
-                         Choice{.id = "generator", .label = "Generator", .tag_value = ""},
-                         Choice{.id = "iq", .label = "IQ", .tag_value = ""}};
+                         Choice{.id = "generator", .label = "Generator", .tag_value = ""}, Choice{.id = "iq", .label = "IQ", .tag_value = ""}};
     add(parameter);
   }
-  if (mode == Mode::analyzer) {
-    for (auto const &[id, label, tag] : {std::tuple{"sweep.start", "Start", "spectrum.start"},
-                                         std::tuple{"sweep.stop", "Stop", "spectrum.stop"},
-                                         std::tuple{"sweep.center", "Center", "spectrum.center"},
-                                         std::tuple{"sweep.span", "Span", "spectrum.span"}}) {
+  if(mode == Mode::analyzer) {
+    for(auto const &[id, label, tag] : {std::tuple{"sweep.start", "Start", "spectrum.start"}, std::tuple{"sweep.stop", "Stop", "spectrum.stop"},
+                                        std::tuple{"sweep.center", "Center", "spectrum.center"}, std::tuple{"sweep.span", "Span", "spectrum.span"}}) {
       Parameter parameter = param(id, label, Type::real, "Hz", "spectrum");
       parameter.description = "Part of the sweep window, in Hz.";
       parameter.ranges = {{0, max_frequency_hz, 0}};
@@ -151,13 +148,12 @@ Schema SimDevice::schema_for(Mode mode) const {
     spectrum.group = "spectrum";
     spectrum.channels = this->trace2 ? std::vector<Id>{"trace[1]", "trace[2]"} : std::vector<Id>{"trace[1]"};
     schema.streams.push_back(spectrum);
-  } else if (mode == Mode::generator) {
-    for (auto const &[id, label, parameter_unit, tag] :
-         {std::tuple{"generator.frequency", "Frequency", "Hz", "generator.frequency"},
-          std::tuple{"generator.level", "Level", "dBm", "generator.level"}}) {
+  } else if(mode == Mode::generator) {
+    for(auto const &[id, label, parameter_unit, tag] : {std::tuple{"generator.frequency", "Frequency", "Hz", "generator.frequency"},
+                                                        std::tuple{"generator.level", "Level", "dBm", "generator.level"}}) {
       Parameter parameter = param(id, label, Type::real, parameter_unit, "generator");
       parameter.description = "The generated signal.";
-      if (parameter_unit == std::string_view{"Hz"}) {
+      if(parameter_unit == std::string_view{"Hz"}) {
         parameter.ranges = {{0, max_frequency_hz, 0}};
       }
       parameter.tag = tag;

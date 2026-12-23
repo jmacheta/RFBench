@@ -27,7 +27,7 @@ public:
   WsClient &operator=(WsClient const &) = delete;
 
   ~WsClient() {
-    if (conn != nullptr) {
+    if(conn != nullptr) {
       mg_close_connection(conn); // joins civetweb's client thread
       conn = nullptr;
     }
@@ -42,11 +42,11 @@ public:
    * @return true when the connection is up
    */
   bool connect(std::uint16_t port, std::chrono::steady_clock::time_point end) {
-    while (std::chrono::steady_clock::now() < end) {
+    while(std::chrono::steady_clock::now() < end) {
       char error[256] = {0};
-      conn = mg_connect_websocket_client("127.0.0.1", static_cast<int>(port), 0, error, sizeof(error), "/ws", nullptr,
-                                          &WsClient::on_data, &WsClient::on_close, this);
-      if (conn != nullptr) {
+      conn = mg_connect_websocket_client("127.0.0.1", static_cast<int>(port), 0, error, sizeof(error), "/ws", nullptr, &WsClient::on_data,
+                                         &WsClient::on_close, this);
+      if(conn != nullptr) {
         return true;
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -87,9 +87,7 @@ public:
    *
    * @param text the message bytes
    */
-  void send_raw(std::string const &text) {
-    mg_websocket_client_write(conn, MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size());
-  }
+  void send_raw(std::string const &text) { mg_websocket_client_write(conn, MG_WEBSOCKET_OPCODE_TEXT, text.data(), text.size()); }
 
   /**
    * Sends one text message of up to 125 bytes a frame as two frames, as a browser does with a large one; civetweb's own
@@ -119,18 +117,16 @@ public:
   std::optional<nlohmann::json> wait_answer(nlohmann::json const &id) {
     auto const end = std::chrono::steady_clock::now() + limit;
     std::unique_lock lock{mutex};
-    for (;;) {
-      auto const found = std::find_if(texts.begin(), texts.end(),
-                                      [id](nlohmann::json const &message) {
-                                        return message.contains("id") && message["id"] == id;
-                                      });
-      if (found != texts.end()) {
+    for(;;) {
+      auto const found =
+          std::find_if(texts.begin(), texts.end(), [id](nlohmann::json const &message) { return message.contains("id") && message["id"] == id; });
+      if(found != texts.end()) {
         nlohmann::json answer = *found;
         texts.erase(found);
         return std::optional<nlohmann::json>{std::move(answer)};
       }
       auto const left = end - std::chrono::steady_clock::now();
-      if (left <= std::chrono::milliseconds::zero() || closed) {
+      if(left <= std::chrono::milliseconds::zero() || closed) {
         return std::nullopt;
       }
       cv.wait_for(lock, left);
@@ -145,14 +141,14 @@ public:
   std::optional<std::string> wait_binary() {
     auto const end = std::chrono::steady_clock::now() + limit;
     std::unique_lock lock{mutex};
-    for (;;) {
-      if (!binary.empty()) {
+    for(;;) {
+      if(!binary.empty()) {
         std::string frame = std::move(binary.front());
         binary.pop_front();
         return std::optional<std::string>{std::move(frame)};
       }
       auto const left = end - std::chrono::steady_clock::now();
-      if (left <= std::chrono::milliseconds::zero() || closed) {
+      if(left <= std::chrono::milliseconds::zero() || closed) {
         return std::nullopt;
       }
       cv.wait_for(lock, left);
@@ -162,20 +158,20 @@ public:
 private:
   static int on_data(struct mg_connection *from, int bits, char *data, size_t data_len, void *user) {
     auto *self = static_cast<WsClient *>(user);
-    while (!self->reads) {
+    while(!self->reads) {
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     std::string const payload(data, data_len);
-    if ((bits & 0xF) == MG_WEBSOCKET_OPCODE_PING && self->answers_pings) {
+    if((bits & 0xF) == MG_WEBSOCKET_OPCODE_PING && self->answers_pings) {
       mg_websocket_client_write(from, MG_WEBSOCKET_OPCODE_PONG, data, data_len);
     }
     {
       std::lock_guard lock{self->mutex};
-      if ((bits & 0xF) == MG_WEBSOCKET_OPCODE_BINARY) {
+      if((bits & 0xF) == MG_WEBSOCKET_OPCODE_BINARY) {
         self->binary.push_back(payload);
-      } else if ((bits & 0xF) == MG_WEBSOCKET_OPCODE_TEXT) {
+      } else if((bits & 0xF) == MG_WEBSOCKET_OPCODE_TEXT) {
         auto const message = nlohmann::json::parse(payload, nullptr, false);
-        if (!message.is_discarded()) {
+        if(!message.is_discarded()) {
           self->texts.push_back(message);
         }
       }
@@ -215,20 +211,20 @@ private:
 inline int http_get(std::uint16_t port, std::string const &path, std::string &body) {
   char error[256] = {0};
   struct mg_connection *conn = mg_connect_client("127.0.0.1", static_cast<int>(port), 0, error, sizeof(error));
-  if (conn == nullptr) {
+  if(conn == nullptr) {
     return -1;
   }
   mg_printf(conn, "GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", path.c_str());
-  if (mg_get_response(conn, error, sizeof(error), 5000) < 0) {
+  if(mg_get_response(conn, error, sizeof(error), 5000) < 0) {
     mg_close_connection(conn);
     return -1;
   }
   auto const *info = mg_get_response_info(conn);
   int const status = (info != nullptr) ? info->status_code : -1;
   char buf[4096];
-  for (;;) {
+  for(;;) {
     int const n = mg_read(conn, buf, sizeof(buf));
-    if (n <= 0) {
+    if(n <= 0) {
       break;
     }
     body.append(buf, static_cast<std::size_t>(n));

@@ -38,9 +38,7 @@ using Matrix = std::vector<Complex>; // n × n row-major, [j * n + i] = S_ji
 // Factory coefficients of one LibreCAL at five of its frequencies.
 constexpr std::array factory_hz{1e6, 100e6, 1e9, 3e9, 6e9};
 
-Coefficient table(std::vector<Complex> values) {
-  return {.frequencies_hz = {factory_hz.begin(), factory_hz.end()}, .values = std::move(values)};
-}
+Coefficient table(std::vector<Complex> values) { return {.frequencies_hz = {factory_hz.begin(), factory_hz.end()}, .values = std::move(values)}; }
 
 struct Standards {
   Coefficient open;
@@ -49,40 +47,30 @@ struct Standards {
 };
 
 Standards box_port1() {
-  return {
-    .open = table({{0.979262, -0.019387}, {0.918896, -0.228463}, {-0.657549, -0.594039}, {0.348911, -0.750279},
-                   {-0.321706, -0.616223}}),
-    .shorted = table({{-0.711469, 0.002429}, {-0.674151, 0.193515}, {0.588277, 0.400845}, {-0.393684, 0.494727},
-                      {0.101545, 0.611326}}),
-    .load = table({{0.064287, -0.004377}, {0.059356, -0.003384}, {0.048623, -0.044902}, {0.074461, -0.081696},
-                   {-0.002850, -0.180124}})};
+  return {.open = table({{0.979262, -0.019387}, {0.918896, -0.228463}, {-0.657549, -0.594039}, {0.348911, -0.750279}, {-0.321706, -0.616223}}),
+          .shorted = table({{-0.711469, 0.002429}, {-0.674151, 0.193515}, {0.588277, 0.400845}, {-0.393684, 0.494727}, {0.101545, 0.611326}}),
+          .load = table({{0.064287, -0.004377}, {0.059356, -0.003384}, {0.048623, -0.044902}, {0.074461, -0.081696}, {-0.002850, -0.180124}})};
 }
 
 Standards box_port3() {
-  return {
-    .open = table({{0.978471, -0.019065}, {0.918001, -0.228304}, {-0.658440, -0.590993}, {0.326896, -0.759109},
-                   {-0.337294, -0.611061}}),
-    .shorted = table({{-0.715126, 0.002482}, {-0.677323, 0.195312}, {0.595718, 0.396530}, {-0.391832, 0.502255},
-                      {0.130299, 0.600177}}),
-    .load = table({{0.063033, -0.004228}, {0.058457, -0.002975}, {0.052138, -0.044981}, {0.064926, -0.080856},
-                   {-0.012912, -0.192892}})};
+  return {.open = table({{0.978471, -0.019065}, {0.918001, -0.228304}, {-0.658440, -0.590993}, {0.326896, -0.759109}, {-0.337294, -0.611061}}),
+          .shorted = table({{-0.715126, 0.002482}, {-0.677323, 0.195312}, {0.595718, 0.396530}, {-0.391832, 0.502255}, {0.130299, 0.600177}}),
+          .load = table({{0.063033, -0.004228}, {0.058457, -0.002975}, {0.052138, -0.044981}, {0.064926, -0.080856}, {-0.012912, -0.192892}})};
 }
 
 // S11, S21, S12, S22; port 1 is box port 1.
 Coefficient thru13() {
-  return table({
-    {0.133618, -0.008503}, {0.845682, -0.011927}, {0.845821, -0.012144}, {0.133666, -0.008427},
-    {0.123395, -0.015070}, {0.784579, -0.247261}, {0.784977, -0.246801}, {0.123608, -0.015753},
-    {-0.031899, -0.073521}, {-0.769329, -0.177162}, {-0.769743, -0.176428}, {-0.048854, -0.073690},
-    {0.085371, -0.004623}, {-0.515498, -0.496034}, {-0.517366, -0.494909}, {0.027453, -0.061542},
-    {-0.082015, 0.033199}, {-0.016364, 0.618857}, {-0.014073, 0.618740}, {-0.095534, -0.106739}});
+  return table({{0.133618, -0.008503},  {0.845682, -0.011927},  {0.845821, -0.012144}, {0.133666, -0.008427},  {0.123395, -0.015070},
+                {0.784579, -0.247261},  {0.784977, -0.246801},  {0.123608, -0.015753}, {-0.031899, -0.073521}, {-0.769329, -0.177162},
+                {-0.769743, -0.176428}, {-0.048854, -0.073690}, {0.085371, -0.004623}, {-0.515498, -0.496034}, {-0.517366, -0.494909},
+                {0.027453, -0.061542},  {-0.082015, 0.033199},  {-0.016364, 0.618857}, {-0.014073, 0.618740},  {-0.095534, -0.106739}});
 }
 
 // The k-th of a coefficient's `width` values at a frequency, linear in real and imaginary part.
 Complex value_at(Coefficient const &coefficient, double freq, std::size_t width = 1, std::size_t which = 0) {
   auto const &grid = coefficient.frequencies_hz;
   std::size_t low = 0;
-  while (low + 2 < grid.size() && grid[low + 1] <= freq) {
+  while(low + 2 < grid.size() && grid[low + 1] <= freq) {
     ++low;
   }
   double const weight = (freq - grid[low]) / (grid[low + 1] - grid[low]);
@@ -112,23 +100,23 @@ struct Box {
   [[nodiscard]] Matrix measure(Matrix const &actual, double freq) const {
     auto const ports = static_cast<std::size_t>(std::lround(std::sqrt(static_cast<double>(actual.size()))));
     Matrix out(actual.size());
-    for (auto driven : iota(std::size_t{0}, ports)) {
+    for(auto driven : iota(std::size_t{0}, ports)) {
       Matrix outgoing(ports);
       // b = S·e_i + S·M·b, by fixed-point iteration: every match is far below 1.
-      for ([[maybe_unused]] auto pass : iota(0, 200)) {
+      for([[maybe_unused]] auto pass : iota(0, 200)) {
         Matrix next(ports);
-        for (auto row : iota(std::size_t{0}, ports)) {
+        for(auto row : iota(std::size_t{0}, ports)) {
           next[row] = actual[(row * ports) + driven];
-          for (auto column : iota(std::size_t{0}, ports)) {
+          for(auto column : iota(std::size_t{0}, ports)) {
             Complex const match = column == driven ? source(driven, freq) : load(driven, column, freq);
             next[row] += actual[(row * ports) + column] * match * outgoing[column];
           }
         }
         outgoing = next;
       }
-      for (auto row : iota(std::size_t{0}, ports)) {
-        out[(row * ports) + driven] = row == driven ? directivity(driven, freq) + (reflection(driven, freq) * outgoing[row])
-                                                    : tracking(driven, row, freq) * outgoing[row];
+      for(auto row : iota(std::size_t{0}, ports)) {
+        out[(row * ports) + driven] =
+            row == driven ? directivity(driven, freq) + (reflection(driven, freq) * outgoing[row]) : tracking(driven, row, freq) * outgoing[row];
       }
     }
     return out;
@@ -140,29 +128,40 @@ struct Box {
   }
 };
 
-// The sweeps the calibration of `box` would record: the VNA ports 1..n on the given box ports; box ports 1 and 2 use the factory standards of port 1, 3 and 4 those of port 3.
+// The sweeps the calibration of `box` would record: the VNA ports 1..n on the given box ports; box ports 1 and 2 use the factory standards of port 1,
+// 3 and 4 those of port 3.
 CalibrationInput record(Box const &box, std::vector<double> const &freq, std::vector<unsigned> const &ecal) {
   CalibrationInput input;
   input.frequencies_hz = freq;
-  for (auto port : iota(std::size_t{0}, ecal.size())) {
+  for(auto port : iota(std::size_t{0}, ecal.size())) {
     Standards const &standards = ecal[port] <= 2 ? box_port1() : box_port3();
-    PortStandards out{.vna_port = static_cast<unsigned>(port + 1), .ecal_port = ecal[port], .open = standards.open,
-                      .shorted = standards.shorted, .load = standards.load, .raw_open = {}, .raw_short = {},
+    PortStandards out{.vna_port = static_cast<unsigned>(port + 1),
+                      .ecal_port = ecal[port],
+                      .open = standards.open,
+                      .shorted = standards.shorted,
+                      .load = standards.load,
+                      .raw_open = {},
+                      .raw_short = {},
                       .raw_load = {}};
-    for (double const frequency : freq) {
+    for(double const frequency : freq) {
       out.raw_open.push_back(box.measure(port, value_at(out.open, frequency), frequency));
       out.raw_short.push_back(box.measure(port, value_at(out.shorted, frequency), frequency));
       out.raw_load.push_back(box.measure(port, value_at(out.load, frequency), frequency));
     }
     input.ports.push_back(std::move(out));
   }
-  for (auto first : iota(std::size_t{0}, ecal.size())) {
-    for (auto second : iota(first + 1, ecal.size())) {
-      ThroughStandard thru{.first = static_cast<unsigned>(first + 1), .second = static_cast<unsigned>(second + 1),
-                           .through = thru13(), .raw_s11 = {}, .raw_s21 = {}, .raw_s12 = {}, .raw_s22 = {}};
+  for(auto first : iota(std::size_t{0}, ecal.size())) {
+    for(auto second : iota(first + 1, ecal.size())) {
+      ThroughStandard thru{.first = static_cast<unsigned>(first + 1),
+                           .second = static_cast<unsigned>(second + 1),
+                           .through = thru13(),
+                           .raw_s11 = {},
+                           .raw_s21 = {},
+                           .raw_s12 = {},
+                           .raw_s22 = {}};
       bool const reversed = ecal[first] > ecal[second];
       Coefficient const through = thru13();
-      for (double const frequency : freq) {
+      for(double const frequency : freq) {
         auto const entry = [&](std::size_t which) { return value_at(through, frequency, 4, reversed ? 3 - which : which); };
         // The through alone between the two ports, seen through their two boxes.
         std::size_t const size = ecal.size();
@@ -186,7 +185,7 @@ CalibrationInput record(Box const &box, std::vector<double> const &freq, std::ve
 // A device under test: asymmetric, non-reciprocal.
 Matrix dut(std::size_t ports, double freq) {
   Matrix out(ports * ports);
-  for (auto index : iota(std::size_t{0}, out.size())) {
+  for(auto index : iota(std::size_t{0}, out.size())) {
     out[index] = std::polar(0.15 + (0.5 / static_cast<double>(ports + index)), static_cast<double>(index) + (freq / 7e8));
   }
   return out;
@@ -201,11 +200,11 @@ void expect_round_trip(std::vector<unsigned> const &ecal) {
   Box const box;
   auto const calibration = Calibration::solve(record(box, sweep(), ecal));
   ASSERT_TRUE(calibration.has_value()) << calibration.error();
-  for (double const freq : sweep()) {
+  for(double const freq : sweep()) {
     Matrix const actual = dut(ecal.size(), freq);
     auto const corrected = calibration->correct_at(freq, box.measure(actual, freq));
     ASSERT_TRUE(corrected.has_value());
-    for (auto index : iota(std::size_t{0}, actual.size())) {
+    for(auto index : iota(std::size_t{0}, actual.size())) {
       EXPECT_LT(std::abs((*corrected)[index] - actual[index]), 1e-9) << freq << " Hz, entry " << index;
     }
   }
@@ -220,15 +219,14 @@ TEST(Calibration, ASwappedPortPairTurnsTheThroughAround) { expect_round_trip({3,
 TEST(Calibration, FourPortsReturnTheActualMatrix) { expect_round_trip({2, 4, 1, 3}); }
 
 // A frame of complex channels on a linear grid.
-Frame frame(std::vector<std::string> const &ids, std::vector<std::vector<Complex>> const &data, double start,
-            double stop) {
+Frame frame(std::vector<std::string> const &ids, std::vector<std::vector<Complex>> const &data, double start, double stop) {
   Frame out;
   out.uncalibrated = true;
   auto const count = static_cast<std::uint32_t>(data.front().size());
   out.x = device::Axis{.points = device::Grid{.start = start, .stop = stop, .count = count}, .unit = "Hz"};
-  for (auto index : iota(std::size_t{0}, ids.size())) {
+  for(auto index : iota(std::size_t{0}, ids.size())) {
     std::vector<std::complex<float>> values;
-    for (Complex const &value : data[index]) {
+    for(Complex const &value : data[index]) {
       values.emplace_back(value);
     }
     out.channels.push_back({.id = ids[index], .unit = "", .data = std::move(values)});
@@ -243,16 +241,15 @@ Complex value_of(Frame const &source, std::size_t channel, std::size_t point) {
 std::vector<std::string> two_port_ids() { return {"s11", "s21", "s12", "s22"}; }
 
 // The raw frame of the dut on a linear grid, and the actual values per channel.
-std::pair<Frame, std::vector<std::vector<Complex>>> dut_frame(Box const &box, double start, double stop,
-                                                              std::size_t points) {
+std::pair<Frame, std::vector<std::vector<Complex>>> dut_frame(Box const &box, double start, double stop, std::size_t points) {
   std::vector<std::vector<Complex>> raw(4);
   std::vector<std::vector<Complex>> actual(4);
   std::array<std::size_t, 4> const entry{0, 2, 1, 3}; // s11, s21, s12, s22 in the row-major matrix
-  for (auto point : iota(std::size_t{0}, points)) {
+  for(auto point : iota(std::size_t{0}, points)) {
     double const freq = start + (static_cast<double>(point) * (stop - start) / static_cast<double>(points - 1));
     Matrix const truth = dut(2, freq);
     Matrix const read = box.measure(truth, freq);
-    for (auto channel : iota(std::size_t{0}, std::size_t{4})) {
+    for(auto channel : iota(std::size_t{0}, std::size_t{4})) {
       actual[channel].push_back(truth[entry[channel]]);
       raw[channel].push_back(read[entry[channel]]);
     }
@@ -263,7 +260,7 @@ std::pair<Frame, std::vector<std::vector<Complex>>> dut_frame(Box const &box, do
 // The box's terms interpolate exactly: constant magnitudes, phases linear in frequency.
 std::vector<double> grid(double start, double stop, std::size_t points) {
   std::vector<double> out;
-  for (auto point : iota(std::size_t{0}, points)) {
+  for(auto point : iota(std::size_t{0}, points)) {
     out.push_back(start + (static_cast<double>(point) * (stop - start) / static_cast<double>(points - 1)));
   }
   return out;
@@ -275,13 +272,12 @@ TEST(Calibration, AFrameOnAnotherGridIsCorrectedFromInterpolatedTerms) {
   ASSERT_TRUE(calibration.has_value()) << calibration.error();
   // The standards' tables are linear between their points, so the terms solved on the 100 MHz grid are the box's own.
   // Twice the first grid, then another one: the cache follows the grid.
-  for (auto const &[start, stop, points] :
-       {std::tuple{150e6, 2.95e9, std::size_t{13}}, {150e6, 2.95e9, 13}, {300e6, 1.9e9, 7}}) {
+  for(auto const &[start, stop, points] : {std::tuple{150e6, 2.95e9, std::size_t{13}}, {150e6, 2.95e9, 13}, {300e6, 1.9e9, 7}}) {
     auto [raw, actual] = dut_frame(box, start, stop, points);
     ASSERT_EQ(calibration->apply(raw), Corrected::all);
     EXPECT_FALSE(raw.uncalibrated);
-    for (auto channel : iota(std::size_t{0}, std::size_t{4})) {
-      for (auto point : iota(std::size_t{0}, points)) {
+    for(auto channel : iota(std::size_t{0}, std::size_t{4})) {
+      for(auto point : iota(std::size_t{0}, points)) {
         EXPECT_LT(std::abs(value_of(raw, channel, point) - actual[channel][point]), 1e-5) << channel << " " << point;
       }
     }
@@ -296,7 +292,7 @@ TEST(Calibration, PointsOutsideTheSpanStayRawAndTheFrameUncalibrated) {
   Frame const before = raw;
   EXPECT_EQ(calibration->apply(raw), Corrected::partly);
   EXPECT_TRUE(raw.uncalibrated);
-  for (auto channel : iota(std::size_t{0}, std::size_t{4})) {
+  for(auto channel : iota(std::size_t{0}, std::size_t{4})) {
     EXPECT_EQ(value_of(raw, channel, 0), value_of(before, channel, 0));
     EXPECT_EQ(value_of(raw, channel, 4), value_of(before, channel, 4));
     EXPECT_LT(std::abs(value_of(raw, channel, 2) - actual[channel][2]), 1e-5);
@@ -326,15 +322,15 @@ TEST(Calibration, AnUnusedPortIsLeftAlone) {
   EXPECT_EQ(calibration->ports(), std::vector<unsigned>{2});
   std::vector<double> const freq = grid(1.1e9, 1.9e9, 3);
   std::vector<std::vector<Complex>> raw(4, std::vector<Complex>(3, Complex{0.3, -0.2}));
-  for (auto point : iota(std::size_t{0}, std::size_t{3})) {
+  for(auto point : iota(std::size_t{0}, std::size_t{3})) {
     raw[3][point] = box.measure(1, Complex{0.4, 0.1}, freq[point]); // the port's box is the second of the record
   }
   Frame out = frame(two_port_ids(), raw, 1.1e9, 1.9e9);
   Frame const before = out;
   EXPECT_EQ(calibration->apply(out), Corrected::all);
-  for (auto point : iota(std::size_t{0}, std::size_t{3})) {
+  for(auto point : iota(std::size_t{0}, std::size_t{3})) {
     EXPECT_LT(std::abs(value_of(out, 3, point) - Complex{0.4, 0.1}), 1e-5);
-    for (auto channel : iota(std::size_t{0}, std::size_t{3})) {
+    for(auto channel : iota(std::size_t{0}, std::size_t{3})) {
       EXPECT_EQ(value_of(out, channel, point), value_of(before, channel, point));
     }
   }
@@ -444,9 +440,9 @@ using Sweep = std::vector<std::optional<Complex>>;
 // Open everywhere, then box port k shorted: VNA port p sees its own box port k = box_ports[p] move by `moved`.
 std::vector<Sweep> detection(std::vector<unsigned> const &box_ports, Complex moved = {-1.5, 0.2}) {
   std::vector<Sweep> out(5, Sweep(box_ports.size(), Complex{0.9, 0.0}));
-  for (auto step : iota(1U, 5U)) {
-    for (auto port : iota(std::size_t{0}, box_ports.size())) {
-      if (box_ports[port] == step) {
+  for(auto step : iota(1U, 5U)) {
+    for(auto port : iota(std::size_t{0}, box_ports.size())) {
+      if(box_ports[port] == step) {
         out[step][port] = Complex{0.9, 0.0} + moved;
       }
     }

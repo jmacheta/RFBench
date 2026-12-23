@@ -58,13 +58,15 @@ Result<SerialPort> SerialPort::open(std::string const &path, unsigned baud) {
   if(speed == speeds.end()) {
     return std::unexpected{Error{.status = Status::failed, .message = "unsupported baud rate " + std::to_string(baud)}};
   }
-  int const descriptor = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; without O_CREAT no mode follows the flags
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; without O_CREAT no mode follows the flags
+  int const descriptor = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
   if(descriptor < 0) {
     return system_error("open " + path);
   }
   auto impl = std::make_unique<Impl>(descriptor); // closes the port on every return below
   termios settings{};
-  if(::flock(descriptor, LOCK_EX | LOCK_NB) != 0 || ::ioctl(descriptor, TIOCEXCL) != 0 || // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): ioctl's interface is variadic
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): ioctl's interface is variadic
+  if(::flock(descriptor, LOCK_EX | LOCK_NB) != 0 || ::ioctl(descriptor, TIOCEXCL) != 0 ||
      ::tcgetattr(descriptor, &settings) != 0) { // flock: programs that ignore TIOCEXCL
     return system_error("configure " + path);
   }
@@ -75,8 +77,7 @@ Result<SerialPort> SerialPort::open(std::string const &path, unsigned baud) {
   settings.c_cflag &= ~static_cast<tcflag_t>(CSTOPB | CRTSCTS);
   settings.c_cc[VMIN] = 0;
   settings.c_cc[VTIME] = 0;
-  if(::cfsetspeed(&settings, speed->second) != 0 || ::tcsetattr(descriptor, TCSANOW, &settings) != 0 ||
-     ::tcflush(descriptor, TCIOFLUSH) != 0) {
+  if(::cfsetspeed(&settings, speed->second) != 0 || ::tcsetattr(descriptor, TCSANOW, &settings) != 0 || ::tcflush(descriptor, TCIOFLUSH) != 0) {
     return system_error("configure " + path);
   }
   return SerialPort{std::move(impl)};

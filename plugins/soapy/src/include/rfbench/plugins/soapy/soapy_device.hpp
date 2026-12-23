@@ -59,9 +59,8 @@ using EnumerateFn = std::vector<std::map<std::string, std::string>> (*)(std::str
  *
  * @return the open device, or why it could not be opened
  */
-[[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_soapy(std::unique_ptr<Soapy> sdr, device::Host &host,
-                                                                         device::Progress &progress, device::Clock const &clock,
-                                                                         std::string const &stream_format = "CF32",
+[[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_soapy(std::unique_ptr<Soapy> sdr, device::Host &host, device::Progress &progress,
+                                                                         device::Clock const &clock, std::string const &stream_format = "CF32",
                                                                          std::string const &driver = "");
 
 // The driver of the soapy plugin: name "soapy"; discover enumerates only the drivers in its list ("lime", "plutosdr") with
@@ -77,7 +76,7 @@ public:
   [[nodiscard]] std::string_view name() const override;
   [[nodiscard]] std::vector<device::Found> discover(device::DiscoveryContext const &context) override;
   [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open(std::string_view address, device::Host &host,
-                                                                    device::Progress &progress) override;
+                                                                     device::Progress &progress) override;
 
 private:
   // The drivers discovery enumerates and opens; LimeSDR first, the LibreSDR (plutosdr) after it.

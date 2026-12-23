@@ -10,7 +10,7 @@ namespace rfbench::transport::win32 {
 
 std::unexpected<Error> system_error(std::string const &what, unsigned long code) {
   Status status = Status::failed;
-  switch (code) {
+  switch(code) {
   case ERROR_ACCESS_DENIED: // a COM port that another program has open
   case ERROR_SHARING_VIOLATION:
   case ERROR_BUSY:
@@ -47,12 +47,11 @@ std::string narrow(std::wstring_view text) {
   return bytes;
 }
 
-Result<std::string> read_until(ReadSome const &read_some, std::string &pending, std::string_view delimiter,
-                               std::chrono::milliseconds timeout) {
+Result<std::string> read_until(ReadSome const &read_some, std::string &pending, std::string_view delimiter, std::chrono::milliseconds timeout) {
   auto const deadline = std::chrono::steady_clock::now() + timeout;
   std::size_t searched = 0; // the bytes of pending that cannot start the delimiter
-  while (true) {
-    if (auto const found = pending.find(delimiter, searched); found != std::string::npos) {
+  while(true) {
+    if(auto const found = pending.find(delimiter, searched); found != std::string::npos) {
       std::string reply = pending.substr(0, found + delimiter.size());
       pending.erase(0, reply.size());
       return reply;
@@ -62,10 +61,10 @@ Result<std::string> read_until(ReadSome const &read_some, std::string &pending, 
         std::max(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()), std::chrono::milliseconds{0});
     std::array<char, 4096> chunk{};
     auto const count = read_some(chunk, left);
-    if (!count.has_value()) {
+    if(!count.has_value()) {
       return std::unexpected{count.error()};
     }
-    if (*count == 0) {
+    if(*count == 0) {
       return std::unexpected{Error{.status = Status::timeout, .message = "no " + std::to_string(delimiter.size()) + "-byte delimiter in time"}};
     }
     pending.append(chunk.data(), *count);

@@ -20,8 +20,8 @@ public:
 
 private:
   std::mutex mutex;
-  bool asking = false;              // a round is asking the servers now
-  std::vector<device::Found> last;  // what the last finished round found
+  bool asking = false;             // a round is asking the servers now
+  std::vector<device::Found> last; // what the last finished round found
 };
 
 } // namespace rfbench::plugins::remote

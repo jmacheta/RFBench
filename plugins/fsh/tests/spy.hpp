@@ -43,8 +43,8 @@ public:
   [[nodiscard]] std::vector<std::string> writes_from(std::size_t first, bool with_error_queries = false) const {
     std::scoped_lock const lock{mutex};
     std::vector<std::string> out;
-    for (std::size_t const index : std::views::iota(first, logged_entries.size())) {
-      if (logged_entries[index].write && (with_error_queries || logged_entries[index].data != "SYST:ERR?\n")) {
+    for(std::size_t const index : std::views::iota(first, logged_entries.size())) {
+      if(logged_entries[index].write && (with_error_queries || logged_entries[index].data != "SYST:ERR?\n")) {
         out.push_back(logged_entries[index].data);
       }
     }
@@ -55,14 +55,14 @@ public:
   [[nodiscard]] int count_writes(std::string_view command, std::string_view since, std::size_t first = 0) const {
     std::scoped_lock const lock{mutex};
     int count = 0;
-    for (std::size_t const index : std::views::iota(first, logged_entries.size())) {
+    for(std::size_t const index : std::views::iota(first, logged_entries.size())) {
       auto const &entry = logged_entries[index];
-      if (!entry.write) {
+      if(!entry.write) {
         continue;
       }
-      if (!since.empty() && entry.data == since) {
+      if(!since.empty() && entry.data == since) {
         count = 0;
-      } else if (entry.data == command) {
+      } else if(entry.data == command) {
         ++count;
       }
     }
@@ -76,15 +76,14 @@ private:
 
 class SpyStream final : public transport::Stream {
 public:
-  SpyStream(std::unique_ptr<transport::Stream> inner, std::shared_ptr<SpyLog> log)
-      : inner{std::move(inner)}, log{std::move(log)} {}
+  SpyStream(std::unique_ptr<transport::Stream> inner, std::shared_ptr<SpyLog> log) : inner{std::move(inner)}, log{std::move(log)} {}
   transport::Result<void> write(std::string_view data) override {
     log->add(true, data);
     return inner->write(data);
   }
   transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
     auto reply = inner->read_until(delimiter, timeout);
-    if (reply.has_value()) {
+    if(reply.has_value()) {
       log->add(false, *reply);
     }
     return reply;

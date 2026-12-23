@@ -129,8 +129,8 @@ public:
    * reports within milliseconds
    * @param hosting which plugins run in a host process of their own
    */
-  DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured,
-                device::WatchdogTiming watchdog = {}, PluginHosting const &hosting = {});
+  DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog = {},
+                PluginHosting const &hosting = {});
 
   /** Stops the worker pool, then closes and drops every device. */
   ~DeviceManager();

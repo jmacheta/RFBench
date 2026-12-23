@@ -20,7 +20,7 @@ device::Error malformed(std::string what) {
 // A member of an object, or a null value when it is missing.
 json const &member(json const &object, std::string_view name) {
   static json const none;
-  if (!object.is_object()) {
+  if(!object.is_object()) {
     return none;
   }
   auto const found = object.find(name);
@@ -39,20 +39,20 @@ double fraction_of(json const &object) {
 
 std::optional<std::uint64_t> sequence_of(json const &object) {
   json const &value = member(object, "settings_sequence");
-  if (!value.is_number_unsigned()) {
+  if(!value.is_number_unsigned()) {
     return std::nullopt;
   }
   return value.get<std::uint64_t>();
 }
 
 device::Level level_of(std::string_view name) {
-  if (name == "info") {
+  if(name == "info") {
     return device::Level::info;
   }
-  if (name == "warning") {
+  if(name == "warning") {
     return device::Level::warning;
   }
-  if (name == "error") {
+  if(name == "error") {
     return device::Level::error;
   }
   return name == "trace" ? device::Level::trace : device::Level::debug;
@@ -67,20 +67,19 @@ SteadyTime steady_from_utc(std::chrono::system_clock::time_point utc) {
 }
 
 // Only what the schema holds, so that a server cannot grow the mirror without end.
-void keep_known(std::map<device::Id, device::Value> &values, device::Values decoded,
-                std::vector<device::Parameter> const &parameters) {
-  for (auto &[id, value] : decoded) {
-    if (std::ranges::find(parameters, id, &device::Parameter::id) != parameters.end()) {
+void keep_known(std::map<device::Id, device::Value> &values, device::Values decoded, std::vector<device::Parameter> const &parameters) {
+  for(auto &[id, value] : decoded) {
+    if(std::ranges::find(parameters, id, &device::Parameter::id) != parameters.end()) {
       values[id] = std::move(value);
     }
   }
 }
 
 std::optional<device::Outcome> outcome_of(std::string_view name) {
-  if (name == "applied") {
+  if(name == "applied") {
     return device::Outcome::applied;
   }
-  if (name == "coerced") {
+  if(name == "coerced") {
     return device::Outcome::coerced;
   }
   return name == "rejected" ? std::optional{device::Outcome::rejected} : std::nullopt;
@@ -90,7 +89,7 @@ std::optional<device::Outcome> outcome_of(std::string_view name) {
 
 device::Result<device::Values> decode_values(json const &object, std::vector<device::Parameter> const &parameters) {
   auto values = device::values_from_json(object, parameters);
-  if (!values.has_value()) {
+  if(!values.has_value()) {
     return std::unexpected(malformed(values.error().message));
   }
   return values;
@@ -99,18 +98,17 @@ device::Result<device::Values> decode_values(json const &object, std::vector<dev
 device::Error decode_error(json const &object) {
   std::string const name = text_of(object, "code");
   device::Error error{.code = device::Code::device_error, .message = text_of(object, "message"), .id = text_of(object, "target")};
-  for (auto const code : {device::Code::invalid_argument, device::Code::unsupported, device::Code::busy,
-                          device::Code::timeout, device::Code::cancelled, device::Code::device_error,
-                          device::Code::disconnected, device::Code::io_error}) {
-    if (device::enum_name(code) == name) {
+  for(auto const code : {device::Code::invalid_argument, device::Code::unsupported, device::Code::busy, device::Code::timeout,
+                         device::Code::cancelled, device::Code::device_error, device::Code::disconnected, device::Code::io_error}) {
+    if(device::enum_name(code) == name) {
       error.code = code;
     }
   }
-  if (name == "not_controller") {
+  if(name == "not_controller") {
     error.code = device::Code::busy;
-  } else if (name == "no_such_device") {
+  } else if(name == "no_such_device") {
     error.code = device::Code::disconnected;
-  } else if (name == "bad_request") {
+  } else if(name == "bad_request") {
     error.code = device::Code::invalid_argument;
   }
   return error;
@@ -119,28 +117,26 @@ device::Error decode_error(json const &object) {
 device::Result<device::WriteReport> decode_report(json const &result, std::vector<device::Parameter> const &parameters) {
   json const &entries = member(result, "results");
   auto const sequence = sequence_of(result);
-  if (!entries.is_array() || !sequence.has_value()) {
+  if(!entries.is_array() || !sequence.has_value()) {
     return std::unexpected(malformed("a write result without results or settings_sequence"));
   }
   device::WriteReport report;
   report.settings_sequence = *sequence;
-  for (auto const &entry : entries) {
+  for(auto const &entry : entries) {
     std::string const id = text_of(entry, "id");
     auto const outcome = outcome_of(text_of(entry, "outcome"));
     auto values = decode_values(json{{id, member(entry, "value")}}, parameters);
-    if (!values.has_value()) {
+    if(!values.has_value()) {
       return std::unexpected(values.error());
     }
-    if (!outcome.has_value()) {
+    if(!outcome.has_value()) {
       return std::unexpected(malformed("an unknown write outcome"));
     }
-    report.results.push_back(device::WriteResult{.id = id,
-                                                 .outcome = outcome.value(),
-                                                 .value = std::move(values->front().second),
-                                                 .message = text_of(entry, "message")});
+    report.results.push_back(
+        device::WriteResult{.id = id, .outcome = outcome.value(), .value = std::move(values->front().second), .message = text_of(entry, "message")});
   }
   auto changed = decode_values(member(result, "changed"), parameters);
-  if (!changed.has_value()) {
+  if(!changed.has_value()) {
     return std::unexpected(changed.error());
   }
   report.changed = std::move(*changed);
@@ -150,64 +146,64 @@ device::Result<device::WriteReport> decode_report(json const &result, std::vecto
 device::Result<Notice> Mirror::apply(json const &message) {
   std::string const event = text_of(message, "event");
   json const &params = member(message, "params");
-  if (event.empty() || !params.is_object()) {
+  if(event.empty() || !params.is_object()) {
     return std::unexpected(malformed("a message that is no event"));
   }
-  if (event == "operation.done") {
+  if(event == "operation.done") {
     return DoneNotice{.operation = text_of(params, "operation"), .params = params};
   }
-  if (event == "operation.progress") {
+  if(event == "operation.progress") {
     return OperationNotice{.operation = text_of(params, "operation"), .fraction = fraction_of(params), .note = text_of(params, "note")};
   }
   std::string const about = text_of(params, "device");
-  if (!device.empty() && about != device) {
+  if(!device.empty() && about != device) {
     return Notice{};
   }
-  if (event == "device.log") {
+  if(event == "device.log") {
     return LogNotice{.level = level_of(text_of(params, "level")), .message = text_of(params, "message")};
   }
-  if (device.empty()) {
+  if(device.empty()) {
     return Notice{}; // before device.open answered, only its log lines concern this device
   }
-  if (event == "device.schema") {
+  if(event == "device.schema") {
     auto decoded = device::schema_from_json(member(params, "schema"));
-    if (!decoded.has_value()) {
+    if(!decoded.has_value()) {
       return std::unexpected(malformed("a schema that does not decode: " + decoded.error().message));
     }
     std::string text = device::to_json(*decoded).dump(-1, ' ', false, json::error_handler_t::replace);
     // The streams the other server computes (spectra of IQ) are not the device's: the server here computes its own.
     std::erase_if(decoded->streams, [](device::Stream const &stream) { return !stream.source.empty(); });
     ++schema_events;
-    if (text != schema_text) {
+    if(text != schema_text) {
       schema_text = std::move(text);
       schema = std::move(*decoded);
       ++schema_version;
     }
     values.clear(); // every value follows a schema
-  } else if (event == "device.values") {
+  } else if(event == "device.values") {
     auto decoded = decode_values(member(params, "values"), schema.parameters);
     auto const sequence = sequence_of(params);
-    if (!decoded.has_value()) {
+    if(!decoded.has_value()) {
       return std::unexpected(decoded.error());
     }
     keep_known(values, std::move(*decoded), schema.parameters);
     settings_sequence = sequence.value_or(settings_sequence);
     ++values_events;
-  } else if (event == "device.busy") {
+  } else if(event == "device.busy") {
     json const &busy = member(params, "busy");
-    if (!busy.is_boolean()) {
+    if(!busy.is_boolean()) {
       return std::unexpected(malformed("a busy state without busy"));
     }
-    if (!busy.get<bool>()) {
+    if(!busy.get<bool>()) {
       return BusyNotice{.until = std::nullopt, .note = {}};
     }
     auto const until = device::parse_iso_utc(text_of(params, "until"));
     return BusyNotice{.until = until.has_value() ? steady_from_utc(*until) : SteadyTime::max(), .note = text_of(params, "note")};
-  } else if (event == "device.progress") {
+  } else if(event == "device.progress") {
     return SweepNotice{.fraction = fraction_of(params), .note = text_of(params, "note")};
-  } else if (event == "device.unresponsive") {
+  } else if(event == "device.unresponsive") {
     unresponsive = !member(params, "since").is_null();
-  } else if (event == "device.closed") {
+  } else if(event == "device.closed") {
     json const &reason = member(params, "reason");
     gone = device::Error{.code = device::Code::disconnected,
                          .message = reason.is_null() ? std::string{"the device was closed at the server"}

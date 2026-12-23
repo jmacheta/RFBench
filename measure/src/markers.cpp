@@ -52,16 +52,16 @@ struct Placed {
  */
 Trace prepare(device::Frame const &frame, device::Channel const &channel) {
   Trace trace{.channel = &channel, .scale = scale_of(channel.unit), .x = {}, .level = {}};
-  if (auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
+  if(auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
     trace.level.reserve(values->size());
-    for (float const value : *values) {
+    for(float const value : *values) {
       // A point without a value never wins a search: it reads as -inf.
       trace.level.push_back(std::isnan(value) ? -std::numeric_limits<double>::infinity() : to_db(value, trace.scale));
     }
   } else {
     auto const &complex = std::get<std::vector<std::complex<float>>>(channel.data);
     trace.level.reserve(complex.size());
-    for (auto const &value : complex) {
+    for(auto const &value : complex) {
       trace.level.push_back(10.0 * std::log10(std::norm(std::complex<double>(value))));
     }
   }
@@ -79,10 +79,10 @@ Trace prepare(device::Frame const &frame, device::Channel const &channel) {
  */
 double spacing_at(Trace const &trace, std::size_t index) {
   double spacing = 0;
-  if (index > 0) {
+  if(index > 0) {
     spacing = std::abs(trace.x[index] - trace.x[index - 1]);
   }
-  if (index + 1 < trace.x.size()) {
+  if(index + 1 < trace.x.size()) {
     spacing = std::max(spacing, std::abs(trace.x[index + 1] - trace.x[index]));
   }
   return spacing;
@@ -102,7 +102,7 @@ Placed place_extremum(Trace const &trace, Peak const &peak, bool is_min) {
   std::size_t const index = (peak.first + peak.last) / 2;
   Placed placed{.found = true, .index = index, .x = trace.x[index], .level = trace.level[index], .channel = trace.channel};
   bool const complex = std::holds_alternative<std::vector<std::complex<float>>>(trace.channel->data);
-  if (complex || peak.first != peak.last || index == 0 || index + 1 >= trace.level.size()) {
+  if(complex || peak.first != peak.last || index == 0 || index + 1 >= trace.level.size()) {
     return placed;
   }
   double const left = trace.level[index - 1];
@@ -110,7 +110,7 @@ Placed place_extremum(Trace const &trace, Peak const &peak, bool is_min) {
   double const right = trace.level[index + 1];
   double const curvature = left - (2 * middle) + right;
   bool const proper = is_min ? curvature > 0 : curvature < 0;
-  if (!proper || !std::isfinite(curvature)) {
+  if(!proper || !std::isfinite(curvature)) {
     return placed;
   }
   double const offset = 0.5 * (left - right) / curvature; // in points, within ±0.5
@@ -129,17 +129,17 @@ Placed place_extremum(Trace const &trace, Peak const &peak, bool is_min) {
  */
 Peak lowest_run(Trace const &trace) {
   std::size_t best = 0;
-  for (auto [index, value] : enumerate(trace.level)) {
-    if (std::isfinite(value) && (!std::isfinite(trace.level[best]) || value < trace.level[best])) {
+  for(auto [index, value] : enumerate(trace.level)) {
+    if(std::isfinite(value) && (!std::isfinite(trace.level[best]) || value < trace.level[best])) {
       best = static_cast<std::size_t>(index);
     }
   }
   std::size_t first = best;
-  while (first > 0 && trace.level[first - 1] == trace.level[best]) {
+  while(first > 0 && trace.level[first - 1] == trace.level[best]) {
     --first;
   }
   std::size_t last = best;
-  while (last + 1 < trace.level.size() && trace.level[last + 1] == trace.level[best]) {
+  while(last + 1 < trace.level.size() && trace.level[last + 1] == trace.level[best]) {
     ++last;
   }
   return Peak{.first = first, .last = last, .level = trace.level[best]};
@@ -162,17 +162,16 @@ Placed place_directional(Trace const &trace, Placed const &relative, double excu
     double x;
   };
   std::vector<Side> on_side;
-  for (Peak const &peak : peaks_of(trace.level)) {
+  for(Peak const &peak : peaks_of(trace.level)) {
     double const peak_x = trace.x[(peak.first + peak.last) / 2];
-    if ((to_left ? peak_x < relative.x : peak_x > relative.x)) {
+    if((to_left ? peak_x < relative.x : peak_x > relative.x)) {
       on_side.push_back(Side{.peak = peak, .x = peak_x});
     }
   }
-  std::ranges::stable_sort(on_side, [to_left](Side const &first_side, Side const &second) {
-    return to_left ? first_side.x > second.x : first_side.x < second.x;
-  });
-  for (Side const &side : on_side) {
-    if (stands_out(trace.level, side.peak, excursion)) {
+  std::ranges::stable_sort(
+      on_side, [to_left](Side const &first_side, Side const &second) { return to_left ? first_side.x > second.x : first_side.x < second.x; });
+  for(Side const &side : on_side) {
+    if(stands_out(trace.level, side.peak, excursion)) {
       return place_extremum(trace, side.peak, false);
     }
   }
@@ -192,7 +191,7 @@ Placed place_directional(Trace const &trace, Placed const &relative, double excu
 double crossing(Trace const &trace, std::size_t above, std::size_t below, double threshold) {
   double const high = trace.level[above];
   double const low = trace.level[below];
-  if (!(high > threshold) || high == low) {
+  if(!(high > threshold) || high == low) {
     return trace.x[above];
   }
   return trace.x[above] + ((high - threshold) / (high - low) * (trace.x[below] - trace.x[above]));
@@ -208,7 +207,7 @@ double crossing(Trace const &trace, std::size_t above, std::size_t below, double
 void fill_value(Readout &readout, Trace const &trace, Placed const &placed) {
   readout.found = true;
   readout.x = placed.x;
-  if (auto const *values = std::get_if<std::vector<std::complex<float>>>(&trace.channel->data); values != nullptr) {
+  if(auto const *values = std::get_if<std::vector<std::complex<float>>>(&trace.channel->data); values != nullptr) {
     readout.value = std::complex<double>((*values)[placed.index]);
   } else {
     readout.y = from_db(placed.level, trace.scale);
@@ -230,24 +229,24 @@ void fill_value(Readout &readout, Trace const &trace, Placed const &placed) {
  */
 std::optional<double> noise_density(Trace const &trace, std::size_t index, Provenance const &prov, TraceMode trace_mode,
                                     std::vector<std::string> &warnings) {
-  if (std::holds_alternative<std::vector<std::complex<float>>>(trace.channel->data)) {
+  if(std::holds_alternative<std::vector<std::complex<float>>>(trace.channel->data)) {
     warnings.emplace_back("not a real channel");
     return std::nullopt;
   }
-  if (trace.scale == Scale::plain) {
+  if(trace.scale == Scale::plain) {
     warnings.emplace_back("not a power unit");
     return std::nullopt;
   }
-  if (!prov.rbw.has_value()) {
+  if(!prov.rbw.has_value()) {
     warnings.emplace_back("no RBW in the provenance");
     return std::nullopt;
   }
   auto const correction = noise_correction(prov, trace_mode, warnings);
-  if (!correction.has_value()) {
+  if(!correction.has_value()) {
     return std::nullopt;
   }
   double enbw = 1;
-  if (prov.enbw_ratio.has_value()) {
+  if(prov.enbw_ratio.has_value()) {
     enbw = *prov.enbw_ratio;
   } else {
     warnings.emplace_back("no ENBW ratio, using 1");
@@ -267,7 +266,7 @@ std::optional<double> noise_density(Trace const &trace, std::size_t index, Prove
  */
 Placed place_at_x(Trace const &trace, double at_x, Readout &readout) {
   auto const [low, high] = std::ranges::minmax(trace.x);
-  if (at_x < low || at_x > high) {
+  if(at_x < low || at_x > high) {
     readout.warnings.emplace_back(window_warning);
     return {};
   }
@@ -290,17 +289,18 @@ Placed place_at_x(Trace const &trace, double at_x, Readout &readout) {
  */
 std::optional<Placed> next_peak_place(Trace const &trace, Placed const &relative, double excursion) {
   auto const peaks = peaks_of(trace.level);
-  auto const holder = std::ranges::find_if(peaks, [relative](Peak const &peak) { return peak.first <= relative.index && relative.index <= peak.last; });
+  auto const holder =
+      std::ranges::find_if(peaks, [relative](Peak const &peak) { return peak.first <= relative.index && relative.index <= peak.last; });
   // The peaks below: after the run that holds `of`, or those below its level.
   auto below = holder;
-  if (holder != peaks.end()) {
+  if(holder != peaks.end()) {
     below = std::next(holder);
   } else {
     double const level = trace.level[relative.index];
     below = std::ranges::find_if(peaks, [level](Peak const &peak) { return peak.level < level; });
   }
   auto const next = std::find_if(below, peaks.end(), [&trace, excursion](Peak const &peak) { return stands_out(trace.level, peak, excursion); });
-  if (next == peaks.end()) {
+  if(next == peaks.end()) {
     return std::nullopt;
   }
   return place_extremum(trace, *next, false);
@@ -319,15 +319,15 @@ std::optional<Placed> next_peak_place(Trace const &trace, Placed const &relative
  */
 Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative, double excursion, Readout &readout) {
   std::size_t const count = trace.level.size();
-  if (count == 0) {
+  if(count == 0) {
     return {};
   }
-  switch (spec.kind) {
+  switch(spec.kind) {
   case MarkerKind::x:
     return place_at_x(trace, spec.x, readout);
   case MarkerKind::peak: {
     auto const peaks = peaks_of(trace.level);
-    if (peaks.empty()) {
+    if(peaks.empty()) {
       return {};
     }
     // The highest level's first run: peaks_of sorts stably, so equal levels keep their x order.
@@ -341,11 +341,11 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
     return placed;
   }
   case MarkerKind::next_peak: {
-    if (relative == nullptr || !relative->found || relative->channel != trace.channel) {
+    if(relative == nullptr || !relative->found || relative->channel != trace.channel) {
       return {};
     }
     auto const placed = next_peak_place(trace, *relative, excursion);
-    if (!placed.has_value()) {
+    if(!placed.has_value()) {
       return {};
     }
     fill_value(readout, trace, placed.value());
@@ -353,11 +353,11 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
   }
   case MarkerKind::peak_left:
   case MarkerKind::peak_right: {
-    if (relative == nullptr || !relative->found || relative->channel != trace.channel) {
+    if(relative == nullptr || !relative->found || relative->channel != trace.channel) {
       return {};
     }
     Placed const placed = place_directional(trace, *relative, excursion, spec.kind == MarkerKind::peak_left);
-    if (!placed.found) {
+    if(!placed.found) {
       return {};
     }
     fill_value(readout, trace, placed);
@@ -366,21 +366,21 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
   case MarkerKind::noise:
     return place_at_x(trace, spec.x, readout);
   case MarkerKind::ndb: {
-    if (relative == nullptr || !relative->found || relative->channel != trace.channel) {
+    if(relative == nullptr || !relative->found || relative->channel != trace.channel) {
       return {};
     }
     double const threshold = relative->level - spec.db;
     std::size_t left = relative->index;
-    while (left > 0 && !(trace.level[left - 1] <= threshold)) {
+    while(left > 0 && !(trace.level[left - 1] <= threshold)) {
       --left;
     }
     std::size_t right = relative->index;
-    while (right + 1 < count && !(trace.level[right + 1] <= threshold)) {
+    while(right + 1 < count && !(trace.level[right + 1] <= threshold)) {
       ++right;
     }
     // Neither an end of the trace nor a gap is a crossing.
-    if (left == 0 || right + 1 == count || trace.level[left - 1] == -std::numeric_limits<double>::infinity() ||
-        trace.level[right + 1] == -std::numeric_limits<double>::infinity()) {
+    if(left == 0 || right + 1 == count || trace.level[left - 1] == -std::numeric_limits<double>::infinity() ||
+       trace.level[right + 1] == -std::numeric_limits<double>::infinity()) {
       return {};
     }
     double const left_x = crossing(trace, left, left - 1, threshold);
@@ -389,7 +389,7 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
     readout.left = left_x;
     readout.right = right_x;
     readout.x = (left_x + right_x) / 2;
-    if (std::holds_alternative<std::vector<float>>(trace.channel->data)) {
+    if(std::holds_alternative<std::vector<float>>(trace.channel->data)) {
       readout.y = from_db(threshold, trace.scale);
     }
     return Placed{.found = true, .index = relative->index, .x = readout.x, .level = threshold, .channel = trace.channel};
@@ -401,13 +401,12 @@ Placed place(MarkerSpec const &spec, Trace const &trace, Placed const *relative,
 } // namespace
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): one pass places each marker and fills its readout's fields in order
-std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema const &schema,
-                                      std::vector<MarkerSpec> const &markers, std::vector<MarkerPlace> const &places,
-                                      double excursion, DelayAperture const &aperture) {
+std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema const &schema, std::vector<MarkerSpec> const &markers,
+                                      std::vector<MarkerPlace> const &places, double excursion, DelayAperture const &aperture) {
   std::vector<Readout> readouts;
   std::vector<Placed> placed;
-  std::vector<std::optional<Trace>> traces(frame.channels.size()); // prepared on first use
-  std::vector<std::optional<std::vector<double>>> delays(frame.channels.size()); // the group delay, on first use
+  std::vector<std::optional<Trace>> traces(frame.channels.size());                // prepared on first use
+  std::vector<std::optional<std::vector<double>>> delays(frame.channels.size());  // the group delay, on first use
   std::vector<std::optional<std::vector<double>>> unwraps(frame.channels.size()); // the unwrapped phase, on first use
   double const reference_ohm = z0_of(frame, schema);
   readouts.reserve(markers.size());
@@ -416,19 +415,31 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
   bool const hz_axis = frame.x.unit == "Hz";
   Provenance prov = provenance_inputs(frame, schema);
   auto const placed_of = [&markers, &placed](std::string const &id) -> Placed const * {
-    for (auto [index, marker] : enumerate(markers | std::views::take(placed.size()))) {
-      if (marker.id == id) {
+    for(auto [index, marker] : enumerate(markers | std::views::take(placed.size()))) {
+      if(marker.id == id) {
         return &placed[static_cast<std::size_t>(index)];
       }
     }
     return nullptr;
   };
-  for (auto [position, spec] : enumerate(markers)) {
-    Readout readout{.id = spec.id, .channel = spec.channel, .trace = spec.trace, .unit = {}, .found = false, .x = 0,
-                    .y = {}, .value = {}, .formats = {}, .dx = {}, .dy = {}, .left = {}, .right = {}, .noise = {},
+  for(auto [position, spec] : enumerate(markers)) {
+    Readout readout{.id = spec.id,
+                    .channel = spec.channel,
+                    .trace = spec.trace,
+                    .unit = {},
+                    .found = false,
+                    .x = 0,
+                    .y = {},
+                    .value = {},
+                    .formats = {},
+                    .dx = {},
+                    .dy = {},
+                    .left = {},
+                    .right = {},
+                    .noise = {},
                     .warnings = {}};
     MarkerPlace const &spot = places[static_cast<std::size_t>(position)];
-    if (!spot.channel.has_value()) {
+    if(!spot.channel.has_value()) {
       readouts.push_back(std::move(readout));
       placed.emplace_back();
       continue;
@@ -436,7 +447,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
     auto const channel_index = spot.channel.value();
     device::Channel const &channel = frame.channels[channel_index];
     std::optional<Trace> &slot = traces[channel_index];
-    if (!slot.has_value()) {
+    if(!slot.has_value()) {
       slot = prepare(frame, channel);
     }
     Trace const &trace = *slot;
@@ -445,40 +456,38 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
     // The noise density reads the detector of the channel the marker reads.
     prov.detector = detector_of(frame, schema, channel.id);
     Placed where = place(spec, trace, placed_of(spec.of), excursion, readout);
-    if (auto const *values = std::get_if<std::vector<float>>(&channel.data);
-        where.found && values != nullptr && spec.kind != MarkerKind::ndb && std::isnan((*values)[where.index])) {
+    if(auto const *values = std::get_if<std::vector<float>>(&channel.data);
+       where.found && values != nullptr && spec.kind != MarkerKind::ndb && std::isnan((*values)[where.index])) {
       where = {};
       readout.found = false;
       readout.y.reset();
       readout.warnings.emplace_back("the trace has no value here");
     }
-    if (where.found && spec.kind != MarkerKind::x && spec.kind != MarkerKind::noise && hz_axis && prov.rbw.has_value() &&
-        spacing_at(trace, where.index) > *prov.rbw / 2) {
+    if(where.found && spec.kind != MarkerKind::x && spec.kind != MarkerKind::noise && hz_axis && prov.rbw.has_value() &&
+       spacing_at(trace, where.index) > *prov.rbw / 2) {
       readout.warnings.emplace_back(spacing_warning);
     }
-    if (where.found && spec.kind == MarkerKind::noise) {
+    if(where.found && spec.kind == MarkerKind::noise) {
       readout.noise = noise_density(trace, where.index, prov, spot.mode, readout.warnings);
     }
     // A reference on another channel is found, without dx and dy.
-    if (Placed const *reference = placed_of(spec.reference);
-        where.found && reference != nullptr && reference->found && reference->channel == where.channel) {
+    if(Placed const *reference = placed_of(spec.reference);
+       where.found && reference != nullptr && reference->found && reference->channel == where.channel) {
       readout.dx = where.x - reference->x;
       readout.dy = where.level - reference->level;
     }
     // A complex readout carries every format of its point.
-    if (where.found && readout.value.has_value()) {
+    if(where.found && readout.value.has_value()) {
       auto &delayed = delays[static_cast<std::size_t>(channel_index)];
-      if (!delayed.has_value()) {
+      if(!delayed.has_value()) {
         delayed = group_delay(channel, trace.x, aperture);
       }
       auto &unwrapped = unwraps[static_cast<std::size_t>(channel_index)];
-      if (!unwrapped.has_value()) {
+      if(!unwrapped.has_value()) {
         unwrapped = unwrapped_phase(channel);
       }
-      auto const delay = where.index < delayed.value().size() ? std::optional<double>{delayed.value()[where.index]}
-                                                               : std::nullopt;
-      auto const phase = where.index < unwrapped.value().size() ? std::optional<double>{unwrapped.value()[where.index]}
-                                                                 : std::nullopt;
+      auto const delay = where.index < delayed.value().size() ? std::optional<double>{delayed.value()[where.index]} : std::nullopt;
+      auto const phase = where.index < unwrapped.value().size() ? std::optional<double>{unwrapped.value()[where.index]} : std::nullopt;
       readout.formats = point_formats(readout.value.value(), reference_ohm, delay.value_or(NAN), phase.value_or(NAN));
     }
     readouts.push_back(std::move(readout));

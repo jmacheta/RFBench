@@ -31,11 +31,11 @@ constexpr double lime_mimo_rate_hz = 30.72e6;
 
 // The overall bounds of a range list, or nothing when the list is empty (a write is then rejected).
 std::optional<Bounds> bounds_of(SoapyRangeList const &list) {
-  if (list.empty()) {
+  if(list.empty()) {
     return std::nullopt;
   }
   Bounds bounds{.min = list.front().min, .max = list.front().max};
-  for (SoapyRange const &range : list) {
+  for(SoapyRange const &range : list) {
     bounds.min = std::min(bounds.min, range.min);
     bounds.max = std::max(bounds.max, range.max);
   }
@@ -45,7 +45,8 @@ std::optional<Bounds> bounds_of(SoapyRangeList const &list) {
 // The derivation: the window, the LO outside it, the sample rate that holds the window in the usable band (or the step
 // rate when it is wider than one capture), the bandwidth that follows the rate and the FFT size the RBW sets within the
 // point cap.
-Derivation SoapyDevice::derive_window(double center, double span, double rbw) const { // NOLINT(bugprone-easily-swappable-parameters): the three doubles are the window's center, span and the requested RBW; every call names them
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the three doubles are the window's center, span and the requested RBW; every call names them
+Derivation SoapyDevice::derive_window(double center, double span, double rbw) const {
   Derivation derived;
   derived.center = center;
   derived.span = span;
@@ -53,11 +54,11 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
   double const guard = lo_guard_hz + (lo_guard_bins * rbw / enbw);
   // The smallest FFT must still resolve the RBW, so a narrow window with a wide RBW raises the rate
   double const rbw_rate = static_cast<double>(1U << static_cast<unsigned>(fft_size_min_exp)) * rbw / enbw;
-  if (!derive_rate(derived, guard, rbw_rate)) {
+  if(!derive_rate(derived, guard, rbw_rate)) {
     return derived;
   }
   derive_bandwidth(derived);
-  if (!derive_lo(derived, guard)) {
+  if(!derive_lo(derived, guard)) {
     return derived;
   }
   derive_fft_size(derived, enbw, rbw);
@@ -71,28 +72,29 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
 // resolve the RBW, so a rate inside a range gap moves to the next range above it. With the rate's auto off, the fixed
 // rate is written whatever the span and the window never steps: a span wider than the usable band holds is coerced to
 // one capture around the same center. False with the rejection when no range holds the window.
-bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate) const { // NOLINT(bugprone-easily-swappable-parameters): the guard and the RBW rate are named at the one call
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the guard and the RBW rate are named at the one call
+bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate) const {
   auto rate_bounds = bounds_of(sample_rate_range);
-  if (!sample_rate_auto) {
+  if(!sample_rate_auto) {
     derived.rate = rate_bounds.has_value() ? std::clamp(fixed_sample_rate, rate_bounds->min, rate_bounds->max) : fixed_sample_rate;
-    if (derived.rate <= 0) {
+    if(derived.rate <= 0) {
       derived.rejection = "the fixed sample rate is not usable";
       return false;
     }
     double const max_span = std::max(0.0, (derived.rate * usable_band_fraction / 2) - guard);
-    if (derived.span > max_span) {
+    if(derived.span > max_span) {
       derived.span = max_span;
       derived.span_coerced = true;
     }
     return true;
   }
-  if (mimo && rate_bounds.has_value() && driver == "lime") {
+  if(mimo && rate_bounds.has_value() && driver == "lime") {
     rate_bounds->max = std::min(rate_bounds->max, lime_mimo_rate_hz);
   }
-  if (rate_bounds.has_value() && derived.span > std::max(0.0, (rate_bounds->max * usable_band_fraction / 2) - guard)) {
+  if(rate_bounds.has_value() && derived.span > std::max(0.0, (rate_bounds->max * usable_band_fraction / 2) - guard)) {
     derived.stepped = true;
     derived.rate = rate_bounds->max;
-    if (driver_key == "PlutoSDR") {
+    if(driver_key == "PlutoSDR") {
       derived.rate = std::min(derived.rate, plutosdr_step_rate_hz);
     }
     return true;
@@ -100,20 +102,20 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
   // the RBW never raises the plutosdr above the 8 MS/s its link sustains: a wider RBW is coerced there
   double const rbw_floor = driver_key == "PlutoSDR" ? std::min(rbw_rate, plutosdr_step_rate_hz) : rbw_rate;
   double const f_min = std::max(2 * (derived.span + guard) / usable_band_fraction, rbw_floor);
-  if (!rate_bounds.has_value()) {
+  if(!rate_bounds.has_value()) {
     derived.rate = f_min;
     return true;
   }
   double const f_target = std::min(f_min, rate_bounds->max);
-  for (SoapyRange const &range : sample_rate_range) {
-    if (range.max >= f_target) {
+  for(SoapyRange const &range : sample_rate_range) {
+    if(range.max >= f_target) {
       double const candidate = std::max(range.min, f_target);
-      if (derived.rate == 0 || candidate < derived.rate) {
+      if(derived.rate == 0 || candidate < derived.rate) {
         derived.rate = candidate;
       }
     }
   }
-  if (derived.rate == 0) { // a guard against a device that reports no usable range
+  if(derived.rate == 0) { // a guard against a device that reports no usable range
     derived.rejection = "the window needs a sample rate above the device's range";
     return false;
   }
@@ -124,26 +126,26 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
 // the bandwidth's auto off, the fixed bandwidth is written instead — the receive filter the user picks, with no
 // coupling to the window or the rate.
 void SoapyDevice::derive_bandwidth(Derivation &derived) const {
-  if (!bandwidth_auto) {
+  if(!bandwidth_auto) {
     derived.bandwidth = fixed_bandwidth;
     return;
   }
   auto const bw_bounds = bounds_of(bandwidth_range);
-  if (!bw_bounds.has_value()) {
+  if(!bw_bounds.has_value()) {
     derived.bandwidth = derived.rate;
     return;
   }
   bool found = false;
-  for (SoapyRange const &range : bandwidth_range) {
-    if (range.max >= derived.rate) {
+  for(SoapyRange const &range : bandwidth_range) {
+    if(range.max >= derived.rate) {
       double const candidate = std::max(range.min, derived.rate);
-      if (!found || candidate < derived.bandwidth) {
+      if(!found || candidate < derived.bandwidth) {
         derived.bandwidth = candidate;
         found = true;
       }
     }
   }
-  if (!found) {
+  if(!found) {
     derived.bandwidth = bw_bounds->max;
   }
 }
@@ -155,18 +157,17 @@ bool SoapyDevice::derive_lo(Derivation &derived, double guard) const {
   double const start = derived.center - (derived.span / 2);
   double const stop = derived.center + (derived.span / 2);
   // The same lo_dist acquire_stepped places each step's LO at: the near-LO strip when the step rate holds it, else the guard.
-  double const lo_dist =
-      derived.stepped && derived.rate * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
+  double const lo_dist = derived.stepped && derived.rate * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
   auto const freq_bounds = bounds_of(frequency_range);
-  if (!freq_bounds.has_value()) {
+  if(!freq_bounds.has_value()) {
     derived.lo = start - lo_dist;
     return true;
   }
-  if (start - lo_dist >= freq_bounds->min) {
+  if(start - lo_dist >= freq_bounds->min) {
     derived.lo = start - lo_dist;
     return true;
   }
-  if (stop + lo_dist <= freq_bounds->max) {
+  if(stop + lo_dist <= freq_bounds->max) {
     derived.lo = stop + lo_dist;
     return true;
   }
@@ -178,12 +179,11 @@ bool SoapyDevice::derive_lo(Derivation &derived, double guard) const {
 // more than max_trace_points points is coerced up, which lowers the FFT size to the largest power of two whose span ·
 // fft_size / rate still fits.
 void SoapyDevice::derive_fft_size(Derivation &derived, double enbw, double rbw) {
-  int const exponent = std::clamp(static_cast<int>(std::lround(std::log2(enbw * derived.rate / rbw))), fft_size_min_exp,
-                                  fft_size_max_exp);
+  int const exponent = std::clamp(static_cast<int>(std::lround(std::log2(enbw * derived.rate / rbw))), fft_size_min_exp, fft_size_max_exp);
   derived.fft_size = static_cast<std::int64_t>(1ULL << static_cast<unsigned>(exponent));
-  if (derived.span > 0 && derived.rate > 0) {
+  if(derived.span > 0 && derived.rate > 0) {
     double const max_fft = static_cast<double>(max_trace_points) * derived.rate / derived.span;
-    if (max_fft < static_cast<double>(derived.fft_size)) {
+    if(max_fft < static_cast<double>(derived.fft_size)) {
       int const capped = std::clamp(static_cast<int>(std::floor(std::log2(max_fft))), fft_size_min_exp, fft_size_max_exp);
       derived.fft_size = static_cast<std::int64_t>(1ULL << static_cast<unsigned>(capped));
     }
@@ -196,7 +196,7 @@ Result<void> SoapyDevice::set_receive_bandwidth(std::size_t channel_index, doubl
   constexpr double wider = 1.2; // from anywhere in that band to beyond it
   auto const set = sdr->set_bandwidth(soapysdr_rx, channel_index, wanted);
   auto const bounds = bounds_of(bandwidth_range);
-  if (set.has_value() || !bounds.has_value() || wanted * wider > bounds->max) {
+  if(set.has_value() || !bounds.has_value() || wanted * wider > bounds->max) {
     return set;
   }
   return sdr->set_bandwidth(soapysdr_rx, channel_index, wanted * wider);
@@ -207,8 +207,8 @@ Result<void> SoapyDevice::set_receive_bandwidth(std::size_t channel_index, doubl
 // caller. False with the device's message when a Set fails.
 bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error_message) {
   bool const transmitting = generator != nullptr && generator->is_on();
-  if (transmitting) {
-    if (auto const why = generator->refusal(derived.rate); why.has_value()) {
+  if(transmitting) {
+    if(auto const why = generator->refusal(derived.rate); why.has_value()) {
       error_message = "the output is on: " + *why;
       return false;
     }
@@ -216,29 +216,29 @@ bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error
   }
   // Resumes on whatever rate the receiver holds now, after a failed Set too.
   auto const resume = [this, transmitting](std::string &message) {
-    if (!transmitting) {
+    if(!transmitting) {
       return true;
     }
     auto const resumed = generator->resume(sdr->get_sample_rate(soapysdr_rx, stream_channels().front()));
-    if (!resumed.has_value()) {
+    if(!resumed.has_value()) {
       message = "the output went off: " + resumed.error().message;
     }
     return resumed.has_value();
   };
   std::vector<std::size_t> const channels = stream_channels();
-  for (std::size_t const channel_index : channels) {
-    if (auto const set = sdr->set_frequency(soapysdr_rx, channel_index, derived.lo); !set.has_value()) {
+  for(std::size_t const channel_index : channels) {
+    if(auto const set = sdr->set_frequency(soapysdr_rx, channel_index, derived.lo); !set.has_value()) {
       error_message = set.error().message;
       (void)resume(error_message); // NOLINT(bugprone-unused-return-value): the Set failed already
       return false;
     }
-    if (auto const set = sdr->set_sample_rate(soapysdr_rx, channel_index, derived.rate); !set.has_value()) {
+    if(auto const set = sdr->set_sample_rate(soapysdr_rx, channel_index, derived.rate); !set.has_value()) {
       error_message = set.error().message;
       (void)resume(error_message); // NOLINT(bugprone-unused-return-value): the Set failed already
       return false;
     }
-    if (!bandwidth_range.empty()) {
-      if (auto const set = set_receive_bandwidth(channel_index, derived.bandwidth); !set.has_value()) {
+    if(!bandwidth_range.empty()) {
+      if(auto const set = set_receive_bandwidth(channel_index, derived.bandwidth); !set.has_value()) {
         error_message = set.error().message;
         (void)resume(error_message);
         return false;
@@ -254,13 +254,14 @@ bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error
 // The FFT bin indices of one crop: the indices whose centres lie inside [edge_start, edge_stop] for one LO, or the
 // single index nearest the start when the window holds no bin centre. The caller guarantees a positive rate and FFT
 // size.
-CropIndices SoapyDevice::crop_indices(double lo_hz, double edge_start, double edge_stop) const { // NOLINT(bugprone-easily-swappable-parameters): the three doubles are the LO and the window's two edges; every call names them
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the three doubles are the LO and the window's two edges; every call names them
+CropIndices SoapyDevice::crop_indices(double lo_hz, double edge_start, double edge_stop) const {
   double const bin_hz = sample_rate / static_cast<double>(fft_size);
   double const lowest_bin_hz = lo_hz - (sample_rate / 2); // the frequency of index 0 after the fft-shift
   double const last_index = static_cast<double>(fft_size) - 1;
   double const wanted_first = std::ceil((edge_start - lowest_bin_hz) / bin_hz);
   double const wanted_last = std::floor((edge_stop - lowest_bin_hz) / bin_hz);
-  if (wanted_last >= wanted_first) {
+  if(wanted_last >= wanted_first) {
     return {.first = static_cast<std::size_t>(std::clamp(wanted_first, 0.0, last_index)),
             .last = static_cast<std::size_t>(std::clamp(wanted_last, 0.0, last_index))};
   }
@@ -272,33 +273,30 @@ CropIndices SoapyDevice::crop_indices(double lo_hz, double edge_start, double ed
 // The number of bins the current window's trace frame carries before the detector: the crop for one capture, the sum of
 // the per-step crops of a stepped sweep.
 std::size_t SoapyDevice::frame_bin_count() const {
-  if (sample_rate <= 0 || fft_size <= 0) {
+  if(sample_rate <= 0 || fft_size <= 0) {
     return 0;
   }
-  if (span_hz == 0) {
+  if(span_hz == 0) {
     return zero_span_blocks(); // the zero-span frame's points are the sweep's blocks, one bin level each
   }
   double const start = center_hz - (span_hz / 2);
   double const stop = center_hz + (span_hz / 2);
-  if (!stepped) {
+  if(!stepped) {
     CropIndices const crop = crop_indices(frequency, start, stop);
     return crop.last - crop.first + 1;
   }
   // The stepped sweep's LO placement — the same arithmetic acquire_stepped uses.
   double const enbw = enbw_of(window);
   double const guard = lo_guard_hz + (lo_guard_bins * rbw_target_hz / enbw);
-  double const lo_dist =
-      sample_rate * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
+  double const lo_dist = sample_rate * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
   double const sub_width = (sample_rate * usable_band_fraction / 2) - lo_dist;
-  std::size_t const n_steps =
-      sub_width > 0 && span_hz > 0 ? static_cast<std::size_t>(std::ceil(span_hz / sub_width)) : 1;
+  std::size_t const n_steps = sub_width > 0 && span_hz > 0 ? static_cast<std::size_t>(std::ceil(span_hz / sub_width)) : 1;
   auto const freq_bounds = bounds_of(frequency_range);
   std::size_t total = 0;
-  for (std::size_t const step : iota(std::size_t{0}, n_steps)) {
+  for(std::size_t const step : iota(std::size_t{0}, n_steps)) {
     double const sub_start = start + (span_hz * static_cast<double>(step) / static_cast<double>(n_steps));
     double const sub_stop = start + (span_hz * static_cast<double>(step + 1) / static_cast<double>(n_steps));
-    double const lo_hz =
-        freq_bounds.has_value() && sub_start - lo_dist >= freq_bounds->min ? sub_start - lo_dist : sub_stop + lo_dist;
+    double const lo_hz = freq_bounds.has_value() && sub_start - lo_dist >= freq_bounds->min ? sub_start - lo_dist : sub_stop + lo_dist;
     CropIndices const crop = crop_indices(lo_hz, sub_start, sub_stop);
     total += crop.last - crop.first + 1;
   }

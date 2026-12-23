@@ -7,8 +7,8 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <map>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -90,8 +90,7 @@ struct Table {
 
 // What a parameter holds. std::monostate means "no value" (a read-only value the device does not report now). Numbers are
 // in the parameter's unit; frequencies are double Hz.
-using Value = std::variant<std::monostate, bool, std::int64_t, double, std::string,
-                           std::vector<double>, std::vector<std::int64_t>, Bytes, Table>;
+using Value = std::variant<std::monostate, bool, std::int64_t, double, std::string, std::vector<double>, std::vector<std::int64_t>, Bytes, Table>;
 
 // Ordered values, at most one entry per id.
 using Values = std::vector<std::pair<Id, Value>>;
@@ -118,8 +117,8 @@ struct Choice {
 // One setting or value of the device, as the panel shows it.
 struct Parameter {
   Id id;
-  std::string label;                // short UI label, e.g. "RBW"
-  std::string description;          // one sentence: what the device does with it
+  std::string label;       // short UI label, e.g. "RBW"
+  std::string description; // one sentence: what the device does with it
   Type type = Type::real;
   Access access = Access::read_write;
   std::string unit;                 // SI symbol: "Hz", "s", "dB", "dBm", "V", "%", "" for none
@@ -140,9 +139,9 @@ struct Action {
   std::string label;
   std::string description;
   std::vector<Parameter> arguments;
-  std::vector<Parameter> results;   // what run() returns, typed like arguments
-  std::string prompt;               // instruction shown before running, e.g. "Connect OPEN to port 1"; "" when none
-  bool long_running = false;        // progress is reported while it runs
+  std::vector<Parameter> results; // what run() returns, typed like arguments
+  std::string prompt;             // instruction shown before running, e.g. "Connect OPEN to port 1"; "" when none
+  bool long_running = false;      // progress is reported while it runs
   bool cancellable = false;
   std::string tag;
   std::string group;
@@ -153,12 +152,12 @@ enum class StreamKind { trace, iq };
 
 // A series of frames the device measures.
 struct Stream {
-  Id id;                    // e.g. "spectrum", "s_parameters", "rx"
+  Id id; // e.g. "spectrum", "s_parameters", "rx"
   std::string label;
   StreamKind kind = StreamKind::trace;
   std::vector<Id> channels; // the channels every frame of the stream carries, in this order
   std::string group;
-  Id source;                // a trace stream the server computes from the `iq` stream of this id; "" for the device's own
+  Id source; // a trace stream the server computes from the `iq` stream of this id; "" for the device's own
 };
 
 // A box of the panel; parent "" = top level; display order = schema order.
@@ -201,13 +200,13 @@ struct Channel {
 // Everything one sweep or one block measured, with the settings it was taken under.
 struct Frame {
   Id stream;
-  std::uint64_t sequence = 0;                        // set by the DeviceRunner: 1, 2, ... per stream since open
-  std::uint64_t settings_sequence = 0;               // the settings sequence current when the sweep started
-  std::chrono::system_clock::time_point time_start;  // start of the sweep or block, host clock
-  std::chrono::system_clock::time_point time;        // end of the sweep or block, host clock
-  std::optional<std::uint64_t> device_sweep_count;   // the device's own sweep counter when it has one
+  std::uint64_t sequence = 0;                       // set by the DeviceRunner: 1, 2, ... per stream since open
+  std::uint64_t settings_sequence = 0;              // the settings sequence current when the sweep started
+  std::chrono::system_clock::time_point time_start; // start of the sweep or block, host clock
+  std::chrono::system_clock::time_point time;       // end of the sweep or block, host clock
+  std::optional<std::uint64_t> device_sweep_count;  // the device's own sweep counter when it has one
   Axis x;
-  std::optional<Axis> y;       // 2-D data (DPX, spectrogram): channels hold y.count rows of x.count
+  std::optional<Axis> y;         // 2-D data (DPX, spectrogram): channels hold y.count rows of x.count
   std::vector<Channel> channels; // one per Stream::channels entry, same order
   Values provenance;             // the value of every shapes_data parameter for this sweep
   Values info;                   // per-frame device readings that are not settings; ids documented by the plugin
@@ -308,13 +307,11 @@ public:
    *
    * @return the values, or why the read failed
    */
-  virtual Result<Values> read(std::span<const Id> ids, Progress &progress) = 0;
+  virtual Result<Values> read(std::span<Id const> ids, Progress &progress) = 0;
 
   // read with the ids written in braces, which a std::span takes only with a C++26 library; a derived class names it with
   // `using Device::read;`.
-  Result<Values> read(std::initializer_list<Id> ids, Progress &progress) {
-    return read(std::span<const Id>{ids.begin(), ids.size()}, progress);
-  }
+  Result<Values> read(std::initializer_list<Id> ids, Progress &progress) { return read(std::span<Id const>{ids.begin(), ids.size()}, progress); }
 
   /**
    * Applies the changes in order and reads back what they can affect; a rejected entry does not undo the applied ones.

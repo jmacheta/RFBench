@@ -7,8 +7,8 @@
 #include <chrono>
 #include <cmath>
 #include <complex>
-#include <cstring>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -26,12 +26,12 @@ using namespace std::chrono_literals;
 
 namespace {
 
-constexpr int acquire_slice_ms = 40;      // SPECTRUM_WaitForTraceReady's timeout
-constexpr auto acquire_timeout = 10min;  // a wait longer than this ends in Error{Code::timeout}
-constexpr auto report_every = 250ms;     // the progress report of an acquiring acquire comes at most this often
-constexpr auto status_every = 10s;       // the status poll of the stopped device comes at most this often
-constexpr double busy_margin_s = 2.0;    // a wait expected to last longer announces busy
-constexpr auto align_busy = 5s;          // the busy window announced for ALIGN_RunAlignment, which takes about 2 s
+constexpr int acquire_slice_ms = 40;            // SPECTRUM_WaitForTraceReady's timeout
+constexpr auto acquire_timeout = 10min;         // a wait longer than this ends in Error{Code::timeout}
+constexpr auto report_every = 250ms;            // the progress report of an acquiring acquire comes at most this often
+constexpr auto status_every = 10s;              // the status poll of the stopped device comes at most this often
+constexpr double busy_margin_s = 2.0;           // a wait expected to last longer announces busy
+constexpr auto align_busy = 5s;                 // the busy window announced for ALIGN_RunAlignment, which takes about 2 s
 constexpr std::uint16_t acq_status_mask = 0x33; // the acqDataStatus bits the frame reports
 // The estimate of an acquisition: the first after a settings change expects the base plus the rate per GHz of span; the
 // later ones expect the last duration grown by the margin.
@@ -70,11 +70,11 @@ float reduce_group(std::span<float const> group, v::SpectrumDetectors detector, 
                        return ((i_sample * i_sample) + (q_sample * q_sample)) / iq_power_divisor;
                      });
   double power = *watts.begin(); // sample: the first of the group
-  if (detector == v::SpectrumDetector_PosPeak) {
+  if(detector == v::SpectrumDetector_PosPeak) {
     power = *std::ranges::max_element(watts);
-  } else if (detector == v::SpectrumDetector_NegPeak) {
+  } else if(detector == v::SpectrumDetector_NegPeak) {
     power = *std::ranges::min_element(watts);
-  } else if (detector == v::SpectrumDetector_AverageVRMS) {
+  } else if(detector == v::SpectrumDetector_AverageVRMS) {
     power = std::ranges::fold_left(watts, 0.0, std::plus<>{}) / static_cast<double>(count);
   }
   constexpr double floor_w = 1e-30; // the log of an exact zero
@@ -83,7 +83,7 @@ float reduce_group(std::span<float const> group, v::SpectrumDetectors detector, 
 
 // The 250 ms progress report: past its estimate a triggered sweep waits for the trigger, as the fsh plugin reports it.
 void report_wait(Progress &progress, bool waiting_for_trigger, double fraction) {
-  if (waiting_for_trigger) {
+  if(waiting_for_trigger) {
     progress.report(std::numeric_limits<double>::quiet_NaN(), "waiting for trigger");
   } else {
     progress.report(std::min(max_report_fraction, fraction), "acquiring");
@@ -92,13 +92,13 @@ void report_wait(Progress &progress, bool waiting_for_trigger, double fraction) 
 
 // What a stop request does to a wait: acquire ends with "stopped" (a close is an error), read and run end with cancelled.
 std::optional<Result<Wait>> stop_outcome(StopReason reason, bool acquiring) {
-  if (reason == StopReason::none) {
+  if(reason == StopReason::none) {
     return std::nullopt;
   }
-  if (!acquiring) {
+  if(!acquiring) {
     return std::unexpected{Error{.code = Code::cancelled, .message = "cancelled while waiting for an acquisition", .id = {}}};
   }
-  if (reason == StopReason::close) {
+  if(reason == StopReason::close) {
     return std::unexpected{Error{.code = Code::cancelled, .message = "closed during an acquisition", .id = {}}};
   }
   return Wait::stopped;
@@ -109,7 +109,7 @@ std::optional<Result<Wait>> stop_outcome(StopReason reason, bool acquiring) {
 // Waits for the pending acquisition in slices of acquire_slice_ms: acquire reports progress and returns "stopped" on a
 // stop request; read and run follow the busy rule and return Error{cancelled} on one.
 Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
-  if (!pending.has_value()) {
+  if(!pending.has_value()) {
     return Wait::ready; // every caller waits only for an acquisition it armed or found pending
   }
   Pending const &acquisition = *pending;
@@ -117,40 +117,40 @@ Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
   auto last_report = entered;
   auto const expected_end =
       acquisition.start + std::chrono::duration_cast<SteadyTime::duration>(std::chrono::duration<double>(acquisition.estimate_s));
-  auto next_extension = std::max(expected_end,
-                                 entered + std::chrono::duration_cast<SteadyTime::duration>(std::chrono::duration<double>(busy_margin_s)));
-  if (!acquiring && std::chrono::duration<double>(expected_end - entered).count() > busy_margin_s) {
+  auto next_extension =
+      std::max(expected_end, entered + std::chrono::duration_cast<SteadyTime::duration>(std::chrono::duration<double>(busy_margin_s)));
+  if(!acquiring && std::chrono::duration<double>(expected_end - entered).count() > busy_margin_s) {
     progress.busy_until(expected_end, "waiting for an acquisition");
     busy_set = true;
   }
-  for (;;) {
-    if (auto const stopped = stop_outcome(progress.stop_requested(), acquiring); stopped.has_value()) {
+  for(;;) {
+    if(auto const stopped = stop_outcome(progress.stop_requested(), acquiring); stopped.has_value()) {
       return *stopped;
     }
     bool ready = false;
     auto const waited = acquisition.zero_span ? check("IQBLK_WaitForIQDataReady", api.IQBLK_WaitForIQDataReady(acquire_slice_ms, &ready))
                                               : check("SPECTRUM_WaitForTraceReady", api.SPECTRUM_WaitForTraceReady(acquire_slice_ms, &ready));
-    if (!waited.has_value()) {
+    if(!waited.has_value()) {
       return std::unexpected{waited.error()};
     }
     auto const now = clock.now();
-    if (acquiring && now - last_report >= report_every) {
+    if(acquiring && now - last_report >= report_every) {
       report_wait(progress, read_back.trigger_mode == v::triggered && now >= expected_end,
                   std::chrono::duration<double>(now - acquisition.start).count() / acquisition.estimate_s);
       last_report = now;
     }
-    if (ready) {
+    if(ready) {
       return Wait::ready;
     }
-    if (acquiring && read_back.trigger_mode == v::triggered && now >= expected_end && now - entered >= trigger_wait_slice) {
+    if(acquiring && read_back.trigger_mode == v::triggered && now >= expected_end && now - entered >= trigger_wait_slice) {
       return Wait::waiting_for_trigger;
     }
-    if (!acquiring && now >= next_extension) {
+    if(!acquiring && now >= next_extension) {
       next_extension = now + std::chrono::duration_cast<SteadyTime::duration>((now - acquisition.start) / 2);
       progress.busy_until(next_extension, "waiting for an acquisition");
       busy_set = true;
     }
-    if (now - entered >= acquire_timeout) {
+    if(now - entered >= acquire_timeout) {
       return std::unexpected{Error{.code = Code::timeout, .message = "the acquisition did not finish within 10 minutes", .id = {}}};
     }
   }
@@ -158,15 +158,15 @@ Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
 
 // The spectrum measurement is enabled and the device runs before an acquisition starts.
 Result<void> RsaDevice::start_measurement() {
-  if (zero_span == spectrum_enabled || (zero_span && !spectrum_set)) { // zero span needs it off (also once after open), the spectrum on
-    if (auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(!zero_span)); !checked.has_value()) {
+  if(zero_span == spectrum_enabled || (zero_span && !spectrum_set)) { // zero span needs it off (also once after open), the spectrum on
+    if(auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(!zero_span)); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
     spectrum_enabled = !zero_span;
     spectrum_set = true;
   }
-  if (!running) {
-    if (auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
+  if(!running) {
+    if(auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
     running = true;
@@ -176,28 +176,29 @@ Result<void> RsaDevice::start_measurement() {
 
 // One acquisition is armed when none is pending, with the grid, the provenance and the estimate its frame carries.
 Result<void> RsaDevice::arm_acquisition() {
-  if (pending.has_value()) {
+  if(pending.has_value()) {
     return {};
   }
   Pending acquisition;
   acquisition.time_start = std::chrono::system_clock::now();
   acquisition.start = clock.now();
   acquisition.zero_span = zero_span;
-  auto const started = zero_span ? check("IQBLK_AcquireIQData", api.IQBLK_AcquireIQData()) : check("SPECTRUM_AcquireTrace", api.SPECTRUM_AcquireTrace());
-  if (!started.has_value()) {
+  auto const started =
+      zero_span ? check("IQBLK_AcquireIQData", api.IQBLK_AcquireIQData()) : check("SPECTRUM_AcquireTrace", api.SPECTRUM_AcquireTrace());
+  if(!started.has_value()) {
     return std::unexpected{started.error()};
   }
   double const span = read_back.settings.actualStopFreq - read_back.settings.actualStartFreq;
   double const block_s = zero_span ? static_cast<double>(read_back.iq_length) / read_back.iq_rate_hz : 0.0;
-  if (last_duration.has_value() && last_duration_sequence == settings_sequence) {
+  if(last_duration.has_value() && last_duration_sequence == settings_sequence) {
     acquisition.estimate_s = std::chrono::duration<double>(last_duration.value()).count() * estimate_growth;
-  } else if (zero_span) {
+  } else if(zero_span) {
     acquisition.estimate_s = block_s + zero_span_overhead_s;
   } else {
     acquisition.estimate_s = first_estimate_base_s + ((first_estimate_per_ghz_s * span) / estimate_span_hz);
   }
   acquisition.settings_sequence = settings_sequence;
-  if (zero_span) { // the block's samples are reduced to the points: x is time from 0 to the block's length
+  if(zero_span) { // the block's samples are reduced to the points: x is time from 0 to the block's length
     acquisition.iq_length = read_back.iq_length;
     acquisition.grid = Grid{.start = 0.0,
                             .stop = block_s,
@@ -219,10 +220,10 @@ Result<void> RsaDevice::arm_acquisition() {
 // The traces of the stream: trace 1 and each enabled trace after it, in order.
 std::vector<v::SpectrumTraces> RsaDevice::enabled_traces() const {
   std::vector<v::SpectrumTraces> out{v::SpectrumTrace1};
-  if (read_back.trace_enabled[1]) {
+  if(read_back.trace_enabled[1]) {
     out.push_back(v::SpectrumTrace2);
   }
-  if (read_back.trace_enabled[2]) {
+  if(read_back.trace_enabled[2]) {
     out.push_back(v::SpectrumTrace3);
   }
   return out;
@@ -232,13 +233,13 @@ std::vector<v::SpectrumTraces> RsaDevice::enabled_traces() const {
 Result<std::vector<Channel>> RsaDevice::read_spectrum_channels(Pending const &acquisition, std::uint16_t &status) {
   auto const points = static_cast<int>(acquisition.grid.count);
   std::vector<Channel> channels;
-  for (v::SpectrumTraces const trace : acquisition.traces) { // a disabled trace is never read: it returns zeros
+  for(v::SpectrumTraces const trace : acquisition.traces) { // a disabled trace is never read: it returns zeros
     std::vector<float> data(acquisition.grid.count);
     int out = 0;
-    if (auto const checked = check("SPECTRUM_GetTrace", api.SPECTRUM_GetTrace(trace, points, data.data(), &out)); !checked.has_value()) {
+    if(auto const checked = check("SPECTRUM_GetTrace", api.SPECTRUM_GetTrace(trace, points, data.data(), &out)); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
-    if (out != points) {
+    if(out != points) {
       return std::unexpected{Error{.code = Code::device_error,
                                    .message = "RSA SPECTRUM_GetTrace returned " + std::to_string(out) + " points, not " + std::to_string(points),
                                    .id = {}}};
@@ -246,7 +247,7 @@ Result<std::vector<Channel>> RsaDevice::read_spectrum_channels(Pending const &ac
     channels.push_back(Channel{.id = "trace[" + std::to_string(trace + 1) + "]", .unit = acquisition.unit, .data = std::move(data)});
   }
   v::Spectrum_TraceInfo trace_info{};
-  if (auto const checked = check("SPECTRUM_GetTraceInfo", api.SPECTRUM_GetTraceInfo(&trace_info)); !checked.has_value()) {
+  if(auto const checked = check("SPECTRUM_GetTraceInfo", api.SPECTRUM_GetTraceInfo(&trace_info)); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
   status = static_cast<std::uint16_t>(trace_info.acqDataStatus & acq_status_mask);
@@ -266,40 +267,41 @@ Result<std::vector<Channel>> RsaDevice::read_iq_channels(Pending const &acquisit
   auto const length = static_cast<std::size_t>(acquisition.iq_length);
   std::vector<float> samples(2 * length);
   int out = 0;
-  if (auto const checked = check("IQBLK_GetIQData", api.IQBLK_GetIQData(samples.data(), &out, acquisition.iq_length)); !checked.has_value()) {
+  if(auto const checked = check("IQBLK_GetIQData", api.IQBLK_GetIQData(samples.data(), &out, acquisition.iq_length)); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
   v::IQBLK_ACQINFO info{};
-  if (auto const checked = check("IQBLK_GetIQAcqInfo", api.IQBLK_GetIQAcqInfo(&info)); !checked.has_value()) {
+  if(auto const checked = check("IQBLK_GetIQAcqInfo", api.IQBLK_GetIQAcqInfo(&info)); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
-  if (auto const checked = check("IQBLK_FinishedIQData", api.IQBLK_FinishedIQData()); !checked.has_value()) {
+  if(auto const checked = check("IQBLK_FinishedIQData", api.IQBLK_FinishedIQData()); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
-  if (out != acquisition.iq_length) {
-    return std::unexpected{Error{.code = Code::device_error,
-                                 .message = "RSA IQBLK_GetIQData returned " + std::to_string(out) + " samples, not " + std::to_string(acquisition.iq_length),
-                                 .id = {}}};
+  if(out != acquisition.iq_length) {
+    return std::unexpected{
+        Error{.code = Code::device_error,
+              .message = "RSA IQBLK_GetIQData returned " + std::to_string(out) + " samples, not " + std::to_string(acquisition.iq_length),
+              .id = {}}};
   }
   status = 0;
-  if ((info.acqStatus & v::IQBLK_STATUS_INPUT_OVERRANGE) != 0) {
+  if((info.acqStatus & v::IQBLK_STATUS_INPUT_OVERRANGE) != 0) {
     status |= v::AcqDataStatus_ADC_OVERRANGE;
   }
-  if ((info.acqStatus & v::IQBLK_STATUS_FREQREF_UNLOCKED) != 0) {
+  if((info.acqStatus & v::IQBLK_STATUS_FREQREF_UNLOCKED) != 0) {
     status |= v::AcqDataStatus_REF_OSC_UNLOCK;
   }
-  if ((info.acqStatus & (v::IQBLK_STATUS_ACQ_SYS_ERROR | v::IQBLK_STATUS_DATA_XFER_ERROR)) != 0) {
+  if((info.acqStatus & (v::IQBLK_STATUS_ACQ_SYS_ERROR | v::IQBLK_STATUS_DATA_XFER_ERROR)) != 0) {
     status |= v::AcqDataStatus_ADC_DATA_LOST;
   }
   std::vector<Channel> channels;
   std::size_t const points = acquisition.grid.count;
-  for (v::SpectrumTraces const trace : acquisition.traces) {
+  for(v::SpectrumTraces const trace : acquisition.traces) {
     std::vector<float> data(points);
-    for (auto const point : iota(std::size_t{0}, points)) {
+    for(auto const point : iota(std::size_t{0}, points)) {
       std::size_t const begin = point * length / points;
       std::size_t const end = (point + 1) * length / points; // points <= length: every group holds at least one sample
-      data[point] = reduce_group(std::span<float const>{samples}.subspan(2 * begin, 2 * (end - begin)), acquisition.detectors[static_cast<std::size_t>(trace)],
-                                 acquisition.vertical_unit);
+      data[point] = reduce_group(std::span<float const>{samples}.subspan(2 * begin, 2 * (end - begin)),
+                                 acquisition.detectors[static_cast<std::size_t>(trace)], acquisition.vertical_unit);
     }
     channels.push_back(Channel{.id = "trace[" + std::to_string(trace + 1) + "]", .unit = acquisition.unit, .data = std::move(data)});
   }
@@ -312,17 +314,17 @@ Result<Frame> RsaDevice::take_trace(Pending acquisition) {
   last_duration_sequence = acquisition.settings_sequence;
   std::uint16_t status = 0;
   auto channels = acquisition.zero_span ? read_iq_channels(acquisition, status) : read_spectrum_channels(acquisition, status);
-  if (!channels.has_value()) {
+  if(!channels.has_value()) {
     return std::unexpected{channels.error()};
   }
   read_back.adc_overrange = (status & v::AcqDataStatus_ADC_OVERRANGE) != 0;
   read_back.ref_osc_unlock = (status & v::AcqDataStatus_REF_OSC_UNLOCK) != 0;
   read_back.low_supply = (status & v::AcqDataStatus_LOW_SUPPLY_VOLTAGE) != 0;
   read_back.data_lost = (status & v::AcqDataStatus_ADC_DATA_LOST) != 0;
-  if (auto const events = read_events(); !events.has_value()) {
+  if(auto const events = read_events(); !events.has_value()) {
     return std::unexpected{events.error()};
   }
-  if ((status & v::AcqDataStatus_LOW_SUPPLY_VOLTAGE) != 0 && !low_supply_logged) {
+  if((status & v::AcqDataStatus_LOW_SUPPLY_VOLTAGE) != 0 && !low_supply_logged) {
     low_supply_logged = true;
     host.log(Level::warning, "RSA reports a low supply voltage (power or USB)");
   }
@@ -339,7 +341,7 @@ Result<Frame> RsaDevice::take_trace(Pending acquisition) {
   frame.gap = (status & v::AcqDataStatus_ADC_DATA_LOST) != 0;
   frame.overload = (status & v::AcqDataStatus_ADC_OVERRANGE) != 0;
   frame.uncalibrated = (status & v::AcqDataStatus_REF_OSC_UNLOCK) != 0;
-  if (!continuous) {
+  if(!continuous) {
     armed = false;
   }
   return frame;
@@ -347,11 +349,11 @@ Result<Frame> RsaDevice::take_trace(Pending acquisition) {
 
 // The event status after a frame: overrange, trigger and 1PPS, each the latest answer.
 Result<void> RsaDevice::read_events() {
-  for (auto const &[event, id, flag] : {std::tuple{v::DEVEVENT_OVERRANGE, "status.event_overrange", &read_back.event_overrange},
-                                        std::tuple{v::DEVEVENT_TRIGGER, "status.event_trigger", &read_back.event_trigger},
-                                        std::tuple{v::DEVEVENT_1PPS, "status.event_1pps", &read_back.event_1pps}}) {
+  for(auto const &[event, id, flag] : {std::tuple{v::DEVEVENT_OVERRANGE, "status.event_overrange", &read_back.event_overrange},
+                                       std::tuple{v::DEVEVENT_TRIGGER, "status.event_trigger", &read_back.event_trigger},
+                                       std::tuple{v::DEVEVENT_1PPS, "status.event_1pps", &read_back.event_1pps}}) {
     std::uint64_t timestamp = 0;
-    if (auto const checked = check("DEVICE_GetEventStatus", api.DEVICE_GetEventStatus(event, flag, &timestamp), id); !checked.has_value()) {
+    if(auto const checked = check("DEVICE_GetEventStatus", api.DEVICE_GetEventStatus(event, flag, &timestamp), id); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
   }
@@ -363,26 +365,26 @@ Result<void> RsaDevice::read_events() {
 void RsaDevice::report_acquisition_flags(Sink &sink) {
   Values now;
   Values changed;
-  for (auto const [index, id] : enumerate(acquisition_flag_ids)) {
+  for(auto const [index, id] : enumerate(acquisition_flag_ids)) {
     now.emplace_back(id, value_of(id));
-    if (!values_equal(acquisition_flags_reported[static_cast<std::size_t>(index)].second, now.back().second)) {
+    if(!values_equal(acquisition_flags_reported[static_cast<std::size_t>(index)].second, now.back().second)) {
       changed.push_back(now.back());
     }
   }
   acquisition_flags_reported = std::move(now);
-  if (!changed.empty()) {
+  if(!changed.empty()) {
     sink.changed(std::move(changed), settings_sequence);
   }
 }
 
 // Finishes a pending acquisition for read and run: the frame is held for the next acquire.
 Result<void> RsaDevice::finish_pending(Progress &progress) {
-  if (!pending.has_value()) {
+  if(!pending.has_value()) {
     return {};
   }
-  if (read_back.trigger_mode == v::triggered) {
+  if(read_back.trigger_mode == v::triggered) {
     // A triggered acquisition may wait for ever: read and run end it instead, and the next acquire arms a new one.
-    if (auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
+    if(auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
     running = false;
@@ -392,16 +394,16 @@ Result<void> RsaDevice::finish_pending(Progress &progress) {
   Pending &acquisition = *pending; // no call between the check and the move-out ends the pending acquisition
   busy_set = false;
   auto const waited = wait_ready(progress, false);
-  if (!waited.has_value()) {
+  if(!waited.has_value()) {
     return std::unexpected{waited.error()};
   }
   auto frame = take_trace(std::move(acquisition));
   pending.reset();
-  if (!frame.has_value()) {
+  if(!frame.has_value()) {
     return std::unexpected{frame.error()};
   }
   held_frame = std::move(frame.value());
-  if (busy_set) {
+  if(busy_set) {
     progress.not_busy();
     busy_set = false;
   }
@@ -411,26 +413,26 @@ Result<void> RsaDevice::finish_pending(Progress &progress) {
 // The status values of the stopped device (the three status Gets, the receiver, its position and corrections, the
 // reference time and the power status), polled every status_every and reported when one differs.
 Result<void> RsaDevice::poll_status(Sink &sink) {
-  if (clock.now() - last_poll < status_every) {
+  if(clock.now() - last_poll < status_every) {
     return {};
   }
   Values before;
-  for (Parameter const &parameter : built_schema.parameters) {
-    if ((groups_of(parameter.id) & poll_groups) != 0) {
+  for(Parameter const &parameter : built_schema.parameters) {
+    if((groups_of(parameter.id) & poll_groups) != 0) {
       before.emplace_back(parameter.id, value_of(parameter.id));
     }
   }
-  if (auto const refreshed = refresh(poll_groups); !refreshed.has_value()) {
+  if(auto const refreshed = refresh(poll_groups); !refreshed.has_value()) {
     return std::unexpected{refreshed.error()};
   }
   last_poll = clock.now();
   Values changed;
-  for (auto const &[id, old_value] : before) {
-    if (Value now = value_of(id); !values_equal(old_value, now)) {
+  for(auto const &[id, old_value] : before) {
+    if(Value now = value_of(id); !values_equal(old_value, now)) {
       changed.emplace_back(id, std::move(now));
     }
   }
-  if (!changed.empty()) {
+  if(!changed.empty()) {
     sink.changed(std::move(changed), settings_sequence);
   }
   return {};
@@ -438,14 +440,14 @@ Result<void> RsaDevice::poll_status(Sink &sink) {
 
 // Ends what the device is doing before a vendor call that needs it idle: the IQ stream, then the run and its pending acquisition.
 Result<void> RsaDevice::stop_run() {
-  if (streaming) {
-    if (auto const checked = check("IQSTREAM_Stop", api.IQSTREAM_Stop()); !checked.has_value()) {
+  if(streaming) {
+    if(auto const checked = check("IQSTREAM_Stop", api.IQSTREAM_Stop()); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
     streaming = false;
   }
-  if (pending.has_value() || running) {
-    if (auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
+  if(pending.has_value() || running) {
+    if(auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
     running = false;
@@ -462,26 +464,26 @@ Result<void> RsaDevice::stop_run() {
  * @return nothing, or the Error of the first failing vendor call
  */
 Result<void> RsaDevice::start_stream() {
-  if (spectrum_enabled || !spectrum_set) {
-    if (auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(false)); !checked.has_value()) {
+  if(spectrum_enabled || !spectrum_set) {
+    if(auto const checked = check("SPECTRUM_SetEnable", api.SPECTRUM_SetEnable(false)); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
     spectrum_enabled = false;
     spectrum_set = true;
   }
-  if (!running) {
-    if (auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
+  if(!running) {
+    if(auto const checked = check("DEVICE_Run", api.DEVICE_Run()); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
     running = true;
   }
-  if (!streaming) {
-    if (auto const checked = check("IQSTREAM_SetOutputConfiguration", api.IQSTREAM_SetOutputConfiguration(v::IQSOD_CLIENT, v::IQSODT_SINGLE));
-        !checked.has_value()) {
+  if(!streaming) {
+    if(auto const checked = check("IQSTREAM_SetOutputConfiguration", api.IQSTREAM_SetOutputConfiguration(v::IQSOD_CLIENT, v::IQSODT_SINGLE));
+       !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
     api.IQSTREAM_ClearAcqStatus();
-    if (auto const checked = check("IQSTREAM_Start", api.IQSTREAM_Start()); !checked.has_value()) {
+    if(auto const checked = check("IQSTREAM_Start", api.IQSTREAM_Start()); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
     streaming = true;
@@ -495,10 +497,10 @@ Result<void> RsaDevice::start_stream() {
  * @return nothing, or the Error of IQSTREAM_Stop
  */
 Result<void> RsaDevice::stop_stream() {
-  if (!streaming) {
+  if(!streaming) {
     return {};
   }
-  if (auto const checked = check("IQSTREAM_Stop", api.IQSTREAM_Stop()); !checked.has_value()) {
+  if(auto const checked = check("IQSTREAM_Stop", api.IQSTREAM_Stop()); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
   streaming = false;
@@ -514,10 +516,10 @@ Result<void> RsaDevice::stop_stream() {
  * @return nothing, or the cancellation of a close, or the Error of IQSTREAM_Stop
  */
 Result<void> RsaDevice::finish_stream(StopReason stop) {
-  if (stop == StopReason::close) {
+  if(stop == StopReason::close) {
     return std::unexpected{Error{.code = Code::cancelled, .message = "closed during the IQ stream", .id = {}}};
   }
-  if (stop == StopReason::idle) {
+  if(stop == StopReason::idle) {
     return stop_stream();
   }
   return {};
@@ -532,14 +534,14 @@ Result<void> RsaDevice::finish_stream(StopReason stop) {
  * @return nothing when a pause or idle ended the run, the cancellation on close, or the Error of the failing vendor call
  */
 Result<void> RsaDevice::acquire_stream(Sink &sink) {
-  if (StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
+  if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
     return finish_stream(stop);
   }
-  if (auto const started = start_stream(); !started.has_value()) {
+  if(auto const started = start_stream(); !started.has_value()) {
     return std::unexpected{started.error()};
   }
   int block = 0;
-  if (auto const checked = check("IQSTREAM_GetIQDataBufferSize", api.IQSTREAM_GetIQDataBufferSize(&block)); !checked.has_value()) {
+  if(auto const checked = check("IQSTREAM_GetIQDataBufferSize", api.IQSTREAM_GetIQDataBufferSize(&block)); !checked.has_value()) {
     return std::unexpected{checked.error()};
   }
   std::vector<float> samples(2 * static_cast<std::size_t>(block));
@@ -547,16 +549,16 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
   Values const provenance = provenance_now();
   double const rate = read_back.stream_rate_hz;
   auto last_block = clock.now();
-  for (;;) {
-    if (StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
+  for(;;) {
+    if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
       return finish_stream(stop);
     }
     bool ready = false;
-    if (auto const checked = check("IQSTREAM_WaitForIQDataReady", api.IQSTREAM_WaitForIQDataReady(acquire_slice_ms, &ready)); !checked.has_value()) {
+    if(auto const checked = check("IQSTREAM_WaitForIQDataReady", api.IQSTREAM_WaitForIQDataReady(acquire_slice_ms, &ready)); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
-    if (!ready) {
-      if (clock.now() - last_block >= acquire_timeout) {
+    if(!ready) {
+      if(clock.now() - last_block >= acquire_timeout) {
         return std::unexpected{Error{.code = Code::timeout, .message = "the IQ stream delivered no block within 10 minutes", .id = {}}};
       }
       continue;
@@ -564,10 +566,10 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     last_block = clock.now();
     int length = 0;
     v::IQSTRMIQINFO info{};
-    if (auto const checked = check("IQSTREAM_GetIQData", api.IQSTREAM_GetIQData(samples.data(), &length, &info)); !checked.has_value()) {
+    if(auto const checked = check("IQSTREAM_GetIQData", api.IQSTREAM_GetIQData(samples.data(), &length, &info)); !checked.has_value()) {
       return std::unexpected{checked.error()};
     }
-    if (!stream_origin_set || stream_origin_sequence != sequence) {
+    if(!stream_origin_set || stream_origin_sequence != sequence) {
       stream_origin_ticks = info.timestamp;
       stream_origin_sequence = sequence;
       stream_origin_set = true;
@@ -583,7 +585,7 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     frame.time = std::chrono::system_clock::now();
     frame.time_start = frame.time - std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(duration));
     std::vector<std::complex<float>> data(count);
-    std::memcpy(data.data(), samples.data(), count * sizeof(std::complex<float>));
+    std::memcpy(static_cast<void *>(data.data()), samples.data(), count * sizeof(std::complex<float>));
     frame.channels.push_back(Channel{.id = "rx[1]", .unit = "V", .data = std::move(data)});
     frame.provenance = provenance;
     frame.info.emplace_back("acq_status", Value{static_cast<std::int64_t>(status)});
@@ -598,43 +600,43 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
 }
 
 Result<void> RsaDevice::acquire(Sink &sink) {
-  if (iq_mode) {
+  if(iq_mode) {
     return acquire_stream(sink);
   }
-  for (;;) {
-    if (held_frame.has_value()) {
+  for(;;) {
+    if(held_frame.has_value()) {
       sink.frame(std::move(held_frame.value()));
       held_frame.reset();
       report_acquisition_flags(sink);
     }
-    if (!pending.has_value()) {
-      if (sink.stop_requested() != StopReason::none) {
+    if(!pending.has_value()) {
+      if(sink.stop_requested() != StopReason::none) {
         return {};
       }
-      if (!continuous && !armed) {
+      if(!continuous && !armed) {
         return poll_status(sink);
       }
     }
-    if (auto const started = start_measurement(); !started.has_value()) {
+    if(auto const started = start_measurement(); !started.has_value()) {
       return std::unexpected{started.error()};
     }
-    if (auto const armed_pending = arm_acquisition(); !armed_pending.has_value()) {
+    if(auto const armed_pending = arm_acquisition(); !armed_pending.has_value()) {
       return std::unexpected{armed_pending.error()};
     }
     auto const waited = wait_ready(sink, true);
-    if (!waited.has_value()) {
+    if(!waited.has_value()) {
       return std::unexpected{waited.error()};
     }
-    if (waited.value() == Wait::stopped) {
+    if(waited.value() == Wait::stopped) {
       return {};
     }
-    if (waited.value() == Wait::waiting_for_trigger) {
+    if(waited.value() == Wait::waiting_for_trigger) {
       return poll_status(sink); // responsive while it waits: no frame, the status values that are due
     }
-    if (pending.has_value()) { // the ready wait ended the acquisition this loop armed or found pending
+    if(pending.has_value()) { // the ready wait ended the acquisition this loop armed or found pending
       auto frame = take_trace(std::move(pending.value()));
       pending.reset();
-      if (!frame.has_value()) {
+      if(!frame.has_value()) {
         return std::unexpected{frame.error()};
       }
       sink.frame(std::move(frame.value()));
@@ -646,32 +648,32 @@ Result<void> RsaDevice::acquire(Sink &sink) {
 // The align action: the acquisition ends first as a write ends it, the library aligns while the device is deaf, and the
 // status values are read again so status.alignment_needed follows.
 Result<Values> RsaDevice::align(Progress &progress) {
-  if (auto const stopped = stop_run(); !stopped.has_value()) {
+  if(auto const stopped = stop_run(); !stopped.has_value()) {
     return std::unexpected{stopped.error()};
   }
   progress.busy_until(clock.now() + align_busy, "aligning the analyzer");
   auto const aligned = check("ALIGN_RunAlignment", api.ALIGN_RunAlignment());
   progress.not_busy();
-  if (!aligned.has_value()) {
+  if(!aligned.has_value()) {
     return std::unexpected{aligned.error()};
   }
-  if (auto const refreshed = refresh(status_groups); !refreshed.has_value()) {
+  if(auto const refreshed = refresh(status_groups); !refreshed.has_value()) {
     return std::unexpected{refreshed.error()};
   }
   return Values{};
 }
 
 Result<Values> RsaDevice::run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) {
-  if (action == "align") {
+  if(action == "align") {
     return align(progress);
   }
-  if (action != "single_sweep" || iq_mode) {
+  if(action != "single_sweep" || iq_mode) {
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "rsa: unknown action " + action, .id = action}};
   }
-  if (continuous) {
+  if(continuous) {
     return Values{};
   }
-  if (auto const finished = finish_pending(progress); !finished.has_value()) {
+  if(auto const finished = finish_pending(progress); !finished.has_value()) {
     return std::unexpected{finished.error()};
   }
   armed = true;

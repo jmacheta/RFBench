@@ -31,26 +31,26 @@ using std::views::iota;
 using SteadyTime = std::chrono::steady_clock::time_point;
 using WallTime = std::chrono::system_clock::time_point;
 
-constexpr std::string_view prompt = "ch> ";                  // the shell prompt after every reply
-constexpr auto slice = std::chrono::milliseconds(50);        // the longest wait without a stop check
-constexpr auto scan_wait = std::chrono::minutes(10);         // the longest wait for a scan's output
-constexpr double display_divisions = 10;                     // the screen's vertical divisions; the display range is the scale times this
-constexpr double max_attenuation_db = 31.0;                  // the attenuate command's highest step
-constexpr double min_sweep_time_s = 0.003;                   // the sweeptime command's lowest value
-constexpr double max_sweep_time_s = 60.0;                    // the sweeptime command's highest value
-constexpr double min_display_range_db = 5.0;                 // the display.range parameter's lowest value
-constexpr double max_display_range_db = 200.0;               // the display.range parameter's highest value
-constexpr double min_ext_gain_db = -100.0;                   // the ext_gain parameter's lowest value
-constexpr double max_ext_gain_db = 100.0;                    // the ext_gain parameter's highest value
-constexpr double min_modulation_hz = 100.0;                  // the modulation command's lowest frequency
-constexpr double max_modulation_hz = 6000.0;                 // the modulation command's highest frequency
-constexpr double max_depth_percent = 100.0;                  // the AM depth's highest value
-constexpr double min_deviation_hz = 100.0;                   // the deviation's step on the device
-constexpr double max_deviation_hz = 100e3;                   // the plugin's bound; the firmware documents none
-constexpr double max_level_change_db = 90.0;                 // the levelchange command's widest delta
+constexpr std::string_view prompt = "ch> ";           // the shell prompt after every reply
+constexpr auto slice = std::chrono::milliseconds(50); // the longest wait without a stop check
+constexpr auto scan_wait = std::chrono::minutes(10);  // the longest wait for a scan's output
+constexpr double display_divisions = 10;              // the screen's vertical divisions; the display range is the scale times this
+constexpr double max_attenuation_db = 31.0;           // the attenuate command's highest step
+constexpr double min_sweep_time_s = 0.003;            // the sweeptime command's lowest value
+constexpr double max_sweep_time_s = 60.0;             // the sweeptime command's highest value
+constexpr double min_display_range_db = 5.0;          // the display.range parameter's lowest value
+constexpr double max_display_range_db = 200.0;        // the display.range parameter's highest value
+constexpr double min_ext_gain_db = -100.0;            // the ext_gain parameter's lowest value
+constexpr double max_ext_gain_db = 100.0;             // the ext_gain parameter's highest value
+constexpr double min_modulation_hz = 100.0;           // the modulation command's lowest frequency
+constexpr double max_modulation_hz = 6000.0;          // the modulation command's highest frequency
+constexpr double max_depth_percent = 100.0;           // the AM depth's highest value
+constexpr double min_deviation_hz = 100.0;            // the deviation's step on the device
+constexpr double max_deviation_hz = 100e3;            // the plugin's bound; the firmware documents none
+constexpr double max_level_change_db = 90.0;          // the levelchange command's widest delta
 
-constexpr double min_channel_width_hz = 100.0;               // the narrowest channel offered
-constexpr double default_channel_width_hz = 200e3;           // the channel width before a write
+constexpr double min_channel_width_hz = 100.0;     // the narrowest channel offered
+constexpr double default_channel_width_hz = 200e3; // the channel width before a write
 
 // The words the firmware takes: the modulations of the Ultra and of the Basic, and the calibration output's frequencies in MHz.
 inline constexpr std::array<std::string_view, 3> ultra_modulations = {"off", "am", "fm"};
@@ -58,8 +58,7 @@ inline constexpr std::array<std::string_view, 4> basic_modulations = {"off", "am
 inline constexpr std::array<std::string_view, 8> calibration_outputs = {"off", "30", "15", "10", "4", "3", "2", "1"};
 
 // The `calc 1` modes the firmware offers: the plugin sends and accepts these, and reads them back.
-inline constexpr std::array<std::string_view, 10> calc_modes = {"off", "minh", "maxh", "maxd",
-                                                                "aver4", "aver16", "aver", "quasi", "log", "lin"};
+inline constexpr std::array<std::string_view, 10> calc_modes = {"off", "minh", "maxh", "maxd", "aver4", "aver16", "aver", "quasi", "log", "lin"};
 
 // The plugin's view of the models; the identity fixes the ranges and the RBW ladder.
 enum class Model { ultra_zs407, ultra_other, basic };
@@ -69,7 +68,7 @@ struct ModelInfo {
   double f_max_hz = 0;
   std::int64_t max_points = 0;
   std::vector<double> rbw_allowed_khz; // the plugin's allowed list; the device rounds other values
-  double generator_f_max_hz = 0; // the low output's highest frequency, where its level is specified
+  double generator_f_max_hz = 0;       // the low output's highest frequency, where its level is specified
   double generator_level_min_dbm = 0;
   double generator_level_max_dbm = 0;
   double max_input_dbm = 0; // the absolute maximum input level at 0 dB internal attenuation
@@ -104,16 +103,34 @@ constexpr std::array<double, 9> ultra_rbw_ladder_khz = {0.2, 1, 3, 10, 30, 100, 
 constexpr std::array<double, 6> basic_rbw_ladder_khz = {3, 10, 30, 100, 300, 600};
 
 inline ModelInfo model_info(Model model) {
-  switch (model) {
+  switch(model) {
   case Model::ultra_zs407:
-    return {0, zs407_max_hz, ultra_points, {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()}, generator_zs407_max_hz,
-            generator_level_min_dbm, generator_level_max_dbm, ultra_max_input_dbm};
+    return {0,
+            zs407_max_hz,
+            ultra_points,
+            {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()},
+            generator_zs407_max_hz,
+            generator_level_min_dbm,
+            generator_level_max_dbm,
+            ultra_max_input_dbm};
   case Model::ultra_other:
-    return {0, ultra_max_hz, ultra_points, {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()}, generator_ultra_other_max_hz,
-            generator_level_min_dbm, generator_level_max_dbm, ultra_max_input_dbm};
+    return {0,
+            ultra_max_hz,
+            ultra_points,
+            {ultra_rbw_ladder_khz.begin(), ultra_rbw_ladder_khz.end()},
+            generator_ultra_other_max_hz,
+            generator_level_min_dbm,
+            generator_level_max_dbm,
+            ultra_max_input_dbm};
   case Model::basic:
-    return {basic_min_hz, basic_max_hz, basic_points, {basic_rbw_ladder_khz.begin(), basic_rbw_ladder_khz.end()},
-            generator_basic_max_hz, generator_basic_level_min_dbm, generator_basic_level_max_dbm, basic_max_input_dbm};
+    return {basic_min_hz,
+            basic_max_hz,
+            basic_points,
+            {basic_rbw_ladder_khz.begin(), basic_rbw_ladder_khz.end()},
+            generator_basic_max_hz,
+            generator_basic_level_min_dbm,
+            generator_basic_level_max_dbm,
+            basic_max_input_dbm};
   }
   return {};
 }
@@ -145,10 +162,10 @@ inline device::Error device_error(std::string message, device::Id id = {}) {
 
 // The value as a number: an integer counts for a real parameter.
 inline std::optional<double> parse_scalar_real(device::Value const &value) {
-  if (auto const *number = std::get_if<double>(&value); number != nullptr) {
+  if(auto const *number = std::get_if<double>(&value); number != nullptr) {
     return *number;
   }
-  if (auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
+  if(auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
     return static_cast<double>(*integer);
   }
   return std::nullopt;
@@ -162,8 +179,8 @@ inline std::optional<double> parse_scalar_real(device::Value const &value) {
 // `{ … }` block when the prompt arrives; an interrupted scan stays so a later call or acquire finishes it.
 struct Scan {
   bool active = false;
-  std::uint64_t sequence = 1;  // the settings sequence when the scan was sent
-  double start_hz = 0;         // the window the scan was told to sweep
+  std::uint64_t sequence = 1; // the settings sequence when the scan was sent
+  double start_hz = 0;        // the window the scan was told to sweep
   double stop_hz = 0;
   double sweep_time_s = 0; // the sweep time the scan was told to take; the x axis of a zero-span frame
   std::int64_t points = 0;
@@ -173,10 +190,10 @@ struct Scan {
   SteadyTime announced_end{}; // the end the plugin announced, or the overdue threshold before the first announcement
   double wait_s = 0;          // max(estimate, 2 s), grown by 50 % each time the scan runs past it
   WallTime wall_start{};
-  device::Values provenance;  // the shapes_data values when the scan was sent
-  std::string command;        // the line sent, which the reply echoes
-  std::string raw;            // the block's bytes read so far
-  std::vector<float> levels;  // the parsed levels, one per point
+  device::Values provenance; // the shapes_data values when the scan was sent
+  std::string command;       // the line sent, which the reply echoes
+  std::string raw;           // the block's bytes read so far
+  std::vector<float> levels; // the parsed levels, one per point
 };
 
 // The duration of the last finished scan; the estimate for the same settings sequence is it plus 20 %.
@@ -188,14 +205,14 @@ struct TimedScan {
 // The window a write's start/stop/center/span entries end with: the candidate applied in request order, the entries
 // whose value left the model range and why the entries can be rejected.
 struct WindowPlan {
-  std::vector<std::size_t> indices;  // the window entry indices, in request order
-  std::vector<std::size_t> clamped;  // the entries whose written or derived value left the model range
+  std::vector<std::size_t> indices; // the window entry indices, in request order
+  std::vector<std::size_t> clamped; // the entries whose written or derived value left the model range
   double start_hz = 0;
   double stop_hz = 0;
-  bool coerced = false;   // an entry collapsed the window onto the written edge
+  bool coerced = false;    // an entry collapsed the window onto the written edge
   bool valid_types = true; // every entry holds a number
-  bool nonfinite = false; // a non-finite edge rejects the window; it must not reach format_hz
-  bool rejected = false;  // a negative span leaves no edge to keep
+  bool nonfinite = false;  // a non-finite edge rejects the window; it must not reach format_hz
+  bool rejected = false;   // a negative span leaves no edge to keep
 };
 
 // The entries of a write whose window cannot be applied stay rejected with the reason; window.cpp.
@@ -213,7 +230,7 @@ struct WriteState {
   bool read_back_trace = false;
   bool read_back_ext_gain = false; // an ext_gain write reads the value back: the device reports it
   bool read_back_calc = false;     // a trace[1].mode write reads the mode back: the device reports it
-  bool schema_changed = false; // a mode write changed the schema
+  bool schema_changed = false;     // a mode write changed the schema
 };
 
 // One open tinySA. Every method runs on the caller's one thread; no locks inside.
@@ -225,15 +242,14 @@ public:
   // at_least lengthens the reply's time limit for a command the device answers after a sweep.
   device::Result<std::string> ask(std::string_view command, device::Progress &progress, std::chrono::milliseconds at_least = {});
   device::Result<void> sync_input(device::Progress &progress);
-  [[nodiscard]] static device::Result<std::unique_ptr<device::Device>>
-  open_device(std::unique_ptr<transport::Stream> stream, device::Host &host, device::Progress &progress);
+  [[nodiscard]] static device::Result<std::unique_ptr<device::Device>> open_device(std::unique_ptr<transport::Stream> stream, device::Host &host,
+                                                                                   device::Progress &progress);
 
   device::Schema schema() override { return current_schema; }
   using device::Device::read;
-  device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override;
+  device::Result<device::Values> read(std::span<device::Id const> ids, device::Progress &progress) override;
   device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
-  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,
-                                     device::Progress &progress) override;
+  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments, device::Progress &progress) override;
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
@@ -260,7 +276,7 @@ private:
   // The model's table, with the generator's level range as the device printed it.
   [[nodiscard]] ModelInfo info() const {
     ModelInfo table = model_info(model);
-    if (level_range_dbm.has_value()) {
+    if(level_range_dbm.has_value()) {
       std::tie(table.generator_level_min_dbm, table.generator_level_max_dbm) = *level_range_dbm;
     }
     return table;
@@ -275,23 +291,19 @@ private:
   device::Result<void> refresh_for_read(device::Id const &id, device::Progress &progress, bool &trace_refreshed);
 
   // A generator number: clamped to [min, max], rounded when integral, sent after the command; the plugin's copy answers.
-  device::Result<device::WriteResult> write_generator_number(device::Id const &id, std::string_view command, double min,
-                                                             double max, bool integral, device::Value const &value,
-                                                             std::optional<double> &copy, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_generator_sweep(device::Id const &id, device::Value const &value,
-                                                            std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_calibration_output(device::Value const &value, std::size_t index,
-                                                               WriteState &state);
-  device::Result<device::WriteResult> apply_generator_entry(device::Id const &id, device::Value const &value,
-                                                            std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_generator_number(device::Id const &id, std::string_view command, double min, double max, bool integral,
+                                                             device::Value const &value, std::optional<double> &copy, std::size_t index,
+                                                             WriteState &state);
+  device::Result<device::WriteResult> write_generator_sweep(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_calibration_output(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> apply_generator_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   // Channel power: the device's own measurement, over its own window of three channels around the window's middle.
   [[nodiscard]] std::string measure_command() const;
   device::Result<device::WriteResult> write_measurement(device::Value const &value, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_channel_width(device::Value const &value, std::size_t index, WriteState &state);
   device::Result<void> refresh_channel_power(device::Progress &);
   // The write of one non-window entry, dispatched by its id; an error ends the whole write.
-  device::Result<device::WriteResult> apply_entry(device::Id const &id, device::Value const &value, std::size_t index,
-                                                  WriteState &state);
+  device::Result<device::WriteResult> apply_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_points(device::Value const &value);
   device::Result<device::WriteResult> write_rbw(device::Value const &value, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_rbw_auto(device::Value const &value, std::size_t index, WriteState &state);
@@ -306,9 +318,9 @@ private:
   device::Result<device::WriteResult> write_trace_mode(device::Value const &value, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_trigger_level(device::Value const &value, std::size_t index, WriteState &state);
   // A word-taking setting the device accepts silently and reports none of it: the plugin's copy answers.
-  device::Result<device::WriteResult> write_word_choice(device::Id const &id, std::string_view command,
-                                                        std::span<std::string_view const> allowed, device::Value const &value,
-                                                        std::optional<std::string> &copy, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_word_choice(device::Id const &id, std::string_view command, std::span<std::string_view const> allowed,
+                                                        device::Value const &value, std::optional<std::string> &copy, std::size_t index,
+                                                        WriteState &state);
   device::Result<device::WriteResult> write_continuous(device::Value const &value);
   device::Result<device::WriteResult> write_mode(device::Value const &value, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_generator_output(device::Value const &value, std::size_t index, WriteState &state);
@@ -345,28 +357,28 @@ private:
   double stop_hz = 0;
   std::int64_t points = ultra_points;
   double rbw_hz = 0;
-  std::optional<bool> rbw_auto;            // no value until a write: the device does not report the auto state
+  std::optional<bool> rbw_auto; // no value until a write: the device does not report the auto state
   double attenuation_db = 0;
-  std::optional<bool> attenuation_auto;    // no value until a write: the device does not report the auto state
+  std::optional<bool> attenuation_auto; // no value until a write: the device does not report the auto state
   double sweep_time_s = 0;
-  double ref_level_dbm = 0;    // the top of the screen, read from `trace`
-  double scale_db_per_div = 0; // the vertical scale, read from `trace`; the display range is it times display_divisions
-  std::optional<bool> lna;                 // no value until a write: the device does not report its state
-  std::optional<std::string> spur_removal; // no value until a write: the device does not report its state
-  std::optional<double> ext_gain_db;      // no value until the first read of the id or a write: the open reads neither
-  std::optional<std::string> lna2;         // no value until a write: the device does not report its state
-  std::optional<std::string> agc;          // no value until a write
-  std::optional<std::string> avoid;        // no value until a write
-  std::optional<std::string> ultra;        // no value until a write
-  std::optional<std::string> calc_mode;    // no value until the first read of the id or a write
-  std::optional<std::string> trigger_mode; // no value until a write: the device does not report its state
-  std::optional<double> trigger_level_dbm; // no value until a write
-  std::optional<std::string> mode;         // no value until the plugin knows it: the device prints no mode
+  double ref_level_dbm = 0;                     // the top of the screen, read from `trace`
+  double scale_db_per_div = 0;                  // the vertical scale, read from `trace`; the display range is it times display_divisions
+  std::optional<bool> lna;                      // no value until a write: the device does not report its state
+  std::optional<std::string> spur_removal;      // no value until a write: the device does not report its state
+  std::optional<double> ext_gain_db;            // no value until the first read of the id or a write: the open reads neither
+  std::optional<std::string> lna2;              // no value until a write: the device does not report its state
+  std::optional<std::string> agc;               // no value until a write
+  std::optional<std::string> avoid;             // no value until a write
+  std::optional<std::string> ultra;             // no value until a write
+  std::optional<std::string> calc_mode;         // no value until the first read of the id or a write
+  std::optional<std::string> trigger_mode;      // no value until a write: the device does not report its state
+  std::optional<double> trigger_level_dbm;      // no value until a write
+  std::optional<std::string> mode;              // no value until the plugin knows it: the device prints no mode
   std::optional<double> generator_frequency_hz; // the generator's values the plugin writes; the device reports none
   std::optional<double> generator_level_dbm;
   bool generator_output = false;
   std::optional<std::pair<double, double>> level_range_dbm; // from the usage of `level`, which only the generator mode prints
-  std::optional<std::string> modulation; // no value until a write, as the other generator settings below
+  std::optional<std::string> modulation;                    // no value until a write, as the other generator settings below
   std::optional<double> modulation_hz;
   std::optional<double> modulation_depth;
   std::optional<double> modulation_deviation_hz;
@@ -374,7 +386,7 @@ private:
   std::optional<double> sweep_start_hz; // the generator's sweep window as the device reports it after a write
   std::optional<double> sweep_stop_hz;
   std::optional<std::string> calibration_output; // no value until a write: unknown, not off
-  std::optional<std::string> measurement; // no value until a write: the device does not report it
+  std::optional<std::string> measurement;        // no value until a write: the device does not report it
   double channel_width_hz = default_channel_width_hz;
   std::optional<std::array<double, 3>> channel_power_dbm; // lower, main and upper channel, as the last read got them
   [[nodiscard]] bool measuring() const { return measurement.has_value() && *measurement == "channel_power"; }

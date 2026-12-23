@@ -10,22 +10,22 @@ constexpr std::string_view hex_digits = "0123456789ABCDEF";
 
 // Decodes %XX escapes; nullopt when a % does not start a complete hex escape.
 std::optional<std::string> percent_decode(std::string_view text) {
-  if (text.find('%') == std::string_view::npos) {
+  if(text.find('%') == std::string_view::npos) {
     return std::string(text);
   }
   std::string out;
   out.reserve(text.size());
-  for (std::size_t i = 0; i < text.size(); ++i) {
-    if (text[i] != '%') {
+  for(std::size_t i = 0; i < text.size(); ++i) {
+    if(text[i] != '%') {
       out += text[i];
       continue;
     }
-    if (i + 2 >= text.size()) {
+    if(i + 2 >= text.size()) {
       return std::nullopt;
     }
     auto const high = hex_digits.find(static_cast<char>(std::toupper(static_cast<unsigned char>(text[i + 1]))));
     auto const low = hex_digits.find(static_cast<char>(std::toupper(static_cast<unsigned char>(text[i + 2]))));
-    if (high == std::string_view::npos || low == std::string_view::npos) {
+    if(high == std::string_view::npos || low == std::string_view::npos) {
       return std::nullopt;
     }
     out += static_cast<char>((high * 16) + low);
@@ -34,15 +34,13 @@ std::optional<std::string> percent_decode(std::string_view text) {
   return out;
 }
 
-Error invalid(std::string message) {
-  return Error{.code = Code::invalid_argument, .message = std::move(message), .id = ""};
-}
+Error invalid(std::string message) { return Error{.code = Code::invalid_argument, .message = std::move(message), .id = ""}; }
 
 } // namespace
 
 Result<Address> parse_address(std::string_view address) {
   auto const colon = address.find(':');
-  if (colon == std::string_view::npos || colon == 0) {
+  if(colon == std::string_view::npos || colon == 0) {
     return std::unexpected(invalid("an address is <plugin>:<locator>[?<key>=<value>[&...]]: " + std::string(address)));
   }
   Address parsed;
@@ -50,35 +48,35 @@ Result<Address> parse_address(std::string_view address) {
   std::string_view rest = address.substr(colon + 1);
   std::string_view options;
   bool has_query = false;
-  if (auto const question = rest.find('?'); question != std::string_view::npos) {
+  if(auto const question = rest.find('?'); question != std::string_view::npos) {
     has_query = true;
     options = rest.substr(question + 1);
     rest = rest.substr(0, question);
   }
-  if (rest.empty() || (has_query && options.empty())) {
+  if(rest.empty() || (has_query && options.empty())) {
     return std::unexpected(invalid("an address is <plugin>:<locator>[?<key>=<value>[&...]]: " + std::string(address)));
   }
   auto const locator = percent_decode(rest);
-  if (!locator) {
+  if(!locator) {
     return std::unexpected(invalid("the locator holds a malformed percent escape: " + std::string(address)));
   }
   parsed.locator = *locator;
-  if (!options.empty()) { // a '?' with no options was refused above; without a '?' there is simply nothing to parse
-    for (;;) { // one pass per segment; an empty segment (double or trailing '&') is refused
+  if(!options.empty()) { // a '?' with no options was refused above; without a '?' there is simply nothing to parse
+    for(;;) {            // one pass per segment; an empty segment (double or trailing '&') is refused
       auto const ampersand = options.find('&');
       auto const option = options.substr(0, ampersand);
       auto const equals = option.find('=');
-      if (option.empty() || equals == std::string_view::npos || equals == 0) {
+      if(option.empty() || equals == std::string_view::npos || equals == 0) {
         return std::unexpected(invalid("an option is <key>=<value>: " + std::string(option)));
       }
       // The address encodes the locator and the values; decoding the key as well is a harmless superset.
       auto const key = percent_decode(option.substr(0, equals));
       auto const value = percent_decode(option.substr(equals + 1));
-      if (!key || !value) {
+      if(!key || !value) {
         return std::unexpected(invalid("the option holds a malformed percent escape: " + std::string(option)));
       }
       parsed.options[*key] = *value;
-      if (ampersand == std::string_view::npos) {
+      if(ampersand == std::string_view::npos) {
         break;
       }
       options = options.substr(ampersand + 1);
@@ -89,7 +87,7 @@ Result<Address> parse_address(std::string_view address) {
 
 Error to_device_error(transport::Error const &error) {
   auto const code = [&error] {
-    switch (error.status) {
+    switch(error.status) {
     case transport::Status::timeout:
       return Code::timeout;
     case transport::Status::disconnected:

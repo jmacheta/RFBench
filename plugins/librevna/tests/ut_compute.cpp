@@ -20,15 +20,15 @@ using fake_detail::put;
 
 // A crafted VNADatapoint payload: the head, then the three arrays of equal length (FW Protocol.hpp:48).
 std::vector<std::uint8_t> datapoint_payload(std::int64_t frequency, std::int16_t cdbm, std::uint16_t point,
-                                             std::vector<std::complex<float>> const &values, std::vector<std::uint8_t> const &descrs) {
+                                            std::vector<std::complex<float>> const &values, std::vector<std::uint8_t> const &descrs) {
   std::vector<std::uint8_t> payload;
   put<std::int64_t>(payload, frequency);
   put<std::int16_t>(payload, cdbm);
   put<std::uint16_t>(payload, point);
-  for (auto const &value : values) {
+  for(auto const &value : values) {
     put<float>(payload, value.real());
   }
-  for (auto const &value : values) {
+  for(auto const &value : values) {
     put<float>(payload, value.imag());
   }
   payload.insert(payload.end(), descrs.begin(), descrs.end());
@@ -44,32 +44,30 @@ TEST(LibreVna, ASParametersComeOutOfTheReceiverValuesAsTheGuiComputesThem) {
   // The forward layout of hardware 1: one stage, the port 1, port 2 and reference value, the reference carrying all
   // the port bits (0x13, FW VNA.cpp:377). Hand-computed: S11 = P1/REF, S21 = P2/REF, exactly as the GUI assembles them
   // (GUI librevnadriver.cpp:764).
-  auto const forward = datapoint_payload(450000000, -3000, 3,
-                                         {{0.5F, 0.1F}, {0.25F, -0.2F}, {2.0F, 0.0F}},
-                                         {descr_of(0, 0x01), descr_of(0, 0x02), descr_of(0, 0x13)});
+  auto const forward =
+      datapoint_payload(450000000, -3000, 3, {{0.5F, 0.1F}, {0.25F, -0.2F}, {2.0F, 0.0F}}, {descr_of(0, 0x01), descr_of(0, 0x02), descr_of(0, 0x13)});
   auto const forward_point = parse_vna_datapoint(forward);
   ASSERT_TRUE(forward_point.has_value());
   auto const forward_values = sparameters_of(forward_point.value(), excited_ports("forward"));
   ASSERT_EQ(forward_values.size(), 2U);
-  EXPECT_DOUBLE_EQ(forward_values.at(0).real(), 0.25); // 0.5 / 2
+  EXPECT_DOUBLE_EQ(forward_values.at(0).real(), 0.25);                       // 0.5 / 2
   EXPECT_DOUBLE_EQ(forward_values.at(0).imag(), static_cast<double>(0.05F)); // 0.1 / 2, the receiver values are float
   EXPECT_DOUBLE_EQ(forward_values.at(1).real(), 0.125);
   EXPECT_DOUBLE_EQ(forward_values.at(1).imag(), static_cast<double>(-0.1F));
 
   // The full layout: two stages, port 1 in stage 0 and port 2 in stage 1 (GUI librevnadriver.cpp:490); each stage
   // carries its own reference, so S12 and S22 come out of stage 1.
-  auto const full = datapoint_payload(450000000, -3000, 3,
-                                      {{0.5F, 0.0F}, {0.25F, 0.0F}, {2.0F, 0.0F}, {0.125F, 0.0F}, {0.5F, 0.0F}, {4.0F, 0.0F}},
-                                      {descr_of(0, 0x01), descr_of(0, 0x02), descr_of(0, 0x13),
-                                       descr_of(1, 0x01), descr_of(1, 0x02), descr_of(1, 0x13)});
+  auto const full =
+      datapoint_payload(450000000, -3000, 3, {{0.5F, 0.0F}, {0.25F, 0.0F}, {2.0F, 0.0F}, {0.125F, 0.0F}, {0.5F, 0.0F}, {4.0F, 0.0F}},
+                        {descr_of(0, 0x01), descr_of(0, 0x02), descr_of(0, 0x13), descr_of(1, 0x01), descr_of(1, 0x02), descr_of(1, 0x13)});
   auto const full_point = parse_vna_datapoint(full);
   ASSERT_TRUE(full_point.has_value());
   auto const full_values = sparameters_of(full_point.value(), excited_ports("full"));
   ASSERT_EQ(full_values.size(), 4U);
-  EXPECT_DOUBLE_EQ(full_values.at(0).real(), 0.25); // S11: stage 0
-  EXPECT_DOUBLE_EQ(full_values.at(1).real(), 0.125); // S21: stage 0
+  EXPECT_DOUBLE_EQ(full_values.at(0).real(), 0.25);    // S11: stage 0
+  EXPECT_DOUBLE_EQ(full_values.at(1).real(), 0.125);   // S21: stage 0
   EXPECT_DOUBLE_EQ(full_values.at(2).real(), 0.03125); // S12: stage 1, 0.125 / 4
-  EXPECT_DOUBLE_EQ(full_values.at(3).real(), 0.125); // S22: stage 1, 0.5 / 4
+  EXPECT_DOUBLE_EQ(full_values.at(3).real(), 0.125);   // S22: stage 1, 0.5 / 4
 
   // A value the lookup cannot find is NaN, as the GUI's returns it (FW Protocol.hpp:96).
   auto const bare = datapoint_payload(450000000, -3000, 3, {{0.5F, 0.0F}}, {descr_of(0, 0x01)});

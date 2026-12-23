@@ -61,8 +61,7 @@ public:
    * @return the spectrum frames the block completed, at most 30 per second of stream time; their `stream` is
    *         `<block's stream>.spectrum`
    */
-  [[nodiscard]] std::vector<std::shared_ptr<device::Frame const>> add(device::Frame const &block,
-                                                                      device::Schema const &schema);
+  [[nodiscard]] std::vector<std::shared_ptr<device::Frame const>> add(device::Frame const &block, device::Schema const &schema);
 
   /** Says that blocks were dropped before the next one: the computation restarts and the next frame carries `gap`. */
   void drop();

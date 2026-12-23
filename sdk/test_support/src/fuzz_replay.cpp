@@ -12,13 +12,13 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
 
 int main(int argc, char **argv) {
   std::size_t replayed = 0;
-  for (int i = 1; i < argc; ++i) {
+  for(int i = 1; i < argc; ++i) {
     std::filesystem::path const directory(argv[i]);
-    if (!std::filesystem::is_directory(directory)) {
+    if(!std::filesystem::is_directory(directory)) {
       continue;
     }
-    for (auto const &entry : std::filesystem::directory_iterator(directory)) {
-      if (!entry.is_regular_file()) {
+    for(auto const &entry : std::filesystem::directory_iterator(directory)) {
+      if(!entry.is_regular_file()) {
         continue;
       }
       std::ifstream file(entry.path(), std::ios::binary);

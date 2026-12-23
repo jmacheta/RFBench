@@ -45,7 +45,7 @@ constexpr std::size_t datapoint_value_len = 9; // real 4, imag 4, description 1
  * @return the integer, or Code::device_error when the payload is too short for it
  */
 template <class T> [[nodiscard]] Result<T> read_at(std::span<std::uint8_t const> data, std::size_t offset, std::string_view what) {
-  if (offset + sizeof(T) > data.size()) {
+  if(offset + sizeof(T) > data.size()) {
     return std::unexpected{device_error("the " + std::string{what} + " payload has " + std::to_string(data.size()) + " bytes, the protocol sends " +
                                         std::to_string(offset + sizeof(T)) + " or more")};
   }
@@ -64,7 +64,7 @@ template <class T> void put(std::vector<std::uint8_t> &out, T value) {
 } // namespace
 
 std::string_view packet_name(PacketType type) {
-  switch (type) {
+  switch(type) {
   case PacketType::None:
     return "None";
   case PacketType::SweepSettings:
@@ -140,7 +140,7 @@ std::string_view packet_name(PacketType type) {
 bool is_never_sent(PacketType type) {
   // The firmware update packets, the writes of the stored calibration and correction tables and the manual hardware
   // control; the read directions of the table packets are not sends of the plugin at all.
-  switch (type) {
+  switch(type) {
   case PacketType::ManualControl:
   case PacketType::FirmwarePacket:
   case PacketType::ClearFlash:
@@ -156,9 +156,9 @@ bool is_never_sent(PacketType type) {
 
 std::uint32_t crc32(std::span<std::uint8_t const> data) {
   std::uint32_t crc = crc_initial;
-  for (std::uint8_t const byte : data) {
+  for(std::uint8_t const byte : data) {
     crc ^= byte;
-    for (int bit = 0; bit < 8; ++bit) {
+    for(int bit = 0; bit < 8; ++bit) {
       crc = (crc >> 1U) ^ (crc_polynomial & (0U - static_cast<std::uint32_t>(crc & 1U)));
     }
   }
@@ -167,7 +167,7 @@ std::uint32_t crc32(std::span<std::uint8_t const> data) {
 
 Result<std::vector<std::uint8_t>> encode_packet(PacketType type, std::span<std::uint8_t const> payload) {
   auto const total = payload.size() + header_and_type_len + crc_len;
-  if (total > 0xFFFF) {
+  if(total > 0xFFFF) {
     return std::unexpected{invalid_error("a packet of " + std::to_string(total) + " bytes does not fit the length field")};
   }
   std::vector<std::uint8_t> out;
@@ -183,47 +183,46 @@ Result<std::vector<std::uint8_t>> encode_packet(PacketType type, std::span<std::
   return out;
 }
 
-void PacketDecoder::feed(std::span<std::uint8_t const> bytes) {
-  buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
-}
+void PacketDecoder::feed(std::span<std::uint8_t const> bytes) { buffer_.insert(buffer_.end(), bytes.begin(), bytes.end()); }
 
 std::optional<Packet> PacketDecoder::next_packet() {
   auto const skip = [this](std::size_t count) { buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(count)); };
-  while (true) {
-    if (buffer_.empty() || buffer_.front() != header_byte) {
+  while(true) {
+    if(buffer_.empty() || buffer_.front() != header_byte) {
       auto const header = std::ranges::find(buffer_, header_byte);
       buffer_.erase(buffer_.begin(), header);
-      if (buffer_.empty()) {
+      if(buffer_.empty()) {
         return std::nullopt;
       }
     }
-    if (buffer_.size() < header_and_type_len) {
+    if(buffer_.size() < header_and_type_len) {
       return std::nullopt; // the length field has not arrived
     }
     auto const length = static_cast<std::uint16_t>(static_cast<unsigned>(buffer_[1]) | (static_cast<unsigned>(buffer_[2]) << 8U));
-    if (length < minimum_packet_length || length > maximum_packet_length) {
+    if(length < minimum_packet_length || length > maximum_packet_length) {
       skip(1); // not a length a packet can have: resynchronise one byte at a time (FW Protocol.cpp:54)
       continue;
     }
-    if (buffer_.size() < length) {
+    if(buffer_.size() < length) {
       return std::nullopt; // a partial packet stays buffered
     }
     auto const type = static_cast<PacketType>(buffer_[3]);
     std::uint32_t crc = 0;
-    for (std::size_t index = 0; index < crc_len; ++index) {
+    for(std::size_t index = 0; index < crc_len; ++index) {
       crc |= static_cast<std::uint32_t>(buffer_[length - crc_len + index]) << (8 * index);
     }
-    if (type == PacketType::VNADatapoint) {
-      if (crc != 0) {
+    if(type == PacketType::VNADatapoint) {
+      if(crc != 0) {
         skip(1);
         continue;
       }
-    } else if (crc != crc32({buffer_.data(), length - crc_len})) {
+    } else if(crc != crc32({buffer_.data(), length - crc_len})) {
       skip(1);
       continue;
     }
-    Packet packet{.type = type, .payload = {buffer_.begin() + static_cast<std::ptrdiff_t>(header_and_type_len),
-                                             buffer_.begin() + static_cast<std::ptrdiff_t>(length - crc_len)}};
+    Packet packet{.type = type,
+                  .payload = {buffer_.begin() + static_cast<std::ptrdiff_t>(header_and_type_len),
+                              buffer_.begin() + static_cast<std::ptrdiff_t>(length - crc_len)}};
     skip(length);
     return packet;
   }
@@ -232,7 +231,7 @@ std::optional<Packet> PacketDecoder::next_packet() {
 Result<DeviceInfo> parse_device_info(std::span<std::uint8_t const> payload) {
   DeviceInfo info;
   auto version = read_at<std::uint16_t>(payload, 0, "DeviceInfo");
-  if (!version.has_value()) {
+  if(!version.has_value()) {
     return std::unexpected{version.error()};
   }
   info.protocol_version = version.value();
@@ -254,10 +253,10 @@ Result<DeviceInfo> parse_device_info(std::span<std::uint8_t const> payload) {
   auto const num_ports = read_at<std::uint8_t>(payload, 54, "DeviceInfo");
   auto const max_dwell = read_at<std::uint16_t>(payload, 55, "DeviceInfo");
   auto const failure = [](auto const &result) -> Error const * { return result.has_value() ? nullptr : &result.error(); };
-  for (Error const *error : {failure(fw_major), failure(fw_minor), failure(fw_patch), failure(hardware_version), failure(hw_revision),
-                             failure(min_freq), failure(max_freq), failure(min_ifbw), failure(max_ifbw), failure(max_points),
-                             failure(cdbm_min), failure(cdbm_max), failure(min_rbw), failure(max_rbw), failure(num_ports), failure(max_dwell)}) {
-    if (error != nullptr) {
+  for(Error const *error : {failure(fw_major), failure(fw_minor), failure(fw_patch), failure(hardware_version), failure(hw_revision),
+                            failure(min_freq), failure(max_freq), failure(min_ifbw), failure(max_ifbw), failure(max_points), failure(cdbm_min),
+                            failure(cdbm_max), failure(min_rbw), failure(max_rbw), failure(num_ports), failure(max_dwell)}) {
+    if(error != nullptr) {
       return std::unexpected{*error};
     }
   }
@@ -283,7 +282,7 @@ Result<DeviceInfo> parse_device_info(std::span<std::uint8_t const> payload) {
 Result<DeviceStatus> parse_device_status(std::span<std::uint8_t const> payload) {
   DeviceStatus status;
   auto const flags = read_at<std::uint8_t>(payload, 0, "DeviceStatus");
-  if (!flags.has_value()) {
+  if(!flags.has_value()) {
     return std::unexpected{flags.error()};
   }
   // The hardware 1 member (FW Protocol.hpp:224): the three reference and FPGA bits, then the four status bits.
@@ -291,13 +290,13 @@ Result<DeviceStatus> parse_device_status(std::span<std::uint8_t const> payload) 
   status.lo_locked = (flags.value() & 0x10U) != 0;
   status.adc_overload = (flags.value() & 0x20U) != 0;
   status.unlevel = (flags.value() & 0x40U) != 0;
-  if (payload.size() < 4) {
+  if(payload.size() < 4) {
     return std::unexpected{device_error("the DeviceStatus payload has " + std::to_string(payload.size()) + " bytes, hardware 1 uses the first 4")};
   }
   status.temp_source = payload[1];
   status.temp_lo = payload[2];
   status.temp_mcu = payload[3];
-  if (payload.size() > device_status_len) {
+  if(payload.size() > device_status_len) {
     return std::unexpected{device_error("the DeviceStatus payload has " + std::to_string(payload.size()) + " bytes, the protocol sends " +
                                         std::to_string(device_status_len))};
   }
@@ -309,26 +308,26 @@ Result<VnaDatapoint> parse_vna_datapoint(std::span<std::uint8_t const> payload) 
   auto const frequency = read_at<std::int64_t>(payload, 0, "VNADatapoint");
   auto const cdbm = read_at<std::int16_t>(payload, 8, "VNADatapoint");
   auto const point_num = read_at<std::uint16_t>(payload, 10, "VNADatapoint");
-  for (Error const *error : {frequency.has_value() ? nullptr : &frequency.error(), cdbm.has_value() ? nullptr : &cdbm.error(),
-                             point_num.has_value() ? nullptr : &point_num.error()}) {
-    if (error != nullptr) {
+  for(Error const *error : {frequency.has_value() ? nullptr : &frequency.error(), cdbm.has_value() ? nullptr : &cdbm.error(),
+                            point_num.has_value() ? nullptr : &point_num.error()}) {
+    if(error != nullptr) {
       return std::unexpected{*error};
     }
   }
   point.frequency_or_us = frequency.value();
   point.cdbm = cdbm.value();
   point.point_num = point_num.value();
-  if (payload.size() < datapoint_head_len || (payload.size() - datapoint_head_len) % datapoint_value_len != 0) {
+  if(payload.size() < datapoint_head_len || (payload.size() - datapoint_head_len) % datapoint_value_len != 0) {
     return std::unexpected{device_error("the VNADatapoint payload of " + std::to_string(payload.size()) + " bytes is not 12 plus 9 per value")};
   }
   auto const count = (payload.size() - datapoint_head_len) / datapoint_value_len;
   point.real.resize(count);
   point.imag.resize(count);
   point.descr.resize(count);
-  for (std::size_t index = 0; index < count; ++index) {
+  for(std::size_t index = 0; index < count; ++index) {
     auto const real = read_at<float>(payload, datapoint_head_len + (index * 4), "VNADatapoint");
     auto const imag = read_at<float>(payload, datapoint_head_len + (count * 4) + (index * 4), "VNADatapoint");
-    if (!real.has_value() || !imag.has_value()) {
+    if(!real.has_value() || !imag.has_value()) {
       return std::unexpected{real.has_value() ? imag.error() : real.error()};
     }
     point.real.at(index) = real.value();
@@ -340,23 +339,23 @@ Result<VnaDatapoint> parse_vna_datapoint(std::span<std::uint8_t const> payload) 
 
 Result<SpectrumAnalyzerPoint> parse_spectrum_analyzer_result(std::span<std::uint8_t const> payload) {
   SpectrumAnalyzerPoint point;
-  for (std::size_t index = 0; index < point.levels.size(); ++index) {
+  for(std::size_t index = 0; index < point.levels.size(); ++index) {
     auto const level = read_at<float>(payload, index * 4, "SpectrumAnalyzerResult");
-    if (!level.has_value()) {
+    if(!level.has_value()) {
       return std::unexpected{level.error()};
     }
     point.levels.at(index) = level.value();
   }
   auto const frequency = read_at<std::int64_t>(payload, 16, "SpectrumAnalyzerResult");
   auto const point_num = read_at<std::uint16_t>(payload, 24, "SpectrumAnalyzerResult");
-  for (Error const *error : {frequency.has_value() ? nullptr : &frequency.error(), point_num.has_value() ? nullptr : &point_num.error()}) {
-    if (error != nullptr) {
+  for(Error const *error : {frequency.has_value() ? nullptr : &frequency.error(), point_num.has_value() ? nullptr : &point_num.error()}) {
+    if(error != nullptr) {
       return std::unexpected{*error};
     }
   }
   point.frequency_or_us = frequency.value();
   point.point_num = point_num.value();
-  if (payload.size() < spectrum_result_len) {
+  if(payload.size() < spectrum_result_len) {
     return std::unexpected{device_error("the SpectrumAnalyzerResult payload has " + std::to_string(payload.size()) + " bytes, the protocol sends " +
                                         std::to_string(spectrum_result_len))};
   }
@@ -364,9 +363,9 @@ Result<SpectrumAnalyzerPoint> parse_spectrum_analyzer_result(std::span<std::uint
 }
 
 std::optional<std::complex<double>> receiver_value(VnaDatapoint const &point, std::uint8_t stage, std::uint8_t mask) {
-  for (std::size_t index = 0; index < point.descr.size(); ++index) {
+  for(std::size_t index = 0; index < point.descr.size(); ++index) {
     auto const descr = static_cast<unsigned>(point.descr.at(index));
-    if ((descr >> stage_shift) != static_cast<unsigned>(stage) || (descr & static_cast<unsigned>(mask)) != mask) {
+    if((descr >> stage_shift) != static_cast<unsigned>(stage) || (descr & static_cast<unsigned>(mask)) != mask) {
       continue;
     }
     return std::complex<double>(point.real.at(index), point.imag.at(index));
@@ -385,7 +384,7 @@ std::vector<std::uint8_t> build_sweep_settings(SweepSettings const &settings) {
   // The configuration byte (FW Protocol.hpp:161): the sync master and the sync mode stay 0: the plugin sends no
   // compound-device commands.
   put<std::uint8_t>(out, static_cast<std::uint8_t>((settings.standby ? 0x01U : 0U) | (settings.suppress_peaks ? 0x04U : 0U) |
-                                                    (settings.fixed_power ? 0x08U : 0U) | (settings.log_sweep ? 0x10U : 0U)));
+                                                   (settings.fixed_power ? 0x08U : 0U) | (settings.log_sweep ? 0x10U : 0U)));
   put<std::uint16_t>(out, settings.stages_word);
   put<std::int16_t>(out, settings.cdbm_excitation_stop);
   put<std::uint16_t>(out, settings.dwell_time_us);
@@ -426,10 +425,10 @@ Result<CalPoint> parse_cal_point(std::span<std::uint8_t const> payload) {
   auto const freq = read_at<std::uint32_t>(payload, 2, "calibration point");
   auto const port1 = read_at<std::int16_t>(payload, 6, "calibration point");
   auto const port2 = read_at<std::int16_t>(payload, 8, "calibration point");
-  for (Error const *error : {total.has_value() ? nullptr : &total.error(), number.has_value() ? nullptr : &number.error(),
-                             freq.has_value() ? nullptr : &freq.error(), port1.has_value() ? nullptr : &port1.error(),
-                             port2.has_value() ? nullptr : &port2.error()}) {
-    if (error != nullptr) {
+  for(Error const *error :
+      {total.has_value() ? nullptr : &total.error(), number.has_value() ? nullptr : &number.error(), freq.has_value() ? nullptr : &freq.error(),
+       port1.has_value() ? nullptr : &port1.error(), port2.has_value() ? nullptr : &port2.error()}) {
+    if(error != nullptr) {
       return std::unexpected{*error};
     }
   }
@@ -439,7 +438,7 @@ Result<CalPoint> parse_cal_point(std::span<std::uint8_t const> payload) {
   point.port1_dbm100 = port1.value();
   point.port2_dbm100 = port2.value();
   // The payload is 14 bytes: the two port 3 and port 4 corrections trail and the firmware leaves them unfilled.
-  if (payload.size() < cal_point_len) {
+  if(payload.size() < cal_point_len) {
     return std::unexpected{device_error("the calibration point payload has " + std::to_string(payload.size()) + " bytes, the protocol sends " +
                                         std::to_string(cal_point_len))};
   }
@@ -448,10 +447,10 @@ Result<CalPoint> parse_cal_point(std::span<std::uint8_t const> payload) {
 
 Result<float> parse_frequency_correction(std::span<std::uint8_t const> payload) {
   auto const ppm = read_at<float>(payload, 0, "FrequencyCorrection");
-  if (!ppm.has_value()) {
+  if(!ppm.has_value()) {
     return std::unexpected{ppm.error()};
   }
-  if (payload.size() < frequency_correction_len) {
+  if(payload.size() < frequency_correction_len) {
     return std::unexpected{device_error("the FrequencyCorrection payload has " + std::to_string(payload.size()) + " bytes, the protocol sends " +
                                         std::to_string(frequency_correction_len))};
   }
@@ -464,8 +463,8 @@ std::vector<std::uint8_t> build_generator(GeneratorSettings const &settings) {
   put<std::uint64_t>(out, settings.frequency);
   put<std::int16_t>(out, settings.cdbm_level);
   // The configuration byte (FW Protocol.hpp:195): the active port, 0 for off, and the amplitude correction.
-  put<std::uint8_t>(
-      out, static_cast<std::uint8_t>((static_cast<unsigned>(settings.active_port) & active_port_mask) | (settings.apply_amplitude_correction ? 0x08U : 0U)));
+  put<std::uint8_t>(out, static_cast<std::uint8_t>((static_cast<unsigned>(settings.active_port) & active_port_mask) |
+                                                   (settings.apply_amplitude_correction ? 0x08U : 0U)));
   return out;
 }
 

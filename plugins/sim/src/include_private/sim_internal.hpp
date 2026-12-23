@@ -64,7 +64,7 @@ constexpr double overload_margin_db = 10.0;
 enum class Mode { analyzer, generator, iq };
 
 inline std::string mode_name(Mode mode) {
-  switch (mode) {
+  switch(mode) {
   case Mode::analyzer:
     return "analyzer";
   case Mode::generator:
@@ -76,10 +76,10 @@ inline std::string mode_name(Mode mode) {
 }
 
 inline Mode mode_from(std::string_view name) {
-  if (name == "generator") {
+  if(name == "generator") {
     return Mode::generator;
   }
-  if (name == "iq") {
+  if(name == "iq") {
     return Mode::iq;
   }
   return Mode::analyzer;
@@ -89,7 +89,7 @@ inline Mode mode_from(std::string_view name) {
 inline std::vector<double> const &rbw_ladder() {
   static std::vector<double> const values = [] {
     std::vector<double> ladder;
-    for (double decade = 10; decade <= 3e6; decade *= 10) {
+    for(double decade = 10; decade <= 3e6; decade *= 10) {
       ladder.push_back(decade);
       ladder.push_back(3 * decade);
     }
@@ -99,46 +99,44 @@ inline std::vector<double> const &rbw_ladder() {
 }
 
 // The sample-rate choices of iq mode.
-inline const std::vector<double> iq_sample_rates = {1e6, 2e6, 4e6};
+inline std::vector<double> const iq_sample_rates = {1e6, 2e6, 4e6};
 
 // A level in the sim's unit back to dBm and a dBm level into the unit: 0 dBm is 223.6 mV at 50 Ω, so dBµV = dBm +
 // 106.99, dBmV = dBm + 46.99, V and W linear.
 inline double to_dbm(std::string_view unit, double value) {
-  if (unit == "dBµV") {
+  if(unit == "dBµV") {
     return value - 106.99;
   }
-  if (unit == "dBmV") {
+  if(unit == "dBmV") {
     return value - 46.99;
   }
-  if (unit == "V") {
+  if(unit == "V") {
     return 20.0 * std::log10(value) + 13.01;
   }
-  if (unit == "W") {
+  if(unit == "W") {
     return 10.0 * std::log10(value) + 30.0;
   }
   return value; // dBm
 }
 
 inline double from_dbm(double dbm, std::string_view unit) {
-  if (unit == "dBµV") {
+  if(unit == "dBµV") {
     return dbm + 106.99;
   }
-  if (unit == "dBmV") {
+  if(unit == "dBmV") {
     return dbm + 46.99;
   }
-  if (unit == "V") {
+  if(unit == "V") {
     return std::pow(10.0, (dbm - 13.01) / 20.0);
   }
-  if (unit == "W") {
+  if(unit == "W") {
     return std::pow(10.0, (dbm - 30.0) / 10.0);
   }
   return dbm;
 }
 
 // The noise floor in dBm: -174 + 10 log10(RBW * ENBW) + 10 dB noise figure.
-inline double noise_floor_dbm(double rbw_hz) {
-  return -174.0 + 10.0 * std::log10(rbw_hz * enbw_ratio) + 10.0;
-}
+inline double noise_floor_dbm(double rbw_hz) { return -174.0 + 10.0 * std::log10(rbw_hz * enbw_ratio) + 10.0; }
 
 // A duration in seconds as the steady clock's duration.
 inline SteadyTime::duration seconds_duration(double seconds) {
@@ -201,8 +199,7 @@ void set_ecal_switches(std::array<std::string, ecal_port_count> const &switches)
  * @return S11, S21, S12, S22
  */
 [[nodiscard]] std::array<std::complex<double>, 4> ecal_presents(std::array<std::size_t, 2> const &cabled,
-                                                               std::array<std::string, ecal_port_count> const &switches,
-                                                               double frequency_hz);
+                                                                std::array<std::string, ecal_port_count> const &switches, double frequency_hz);
 
 /**
  * The raw S-parameters a VNA with the simulated error box reads.
@@ -212,8 +209,7 @@ void set_ecal_switches(std::array<std::string, ecal_port_count> const &switches)
  *
  * @return S11, S21, S12, S22
  */
-[[nodiscard]] std::array<std::complex<double>, 4> through_error_box(std::array<std::complex<double>, 4> const &actual,
-                                                                   double frequency_hz);
+[[nodiscard]] std::array<std::complex<double>, 4> through_error_box(std::array<std::complex<double>, 4> const &actual, double frequency_hz);
 
 // One simulated device. Every method runs on the runner's one thread; no locks inside.
 class SimDevice final : public device::Device {
@@ -228,10 +224,9 @@ public:
 
   device::Schema schema() override;
   using device::Device::read;
-  device::Result<device::Values> read(std::span<const device::Id> ids, device::Progress &progress) override;
+  device::Result<device::Values> read(std::span<device::Id const> ids, device::Progress &progress) override;
   device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
-  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,
-                                     device::Progress &progress) override;
+  device::Result<device::Values> run(device::Id const &action, device::Values const &arguments, device::Progress &progress) override;
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
@@ -267,7 +262,7 @@ private:
    */
   [[nodiscard]] device::Schema schema_for(Mode mode) const;
   [[nodiscard]] device::Value value_of(device::Id const &id) const; // the value as the settings have it now
-  void recompute_derived();                         // auto RBW and auto sweep time from span and RBW
+  void recompute_derived();                                         // auto RBW and auto sweep time from span and RBW
 
   /** Snapshots the current settings into a sweep and starts it; the frame it delivers reports them as provenance. */
   void arm_sweep();
@@ -300,8 +295,8 @@ private:
    *
    * @return the trace in dBm with the max hold or the ten-sweep power average applied
    */
-  [[nodiscard]] std::vector<double> processed_trace(Sweep const &sweep, std::size_t channel_index,
-                                                    std::size_t channel_count, std::vector<double> raw);
+  [[nodiscard]] std::vector<double> processed_trace(Sweep const &sweep, std::size_t channel_index, std::size_t channel_count,
+                                                    std::vector<double> raw);
 
   /** Delivers IQ blocks at the real sample rate until a stop is requested; the analyzer loop's counterpart. */
   [[nodiscard]] device::Result<void> acquire_iq(device::Sink &sink);
@@ -341,14 +336,12 @@ private:
    *
    * @return what the device did with the entry
    */
-  [[nodiscard]] device::WriteResult apply_change(device::Id const &id, device::Value const &value,
-                                                 WindowPlan const &window);
+  [[nodiscard]] device::WriteResult apply_change(device::Id const &id, device::Value const &value, WindowPlan const &window);
 
   // The write of one entry, dispatched by what the entry is: the mode switch, a real with its coercion and clamping, a
   // window entry, an integer, a boolean, a choice. Each returns what the device did.
   [[nodiscard]] device::WriteResult write_mode(device::Id const &id, device::Value const &value);
-  [[nodiscard]] device::WriteResult write_real(device::Id const &id, device::Value const &value,
-                                               WindowPlan const &window);
+  [[nodiscard]] device::WriteResult write_real(device::Id const &id, device::Value const &value, WindowPlan const &window);
   // The write of one of the three frequencies: outside 0-6 GHz it clamps to the nearest limit.
   [[nodiscard]] device::WriteResult write_frequency(device::Id const &id, device::Value const &value, double wanted);
   [[nodiscard]] device::WriteResult write_window(device::Id const &id, double wanted, WindowPlan const &window);
@@ -365,7 +358,7 @@ private:
   double start_hz = 88e6;
   double stop_hz = 108e6;
   std::int64_t points = 1001;
-  double rbw_hz = 0;   // resolved by recompute_derived() from span/500 when rbw_auto
+  double rbw_hz = 0; // resolved by recompute_derived() from span/500 when rbw_auto
   bool rbw_auto = true;
   std::string detector = "peak";
   std::string trace_mode = "clear_write";
@@ -395,7 +388,7 @@ private:
   std::uint64_t iq_blocks = 0;         // blocks of the current stream run
   double iq_time_s = 0;                // x position of the next IQ block, in s from the stream start
   bool first_read_done = false;
-  std::uint64_t held_sequence = 0;     // the sequence the trace hold buffers belong to
+  std::uint64_t held_sequence = 0;                            // the sequence the trace hold buffers belong to
   std::vector<std::deque<std::vector<double>>> power_history; // per channel: up to 10 sweeps in mW for trace_mode average
   std::vector<std::vector<double>> max_hold_dbm;              // per channel: the held trace of trace_mode max_hold
 };

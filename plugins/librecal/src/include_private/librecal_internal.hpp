@@ -38,8 +38,7 @@ public:
   using device::Device::read;
   [[nodiscard]] device::Result<device::Values> read(std::span<device::Id const> ids, device::Progress &progress) override;
   [[nodiscard]] device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override;
-  [[nodiscard]] device::Result<device::Values> run(device::Id const &action, device::Values const &arguments,
-                                                   device::Progress &progress) override;
+  [[nodiscard]] device::Result<device::Values> run(device::Id const &action, device::Values const &arguments, device::Progress &progress) override;
   [[nodiscard]] device::Result<void> acquire(device::Sink &sink) override;
 
 private:

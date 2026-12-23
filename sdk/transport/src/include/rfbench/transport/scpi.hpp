@@ -20,7 +20,7 @@ struct ScpiDialect {
   std::string terminator = "\n";         // ends every command and reply
   std::string error_query = "SYST:ERR?"; // asks for the next error
   ScpiErrors errors = ScpiErrors::queue;
-  std::chrono::milliseconds timeout{5000}; // for a reply
+  std::chrono::milliseconds timeout{5000};  // for a reply
   std::chrono::milliseconds abort_grace{0}; // an aborted call waits this long for the reply it asked for and drops it
 };
 

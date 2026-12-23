@@ -32,8 +32,8 @@ std::vector<std::uint8_t> ascii(std::string_view text) { return {text.begin(), t
 // The recordings of tests/data (made by the hardware tests), or nothing when they are not there yet.
 std::vector<std::filesystem::path> recordings() {
   std::vector<std::filesystem::path> files;
-  for (auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_LIBREVNA_DATA}) {
-    if (entry.path().extension() == ".jsonl") {
+  for(auto const &entry : std::filesystem::directory_iterator{RFBENCH_UT_LIBREVNA_DATA}) {
+    if(entry.path().extension() == ".jsonl") {
       files.push_back(entry.path());
     }
   }
@@ -43,7 +43,7 @@ std::vector<std::filesystem::path> recordings() {
 
 // The packet types a recording holds: what the plugin sends and what the device answers with.
 bool is_listed_for_replay(PacketType type) {
-  switch (type) {
+  switch(type) {
   case PacketType::RequestDeviceInfo:
   case PacketType::RequestDeviceStatus:
   case PacketType::RequestSourceCal:
@@ -76,7 +76,7 @@ std::vector<std::uint8_t> hex_bytes(std::string const &line) {
   auto const end = line.find('"', begin);
   std::string const hex = line.substr(begin, end - begin);
   std::vector<std::uint8_t> wire;
-  for (std::size_t index = 0; index + 1 < hex.size(); index += 2) {
+  for(std::size_t index = 0; index + 1 < hex.size(); index += 2) {
     wire.push_back(static_cast<std::uint8_t>(std::stoi(hex.substr(index, 2), nullptr, 16)));
   }
   return wire;
@@ -93,12 +93,8 @@ TEST(LibreVna, ALibreVnaLocatorRefusesEveryFaultyPartAndNamesIt) {
     std::string text;
     std::string names;
   };
-  for (auto const &[text, names] : std::vector<Case>{{"", "serial"},
-                                                     {"20 9D", "serial"},
-                                                     {"209D-3080", "serial"},
-                                                     {"host:19542", ":"},
-                                                     {"a:b:c", ":"},
-                                                     {":", "serial"}}) {
+  for(auto const &[text, names] :
+      std::vector<Case>{{"", "serial"}, {"20 9D", "serial"}, {"209D-3080", "serial"}, {"host:19542", ":"}, {"a:b:c", ":"}, {":", "serial"}}) {
     auto const locator = parse_librevna_locator(text);
     ASSERT_FALSE(locator.has_value()) << text;
     EXPECT_EQ(locator.error().code, Code::invalid_argument) << text;
@@ -116,19 +112,19 @@ TEST(LibreVna, ACrcMatchesTheZlibCrc32) {
 }
 
 TEST(LibreVna, APacketRoundTripsThroughEncodeAndDecode) {
-  for (Packet const &packet : {made_packet(PacketType::Ack, {}),
-                               made_packet(PacketType::SetIdle, {}),
-                               made_packet(PacketType::RequestDeviceInfo, {}),
-                               made_packet(PacketType::RequestDeviceStatus, {}),
-                               made_packet(PacketType::Generator, build_generator(GeneratorSettings{.frequency = 433920000, .cdbm_level = -3000,
-                                                                                                     .active_port = 2,
-                                                                                                     .apply_amplitude_correction = true})),
-                               made_packet(PacketType::SweepSettings, build_sweep_settings(SweepSettings{.f_start = 400000000, .f_stop = 500000000,
-                                                                                                         .points = 101, .if_bandwidth = 10000,
-                                                                                                         .cdbm_excitation_start = -3000,
-                                                                                                         .cdbm_excitation_stop = -3000,
-                                                                                                         .stages_word = 0x1240})),
-                               made_packet(PacketType::VNADatapoint, std::vector<std::uint8_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})}) {
+  for(Packet const &packet :
+      {made_packet(PacketType::Ack, {}), made_packet(PacketType::SetIdle, {}), made_packet(PacketType::RequestDeviceInfo, {}),
+       made_packet(PacketType::RequestDeviceStatus, {}),
+       made_packet(PacketType::Generator, build_generator(GeneratorSettings{
+                                              .frequency = 433920000, .cdbm_level = -3000, .active_port = 2, .apply_amplitude_correction = true})),
+       made_packet(PacketType::SweepSettings, build_sweep_settings(SweepSettings{.f_start = 400000000,
+                                                                                 .f_stop = 500000000,
+                                                                                 .points = 101,
+                                                                                 .if_bandwidth = 10000,
+                                                                                 .cdbm_excitation_start = -3000,
+                                                                                 .cdbm_excitation_stop = -3000,
+                                                                                 .stages_word = 0x1240})),
+       made_packet(PacketType::VNADatapoint, std::vector<std::uint8_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})}) {
     auto const wire = encode_packet(packet.type, packet.payload);
     ASSERT_TRUE(wire.has_value()) << std::string{packet_name(packet.type)};
     // The length field carries the whole packet, header and checksum included.
@@ -224,15 +220,16 @@ TEST(LibreVna, AShortDeviceInfoPayloadIsAnErrorNotAThrow) {
 // The never-send list in every spelling: the type numbers the firmware lists (FW Protocol.hpp:573).
 TEST(LibreVna, TheNeverSendListIsRefusedInEveryPacketType) {
   std::vector<PacketType> all;
-  for (int number = 0; number <= 34; ++number) {
-    if (number == 1) {
+  for(int number = 0; number <= 34; ++number) {
+    if(number == 1) {
       continue; // no packet type carries the number 1 (FW Protocol.hpp:573)
     }
     all.push_back(static_cast<PacketType>(number));
   }
-  std::vector<PacketType> forbidden{PacketType::ManualControl,          PacketType::FirmwarePacket,          PacketType::ClearFlash,
-                                    PacketType::PerformFirmwareUpdate, PacketType::SourceCalPoint, PacketType::ReceiverCalPoint, PacketType::FrequencyCorrection};
-  for (PacketType const type : all) {
+  std::vector<PacketType> forbidden{PacketType::ManualControl,         PacketType::FirmwarePacket, PacketType::ClearFlash,
+                                    PacketType::PerformFirmwareUpdate, PacketType::SourceCalPoint, PacketType::ReceiverCalPoint,
+                                    PacketType::FrequencyCorrection};
+  for(PacketType const type : all) {
     bool const should = std::ranges::contains(forbidden, type);
     EXPECT_EQ(is_never_sent(type), should) << std::string{packet_name(type)};
   }
@@ -271,16 +268,13 @@ TEST(LibreVna, EveryPacketThePluginCanBuildPassesTheGuard) {
   reference.output_freq_hz = 100000000;
   reference.automatic_switch = true;
   reference.use_external_ref = true;
-  for (Packet const &packet : {made_packet(PacketType::RequestDeviceInfo, {}),
-                               made_packet(PacketType::RequestDeviceStatus, {}),
-                               made_packet(PacketType::RequestSourceCal, {}),
-                               made_packet(PacketType::RequestReceiverCal, {}),
-                               made_packet(PacketType::RequestFrequencyCorrection, {}),
-                               made_packet(PacketType::SetIdle, {}),
-                               made_packet(PacketType::Reference, build_reference(reference)),
-                               made_packet(PacketType::SweepSettings, build_sweep_settings(sweep)),
-                               made_packet(PacketType::SpectrumAnalyzerSettings, build_spectrum_analyzer_settings(analyzer)),
-                               made_packet(PacketType::Generator, build_generator(generator))}) {
+  for(Packet const &packet :
+      {made_packet(PacketType::RequestDeviceInfo, {}), made_packet(PacketType::RequestDeviceStatus, {}),
+       made_packet(PacketType::RequestSourceCal, {}), made_packet(PacketType::RequestReceiverCal, {}),
+       made_packet(PacketType::RequestFrequencyCorrection, {}), made_packet(PacketType::SetIdle, {}),
+       made_packet(PacketType::Reference, build_reference(reference)), made_packet(PacketType::SweepSettings, build_sweep_settings(sweep)),
+       made_packet(PacketType::SpectrumAnalyzerSettings, build_spectrum_analyzer_settings(analyzer)),
+       made_packet(PacketType::Generator, build_generator(generator))}) {
     EXPECT_FALSE(is_never_sent(packet.type)) << std::string{packet_name(packet.type)};
     EXPECT_TRUE(encode_packet(packet.type, packet.payload).has_value());
   }
@@ -366,22 +360,22 @@ TEST(LibreVna, AFrequencyCorrectionParsesToItsPpm) {
 // to a read, not a send of the plugin.
 TEST(LibreVna, ARecordedPacketDecodesToItsDocumentFields) {
   auto const files = recordings();
-  if (files.empty()) {
+  if(files.empty()) {
     GTEST_SKIP() << "no recordings in tests/data yet: they are re-made by the bench run";
   }
   int packets = 0;
-  for (auto const &file : files) {
+  for(auto const &file : files) {
     std::ifstream input{file};
     std::string line;
-    while (std::getline(input, line)) {
-      if (line.find(R"("dir":"rx")") == std::string::npos) {
+    while(std::getline(input, line)) {
+      if(line.find(R"("dir":"rx")") == std::string::npos) {
         continue;
       }
       PacketDecoder decoder;
       decoder.feed(hex_bytes(line));
       auto const packet = decoder.next_packet();
       ASSERT_TRUE(packet.has_value()) << file << ": the rx line is no packet";
-      switch (packet->type) {
+      switch(packet->type) {
       case PacketType::Ack:
       case PacketType::Nack:
         EXPECT_TRUE(packet->payload.empty()) << file << ": " << std::string{packet_name(packet->type)};
@@ -415,14 +409,14 @@ TEST(LibreVna, ARecordedPacketDecodesToItsDocumentFields) {
 
 TEST(LibreVna, NoLibreVnaRecordingContainsAnUnlistedPacket) {
   auto const files = recordings();
-  if (files.empty()) {
+  if(files.empty()) {
     GTEST_SKIP() << "no recordings in tests/data yet: they are re-made by the bench run";
   }
-  for (auto const &file : files) {
+  for(auto const &file : files) {
     std::ifstream input{file};
     std::string line;
-    while (std::getline(input, line)) {
-      if (line.find(R"("dir":"tx")") == std::string::npos) {
+    while(std::getline(input, line)) {
+      if(line.find(R"("dir":"tx")") == std::string::npos) {
         continue;
       }
       // The tx line holds the wire bytes as hex; decode them and check the type against the guard and the list.
@@ -438,9 +432,10 @@ TEST(LibreVna, NoLibreVnaRecordingContainsAnUnlistedPacket) {
 
 DiscoveryContext usb_context() {
   DiscoveryContext context;
-  context.usb = {rfbench::transport::UsbDevice{.vendor_id = 0x1209, .product_id = 0x4121, .serial = "209D30805532", .product = "VNA", .manufacturer = ""},
-                 rfbench::transport::UsbDevice{.vendor_id = 0x1209, .product_id = 0x4122, .serial = "CAL1", .product = "LibreCAL", .manufacturer = ""},
-                 rfbench::transport::UsbDevice{.vendor_id = 0x1209, .product_id = 0x4121, .serial = "", .product = "VNA", .manufacturer = ""}};
+  context.usb = {
+      rfbench::transport::UsbDevice{.vendor_id = 0x1209, .product_id = 0x4121, .serial = "209D30805532", .product = "VNA", .manufacturer = ""},
+      rfbench::transport::UsbDevice{.vendor_id = 0x1209, .product_id = 0x4122, .serial = "CAL1", .product = "LibreCAL", .manufacturer = ""},
+      rfbench::transport::UsbDevice{.vendor_id = 0x1209, .product_id = 0x4121, .serial = "", .product = "VNA", .manufacturer = ""}};
   context.configured = {"librevna:209D30805532", "librevna:NOT-ON-THE-BUS", "librevna:bad:port", "sim:analyzer"};
   context.open = {"librevna:209D30805532"};
   return context;
@@ -460,9 +455,10 @@ TEST(LibreVna, ALibreVnaDiscoversUsbAndConfiguredAddresses) {
 
 TEST(LibreVna, ALibreVnaListsNoDeviceWithoutASerial) {
   DiscoveryContext context;
-  context.usb = {rfbench::transport::UsbDevice{.vendor_id = 0x1209, .product_id = 0x4122, .serial = "CAL1", .product = "LibreCAL", .manufacturer = ""},
-                 rfbench::transport::UsbDevice{.vendor_id = 0x1209, .product_id = 0x4121, .serial = "", .product = "VNA", .manufacturer = ""},
-                 rfbench::transport::UsbDevice{.vendor_id = 0x1209, .product_id = 0x4123, .serial = "X", .product = "other", .manufacturer = ""}};
+  context.usb = {
+      rfbench::transport::UsbDevice{.vendor_id = 0x1209, .product_id = 0x4122, .serial = "CAL1", .product = "LibreCAL", .manufacturer = ""},
+      rfbench::transport::UsbDevice{.vendor_id = 0x1209, .product_id = 0x4121, .serial = "", .product = "VNA", .manufacturer = ""},
+      rfbench::transport::UsbDevice{.vendor_id = 0x1209, .product_id = 0x4123, .serial = "X", .product = "other", .manufacturer = ""}};
   LibreVnaDriver driver;
   EXPECT_TRUE(driver.discover(context).empty());
 }
@@ -492,7 +488,7 @@ struct BulkScript {
         decoder, last_byte, timeout,
         [this](std::span<std::uint8_t> buffer, int &transferred, unsigned int wait_ms) {
           ++reads;
-          if (steps.empty()) {
+          if(steps.empty()) {
             std::this_thread::sleep_for(std::chrono::milliseconds{wait_ms});
             return static_cast<int>(LIBUSB_ERROR_TIMEOUT);
           }
@@ -548,10 +544,9 @@ TEST(LibreVnaUsbReceive, APartialPacketThatStoppedGrowingIsDropped) {
 }
 
 TEST(LibreVnaUsbReceive, AFailedReadMapsToItsDeviceError) {
-  for (auto const &[code, expected] : {std::pair{LIBUSB_ERROR_BUSY, rfbench::device::Code::busy},
-                                       std::pair{LIBUSB_ERROR_ACCESS, rfbench::device::Code::io_error},
-                                       std::pair{LIBUSB_ERROR_NO_DEVICE, rfbench::device::Code::disconnected},
-                                       std::pair{LIBUSB_ERROR_PIPE, rfbench::device::Code::io_error}}) {
+  for(auto const &[code, expected] :
+      {std::pair{LIBUSB_ERROR_BUSY, rfbench::device::Code::busy}, std::pair{LIBUSB_ERROR_ACCESS, rfbench::device::Code::io_error},
+       std::pair{LIBUSB_ERROR_NO_DEVICE, rfbench::device::Code::disconnected}, std::pair{LIBUSB_ERROR_PIPE, rfbench::device::Code::io_error}}) {
     BulkScript script;
     script.steps = {{code, {}}};
     auto const failed = script.receive(100ms);

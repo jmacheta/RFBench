@@ -21,13 +21,13 @@ struct Edges {
 
 // The window one entry asks for, on the window `from`.
 Edges requested(Id const &id, double wanted, Edges from) {
-  if (id == "sweep.start") {
+  if(id == "sweep.start") {
     return {.start_hz = wanted, .stop_hz = from.stop_hz};
   }
-  if (id == "sweep.stop") {
+  if(id == "sweep.stop") {
     return {.start_hz = from.start_hz, .stop_hz = wanted};
   }
-  if (id == "sweep.center") {
+  if(id == "sweep.center") {
     double const half = (from.stop_hz - from.start_hz) / 2;
     return {.start_hz = wanted - half, .stop_hz = wanted + half};
   }
@@ -41,14 +41,14 @@ WindowPlan plan_window(Values const &changes, std::vector<bool> const &valid, Hz
   double const min_hz = allowed.low_hz;
   double const max_hz = allowed.high_hz;
   WindowPlan plan{.indices = {}, .start_hz = held.low_hz, .stop_hz = held.high_hz, .collapsed = false, .rejected = false};
-  for (auto const &[index, change] : enumerate(changes)) {
+  for(auto const &[index, change] : enumerate(changes)) {
     auto const &[id, value] = change;
     auto const wanted = number_of(value);
-    if (!is_window_id(id) || !wanted.has_value() || (!valid.empty() && !valid.at(static_cast<std::size_t>(index)))) {
+    if(!is_window_id(id) || !wanted.has_value() || (!valid.empty() && !valid.at(static_cast<std::size_t>(index)))) {
       continue;
     }
     plan.indices.push_back(static_cast<std::size_t>(index));
-    if (id == "sweep.span" && wanted.value() < 0) {
+    if(id == "sweep.span" && wanted.value() < 0) {
       plan.rejected = true;
       continue;
     }
@@ -58,10 +58,10 @@ WindowPlan plan_window(Values const &changes, std::vector<bool> const &valid, Hz
     edges.stop_hz = std::round(std::clamp(edges.stop_hz, min_hz, max_hz));
     bool const is_edge = id == "sweep.start" || id == "sweep.stop";
     bool const inverted = edges.start_hz > edges.stop_hz;
-    if (inverted) {
+    if(inverted) {
       (id == "sweep.start" ? edges.stop_hz : edges.start_hz) = id == "sweep.start" ? edges.start_hz : edges.stop_hz; // the written edge wins
       plan.collapsed = true;
-    } else if (is_edge && !clamped) {
+    } else if(is_edge && !clamped) {
       plan.collapsed = false;
     }
     plan.start_hz = edges.start_hz;

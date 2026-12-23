@@ -36,13 +36,13 @@ enum class Scale : std::uint8_t { db, watt, volt, plain };
  * @return db for a unit starting with "dB", watt for "W", volt for "V", plain otherwise
  */
 inline Scale scale_of(std::string_view unit) {
-  if (unit.starts_with("dB")) {
+  if(unit.starts_with("dB")) {
     return Scale::db;
   }
-  if (unit == "W") {
+  if(unit == "W") {
     return Scale::watt;
   }
-  if (unit == "V") {
+  if(unit == "V") {
     return Scale::volt;
   }
   return Scale::plain;
@@ -57,7 +57,7 @@ inline Scale scale_of(std::string_view unit) {
  * @return the power
  */
 inline double to_power(double value, Scale scale) {
-  switch (scale) {
+  switch(scale) {
   case Scale::db:
     return std::pow(10.0, value / 10.0);
   case Scale::volt:
@@ -78,7 +78,7 @@ inline double to_power(double value, Scale scale) {
  * @return the level in the unit
  */
 inline double from_power(double power, Scale scale) {
-  switch (scale) {
+  switch(scale) {
   case Scale::db:
     return 10.0 * std::log10(power);
   case Scale::volt:
@@ -99,7 +99,7 @@ inline double from_power(double power, Scale scale) {
  * @return the level in dB
  */
 inline double to_db(double value, Scale scale) {
-  switch (scale) {
+  switch(scale) {
   case Scale::watt:
     return 10.0 * std::log10(value);
   case Scale::volt:
@@ -120,7 +120,7 @@ inline double to_db(double value, Scale scale) {
  * @return the level in the unit
  */
 inline double from_db(double level, Scale scale) {
-  switch (scale) {
+  switch(scale) {
   case Scale::watt:
     return std::pow(10.0, level / 10.0);
   case Scale::volt:
@@ -153,7 +153,7 @@ inline device::Parameter const *parameter_with_id(device::Schema const &schema, 
  * @return the point count
  */
 inline std::uint64_t axis_points(device::Axis const &axis) {
-  if (auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
+  if(auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
     return points->size();
   }
   return std::get<device::Grid>(axis.points).count;
@@ -168,7 +168,7 @@ inline std::uint64_t axis_points(device::Axis const &axis) {
  * @return the x values
  */
 inline std::vector<double> x_values(device::Axis const &axis, std::size_t count) {
-  if (auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
+  if(auto const *points = std::get_if<std::vector<double>>(&axis.points); points != nullptr) {
     std::vector<double> out = *points;
     out.resize(count, out.empty() ? 0.0 : out.back());
     return out;
@@ -176,7 +176,7 @@ inline std::vector<double> x_values(device::Axis const &axis, std::size_t count)
   auto const &grid = std::get<device::Grid>(axis.points);
   double const step = count > 1 ? (grid.stop - grid.start) / static_cast<double>(count - 1) : 0.0;
   std::vector<double> out(count);
-  for (auto [index, value] : enumerate(out)) {
+  for(auto [index, value] : enumerate(out)) {
     value = grid.start + (static_cast<double>(index) * step);
   }
   return out;
@@ -218,7 +218,7 @@ inline device::Value const *provenance_of(device::Frame const &frame, device::Id
  */
 inline std::string choice_tag_value(device::Parameter const &parameter, device::Frame const &frame) {
   auto const *const value = provenance_of(frame, parameter.id);
-  if (value == nullptr || !std::holds_alternative<std::string>(*value)) {
+  if(value == nullptr || !std::holds_alternative<std::string>(*value)) {
     return {};
   }
   auto const choice = std::ranges::find(parameter.choices, std::get<std::string>(*value), &device::Choice::id);
@@ -250,17 +250,17 @@ inline std::string tag_value_of(device::Frame const &frame, device::Schema const
  */
 inline std::optional<double> number_of(device::Frame const &frame, device::Schema const &schema, std::string_view tag) {
   auto const *const parameter = tagged(schema, tag);
-  if (parameter == nullptr) {
+  if(parameter == nullptr) {
     return std::nullopt;
   }
   auto const *const value = provenance_of(frame, parameter->id);
-  if (value == nullptr) {
+  if(value == nullptr) {
     return std::nullopt;
   }
-  if (auto const *real = std::get_if<double>(value); real != nullptr) {
+  if(auto const *real = std::get_if<double>(value); real != nullptr) {
     return *real;
   }
-  if (auto const *integer = std::get_if<std::int64_t>(value); integer != nullptr) {
+  if(auto const *integer = std::get_if<std::int64_t>(value); integer != nullptr) {
     return static_cast<double>(*integer);
   }
   return std::nullopt;
@@ -278,8 +278,8 @@ inline std::optional<double> number_of(device::Frame const &frame, device::Schem
  */
 inline std::string detector_of(device::Frame const &frame, device::Schema const &schema, device::Id const &channel) {
   auto const *const own = parameter_with_id(schema, channel + ".detector");
-  if (own != nullptr && own->tag == "spectrum.detector") {
-    if (auto const tag_value = choice_tag_value(*own, frame); !tag_value.empty()) {
+  if(own != nullptr && own->tag == "spectrum.detector") {
+    if(auto const tag_value = choice_tag_value(*own, frame); !tag_value.empty()) {
       return tag_value;
     }
   }
@@ -312,8 +312,7 @@ inline Provenance provenance_inputs(device::Frame const &frame, device::Schema c
  *
  * @return why they are refused, or nullopt when they are valid
  */
-[[nodiscard]] std::optional<std::string> check_limits(std::vector<LimitSpec> const &limits,
-                                                      std::vector<MarkerSpec> const &markers,
+[[nodiscard]] std::optional<std::string> check_limits(std::vector<LimitSpec> const &limits, std::vector<MarkerSpec> const &markers,
                                                       std::vector<device::Id> const &channels);
 
 /**
@@ -329,7 +328,7 @@ inline Provenance provenance_inputs(device::Frame const &frame, device::Schema c
 
 // The number of values a channel holds.
 inline std::size_t data_points(device::Channel const &channel) {
-  if (auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
+  if(auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
     return values->size();
   }
   return std::get<std::vector<std::complex<float>>>(channel.data).size();
@@ -367,9 +366,7 @@ inline std::size_t data_points(device::Channel const &channel) {
  *
  * @return Z0 in ohms
  */
-inline double z0_of(device::Frame const &frame, device::Schema const &schema) {
-  return number_of(frame, schema, "vna.impedance").value_or(50.0);
-}
+inline double z0_of(device::Frame const &frame, device::Schema const &schema) { return number_of(frame, schema, "vna.impedance").value_or(50.0); }
 
 /**
  * Whether a channel id names a reflection S-parameter (`s11`, `s22`): the two digits equal. A transmission (`s21`,
@@ -379,9 +376,7 @@ inline double z0_of(device::Frame const &frame, device::Schema const &schema) {
  *
  * @return true for `s11` and `s22`
  */
-inline bool is_reflection_id(std::string_view id) {
-  return id.size() == 3 && (id[0] == 's' || id[0] == 'S') && id[1] == id[2];
-}
+inline bool is_reflection_id(std::string_view id) { return id.size() == 3 && (id[0] == 's' || id[0] == 'S') && id[1] == id[2]; }
 
 // A local maximum: a run of equal levels whose neighbours, or the trace edge, are lower.
 struct Peak {
@@ -401,16 +396,16 @@ inline std::vector<Peak> peaks_of(std::vector<double> const &levels) {
   std::vector<Peak> peaks;
   std::size_t const count = levels.size();
   std::size_t first = 0;
-  while (first < count) {
+  while(first < count) {
     std::size_t last = first;
-    while (last + 1 < count && levels[last + 1] == levels[first]) {
+    while(last + 1 < count && levels[last + 1] == levels[first]) {
       ++last;
     }
     double const level = levels[first];
     bool const left_lower = first == 0 || levels[first - 1] < level;
     bool const right_lower = last + 1 == count || levels[last + 1] < level;
     // A point without a value reads as -inf and is no peak.
-    if (left_lower && right_lower && level > -std::numeric_limits<double>::infinity()) {
+    if(left_lower && right_lower && level > -std::numeric_limits<double>::infinity()) {
       peaks.push_back(Peak{.first = first, .last = last, .level = level});
     }
     first = last + 1;
@@ -433,11 +428,11 @@ inline std::vector<Peak> peaks_of(std::vector<double> const &levels) {
 inline bool stands_out(std::vector<double> const &levels, Peak const &peak, double excursion) {
   double const floor = peak.level - excursion;
   auto const falls = [&levels, &peak, floor](auto indices) {
-    for (std::size_t const index : indices) {
-      if (levels[index] <= floor) {
+    for(std::size_t const index : indices) {
+      if(levels[index] <= floor) {
         return true;
       }
-      if (levels[index] > peak.level) {
+      if(levels[index] > peak.level) {
         return false;
       }
     }
@@ -463,30 +458,30 @@ inline constexpr double log_average_correction = 2.51;
  * @return the correction in dB, or nullopt when the rule carries none
  */
 inline std::optional<double> noise_correction(Provenance const &prov, TraceMode mode, std::vector<std::string> &warnings) {
-  bool const held = mode == TraceMode::max_hold || mode == TraceMode::min_hold || prov.device_trace_mode == "max_hold" ||
-                    prov.device_trace_mode == "min_hold";
-  if (held) {
+  bool const held =
+      mode == TraceMode::max_hold || mode == TraceMode::min_hold || prov.device_trace_mode == "max_hold" || prov.device_trace_mode == "min_hold";
+  if(held) {
     warnings.emplace_back("held trace");
     return std::nullopt;
   }
-  if (prov.detector != "sample" && prov.detector != "rms") {
+  if(prov.detector != "sample" && prov.detector != "rms") {
     warnings.emplace_back("detector " + (prov.detector.empty() ? std::string{"unknown"} : prov.detector) + " has no noise correction");
     return std::nullopt;
   }
   double correction = 0;
-  if (prov.device_trace_mode == "average") {
-    if (prov.average_domain == "power") {
+  if(prov.device_trace_mode == "average") {
+    if(prov.average_domain == "power") {
       correction = 0;
-    } else if (prov.average_domain == "log") {
+    } else if(prov.average_domain == "log") {
       correction = log_average_correction;
-    } else if (prov.average_domain.empty()) {
+    } else if(prov.average_domain.empty()) {
       warnings.emplace_back("the device average has no averaging domain in the provenance");
       return std::nullopt;
     } else {
       warnings.emplace_back("the device average's domain " + prov.average_domain + " has no noise correction");
       return std::nullopt;
     }
-  } else if (mode == TraceMode::average) {
+  } else if(mode == TraceMode::average) {
     correction = 0; // layer 2 averages in power
   } else {
     correction = prov.detector == "sample" ? log_average_correction : 0;
@@ -511,8 +506,7 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
  *
  * @return why they are refused, or nullopt when they are valid
  */
-[[nodiscard]] std::optional<std::string> check_deembed(ExtensionSpec const &extension,
-                                                       std::vector<FixtureSpec> const &fixtures);
+[[nodiscard]] std::optional<std::string> check_deembed(ExtensionSpec const &extension, std::vector<FixtureSpec> const &fixtures);
 
 /**
  * Checks the measurement against the measurement and layer-2 rules.
@@ -534,8 +528,8 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
  *
  * @return the result, carrying the warnings when the frame gives none
  */
-[[nodiscard]] MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schema const &schema,
-                                                     MeasurementSpec const &spec, TraceMode mode, double excursion);
+[[nodiscard]] MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schema const &schema, MeasurementSpec const &spec,
+                                                     TraceMode mode, double excursion);
 
 /**
  * The time domain of one frame's complex channels: the low-pass or band-pass transform for the header's `time_domain`,

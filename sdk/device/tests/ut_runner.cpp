@@ -12,9 +12,7 @@ using namespace std::chrono_literals;
 TEST(DeviceRunner, ARunnerEmitsTheSchemaOnStart) {
   Harness harness;
   harness.dev->schema_fn = [] { return labeled("fake one"); };
-  harness.dev->read_fn = [](std::span<const Id>, Progress &) -> Result<Values> {
-    return Values{{Id{"level"}, Value{-30.0}}};
-  };
+  harness.dev->read_fn = [](std::span<Id const>, Progress &) -> Result<Values> { return Values{{Id{"level"}, Value{-30.0}}}; };
 
   harness.start();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("schema") >= 1; }));
@@ -25,7 +23,7 @@ TEST(DeviceRunner, ARunnerEmitsTheSchemaOnStart) {
   ASSERT_EQ(event->values.size(), 1);
   EXPECT_EQ(event->values[0].first, "level");
   EXPECT_NE(event->thread, std::this_thread::get_id()); // events come from the runner thread
-  EXPECT_EQ(harness.rec->count("closed"), 0U);                // and the runner stays open
+  EXPECT_EQ(harness.rec->count("closed"), 0U);          // and the runner stays open
 }
 
 TEST(DeviceRunner, AnAcquireStartedEventComesBeforeEveryAcquireCall) {
@@ -38,7 +36,7 @@ TEST(DeviceRunner, AnAcquireStartedEventComesBeforeEveryAcquireCall) {
   // The next acquire comes one second after one that saw no stop; the runner sets that deadline after the call, so the
   // clock moves until the second call arrives.
   auto const end = std::chrono::steady_clock::now() + 5s;
-  while (harness.acquire_calls() < 2 && std::chrono::steady_clock::now() < end) {
+  while(harness.acquire_calls() < 2 && std::chrono::steady_clock::now() < end) {
     harness.clock.advance(1s);
     std::this_thread::sleep_for(20ms);
   }
@@ -48,7 +46,7 @@ TEST(DeviceRunner, AnAcquireStartedEventComesBeforeEveryAcquireCall) {
   auto const begins = harness.rec->of("acquire_begin");
   auto const acquires = harness.rec->of("acquire");
   ASSERT_EQ(begins.size(), acquires.size());
-  for (std::size_t i = 0; i < acquires.size(); ++i) {
+  for(std::size_t i = 0; i < acquires.size(); ++i) {
     EXPECT_LT(harness.rec->index_of("acquire_begin", i), harness.rec->index_of("acquire", i));
   }
 }
@@ -91,9 +89,7 @@ TEST(DeviceRunner, AFailedWriteEmitsWhatThePluginHoldsNowBeforeDone) {
   Harness harness;
   std::atomic<bool> output{false};
   Code code = Code::timeout;
-  harness.dev->read_fn = [&output](std::span<const Id>, Progress &) -> Result<Values> {
-    return Values{{Id{"output"}, Value{output.load()}}};
-  };
+  harness.dev->read_fn = [&output](std::span<Id const>, Progress &) -> Result<Values> { return Values{{Id{"output"}, Value{output.load()}}}; };
   harness.dev->write_fn = [&output, &code](Values const &, Progress &) -> Result<WriteReport> {
     output = true;
     return std::unexpected(Error{.code = code, .message = "no reply", .id = "output"});
@@ -123,10 +119,10 @@ TEST(DeviceRunner, CommandsQueueWhileBusyAndBusyCarriesTheExpectedEnd) {
   std::atomic<int> acquires{0};
   Recorder *rec = harness.rec.get();
   harness.dev->acquire_fn = [expected_end, &acquires, rec](Sink &sink) -> Result<void> {
-    if (++acquires == 1) {
+    if(++acquires == 1) {
       sink.busy_until(expected_end, "scanning");
       StopReason reason = StopReason::none;
-      while ((reason = sink.stop_requested()) == StopReason::none) {
+      while((reason = sink.stop_requested()) == StopReason::none) {
         std::this_thread::sleep_for(1ms);
       }
       rec->add(Entry{.kind = "stop", .text = stop_name(reason)});
@@ -144,9 +140,7 @@ TEST(DeviceRunner, CommandsQueueWhileBusyAndBusyCarriesTheExpectedEnd) {
   harness.start();
   harness.runner->watch();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("busy") >= 1; }));
-  harness.runner->write(Values{{Id{"x"}, Value{1.0}}}, [rec = harness.rec](Result<WriteReport>) {
-    rec->add(Entry{.kind = "done_write"});
-  });
+  harness.runner->write(Values{{Id{"x"}, Value{1.0}}}, [rec = harness.rec](Result<WriteReport>) { rec->add(Entry{.kind = "done_write"}); });
 
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("busy") >= 2; }));
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("done_write") >= 1; }));
@@ -174,7 +168,7 @@ TEST(DeviceRunner, ACallPastItsExpectedEndIsReportedUnresponsiveOnce) {
   Harness harness;
   std::atomic<bool> release{false};
   harness.dev->acquire_fn = [&release](Sink &sink) -> Result<void> {
-    while (!release && sink.stop_requested() == StopReason::none) {
+    while(!release && sink.stop_requested() == StopReason::none) {
       std::this_thread::sleep_for(2ms);
     }
     return {};
@@ -193,7 +187,7 @@ TEST(DeviceRunner, ACallPastItsExpectedEndIsReportedUnresponsiveOnce) {
   ASSERT_TRUE(first->time.has_value());
   EXPECT_EQ(*first->time, SteadyTime{} + 30s); // since: the expected end itself
   harness.clock.advance(100s);
-  std::this_thread::sleep_for(150ms); // several watchdog passes
+  std::this_thread::sleep_for(150ms);                // several watchdog passes
   EXPECT_EQ(harness.rec->count("unresponsive"), 1U); // once only, until a heartbeat or the return
   release = true;
 }
@@ -202,7 +196,7 @@ TEST(DeviceRunner, AnUnresponsiveCallThatReturnsIsReportedResponsive) {
   Harness harness;
   std::atomic<bool> release{false};
   harness.dev->acquire_fn = [&release](Sink &sink) -> Result<void> {
-    while (!release && sink.stop_requested() == StopReason::none) {
+    while(!release && sink.stop_requested() == StopReason::none) {
       std::this_thread::sleep_for(2ms);
     }
     return {};
@@ -223,8 +217,8 @@ TEST(DeviceRunner, AnUnresponsiveCallThatReturnsIsReportedResponsive) {
 TEST(DeviceRunner, AnExceptionBecomesADeviceError) {
   Harness harness;
   // The start read (empty ids) must work, or the runner would close before the queued read.
-  harness.dev->read_fn = [](std::span<const Id> ids, Progress &) -> Result<Values> {
-    if (!ids.empty()) {
+  harness.dev->read_fn = [](std::span<Id const> ids, Progress &) -> Result<Values> {
+    if(!ids.empty()) {
       throw std::runtime_error("boom");
     }
     return Values{};
@@ -237,14 +231,14 @@ TEST(DeviceRunner, AnExceptionBecomesADeviceError) {
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("done_values") >= 1; }));
   EXPECT_EQ(harness.rec->last("done_values")->text, "device_error"); // the runner wraps exceptions
   auto const entry = harness.rec->last("done_values");
-  EXPECT_TRUE(entry->thread != std::this_thread::get_id());    // done runs on the runner thread
+  EXPECT_TRUE(entry->thread != std::this_thread::get_id()); // done runs on the runner thread
 }
 
 TEST(DeviceRunner, CloseDuringADeafAcquireReturnsWithin200Ms) {
   Harness harness;
   // A deaf acquire: it ignores pause and returns only on close.
   harness.dev->acquire_fn = [](Sink &sink) -> Result<void> {
-    while (sink.stop_requested() != StopReason::close) {
+    while(sink.stop_requested() != StopReason::close) {
       std::this_thread::sleep_for(5ms);
     }
     return std::unexpected(Error{.code = Code::cancelled, .message = "closed during the scan", .id = ""});
@@ -277,7 +271,7 @@ TEST(DeviceRunner, AcquireErrorsBackOffFromOneToTenSeconds) {
   // Turn the virtual clock until the sixth call has happened; the runner wakes within one 10 ms pass of a deadline,
   // so a call lands within one 200 ms step after it.
   auto const until = std::chrono::steady_clock::now() + 5s;
-  while (harness.rec->count("at") < 6 && std::chrono::steady_clock::now() < until) {
+  while(harness.rec->count("at") < 6 && std::chrono::steady_clock::now() < until) {
     std::this_thread::sleep_for(20ms);
     harness.clock.advance(200ms);
   }
@@ -296,18 +290,18 @@ TEST(DeviceRunner, ASchemaChangeRereadsSchemaAndValues) {
   Harness harness;
   std::atomic<int> version{0};
   harness.dev->schema_fn = [&version] { return labeled("v" + std::to_string(version.load())); };
-  harness.dev->read_fn = [&version](std::span<const Id>, Progress &) -> Result<Values> {
+  harness.dev->read_fn = [&version](std::span<Id const>, Progress &) -> Result<Values> {
     return Values{{Id{"version"}, Value{static_cast<std::int64_t>(version.load())}}};
   };
   std::atomic<bool> changed_once{false};
   Recorder *rec = harness.rec.get();
   harness.dev->acquire_fn = [&changed_once, &version, rec](Sink &sink) -> Result<void> {
-    if (!changed_once.exchange(true)) {
+    if(!changed_once.exchange(true)) {
       ++version;             // the device's schema moved on
       sink.schema_changed(); // the runner re-reads schema and values
       rec->add(Entry{.kind = "stop", .text = "asked"});
     }
-    while (sink.stop_requested() == StopReason::none) {
+    while(sink.stop_requested() == StopReason::none) {
       std::this_thread::sleep_for(1ms); // the runner requested the pause; leave after it saw it
     }
     return {};
@@ -341,7 +335,7 @@ TEST(DeviceRunner, AnIdleReturnDoesNotRequestAnotherAcquire) {
   // A device that works through a pause and returns only when it sees idle.
   harness.dev->acquire_fn = [rec](Sink &sink) -> Result<void> {
     StopReason reason = StopReason::none;
-    while ((reason = sink.stop_requested()) != StopReason::idle) {
+    while((reason = sink.stop_requested()) != StopReason::idle) {
       std::this_thread::sleep_for(1ms); // a queued command alone must not end this acquire
     }
     rec->add(Entry{.kind = "stop", .text = stop_name(reason)});
@@ -352,10 +346,10 @@ TEST(DeviceRunner, AnIdleReturnDoesNotRequestAnotherAcquire) {
   harness.runner->watch();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.acquire_calls() >= 1; }));
   harness.runner->read({}, [rec](Result<Values>) { rec->add(Entry{.kind = "done_values"}); }); // queued while acquiring
-  harness.runner->unwatch();                                                                    // idle outranks pause
+  harness.runner->unwatch();                                                                   // idle outranks pause
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("stop") >= 1 && harness.rec->count("done_values") >= 1; }));
   EXPECT_EQ(harness.rec->last("stop")->text, "idle"); // it returned on idle, not on pause
-  std::this_thread::sleep_for(100ms);           // several runner passes
+  std::this_thread::sleep_for(100ms);                 // several runner passes
   EXPECT_EQ(harness.acquire_calls(), 1);              // the extra with-idle call happens only after a pause return
 }
 
@@ -363,8 +357,8 @@ TEST(DeviceRunner, FramesAreNumberedPerStream) {
   Harness harness;
   std::atomic<bool> sent{false};
   harness.dev->acquire_fn = [&sent](Sink &sink) -> Result<void> {
-    if (!sent.exchange(true)) {
-      for (auto const *const stream : {"a", "a", "b"}) {
+    if(!sent.exchange(true)) {
+      for(auto const *const stream : {"a", "a", "b"}) {
         Frame frame;
         frame.stream = stream;
         sink.frame(std::move(frame));
@@ -377,7 +371,7 @@ TEST(DeviceRunner, FramesAreNumberedPerStream) {
   harness.runner->watch();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("frame") >= 3; }));
   std::vector<std::pair<std::string, std::uint64_t>> got;
-  for (auto const &entry : harness.rec->of("frame")) {
+  for(auto const &entry : harness.rec->of("frame")) {
     got.emplace_back(entry.text, entry.number);
   }
   // 1, 2, ... per stream since open.
@@ -388,7 +382,7 @@ TEST(DeviceRunner, AFrameReachesTheOwnerWithTheDataThePluginFilled) {
   Harness harness;
   std::atomic<float const *> filled{nullptr};
   harness.dev->acquire_fn = [&filled](Sink &sink) -> Result<void> {
-    if (filled.load() == nullptr) {
+    if(filled.load() == nullptr) {
       std::vector<float> data(1000, 1.0F);
       filled.store(data.data());
       Frame frame;
@@ -399,9 +393,7 @@ TEST(DeviceRunner, AFrameReachesTheOwnerWithTheDataThePluginFilled) {
     return {};
   };
   std::atomic<float const *> delivered{nullptr};
-  harness.rec->on_frame = [&delivered](Frame const &frame) {
-    delivered.store(std::get<std::vector<float>>(frame.channels.at(0).data).data());
-  };
+  harness.rec->on_frame = [&delivered](Frame const &frame) { delivered.store(std::get<std::vector<float>>(frame.channels.at(0).data).data()); };
 
   harness.start();
   harness.runner->watch();
@@ -412,7 +404,7 @@ TEST(DeviceRunner, AFrameReachesTheOwnerWithTheDataThePluginFilled) {
 TEST(DeviceRunner, ProgressEveryTenSecondsIsNeverUnresponsive) {
   Harness harness;
   harness.dev->run_fn = [&clock = harness.clock](Id const &, Values const &, Progress &progress) -> Result<Values> {
-    for (int i = 0; i < 30; ++i) {
+    for(int i = 0; i < 30; ++i) {
       std::this_thread::sleep_for(5ms);
       clock.advance(10s);
       progress.report(0.1 * static_cast<double>(i), "step"); // a heartbeat every ten seconds
@@ -421,9 +413,7 @@ TEST(DeviceRunner, ProgressEveryTenSecondsIsNeverUnresponsive) {
   };
 
   harness.start();
-  auto const operation = harness.runner->run(Id{"long"}, Values{}, [rec = harness.rec](Result<Values>) {
-    rec->add(Entry{.kind = "done_values"});
-  });
+  auto const operation = harness.runner->run(Id{"long"}, Values{}, [rec = harness.rec](Result<Values>) { rec->add(Entry{.kind = "done_values"}); });
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("done_values") >= 1; }));
   EXPECT_EQ(harness.rec->count("unresponsive"), 0U); // each report moved the expected end 30 s ahead
   EXPECT_GE(harness.rec->count("progress"), 30U);
@@ -437,7 +427,7 @@ TEST(DeviceRunner, BusyUntilMaxIsNeverUnresponsive) {
   std::atomic<bool> release{false};
   harness.dev->acquire_fn = [&release](Sink &sink) -> Result<void> {
     sink.busy_until(SteadyTime::max(), "waiting for trigger"); // deaf until an external event
-    while (!release && sink.stop_requested() == StopReason::none) {
+    while(!release && sink.stop_requested() == StopReason::none) {
       std::this_thread::sleep_for(2ms);
     }
     return {};
@@ -447,7 +437,7 @@ TEST(DeviceRunner, BusyUntilMaxIsNeverUnresponsive) {
   harness.runner->watch();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("busy") >= 1; }));
   harness.clock.advance(10000s);
-  std::this_thread::sleep_for(150ms); // many watchdog passes over a far-past expected end
+  std::this_thread::sleep_for(150ms);                // many watchdog passes over a far-past expected end
   EXPECT_EQ(harness.rec->count("unresponsive"), 0U); // a call whose busy_until was max is never reported
   release = true;
   harness.runner->close();
@@ -459,7 +449,7 @@ TEST(DeviceRunner, CancelOfTheRunningActionRequestsCancel) {
   Recorder *rec = harness.rec.get();
   harness.dev->run_fn = [rec](Id const &, Values const &, Progress &progress) -> Result<Values> {
     StopReason reason = StopReason::none;
-    while ((reason = progress.stop_requested()) == StopReason::none) {
+    while((reason = progress.stop_requested()) == StopReason::none) {
       std::this_thread::sleep_for(1ms);
     }
     rec->add(Entry{.kind = "stop_seen", .text = stop_name(reason)});
@@ -480,8 +470,8 @@ TEST(DeviceRunner, CancelOfAQueuedActionCompletesItAsCancelled) {
   Harness harness;
   std::atomic<bool> release{false};
   harness.dev->run_fn = [&release, rec = harness.rec](Id const &, Values const &, Progress &) -> Result<Values> {
-    if (rec->count("run") == 1) { // the first action holds the runner until released
-      while (!release) {
+    if(rec->count("run") == 1) { // the first action holds the runner until released
+      while(!release) {
         std::this_thread::sleep_for(2ms);
       }
     }
@@ -489,9 +479,7 @@ TEST(DeviceRunner, CancelOfAQueuedActionCompletesItAsCancelled) {
   };
 
   harness.start();
-  auto const first = harness.runner->run(Id{"a"}, Values{}, [rec = harness.rec](Result<Values>) {
-    rec->add(Entry{.kind = "done_first"});
-  });
+  auto const first = harness.runner->run(Id{"a"}, Values{}, [rec = harness.rec](Result<Values>) { rec->add(Entry{.kind = "done_first"}); });
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("run") >= 1; }));
   auto const second = harness.runner->run(Id{"b"}, Values{}, [rec = harness.rec](Result<Values> result) {
     rec->add(Entry{.kind = "done_cancelled", .text = result ? "ok" : code_name(result.error().code)});
@@ -511,7 +499,7 @@ TEST(DeviceRunner, CancelOfAQueuedActionCompletesItAsCancelled) {
 TEST(DeviceRunner, AWriteQueuedAtCloseCompletesAsCancelled) {
   Harness harness;
   harness.dev->run_fn = [](Id const &, Values const &, Progress &progress) -> Result<Values> {
-    while (progress.stop_requested() == StopReason::none) {
+    while(progress.stop_requested() == StopReason::none) {
       std::this_thread::sleep_for(1ms);
     }
     return Values{};
@@ -534,11 +522,11 @@ TEST(DeviceRunner, AnUnwatchDuringAPauseStillRequestsIdle) {
   Recorder *rec = harness.rec.get();
   Harness *self = &harness; // the runner only exists once start() has run; the script reads it when it executes
   harness.dev->acquire_fn = [&calls, &armed, self, rec](Sink &sink) -> Result<void> {
-    if (++calls == 1) {
-      while (sink.stop_requested() != StopReason::pause) {
+    if(++calls == 1) {
+      while(sink.stop_requested() != StopReason::pause) {
         std::this_thread::sleep_for(1ms);
       }
-      while (!armed) {
+      while(!armed) {
         std::this_thread::sleep_for(1ms); // the test unwatches while the pause is in effect
       }
       self->runner->unwatch();
@@ -563,12 +551,12 @@ TEST(DeviceRunner, AnEventHandlerMayCallTheRunner) {
   Harness harness;
   std::atomic<bool> sent{false};
   harness.dev->acquire_fn = [&sent](Sink &sink) -> Result<void> {
-    if (!sent.exchange(true)) {
+    if(!sent.exchange(true)) {
       Frame frame;
       frame.stream = "a";
       sink.frame(std::move(frame));
     }
-    while (sink.stop_requested() == StopReason::none) {
+    while(sink.stop_requested() == StopReason::none) {
       std::this_thread::sleep_for(1ms); // the read the handler queued makes the runner request a pause
     }
     return {};
@@ -581,7 +569,7 @@ TEST(DeviceRunner, AnEventHandlerMayCallTheRunner) {
   Harness *self = &harness; // the runner only exists once start() has run; the handler reads it when it executes
   Recorder *raw = harness.rec.get();
   harness.rec->on_add = [called, self, raw](Entry const &entry) {
-    if (entry.kind == "frame" && !called->exchange(true)) {
+    if(entry.kind == "frame" && !called->exchange(true)) {
       self->runner->read({}, [raw](Result<Values>) { raw->add(Entry{.kind = "done_values"}); });
     }
   };
@@ -623,13 +611,13 @@ TEST(DeviceRunner, ADisconnectedAcquireClosesTheRunner) {
   harness.runner->watch();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("closed") >= 1; }));
   EXPECT_EQ(harness.rec->last("closed")->text, "disconnected"); // disconnected closes the device
-  EXPECT_LE(harness.rec->count("acquire"), 2);                   // it is not called again after the close
+  EXPECT_LE(harness.rec->count("acquire"), 2);                  // it is not called again after the close
 }
 
 TEST(DeviceRunner, AnAcquireCancelledByCloseIsNotLogged) {
   Harness harness;
   harness.dev->acquire_fn = [rec = harness.rec](Sink &sink) -> Result<void> {
-    while (sink.stop_requested() != StopReason::close) {
+    while(sink.stop_requested() != StopReason::close) {
       std::this_thread::sleep_for(1ms);
     }
     rec->add(Entry{.kind = "stop", .text = "close"});
@@ -651,7 +639,7 @@ TEST(DeviceRunner, ABusyUntilIsTheExpectedEndTheCallIsJudgedBy) {
   std::atomic<bool> release{false};
   harness.dev->acquire_fn = [&release](Sink &sink) -> Result<void> {
     sink.busy_until(SteadyTime{} + 100s, "scanning");
-    while (!release && sink.stop_requested() == StopReason::none) {
+    while(!release && sink.stop_requested() == StopReason::none) {
       std::this_thread::sleep_for(2ms);
     }
     return {};
@@ -660,7 +648,7 @@ TEST(DeviceRunner, ABusyUntilIsTheExpectedEndTheCallIsJudgedBy) {
   harness.start();
   harness.runner->watch();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("busy") >= 1; }));
-  harness.clock.advance(105s); // past now + 30 s, but inside the 10 s grace after the busy end
+  harness.clock.advance(105s);        // past now + 30 s, but inside the 10 s grace after the busy end
   std::this_thread::sleep_for(150ms); // several watchdog passes
   EXPECT_EQ(harness.rec->count("unresponsive"), 0U);
   harness.clock.advance(10s); // 115 s: past the busy end + 10 s
@@ -677,8 +665,8 @@ TEST(DeviceRunner, AnAcquireReportIsSweepProgressAndAHeartbeat) {
   std::atomic<bool> report_now{false};
   std::atomic<bool> release{false};
   harness.dev->acquire_fn = [&report_now, &release](Sink &sink) -> Result<void> {
-    while (!release && sink.stop_requested() == StopReason::none) {
-      if (report_now.exchange(false)) {
+    while(!release && sink.stop_requested() == StopReason::none) {
+      if(report_now.exchange(false)) {
         sink.report(0.5, "sweeping");
       }
       std::this_thread::sleep_for(2ms);
@@ -714,16 +702,14 @@ TEST(DeviceRunner, ASinkChangeKeepsItsSettingsSequenceForLaterReads) {
   // The sink's changed() emits its values with the sequence it carries; the runner keeps that sequence for the values
   // it emits with none of their own, such as the read when a watch starts.
   Harness harness;
-  harness.dev->read_fn = [](std::span<const Id>, Progress &) -> Result<Values> {
-    return Values{{Id{"x"}, Value{1.0}}};
-  };
+  harness.dev->read_fn = [](std::span<Id const>, Progress &) -> Result<Values> { return Values{{Id{"x"}, Value{1.0}}}; };
   std::atomic<bool> changed_once{false};
   harness.dev->acquire_fn = [&changed_once, rec = harness.rec](Sink &sink) -> Result<void> {
-    if (!changed_once.exchange(true)) {
+    if(!changed_once.exchange(true)) {
       sink.changed(Values{{Id{"x"}, Value{2.0}}}, 7);
     }
     StopReason reason = StopReason::none;
-    while ((reason = sink.stop_requested()) == StopReason::none) {
+    while((reason = sink.stop_requested()) == StopReason::none) {
       std::this_thread::sleep_for(1ms);
     }
     rec->add(Entry{.kind = "stop", .text = stop_name(reason)});

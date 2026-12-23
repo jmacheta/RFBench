@@ -1,13 +1,12 @@
 // The relay against a real server in the process over the sim module, and against a scripted server for what a real one
 // never does: another protocol, silence, malformed messages.
 
-
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <cstring>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -24,10 +23,10 @@
 
 #include "remote_internal.hpp"
 #include "rfbench/device/json.hpp"
-#include "rfbench/test_support/posix.hpp"
 #include "rfbench/plugins/remote/remote.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
+#include "rfbench/test_support/posix.hpp"
 
 namespace {
 
@@ -52,7 +51,7 @@ public:
   }
   void not_busy() override { ++not_busy_calls; }
   [[nodiscard]] StopReason stop_requested() const override {
-    if (Clock::now() > limit) {
+    if(Clock::now() > limit) {
       return StopReason::close;
     }
     return stop ? stop() : StopReason::none;
@@ -121,8 +120,8 @@ public:
     int const id = ++last;
     manager.request(client, json{{"id", id}, {"method", method}, {"params", std::move(params)}});
     auto const end = Clock::now() + 5s;
-    while (Clock::now() < end) {
-      if (auto message = take(); message.has_value() && message->value("id", -1) == id) {
+    while(Clock::now() < end) {
+      if(auto message = take(); message.has_value() && message->value("id", -1) == id) {
         return *message;
       }
     }
@@ -131,10 +130,10 @@ public:
   }
   std::optional<json> take() {
     auto out = queue->pop(20ms);
-    if (!out.has_value()) {
+    if(!out.has_value()) {
       return std::nullopt;
     }
-    if (auto const *frame = std::get_if<rfbench::server::EncodedFrame>(&*out)) {
+    if(auto const *frame = std::get_if<rfbench::server::EncodedFrame>(&*out)) {
       frames.push_back(**frame);
       return std::nullopt;
     }
@@ -196,7 +195,7 @@ private:
   static int on_data(mg_connection *conn, int bits, char *data, size_t length, void *user) {
     auto *self = static_cast<Script *>(user);
     self->pongs += (static_cast<unsigned>(bits) & 0xFU) == MG_WEBSOCKET_OPCODE_PONG ? 1 : 0;
-    if ((static_cast<unsigned>(bits) & 0xFU) != MG_WEBSOCKET_OPCODE_TEXT || self->silent) {
+    if((static_cast<unsigned>(bits) & 0xFU) != MG_WEBSOCKET_OPCODE_TEXT || self->silent) {
       return 1;
     }
     auto const request = json::parse(std::string_view{data, length}, nullptr, false);
@@ -206,21 +205,21 @@ private:
       std::scoped_lock const lock{self->mutex};
       self->methods.push_back(method);
     }
-    if (self->instead && self->instead(conn, method, id)) {
+    if(self->instead && self->instead(conn, method, id)) {
       return 1;
     }
     json result = json::object();
-    if (method == "hello") {
+    if(method == "hello") {
       result = {{"protocol", self->protocol}};
-    } else if (method == "devices.list") {
+    } else if(method == "devices.list") {
       result = {{"devices", json::array()}};
-    } else if (method == "device.open") {
+    } else if(method == "device.open") {
       result = {{"device", "d"}};
-    } else if (method == "device.read") {
+    } else if(method == "device.read") {
       result = {{"values", {{"level", 1.0}}}};
     }
     text(conn, json{{"id", id}, {"result", result}}.dump());
-    if (method == "device.watch") {
+    if(method == "device.watch") {
       event(conn, "device.schema", {{"schema", schema(self->kind)}});
       event(conn, "device.values", {{"values", {{"level", 1.0}}}, {"settings_sequence", 1}});
     }
@@ -363,7 +362,7 @@ TEST_F(Remote, ADeviceTheRelayOpenedIsClosedWithIt) {
 TEST_F(Remote, AFrameIsBitIdenticalToTheRemotes) {
   Server server;
   Observer other{server};
-  for (std::string const name : {"analyzer", "vna"}) {
+  for(std::string const name : {"analyzer", "vna"}) {
     std::string const stream = name == "vna" ? "s_parameters" : "spectrum";
     std::string const id = other.open("sim:" + name);
     other.frames.clear();
@@ -376,12 +375,12 @@ TEST_F(Remote, AFrameIsBitIdenticalToTheRemotes) {
     Frame const &mine = progress.frames.back();
     std::optional<Frame> theirs;
     auto const end = Clock::now() + 5s;
-    for (std::size_t next = 0; !theirs.has_value() && Clock::now() < end;) {
+    for(std::size_t next = 0; !theirs.has_value() && Clock::now() < end;) {
       (void)other.take();
-      for (; next < other.frames.size(); ++next) {
+      for(; next < other.frames.size(); ++next) {
         auto decoded = rfbench::device::decode_frame(other.frames[next]);
         ASSERT_TRUE(decoded.has_value());
-        if (decoded->second.time == mine.time) {
+        if(decoded->second.time == mine.time) {
           theirs = std::move(decoded->second);
         }
       }
@@ -401,7 +400,7 @@ TEST_F(Remote, TwoDevicesOfOneServerBothDeliverFrames) {
   auto vna = opened(server.address("sim:vna%3Fspeed%3D1000"));
   ASSERT_NE(analyzer, nullptr);
   ASSERT_NE(vna, nullptr);
-  for (auto *device : {analyzer.get(), vna.get(), analyzer.get()}) {
+  for(auto *device : {analyzer.get(), vna.get(), analyzer.get()}) {
     progress.frames.clear();
     ASSERT_TRUE(progress.acquire(*device, [this] { return !progress.frames.empty(); }).has_value());
     ASSERT_FALSE(progress.frames.empty());
@@ -525,10 +524,9 @@ TEST_F(Remote, ACloseEndsAWaitingAcquireAtOnce) {
 
 TEST_F(Remote, AMalformedMessageOrFrameEndsTheConnection) {
   auto const oversized_grid = [] {
-    std::string const header =
-        R"({"device":"d","stream":"s","sequence":1,"settings_sequence":1,"time_start":"2026-12-22T00:00:00Z",)"
-        R"("time":"2026-12-22T00:00:00Z","device_sweep_count":null,"x":{"start":0,"stop":1,"count":4000000000,"unit":"Hz"},)"
-        R"("y":null,"channels":[{"id":"c","unit":"dBm","complex":false}],"provenance":{},"info":{}})";
+    std::string const header = R"({"device":"d","stream":"s","sequence":1,"settings_sequence":1,"time_start":"2026-12-22T00:00:00Z",)"
+                               R"("time":"2026-12-22T00:00:00Z","device_sweep_count":null,"x":{"start":0,"stop":1,"count":4000000000,"unit":"Hz"},)"
+                               R"("y":null,"channels":[{"id":"c","unit":"dBm","complex":false}],"provenance":{},"info":{}})";
     std::string message(4, '\0');
     message[0] = static_cast<char>(header.size() & 0xFFU);
     message[1] = static_cast<char>(header.size() >> 8U);
@@ -544,21 +542,20 @@ TEST_F(Remote, AMalformedMessageOrFrameEndsTheConnection) {
       {"deeply nested", MG_WEBSOCKET_OPCODE_TEXT, std::string(100000, '[') + std::string(100000, ']')},
       {"no event and no answer", MG_WEBSOCKET_OPCODE_TEXT, R"({"params":{}})"},
       {"a schema of the wrong type", MG_WEBSOCKET_OPCODE_TEXT, R"({"event":"device.schema","params":{"device":"d","schema":7}})"},
-      {"a value that does not decode", MG_WEBSOCKET_OPCODE_TEXT,
-       R"({"event":"device.values","params":{"device":"d","values":{"level":"high"}}})"},
+      {"a value that does not decode", MG_WEBSOCKET_OPCODE_TEXT, R"({"event":"device.values","params":{"device":"d","values":{"level":"high"}}})"},
       {"an answer without a result", MG_WEBSOCKET_OPCODE_TEXT, ""},
       {"a short frame", MG_WEBSOCKET_OPCODE_BINARY, "ab"},
       {"a frame that claims more than it carries", MG_WEBSOCKET_OPCODE_BINARY, oversized_grid},
   };
-  for (Bad const &bad : all) {
+  for(Bad const &bad : all) {
     Script script;
     auto device = opened(script.address());
     ASSERT_NE(device, nullptr);
     script.instead = [&bad](mg_connection *conn, std::string const &method, json const &id) {
-      if (method != "device.read") {
+      if(method != "device.read") {
         return false;
       }
-      if (bad.message.empty()) {
+      if(bad.message.empty()) {
         Script::text(conn, json{{"id", id}}.dump());
       } else {
         mg_websocket_write(conn, bad.opcode, bad.message.data(), bad.message.size());
@@ -587,11 +584,11 @@ TEST_F(Remote, AFragmentedMessageIsJoinedAndFragmentsOutOfOrderEndTheConnection)
   ASSERT_NE(device, nullptr);
   bool broken = false;
   script.instead = [&broken](mg_connection *conn, std::string const &method, json const &id) {
-    if (method != "device.read") {
+    if(method != "device.read") {
       return false;
     }
     std::string const answer = json{{"id", id}, {"result", {{"values", {{"level", 2.0}}}}}}.dump();
-    if (broken) {
+    if(broken) {
       raw_frame(conn, 0x80U, answer); // a continuation of nothing
       return true;
     }
@@ -604,7 +601,7 @@ TEST_F(Remote, AFragmentedMessageIsJoinedAndFragmentsOutOfOrderEndTheConnection)
   auto const read = device->read({}, progress);
   ASSERT_TRUE(read.has_value()) << read.error().message;
   EXPECT_EQ(std::get<double>(value_of(*read, "level")), 2.0);
-  for (auto const end = Clock::now() + 5s; script.pongs == 0 && Clock::now() < end;) {
+  for(auto const end = Clock::now() + 5s; script.pongs == 0 && Clock::now() < end;) {
     std::this_thread::sleep_for(5ms);
   }
   EXPECT_EQ(script.pongs, 1); // a server drops a client that does not answer its pings
@@ -619,13 +616,13 @@ TEST_F(Remote, FragmentsBeyondTheLimitEndTheConnection) {
   auto device = opened(script.address());
   ASSERT_NE(device, nullptr);
   script.instead = [](mg_connection *conn, std::string const &method, json const & /*id*/) {
-    if (method != "device.read") {
+    if(method != "device.read") {
       return false;
     }
     std::string const part(1U << 20U, ' ');
-    for (unsigned index = 0; index < 20; ++index) { // never finished: 20 MiB of a 16 MiB text message
+    for(unsigned index = 0; index < 20; ++index) { // never finished: 20 MiB of a 16 MiB text message
       std::string header{static_cast<char>(index == 0 ? 0x01 : 0x00), 127, 0, 0, 0, 0, 0, 0x10, 0, 0};
-      if (mg_write(conn, header.data(), header.size()) <= 0 || mg_write(conn, part.data(), part.size()) <= 0) {
+      if(mg_write(conn, header.data(), header.size()) <= 0 || mg_write(conn, part.data(), part.size()) <= 0) {
         break;
       }
     }
@@ -641,7 +638,7 @@ TEST_F(Remote, CloseReturnsPromptlyWhenThePeerDiedInTheMiddleOfAFrame) {
   auto device = opened(script.address());
   ASSERT_NE(device, nullptr);
   script.instead = [&script](mg_connection *conn, std::string const &method, json const & /*id*/) {
-    if (method != "device.read") {
+    if(method != "device.read") {
       return false;
     }
     // a sweep that lasts, then a frame that claims a mebibyte and never carries it
@@ -662,7 +659,7 @@ TEST_F(Remote, CloseDoesNotWaitOutABusyPeer) {
   auto device = opened(script.address());
   ASSERT_NE(device, nullptr);
   script.instead = [&script](mg_connection *conn, std::string const &method, json const &id) {
-    if (method != "device.read") {
+    if(method != "device.read") {
       return false;
     }
     Script::event(conn, "device.busy", {{"busy", true}, {"until", nullptr}, {"note", "waiting for trigger"}});
@@ -682,7 +679,7 @@ TEST_F(Remote, ControlIsAskedForAtOpenAndBeforeEveryWrite) {
   auto device = opened(script.address());
   ASSERT_NE(device, nullptr);
   script.instead = [](mg_connection *conn, std::string const &method, json const &id) {
-    if (method != "device.write") {
+    if(method != "device.write") {
       return false;
     }
     Script::text(conn, json{{"id", id}, {"result", {{"results", json::array()}, {"settings_sequence", 2}, {"changed", json::object()}}}}.dump());
@@ -697,7 +694,7 @@ TEST_F(Remote, ControlIsAskedForAtOpenAndBeforeEveryWrite) {
 TEST_F(Remote, AnIpv6ServerIsReachedByItsAddressInBrackets) {
   rfbench::server::DeviceManager manager({RFBENCH_UT_REMOTE_SERVER_PLUGINS}, {});
   auto http = rfbench::server::HttpServer::start(manager, "[::1]", 0, ".");
-  if (!http.has_value()) {
+  if(!http.has_value()) {
     GTEST_SKIP() << "no IPv6 loopback";
   }
   EXPECT_NE(opened("remote:[::1]:" + std::to_string(http->port()) + "?inner=sim:vna"), nullptr);
@@ -710,14 +707,14 @@ TEST_F(Remote, ARelayedVnaIsCalibratedWithALocalModule) {
   Observer client{local};
   std::string const vna = client.open(origin.address("sim:vna%3Fspeed%3D100%26ecal%3D12"));
   std::string const ecal = client.open("sim:ecal");
-  for (auto const &id : {vna, ecal}) {
+  for(auto const &id : {vna, ecal}) {
     ASSERT_TRUE(client.call("device.take_control", {{"device", id}}).contains("result"));
   }
   json const started = client.call("calibration.run", {{"device", vna}, {"ecal", ecal}, {"stimulus_dbm", -20}});
   ASSERT_TRUE(started.contains("result")) << started.dump();
   json done;
-  for (auto const end = Clock::now() + 30s; done.is_null() && Clock::now() < end;) {
-    if (auto message = client.take(); message.has_value() && message->value("event", "") == "operation.done") {
+  for(auto const end = Clock::now() + 30s; done.is_null() && Clock::now() < end;) {
+    if(auto message = client.take(); message.has_value() && message->value("event", "") == "operation.done") {
       done = (*message)["params"];
     }
   }
@@ -737,19 +734,19 @@ TEST_F(Remote, TheSpectrumOfARelayedIqStreamIsComputedHere) {
   ASSERT_TRUE(client.call("device.watch", {{"device", device}, {"streams", {{"rx.spectrum", "latest"}}}}).contains("result"));
   json header;
   std::size_t offered = 0; // computed streams of the schema the watch brought
-  for (auto const end = Clock::now() + 20s; header.is_null() && Clock::now() < end;) {
-    if (auto const message = client.take(); message.has_value() && message->value("event", "") == "device.schema") {
+  for(auto const end = Clock::now() + 20s; header.is_null() && Clock::now() < end;) {
+    if(auto const message = client.take(); message.has_value() && message->value("event", "") == "device.schema") {
       offered = 0;
-      for (auto const &stream : (*message)["params"]["schema"]["streams"]) {
-        offered += stream["id"] == "rx.spectrum" ? 1 : 0;
+      for(auto const &stream : (*message)["params"]["schema"]["streams"]) {
+        offered += stream["id"] == "rx.spectrum" ? 1U : 0U;
       }
     }
-    for (auto const &frame : client.frames) {
+    for(auto const &frame : client.frames) {
       std::uint32_t length = 0;
       std::memcpy(&length, frame.data(), sizeof(length));
       json decoded = json::parse(std::string_view{frame.data() + sizeof(length), length});
       EXPECT_EQ(decoded["stream"], "rx.spectrum");
-      if (decoded["channels"][0]["unit"] == "dBFS") {
+      if(decoded["channels"][0]["unit"] == "dBFS") {
         header = std::move(decoded);
       }
     }
@@ -768,13 +765,13 @@ TEST_F(Remote, AnIqFrameAfterOneTheServerDroppedCarriesAGap) {
   int watches = 0;
   script.instead = [&watches](mg_connection *conn, std::string const &method, json const &id) {
     // the watch that asks for frames, after the schema has named the stream
-    if (method != "device.watch" || ++watches > 1) {
+    if(method != "device.watch" || ++watches > 1) {
       return false;
     }
     Script::text(conn, json{{"id", id}, {"result", json::object()}}.dump());
     Script::event(conn, "device.schema", {{"schema", Script::schema("iq")}});
     Script::event(conn, "device.values", {{"values", {{"level", 1.0}}}, {"settings_sequence", 1}});
-    for (std::uint64_t const sequence : {1U, 2U, 5U}) {
+    for(std::uint64_t const sequence : {1U, 2U, 5U}) {
       Frame frame;
       frame.stream = "s";
       frame.sequence = sequence;
@@ -796,7 +793,7 @@ TEST_F(Remote, AnIqFrameAfterOneTheServerDroppedCarriesAGap) {
 std::unique_ptr<rfbench::plugins::remote::Link> linked(Script &script, rfbench::device::Progress const &progress,
                                                        std::function<void(mg_connection *)> flood) {
   script.instead = [flood = std::move(flood)](mg_connection *conn, std::string const &method, json const & /*id*/) {
-    if (method != "flood") {
+    if(method != "flood") {
       return false;
     }
     flood(conn);
@@ -813,14 +810,14 @@ TEST_F(Remote, TextsNobodyTakesEndTheConnectionAtTheByteBound) {
   auto link = linked(script, progress, [](mg_connection *conn) {
     // nine of 8 MiB: each within the message limit, together past what may wait
     std::string const message = json{{"event", "device.log"}, {"note", std::string(8U << 20U, 'x')}}.dump();
-    for (int count = 0; count < 9; ++count) {
+    for(int count = 0; count < 9; ++count) {
       Script::text(conn, message);
     }
   });
   ASSERT_NE(link, nullptr);
   ASSERT_TRUE(link->send({{"method", "flood"}}));
   auto const end = Clock::now() + 60s; // 72 MiB of JSON take long in an instrumented build
-  while (!link->failure().has_value() && Clock::now() < end) {
+  while(!link->failure().has_value() && Clock::now() < end) {
     link->wait(20ms);
   }
   EXPECT_EQ(link->failure().value_or(""), "the server sent more messages than the limit");
@@ -829,7 +826,7 @@ TEST_F(Remote, TextsNobodyTakesEndTheConnectionAtTheByteBound) {
 TEST_F(Remote, TheStreamsTakeTurnsSoThatAFastOneStarvesNoOther) {
   Script script;
   auto link = linked(script, progress, [](mg_connection *conn) {
-    for (char const *stream : {"a", "a", "a", "b"}) {
+    for(char const *stream : {"a", "a", "a", "b"}) {
       Frame frame;
       frame.stream = stream;
       frame.x = {.points = rfbench::device::Grid{.start = 0, .stop = 1, .count = 1}, .unit = "s"};
@@ -842,11 +839,11 @@ TEST_F(Remote, TheStreamsTakeTurnsSoThatAFastOneStarvesNoOther) {
   link->set_queued_streams({"a", "b"});
   ASSERT_TRUE(link->send({{"method", "flood"}}));
   auto const end = Clock::now() + 5s;
-  while (!link->pop_text().has_value() && Clock::now() < end) {
+  while(!link->pop_text().has_value() && Clock::now() < end) {
     link->wait(20ms);
   }
   std::string taken;
-  while (auto const frame = link->pop_frame()) {
+  while(auto const frame = link->pop_frame()) {
     taken += frame->frame.stream;
   }
   EXPECT_EQ(taken, "abaa");
@@ -871,7 +868,7 @@ TEST_F(Remote, ABusyEndCenturiesAgoStaysInThePast) {
   auto device = opened(script.address());
   ASSERT_NE(device, nullptr);
   script.instead = [](mg_connection *conn, std::string const &method, json const & /*id*/) {
-    if (method == "device.read") {
+    if(method == "device.read") {
       Script::text(conn, R"({"event":"device.busy","params":{"device":"d","busy":true,"until":"1713-12-10T10:42:55.123456Z","note":"sweep"}})");
     }
     return false;
@@ -886,7 +883,7 @@ TEST_F(Remote, LogsBusyStatesAndErrorsPassThrough) {
   auto device = opened(script.address());
   ASSERT_NE(device, nullptr);
   script.instead = [](mg_connection *conn, std::string const &method, json const &id) {
-    if (method == "device.read") {
+    if(method == "device.read") {
       Script::event(conn, "device.log", {{"level", "warning"}, {"message", "the fan is loud"}});
       Script::event(conn, "device.busy", {{"busy", true}, {"until", nullptr}, {"note", "waiting for trigger"}});
       Script::text(conn, json{{"id", id}, {"error", {{"code", "timeout"}, {"message", "no reply"}, {"target", "level"}}}}.dump());

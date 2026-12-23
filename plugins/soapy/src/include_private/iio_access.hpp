@@ -36,15 +36,13 @@ public:
   IioAccess &operator=(IioAccess &&);
 
   // Reads a device or channel attribute as text; nullopt when the attribute is absent or the read fails.
-  [[nodiscard]] std::optional<std::string> device_attr_read(std::string const &device_name,
-                                                            std::string const &attr) const;
-  [[nodiscard]] std::optional<std::string> channel_attr_read(std::string const &device_name,
-                                                             std::string const &channel, std::string const &attr) const;
+  [[nodiscard]] std::optional<std::string> device_attr_read(std::string const &device_name, std::string const &attr) const;
+  [[nodiscard]] std::optional<std::string> channel_attr_read(std::string const &device_name, std::string const &channel,
+                                                             std::string const &attr) const;
 
   // Writes a device or channel attribute; false when the attribute is absent or the write fails.
   bool device_attr_write(std::string const &device_name, std::string const &attr, std::string const &value) const;
-  bool channel_attr_write(std::string const &device_name, std::string const &channel, std::string const &attr,
-                          std::string const &value) const;
+  bool channel_attr_write(std::string const &device_name, std::string const &channel, std::string const &attr, std::string const &value) const;
 
 private:
   IioAccess() = default;

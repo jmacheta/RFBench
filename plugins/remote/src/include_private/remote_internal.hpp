@@ -51,8 +51,7 @@ public:
   static constexpr std::size_t max_text_bytes = 16U << 20U;
   static constexpr std::size_t max_frame_bytes = 64U << 20U;
 
-  static device::Result<std::unique_ptr<Link>> connect(ServerAddress const &server, SteadyTime deadline,
-                                                       device::Progress const &progress);
+  static device::Result<std::unique_ptr<Link>> connect(ServerAddress const &server, SteadyTime deadline, device::Progress const &progress);
   ~Link();
   Link(Link const &) = delete;
   Link &operator=(Link const &) = delete;
@@ -125,21 +124,19 @@ device::Result<device::Values> decode_values(nlohmann::json const &object, std::
 // The error object of the protocol.
 device::Error decode_error(nlohmann::json const &object);
 // The result of device.write.
-device::Result<device::WriteReport> decode_report(nlohmann::json const &result,
-                                                  std::vector<device::Parameter> const &parameters);
+device::Result<device::WriteReport> decode_report(nlohmann::json const &result, std::vector<device::Parameter> const &parameters);
 
 // --- requests -----------------------------------------------------------------------------------------------------
 
 class Session {
 public:
   // Connects and says hello.
-  static device::Result<std::unique_ptr<Session>> connect(ServerAddress const &server, SteadyTime deadline,
-                                                          device::Progress &progress, device::Host *host);
+  static device::Result<std::unique_ptr<Session>> connect(ServerAddress const &server, SteadyTime deadline, device::Progress &progress,
+                                                          device::Host *host);
 
   // One request and its result; events are handled while waiting. `patience` is how long the answer may take beyond the
   // time the remote device says it is busy.
-  device::Result<nlohmann::json> request(std::string const &method, nlohmann::json params, device::Progress &progress,
-                                         std::chrono::seconds patience);
+  device::Result<nlohmann::json> request(std::string const &method, nlohmann::json params, device::Progress &progress, std::chrono::seconds patience);
   // Sends a request and does not wait for its answer.
   void post(std::string const &method, nlohmann::json params);
   // Takes in what arrived, pings a quiet server, and waits a few milliseconds when there was nothing. With a sink the
@@ -152,14 +149,13 @@ public:
 
   Mirror mirror;
   std::unique_ptr<Link> link;
-  std::optional<DoneNotice> done;             // the last finished operation
-  std::optional<OperationNotice> operation;   // the last progress of an operation
-  std::optional<SteadyTime> busy;             // what the remote device last said
-  SteadyTime busy_floor{};                    // the latest end it ever announced
+  std::optional<DoneNotice> done;           // the last finished operation
+  std::optional<OperationNotice> operation; // the last progress of an operation
+  std::optional<SteadyTime> busy;           // what the remote device last said
+  SteadyTime busy_floor{};                  // the latest end it ever announced
 
 private:
-  Session(std::unique_ptr<Link> link, std::string server, device::Host *host)
-    : link(std::move(link)), server(std::move(server)), host(host) {}
+  Session(std::unique_ptr<Link> link, std::string server, device::Host *host) : link(std::move(link)), server(std::move(server)), host(host) {}
   void take(nlohmann::json const &message, device::Progress &progress, device::Sink *sink);
   void fail(std::string why);
 
@@ -174,8 +170,8 @@ private:
 };
 
 // Opens the device `inner` of the server.
-device::Result<std::unique_ptr<device::Device>> open_remote(ServerAddress const &server, std::string const &inner,
-                                                            device::Host &host, device::Progress &progress);
+device::Result<std::unique_ptr<device::Device>> open_remote(ServerAddress const &server, std::string const &inner, device::Host &host,
+                                                            device::Progress &progress);
 
 } // namespace rfbench::plugins::remote
 

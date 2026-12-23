@@ -46,13 +46,13 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   std::string const text(data, data + size); // the input as bytes of text
   static std::unique_ptr<DeviceManager> manager;
   static int inputs = 0;
-  if (!manager || inputs++ == inputs_per_manager) {
+  if(!manager || inputs++ == inputs_per_manager) {
     manager.reset();
     manager = make_manager();
     inputs = 0;
   }
   auto const request = nlohmann::json::parse(text, nullptr, false);
-  if (request.is_discarded()) {
+  if(request.is_discarded()) {
     return 0;
   }
   send(*manager, request);

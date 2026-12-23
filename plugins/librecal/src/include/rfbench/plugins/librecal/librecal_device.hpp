@@ -38,8 +38,8 @@ namespace rfbench::plugins::librecal {
  *
  * @return the open module, or why the device is not one this plugin drives
  */
-[[nodiscard]] device::Result<std::unique_ptr<device::Device>>
-open_librecal(std::unique_ptr<transport::Stream> stream, device::Host &host, device::Progress &progress);
+[[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_librecal(std::unique_ptr<transport::Stream> stream, device::Host &host,
+                                                                            device::Progress &progress);
 
 // The driver of the librecal plugin: name "librecal"; discover matches USB 1209:4122 and 0483:4122 with the product
 // "LibreCAL".
@@ -47,8 +47,8 @@ class LibreCalDriver final : public device::Driver {
 public:
   [[nodiscard]] std::string_view name() const override;
   [[nodiscard]] std::vector<device::Found> discover(device::DiscoveryContext const &context) override;
-  [[nodiscard]] device::Result<std::unique_ptr<device::Device>>
-  open(std::string_view address, device::Host &host, device::Progress &progress) override;
+  [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open(std::string_view address, device::Host &host,
+                                                                     device::Progress &progress) override;
 };
 
 } // namespace rfbench::plugins::librecal

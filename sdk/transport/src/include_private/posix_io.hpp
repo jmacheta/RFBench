@@ -42,8 +42,7 @@ namespace rfbench::transport::posix {
  *
  * @return the bytes with the delimiter at their end, or why there are none
  */
-[[nodiscard]] Result<std::string> read_until(int descriptor, std::string &pending, std::string_view delimiter,
-                                             std::chrono::milliseconds timeout);
+[[nodiscard]] Result<std::string> read_until(int descriptor, std::string &pending, std::string_view delimiter, std::chrono::milliseconds timeout);
 
 } // namespace rfbench::transport::posix
 

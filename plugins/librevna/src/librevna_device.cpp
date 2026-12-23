@@ -24,7 +24,7 @@ LibreVnaDevice::LibreVnaDevice(std::unique_ptr<PacketLink> link_, Host &host_, L
 
 LibreVnaDevice::~LibreVnaDevice() {
   // Close sends nothing: the buffered input goes and the link releases the device with it.
-  if (link != nullptr) {
+  if(link != nullptr) {
     link->discard_input();
   }
 }
@@ -37,97 +37,94 @@ bool LibreVnaDevice::stop_requested() const {
 }
 
 Result<void> LibreVnaDevice::command(Packet const &packet, device::Sink *sink) {
-  if (is_never_sent(packet.type)) {
+  if(is_never_sent(packet.type)) {
     return std::unexpected{device_error("refusing to send " + std::string{packet_name(packet.type)} + ": it is on the never-send list")};
   }
   // The device drops a packet when its 6 KB transmit FIFO is full, an Ack with it (FW usb.c:244); the send goes out once
   // more before the missing Ack is a timeout. Every packet the plugin sends is idempotent to a second send.
-  for (int attempt = 0; attempt < 2; ++attempt) {
-    if (auto const sent = link->send(packet); !sent.has_value()) {
+  for(int attempt = 0; attempt < 2; ++attempt) {
+    if(auto const sent = link->send(packet); !sent.has_value()) {
       return std::unexpected{sent.error()};
     }
     auto const deadline = steady_now() + command_limit;
-    while (true) {
-      if (stop_requested()) {
+    while(true) {
+      if(stop_requested()) {
         return std::unexpected{stopped()};
       }
       auto const now = steady_now();
-      if (now >= deadline) {
+      if(now >= deadline) {
         break; // no Ack arrived: the send goes out once more
       }
       auto const received = link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now)));
-      if (!received.has_value()) {
+      if(!received.has_value()) {
         return std::unexpected{received.error()};
       }
-      if (!received->has_value()) {
+      if(!received->has_value()) {
         continue;
       }
       Packet const &got = received->value();
-      if (got.type == PacketType::Ack) {
+      if(got.type == PacketType::Ack) {
         return {};
       }
-      if (got.type == PacketType::Nack) {
+      if(got.type == PacketType::Nack) {
         return std::unexpected{device_error("the device refused " + std::string{packet_name(packet.type)} + " (Nack)")};
       }
       handle_packet(got, sink); // what arrives beside the answer: datapoints join a pending cycle, status updates the copies
     }
   }
-  return std::unexpected{Error{.code = Code::timeout,
-                               .message = "librevna: the device did not answer " + std::string{packet_name(packet.type)},
-                               .id = ""}};
+  return std::unexpected{
+      Error{.code = Code::timeout, .message = "librevna: the device did not answer " + std::string{packet_name(packet.type)}, .id = ""}};
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the request and the answer it waits for are two packets of the firmware
 Result<Packet> LibreVnaDevice::request(PacketType type, PacketType data_type, device::Sink *sink) {
-  if (auto const done = command(Packet{.type = type, .payload = {}}, sink); !done.has_value()) {
+  if(auto const done = command(Packet{.type = type, .payload = {}}, sink); !done.has_value()) {
     return std::unexpected{done.error()};
   }
   // The firmware answers a request with the Ack first and then the data packet (FW App.cpp:160). The device drops a
   // packet when its transmit FIFO is full, an answer with it (FW usb.c:244): the request goes out once more before the
   // missing data packet is a timeout; the resend's second Ack is ignored by the wait.
-  for (int attempt = 0; attempt < 2; ++attempt) {
-    if (attempt > 0) {
+  for(int attempt = 0; attempt < 2; ++attempt) {
+    if(attempt > 0) {
       auto const resent = link->send(Packet{.type = type, .payload = {}});
-      if (!resent.has_value()) {
+      if(!resent.has_value()) {
         return std::unexpected{resent.error()};
       }
     }
     auto const deadline = steady_now() + command_limit;
-    while (true) {
-      if (stop_requested()) {
+    while(true) {
+      if(stop_requested()) {
         return std::unexpected{stopped()};
       }
       auto const now = steady_now();
-      if (now >= deadline) {
+      if(now >= deadline) {
         break; // no data packet arrived: the request goes out once more
       }
       auto const received = link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now)));
-      if (!received.has_value()) {
+      if(!received.has_value()) {
         return std::unexpected{received.error()};
       }
-      if (!received->has_value()) {
+      if(!received->has_value()) {
         continue;
       }
       Packet const &got = received->value();
-      if (got.type == data_type) {
+      if(got.type == data_type) {
         return got;
       }
       handle_packet(got, sink);
     }
   }
-  return std::unexpected{Error{.code = Code::timeout,
-                               .message = "librevna: the device did not answer " + std::string{packet_name(type)},
-                               .id = ""}};
+  return std::unexpected{Error{.code = Code::timeout, .message = "librevna: the device did not answer " + std::string{packet_name(type)}, .id = ""}};
 }
 
 void LibreVnaDevice::handle_packet(Packet const &packet, device::Sink *sink) {
-  switch (packet.type) {
+  switch(packet.type) {
   case PacketType::VNADatapoint: {
-    if (mode != Mode::vna || !pending.has_value()) {
+    if(mode != Mode::vna || !pending.has_value()) {
       return; // stale: a sweep no cycle collects
     }
     auto const point = parse_vna_datapoint(packet.payload);
-    if (!point.has_value()) {
+    if(!point.has_value()) {
       pending->lost = true;
       return;
     }
@@ -135,11 +132,11 @@ void LibreVnaDevice::handle_packet(Packet const &packet, device::Sink *sink) {
     return;
   }
   case PacketType::SpectrumAnalyzerResult: {
-    if (mode != Mode::sa || !pending.has_value()) {
+    if(mode != Mode::sa || !pending.has_value()) {
       return;
     }
     auto const point = parse_spectrum_analyzer_result(packet.payload);
-    if (!point.has_value()) {
+    if(!point.has_value()) {
       pending->lost = true;
       return;
     }
@@ -148,7 +145,7 @@ void LibreVnaDevice::handle_packet(Packet const &packet, device::Sink *sink) {
   }
   case PacketType::DeviceStatus: {
     auto const status = parse_device_status(packet.payload);
-    if (status.has_value()) {
+    if(status.has_value()) {
       apply_status(status.value(), sink);
     }
     return;
@@ -165,66 +162,65 @@ Result<void> LibreVnaDevice::set_idle() {
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the request and the point packet it answers are two packets of the firmware's enum
 Result<std::vector<CalPoint>> LibreVnaDevice::read_cal_points(PacketType request_type, PacketType point_type, device::Sink *sink) {
-  if (auto const done = command(Packet{.type = request_type, .payload = {}}, sink); !done.has_value()) {
+  if(auto const done = command(Packet{.type = request_type, .payload = {}}, sink); !done.has_value()) {
     return std::unexpected{done.error()};
   }
   // The firmware answers the request with the Ack and then one point packet per point, the first naming the count
   // (FW App.cpp:237, Cal.cpp:107); an empty table answers nothing and the deadline ends the collection.
   std::vector<CalPoint> rows;
   auto const deadline = steady_now() + command_limit;
-  while (true) {
-    if (stop_requested()) {
+  while(true) {
+    if(stop_requested()) {
       return std::unexpected{stopped()};
     }
     auto const now = steady_now();
-    if (now >= deadline) {
+    if(now >= deadline) {
       break;
     }
     auto const received = link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now)));
-    if (!received.has_value()) {
+    if(!received.has_value()) {
       return std::unexpected{received.error()};
     }
-    if (!received->has_value()) {
+    if(!received->has_value()) {
       continue;
     }
     Packet const &got = received->value();
-    if (got.type != point_type) {
+    if(got.type != point_type) {
       handle_packet(got, sink); // what arrives beside the table: datapoints join a pending cycle, status updates the copies
       continue;
     }
     auto const point = parse_cal_point(got.payload);
-    if (!point.has_value()) {
+    if(!point.has_value()) {
       return std::unexpected{point.error()};
     }
     rows.push_back(point.value());
-    if (rows.size() >= point.value().total_points) {
+    if(rows.size() >= point.value().total_points) {
       return rows;
     }
   }
-  if (rows.empty()) {
+  if(rows.empty()) {
     return rows; // the device holds no points: the table reads empty
   }
-  return std::unexpected{Error{.code = Code::timeout,
-                               .message = "librevna: the device did not answer " + std::string{packet_name(request_type)} + " completely",
-                               .id = ""}};
+  return std::unexpected{Error{
+      .code = Code::timeout, .message = "librevna: the device did not answer " + std::string{packet_name(request_type)} + " completely", .id = ""}};
 }
 
 Result<void> LibreVnaDevice::read_identity() {
   auto const answer = request(PacketType::RequestDeviceInfo, PacketType::DeviceInfo);
-  if (!answer.has_value()) {
+  if(!answer.has_value()) {
     return std::unexpected{answer.error()};
   }
   auto const parsed = parse_device_info(answer->payload);
-  if (!parsed.has_value()) {
+  if(!parsed.has_value()) {
     return std::unexpected{parsed.error()};
   }
   info = parsed.value();
-  if (info.protocol_version != protocol_version) {
+  if(info.protocol_version != protocol_version) {
     return std::unexpected{unsupported_error("the device speaks protocol version " + std::to_string(info.protocol_version) +
                                              ", the plugin implements version " + std::to_string(protocol_version) +
                                              "; it was written for the firmware 1.6.5")};
   }
-  if (info.hardware_version != 1 || info.num_ports != 2) {
+  if(info.hardware_version != 1 || info.num_ports != 2) {
     return std::unexpected{unsupported_error("the device is hardware " + std::to_string(info.hardware_version) + " with " +
                                              std::to_string(info.num_ports) + " ports; the plugin describes the two-port hardware 1 unit")};
   }
@@ -236,24 +232,24 @@ Result<void> LibreVnaDevice::read_identity() {
 Result<void> LibreVnaDevice::observe() {
   // The passive look at what the device is doing: no packet is sent, the window is 100 ms.
   auto const deadline = steady_now() + observation_window;
-  while (steady_now() < deadline) {
-    if (stop_requested()) {
+  while(steady_now() < deadline) {
+    if(stop_requested()) {
       return std::unexpected{stopped()};
     }
     auto const received = link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - steady_now())));
-    if (!received.has_value()) {
+    if(!received.has_value()) {
       return std::unexpected{received.error()};
     }
-    if (!received->has_value()) {
+    if(!received->has_value()) {
       continue;
     }
     Packet const &got = received->value();
-    if (got.type == PacketType::VNADatapoint) {
+    if(got.type == PacketType::VNADatapoint) {
       mode = Mode::vna;
       sweeping = true;
       return {};
     }
-    if (got.type == PacketType::SpectrumAnalyzerResult) {
+    if(got.type == PacketType::SpectrumAnalyzerResult) {
       mode = Mode::sa;
       sweeping = true;
       return {};
@@ -265,19 +261,19 @@ Result<void> LibreVnaDevice::observe() {
 
 Result<void> LibreVnaDevice::open(Progress &progress) {
   Current const guard{*this, &progress};
-  if (auto const done = read_identity(); !done.has_value()) {
+  if(auto const done = read_identity(); !done.has_value()) {
     return done;
   }
   auto const status = request(PacketType::RequestDeviceStatus, PacketType::DeviceStatus);
-  if (!status.has_value()) {
+  if(!status.has_value()) {
     return std::unexpected{status.error()};
   }
   auto const parsed = parse_device_status(status->payload);
-  if (!parsed.has_value()) {
+  if(!parsed.has_value()) {
     return std::unexpected{parsed.error()};
   }
   apply_status(parsed.value(), nullptr);
-  if (auto const seen = observe(); !seen.has_value()) {
+  if(auto const seen = observe(); !seen.has_value()) {
     return seen;
   }
   current_schema = build_schema(mode);

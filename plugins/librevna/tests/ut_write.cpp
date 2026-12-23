@@ -49,7 +49,7 @@ TEST(LibreVna, ALibreVnaCoercesAWindowWithStartAboveStop) {
   write_ok(session, {{"sweep.start", 400e6}, {"sweep.stop", 500e6}}, "the first window");
   auto const report = session.write({{"sweep.start", 600e6}, {"sweep.stop", 550e6}});
   ASSERT_TRUE(report.has_value());
-  for (auto const &result : report.value().results) {
+  for(auto const &result : report.value().results) {
     EXPECT_EQ(result.outcome, Outcome::coerced) << result.id; // the inverted window collapsed, the written edge won
   }
   auto const window = session.read({"sweep.start", "sweep.stop"});
@@ -74,7 +74,7 @@ TEST(LibreVna, ALibreVnaWriteClampsEverySetting) {
   // The coercions are the clamps of the GUI's setters: IF bandwidth, points, the stimulus level.
   auto const vna = session.write({{"if_bandwidth", 0.001}, {"sweep.points", std::int64_t{1}}, {"generator.level", -90.0}});
   ASSERT_TRUE(vna.has_value());
-  for (auto const &result : vna.value().results) {
+  for(auto const &result : vna.value().results) {
     EXPECT_EQ(result.outcome, Outcome::coerced) << result.id;
   }
   auto const back = session.read({"if_bandwidth", "sweep.points", "generator.level"});
@@ -86,7 +86,7 @@ TEST(LibreVna, ALibreVnaWriteClampsEverySetting) {
   write_ok(session, {{"mode", text("analyzer")}}, "the mode");
   auto const analyzer = session.write({{"rbw", 1.0}, {"generator.offset", 7e9}, {"trace[1].average_count", std::int64_t{0}}});
   ASSERT_TRUE(analyzer.has_value());
-  for (auto const &result : analyzer.value().results) {
+  for(auto const &result : analyzer.value().results) {
     EXPECT_EQ(result.outcome, Outcome::coerced) << result.id;
   }
   auto const sa_back = session.read({"rbw", "generator.offset", "trace[1].average_count"});
@@ -99,12 +99,8 @@ TEST(LibreVna, ALibreVnaWriteClampsEverySetting) {
 TEST(LibreVna, ALibreVnaWriteRefusesFaultyEntries) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
-  auto const report = session.write({{"banana", 1.0},
-                                     {"sweeping", true},
-                                     {"mode", true},
-                                     {"detector", text("banana")},
-                                     {"s_parameters.select", text("other")},
-                                     {"rbw", 1e3}});
+  auto const report = session.write(
+      {{"banana", 1.0}, {"sweeping", true}, {"mode", true}, {"detector", text("banana")}, {"s_parameters.select", text("other")}, {"rbw", 1e3}});
   ASSERT_TRUE(report.has_value());
   ASSERT_EQ(report.value().results.size(), 6U);
   EXPECT_EQ(report.value().results.at(0).outcome, Outcome::rejected); // unknown parameter
@@ -149,8 +145,7 @@ TEST(LibreVna, ALibreVnaGeneratorWriteSendsOnePacketWithAllFourValues) {
   ASSERT_TRUE(session.open()) << session.error.message;
   write_ok(session, {{"mode", text("generator")}}, "the mode");
   auto const &fake = *session.fake;
-  write_ok(session, {{"generator.frequency", 433.92e6}, {"generator.level", -30.0}, {"generator.port", text("port2")},
-                     {"generator.output", true}},
+  write_ok(session, {{"generator.frequency", 433.92e6}, {"generator.level", -30.0}, {"generator.port", text("port2")}, {"generator.output", true}},
            "the generator on");
   EXPECT_EQ(fake.generator_sends, 1); // one packet with all four values, the packet is the setter
   EXPECT_EQ(fake.generator_frequency, 433920000U);
@@ -215,8 +210,7 @@ TEST(LibreVna, ALibreVnaTrackingGeneratorStaysACopyUntilTheSweep) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
   write_ok(session, {{"mode", text("analyzer")}}, "the mode");
-  write_ok(session, {{"generator.output", true}, {"generator.level", -20.0}, {"generator.offset", 1e6},
-                     {"generator.port", text("port2")}},
+  write_ok(session, {{"generator.output", true}, {"generator.level", -20.0}, {"generator.offset", 1e6}, {"generator.port", text("port2")}},
            "the tracking generator");
   EXPECT_EQ(session.fake->generator_sends, 0); // the tracking generator lives inside the settings packet
   auto const back = session.read({"generator.output", "generator.level", "generator.offset", "generator.port"});
@@ -332,12 +326,19 @@ TEST(LibreVna, ALibreVnaReadAnswersFromTheCopiesAndAsksForTheStatus) {
 TEST(LibreVna, ALibreVnaNewSettingsWriteAppliesAndReadsBack) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
-  write_ok(session, {{"sweep.spacing", text("log")}, {"sweep.type", text("power")}, {"sweep.stimulus_frequency", 2.4e9},
-                     {"sweep.power_start", -35.0}, {"sweep.power_stop", -15.0}, {"sweep.fixed_power", false},
-                     {"sweep.suppress_peaks", false}, {"dwell_time", 0.001}, {"acquisition.limit", std::int64_t{10}}},
+  write_ok(session,
+           {{"sweep.spacing", text("log")},
+            {"sweep.type", text("power")},
+            {"sweep.stimulus_frequency", 2.4e9},
+            {"sweep.power_start", -35.0},
+            {"sweep.power_stop", -15.0},
+            {"sweep.fixed_power", false},
+            {"sweep.suppress_peaks", false},
+            {"dwell_time", 0.001},
+            {"acquisition.limit", std::int64_t{10}}},
            "the new settings");
-  auto const back = session.read({"sweep.spacing", "sweep.type", "sweep.stimulus_frequency", "sweep.power_start",
-                                  "sweep.power_stop", "sweep.fixed_power", "sweep.suppress_peaks", "dwell_time", "acquisition.limit"});
+  auto const back = session.read({"sweep.spacing", "sweep.type", "sweep.stimulus_frequency", "sweep.power_start", "sweep.power_stop",
+                                  "sweep.fixed_power", "sweep.suppress_peaks", "dwell_time", "acquisition.limit"});
   ASSERT_TRUE(back.has_value());
   EXPECT_EQ(std::get<std::string>(*find_value(back.value(), "sweep.spacing")), "log");
   EXPECT_EQ(std::get<std::string>(*find_value(back.value(), "sweep.type")), "power");
@@ -351,7 +352,7 @@ TEST(LibreVna, ALibreVnaNewSettingsWriteAppliesAndReadsBack) {
   // The coercions: the dwell beyond the device's limit, the limit beyond its range, the power outside the levels.
   auto const coerced = session.write({{"dwell_time", 1.0}, {"acquisition.limit", std::int64_t{99999}}, {"sweep.power_start", -90.0}});
   ASSERT_TRUE(coerced.has_value());
-  for (auto const &result : coerced.value().results) {
+  for(auto const &result : coerced.value().results) {
     EXPECT_EQ(result.outcome, Outcome::coerced) << result.id;
   }
   EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "dwell_time")), 10239e-6);
@@ -359,8 +360,7 @@ TEST(LibreVna, ALibreVnaNewSettingsWriteAppliesAndReadsBack) {
   EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "sweep.power_start")), -40.0);
   // The analyzer's settings, and the ids of the other mode are refused.
   write_ok(session, {{"mode", text("analyzer")}}, "the mode");
-  write_ok(session, {{"signal_id", false}, {"dft_mode", false}, {"apply_receiver_correction", false},
-                     {"apply_source_correction", true}},
+  write_ok(session, {{"signal_id", false}, {"dft_mode", false}, {"apply_receiver_correction", false}, {"apply_source_correction", true}},
            "the analyzer settings");
   auto const sa_back = session.read({"signal_id", "dft_mode", "apply_receiver_correction", "apply_source_correction"});
   ASSERT_TRUE(sa_back.has_value());
@@ -504,18 +504,18 @@ TEST(LibreVna, ARefusedPacketRejectsItsEntriesAndKeepsTheHeldValues) {
     char const *mode;
     Values changes;
   };
-  for (Refusal const &refusal : {Refusal{.packet = PacketType::Generator,
-                                         .mode = "generator",
-                                         .changes = {{"generator.frequency", 2.5e9}, {"generator.level", -30.0}, {"generator.output", true}}},
-                                 Refusal{.packet = PacketType::Reference,
-                                         .mode = "analyzer",
-                                         .changes = {{"clock.source", text("external")}, {"reference.output", text("10")}}},
-                                 Refusal{.packet = PacketType::SetIdle, .mode = "analyzer", .changes = {{"mode", text("generator")}}}}) {
+  for(Refusal const &refusal :
+      {Refusal{.packet = PacketType::Generator,
+               .mode = "generator",
+               .changes = {{"generator.frequency", 2.5e9}, {"generator.level", -30.0}, {"generator.output", true}}},
+       Refusal{
+           .packet = PacketType::Reference, .mode = "analyzer", .changes = {{"clock.source", text("external")}, {"reference.output", text("10")}}},
+       Refusal{.packet = PacketType::SetIdle, .mode = "analyzer", .changes = {{"mode", text("generator")}}}}) {
     Session session;
     ASSERT_TRUE(session.open()) << session.error.message;
     write_ok(session, {{"mode", text(refusal.mode)}}, "the mode");
     std::vector<Id> ids;
-    for (auto const &[id, value] : refusal.changes) {
+    for(auto const &[id, value] : refusal.changes) {
       ids.push_back(id);
     }
     auto const before = session.device->read(ids, session.sink);
@@ -523,7 +523,7 @@ TEST(LibreVna, ARefusedPacketRejectsItsEntriesAndKeepsTheHeldValues) {
     session.fake->refuse = refusal.packet;
     auto const report = session.write(refusal.changes);
     ASSERT_TRUE(report.has_value()) << report.error().message;
-    for (auto const &result : report->results) {
+    for(auto const &result : report->results) {
       EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
       EXPECT_FALSE(result.message.empty()) << result.id;
     }
@@ -531,7 +531,7 @@ TEST(LibreVna, ARefusedPacketRejectsItsEntriesAndKeepsTheHeldValues) {
     auto const after = session.device->read(ids, session.sink);
     ASSERT_TRUE(after.has_value());
     ASSERT_EQ(after->size(), before->size());
-    for (std::size_t index = 0; index < after->size(); ++index) {
+    for(std::size_t index = 0; index < after->size(); ++index) {
       auto const &[id, held] = after->at(index);
       auto const &old = before->at(index).second;
       EXPECT_TRUE(std::get_if<double>(&held) != nullptr ? std::get<double>(held) == std::get<double>(old)

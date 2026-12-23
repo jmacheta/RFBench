@@ -27,10 +27,10 @@ constexpr double plutosdr_max_input_dbm = 2.5;
 } // namespace
 
 std::optional<double> SoapyDevice::max_input_level_dbm() const {
-  if (driver == "lime") {
+  if(driver == "lime") {
     return lime_max_input_dbm;
   }
-  if (driver == "plutosdr") {
+  if(driver == "plutosdr") {
     return plutosdr_max_input_dbm;
   }
   return std::nullopt;
@@ -38,11 +38,10 @@ std::optional<double> SoapyDevice::max_input_level_dbm() const {
 
 // rf.mimo is offered on the Lime with two RX channels: the driver gate max_input_level uses and the channel count the
 // feature needs. The LibreSDR reports one channel, so it never offers it.
-bool SoapyDevice::offers_mimo() const {
-  return driver == "lime" && num_channels >= 2;
-}
+bool SoapyDevice::offers_mimo() const { return driver == "lime" && num_channels >= 2; }
 
-void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-complexity): a flat table of the schema's parameters and rows, one block per id; splitting it would scatter the table
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): a flat table of the schema's parameters and rows, one block per id; splitting it would scatter the table
+void SoapyDevice::build_schema() {
   Schema schema;
   schema.device_label = name.empty() ? hardware_key : name + (serial.empty() ? "" : " " + serial);
   auto &list = schema.parameters;
@@ -61,21 +60,21 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
   // The sweep window and the RBW are the settings; the labels and tags are the analyzers'.
   {
     auto param = make("sweep.start", "Start", "the low edge of the sweep window.", Type::real, "Hz", true, "spectrum.start");
-    for (SoapyRange const &range : frequency_range) {
+    for(SoapyRange const &range : frequency_range) {
       param.ranges.push_back(Range{.min = range.min, .max = range.max, .step = range.step});
     }
     list.push_back(std::move(param));
   }
   {
     auto param = make("sweep.stop", "Stop", "the high edge of the sweep window.", Type::real, "Hz", true, "spectrum.stop");
-    for (SoapyRange const &range : frequency_range) {
+    for(SoapyRange const &range : frequency_range) {
       param.ranges.push_back(Range{.min = range.min, .max = range.max, .step = range.step});
     }
     list.push_back(std::move(param));
   }
   {
     auto param = make("sweep.center", "Center", "the middle of the window; the span stays.", Type::real, "Hz", true, "spectrum.center");
-    for (SoapyRange const &range : frequency_range) {
+    for(SoapyRange const &range : frequency_range) {
       param.ranges.push_back(Range{.min = range.min, .max = range.max, .step = range.step});
     }
     list.push_back(std::move(param));
@@ -85,8 +84,8 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
     list.push_back(std::move(param));
   }
   {
-    auto param = make("sweep.points", "Points", "the points per trace; the window's bins combine into them by the detector.",
-                      Type::integer, "", true, "spectrum.points");
+    auto param = make("sweep.points", "Points", "the points per trace; the window's bins combine into them by the detector.", Type::integer, "", true,
+                      "spectrum.points");
     param.ranges = {Range{.min = static_cast<double>(min_sweep_points), .max = static_cast<double>(max_trace_points), .step = 1}};
     list.push_back(std::move(param));
   }
@@ -95,17 +94,14 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
     list.push_back(std::move(param));
   }
   {
-    auto param = make("detector", "Detector", "how the FFT bins of one output point combine.", Type::choice, "", true,
-                      "spectrum.detector");
+    auto param = make("detector", "Detector", "how the FFT bins of one output point combine.", Type::choice, "", true, "spectrum.detector");
     param.choices = {Choice{.id = "peak", .label = "Positive peak", .tag_value = "peak"},
                      Choice{.id = "neg_peak", .label = "Negative peak", .tag_value = "neg_peak"},
-                     Choice{.id = "sample", .label = "Sample", .tag_value = "sample"},
-                     Choice{.id = "rms", .label = "RMS", .tag_value = "rms"}};
+                     Choice{.id = "sample", .label = "Sample", .tag_value = "sample"}, Choice{.id = "rms", .label = "RMS", .tag_value = "rms"}};
     list.push_back(std::move(param));
   }
   {
-    auto param = make("trace[1].mode", "Trace mode", "what the trace does over the frames.", Type::choice, "", true,
-                      "spectrum.trace_mode");
+    auto param = make("trace[1].mode", "Trace mode", "what the trace does over the frames.", Type::choice, "", true, "spectrum.trace_mode");
     param.choices = {Choice{.id = "clear_write", .label = "Clear/write", .tag_value = "clear_write"},
                      Choice{.id = "max_hold", .label = "Max hold", .tag_value = "max_hold"},
                      Choice{.id = "min_hold", .label = "Min hold", .tag_value = "min_hold"},
@@ -113,14 +109,14 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
     list.push_back(std::move(param));
   }
   {
-    auto param = make("trace[1].average_count", "Sweep count", "the frames the average mode averages.", Type::integer, "",
-                      true, "spectrum.average_count");
+    auto param =
+        make("trace[1].average_count", "Sweep count", "the frames the average mode averages.", Type::integer, "", true, "spectrum.average_count");
     param.ranges = {Range{.min = 1, .max = 1000, .step = 1}};
     list.push_back(std::move(param));
   }
   {
-    auto param = make("sweep_time", "Sweep time", "the length of one zero-span sweep; the envelope over it is the frame.",
-                      Type::real, "s", true, "spectrum.sweep_time");
+    auto param = make("sweep_time", "Sweep time", "the length of one zero-span sweep; the envelope over it is the frame.", Type::real, "s", true,
+                      "spectrum.sweep_time");
     param.ranges = {Range{.min = min_sweep_time_s, .max = max_sweep_time_s, .step = 0}};
     list.push_back(std::move(param));
   }
@@ -129,67 +125,77 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
     list.push_back(std::move(param));
   }
   {
-    auto param = make("display.range", "Display range", "the level span from the reference level down.", Type::real, "dB", false, "spectrum.display_range");
+    auto param =
+        make("display.range", "Display range", "the level span from the reference level down.", Type::real, "dB", false, "spectrum.display_range");
     list.push_back(std::move(param));
   }
   {
     auto param = make("rf.frequency", "Center frequency", "the centre of the received band: the derived LO.", Type::real, "Hz", true, "iq.center");
-    for (SoapyRange const &range : frequency_range) {
+    for(SoapyRange const &range : frequency_range) {
       param.ranges.push_back(Range{.min = range.min, .max = range.max, .step = range.step});
     }
     param.access = Access::read; // a result of the window, not a setting
     list.push_back(std::move(param));
   }
   {
-    auto param = make("rf.sample_rate", "Sample rate", "samples per second of the received stream: the derived rate while the auto is on, the fixed setting while it is off.", Type::real, "Hz", true, "iq.sample_rate");
-    for (SoapyRange const &range : sample_rate_range) {
+    auto param = make("rf.sample_rate", "Sample rate",
+                      "samples per second of the received stream: the derived rate while the auto is on, the fixed setting while it is off.",
+                      Type::real, "Hz", true, "iq.sample_rate");
+    for(SoapyRange const &range : sample_rate_range) {
       param.ranges.push_back(Range{.min = range.min, .max = range.max, .step = range.step});
     }
     list.push_back(std::move(param));
   }
   {
-    auto param = make("rf.sample_rate.auto", "Sample rate auto", "on: the derivation picks the rate; a rf.sample_rate write turns it off.", Type::boolean, "", false, "");
+    auto param = make("rf.sample_rate.auto", "Sample rate auto", "on: the derivation picks the rate; a rf.sample_rate write turns it off.",
+                      Type::boolean, "", false, "");
     param.auto_of = "rf.sample_rate";
     list.push_back(std::move(param));
   }
   {
-    auto param = make("rf.bandwidth", "Bandwidth", "the analogue bandwidth of the receive filter: the rate-following value while the auto is on, the fixed setting while it is off.", Type::real, "Hz", true, "");
-    for (SoapyRange const &range : bandwidth_range) {
+    auto param =
+        make("rf.bandwidth", "Bandwidth",
+             "the analogue bandwidth of the receive filter: the rate-following value while the auto is on, the fixed setting while it is off.",
+             Type::real, "Hz", true, "");
+    for(SoapyRange const &range : bandwidth_range) {
       param.ranges.push_back(Range{.min = range.min, .max = range.max, .step = range.step});
     }
     list.push_back(std::move(param));
   }
   {
-    auto param = make("rf.bandwidth.auto", "Bandwidth auto", "on: the bandwidth follows the rate; a rf.bandwidth write turns it off.", Type::boolean, "", false, "");
+    auto param = make("rf.bandwidth.auto", "Bandwidth auto", "on: the bandwidth follows the rate; a rf.bandwidth write turns it off.", Type::boolean,
+                      "", false, "");
     param.auto_of = "rf.bandwidth";
     list.push_back(std::move(param));
   }
-  if (offers_mimo()) {
-    auto param = make("rf.mimo", "MIMO", "the stream runs on both RX channels at once, sharing the LO, the rate and the bandwidth.", Type::boolean, "", true, "");
+  if(offers_mimo()) {
+    auto param = make("rf.mimo", "MIMO", "the stream runs on both RX channels at once, sharing the LO, the rate and the bandwidth.", Type::boolean,
+                      "", true, "");
     list.push_back(std::move(param));
   }
-  if (has_oversampling) {
+  if(has_oversampling) {
     auto param = make("rf.oversampling", "Oversampling", "the chip's oversampling ratio; 0 is the auto choice.", Type::integer, "", true, "");
-    for (std::int64_t ratio : oversampling_ratios) {
+    for(std::int64_t ratio : oversampling_ratios) {
       param.allowed.push_back(static_cast<double>(ratio));
     }
     list.push_back(std::move(param));
   }
-  if (has_gfir) {
+  if(has_gfir) {
     auto param = make("rf.gfir", "GFIR LPF", "the wide GFIR low-pass filter of the Lime.", Type::boolean, "", true, "");
     list.push_back(std::move(param));
   }
-  if (has_dc_offset_mode || pluto_dc_offset_mode) {
-    auto param = make("rf.dc_offset_mode", "DC offset mode", "automatic DC offset tracking (Lime) or the chip's DC offset tracking (LibreSDR).", Type::boolean, "", true, "");
+  if(has_dc_offset_mode || pluto_dc_offset_mode) {
+    auto param = make("rf.dc_offset_mode", "DC offset mode", "automatic DC offset tracking (Lime) or the chip's DC offset tracking (LibreSDR).",
+                      Type::boolean, "", true, "");
     list.push_back(std::move(param));
   }
-  if (has_dc_offset) {
+  if(has_dc_offset) {
     auto param = make("rf.dc_offset.re", "DC offset I", "the real part of the chip's manual DC offset (Lime).", Type::real, "", true, "");
     list.push_back(std::move(param));
     auto imag = make("rf.dc_offset.im", "DC offset Q", "the imaginary part of the chip's manual DC offset (Lime).", Type::real, "", true, "");
     list.push_back(std::move(imag));
   }
-  if (has_iq_balance) {
+  if(has_iq_balance) {
     auto param = make("rf.iq_balance.re", "IQ balance I", "the real part of the chip's IQ balance (Lime).", Type::real, "", true, "");
     list.push_back(std::move(param));
     auto imag = make("rf.iq_balance.im", "IQ balance Q", "the imaginary part of the chip's IQ balance (Lime).", Type::real, "", true, "");
@@ -197,23 +203,23 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
   }
   {
     // The libiio rows (Pluto over ip:): present when the attribute read at open.
-    if (iq_tracking.has_value()) {
+    if(iq_tracking.has_value()) {
       auto param = make("rf.iq_tracking", "IQ tracking", "the chip's quadrature (image) tracking.", Type::boolean, "", true, "");
       list.push_back(std::move(param));
     }
-    if (agc_libiio || has_gain_mode) {
+    if(agc_libiio || has_gain_mode) {
       auto param = make("agc.mode", "AGC mode", "the receive chain's automatic gain control.", Type::choice, "", true, "");
       param.choices = {Choice{.id = "manual", .label = "Manual", .tag_value = ""},
                        Choice{.id = "slow_attack", .label = "Slow attack", .tag_value = ""}};
-      if (agc_libiio) {
+      if(agc_libiio) {
         param.choices.push_back(Choice{.id = "fast_attack", .label = "Fast attack", .tag_value = ""});
         param.choices.push_back(Choice{.id = "hybrid", .label = "Hybrid", .tag_value = ""});
       }
       list.push_back(std::move(param));
     }
-    if (has_clocking) {
+    if(has_clocking) {
       auto source = make("clock.source", "Clock source", "the device's reference clock source.", Type::choice, "", false, "");
-      for (std::string const &source_name : clock_sources) {
+      for(std::string const &source_name : clock_sources) {
         source.choices.push_back(Choice{.id = source_name, .label = source_name, .tag_value = ""});
       }
       list.push_back(std::move(source));
@@ -223,28 +229,28 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
       master.access = Access::read;
       list.push_back(std::move(master));
     }
-    if (freq_correction_present) {
+    if(freq_correction_present) {
       // The unit is the attribute's own: the bench (2026-12-14) found it is not ppm — the value reads 40000000 and
       // writes outside a narrow window around it are refused.
-      auto param = make("rf.freq_correction", "Frequency correction", "the reference oscillator correction, written to the driver at run time only.", Type::real, "", true, "");
+      auto param = make("rf.freq_correction", "Frequency correction", "the reference oscillator correction, written to the driver at run time only.",
+                        Type::real, "", true, "");
       list.push_back(std::move(param));
     }
-    if (rssi_present) {
+    if(rssi_present) {
       auto param = make("rf.rssi", "RSSI", "the chip's received signal strength indication.", Type::real, "", false, "");
       param.access = Access::read;
       list.push_back(std::move(param));
     }
   }
-  for (Sensor const &sensor : sensors) {
+  for(Sensor const &sensor : sensors) {
     // The shared status.temperature carries the fixed label; the device-specific sensors carry the name the device
     // reports, or its id when it reports none.
     std::string label = sensor.info.name.empty() ? sensor.id : sensor.info.name;
-    if (sensor.id == "status.temperature") {
+    if(sensor.id == "status.temperature") {
       label = "Temperature";
     }
-    auto param = make(sensor.id, std::move(label), "the device's status sensor.",
-                      sensor.info.is_bool ? Type::boolean : Type::real, sensor.info.unit == "C" ? "°C" : sensor.info.unit,
-                      false, "");
+    auto param = make(sensor.id, std::move(label), "the device's status sensor.", sensor.info.is_bool ? Type::boolean : Type::real,
+                      sensor.info.unit == "C" ? "°C" : sensor.info.unit, false, "");
     param.access = Access::read;
     list.push_back(std::move(param));
   }
@@ -253,16 +259,15 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
     param.ranges = {Range{.min = gain_range.min, .max = gain_range.max, .step = gain_range.step}};
     list.push_back(std::move(param));
   }
-  for (auto const &[entry_index, element] : enumerate(gain_elements)) {
+  for(auto const &[entry_index, element] : enumerate(gain_elements)) {
     auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
-    auto param = make("gain." + gain_ids[index], element + " gain", "the gain of the " + element + " element.",
-                      Type::real, "dB", true, "");
+    auto param = make("gain." + gain_ids[index], element + " gain", "the gain of the " + element + " element.", Type::real, "dB", true, "");
     param.ranges = {Range{.min = gain_element_ranges[index].min, .max = gain_element_ranges[index].max, .step = gain_element_ranges[index].step}};
     list.push_back(std::move(param));
   }
   {
     auto param = make("antenna", "Antenna", "the receive antenna port.", Type::choice, "", true, "");
-    for (auto const &[entry_index, antenna_name] : enumerate(antennas)) {
+    for(auto const &[entry_index, antenna_name] : enumerate(antennas)) {
       auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
       param.choices.push_back(Choice{.id = antenna_ids[index], .label = antenna_name, .tag_value = ""});
     }
@@ -277,7 +282,7 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
     // Untagged: the points per trace carry the spectrum.points tag (sweep.points), and the frame is cropped to the
     // window, so the FFT size is not the points per trace.
     auto param = make("trace.fft_size", "FFT size", "the size of the trace FFT, a power of two the RBW sets.", Type::integer, "", true, "");
-    for (std::int64_t size : fft_sizes) {
+    for(std::int64_t size : fft_sizes) {
       param.allowed.push_back(static_cast<double>(size));
     }
     param.access = Access::read;
@@ -285,36 +290,35 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
   }
   {
     auto param = make("trace.window", "Window", "the FFT window of the trace.", Type::choice, "", true, "");
-    param.choices = {Choice{.id = "rectangle", .label = "Rectangle", .tag_value = ""},
-                     Choice{.id = "hann", .label = "Hann", .tag_value = ""},
+    param.choices = {Choice{.id = "rectangle", .label = "Rectangle", .tag_value = ""}, Choice{.id = "hann", .label = "Hann", .tag_value = ""},
                      Choice{.id = "blackman_harris", .label = "Blackman-Harris", .tag_value = ""}};
     list.push_back(std::move(param));
   }
-  if (max_input_level_dbm().has_value()) {
-    auto param = make("max_input_level", "Max input level", "the maximum safe input level of the driver's SDR, its data sheet's limit.",
-                      Type::real, "dBm", false, "device.max_input_level");
+  if(max_input_level_dbm().has_value()) {
+    auto param = make("max_input_level", "Max input level", "the maximum safe input level of the driver's SDR, its data sheet's limit.", Type::real,
+                      "dBm", false, "device.max_input_level");
     param.access = Access::read;
     list.push_back(std::move(param));
   }
-  for (auto const &[id, label] : {std::pair{"info.driver", "Driver"}, std::pair{"info.hardware", "Hardware"},
-                                  std::pair{"info.serial", "Serial"}, std::pair{"info.name", "Name"}}) {
+  for(auto const &[id, label] : {std::pair{"info.driver", "Driver"}, std::pair{"info.hardware", "Hardware"}, std::pair{"info.serial", "Serial"},
+                                 std::pair{"info.name", "Name"}}) {
     auto param = make(id, label, "the " + std::string{label} + " the device reports at open.", Type::text, "", false, "");
     param.access = Access::read; // the info values are read at open and never written
     list.push_back(std::move(param));
   }
   // The libiio context info the module's getHardwareInfo carries: present only when the device reports the key.
-  if (hw_serial.has_value()) {
+  if(hw_serial.has_value()) {
     auto param = make("info.hw_serial", "Hardware serial", "the device's hardware serial.", Type::text, "", false, "");
     param.access = Access::read;
     list.push_back(std::move(param));
   }
-  if (fw_version.has_value()) {
+  if(fw_version.has_value()) {
     auto param = make("info.fw_version", "Firmware version", "the device's firmware version.", Type::text, "", false, "");
     param.access = Access::read;
     list.push_back(std::move(param));
   }
 
-  if (generator != nullptr) {
+  if(generator != nullptr) {
     generator->add_to_schema(schema);
   }
 
@@ -328,7 +332,7 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
   trace.label = "Spectrum";
   trace.kind = StreamKind::trace;
   trace.channels = {Id{"trace[1]"}};
-  if (mimo) {
+  if(mimo) {
     // The MIMO stream carries both channels in every frame, in order.
     iq_stream.channels.emplace_back("rx[2]");
     trace.channels.emplace_back("trace[2]");
@@ -338,7 +342,7 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
 
   // The calibrate_rx action: the user starts it, on the devices that carry the CALIBRATE setting (the Lime), not
   // cancellable, no values.
-  if (has_calibrate_rx) {
+  if(has_calibrate_rx) {
     Action action;
     action.id = "calibrate_rx";
     action.label = "Calibrate RX";
@@ -352,42 +356,42 @@ void SoapyDevice::build_schema() { // NOLINT(readability-function-cognitive-comp
 }
 
 Value SoapyDevice::value_of(Id const &id) const {
-  if (id == "sweep.start") {
+  if(id == "sweep.start") {
     return Value{center_hz - (span_hz / 2)};
   }
-  if (id == "sweep.stop") {
+  if(id == "sweep.stop") {
     return Value{center_hz + (span_hz / 2)};
   }
-  if (id == "sweep.center") {
+  if(id == "sweep.center") {
     return Value{center_hz};
   }
-  if (id == "sweep.span") {
+  if(id == "sweep.span") {
     return Value{span_hz};
   }
-  if (id == "rbw") {
+  if(id == "rbw") {
     // The resolved RBW: ENBW × rate / FFT size, always the number
     return Value{sample_rate > 0 && fft_size > 0 ? enbw_of(window) * sample_rate / static_cast<double>(fft_size) : 0.0};
   }
-  if (id == "ref_level") {
+  if(id == "ref_level") {
     return Value{ref_level};
   }
-  if (id == "display.range") {
+  if(id == "display.range") {
     return Value{display_range};
   }
-  if (id == "sweep.points") {
+  if(id == "sweep.points") {
     // The frame's point count: the request capped by the window's bin count
     return Value{static_cast<std::int64_t>(std::min<std::int64_t>(points, static_cast<std::int64_t>(frame_bin_count())))};
   }
-  if (id == "detector") {
+  if(id == "detector") {
     return Value{detector};
   }
-  if (id == "trace[1].mode") {
+  if(id == "trace[1].mode") {
     return Value{trace_mode};
   }
-  if (id == "trace[1].average_count") {
+  if(id == "trace[1].average_count") {
     return Value{average_count};
   }
-  if (id == "sweep_time") {
+  if(id == "sweep_time") {
     return Value{sweep_time_s};
   }
   return value_of_reported(id);
@@ -395,105 +399,106 @@ Value SoapyDevice::value_of(Id const &id) const {
 
 // The value of the ids the device reports or the derivation shows: the rf.*, the gain and its elements, the antenna,
 // the channel, the FFT size and window, and the info values read at open.
-Value SoapyDevice::value_of_reported(Id const &id) const { // NOLINT(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
-  if (id.starts_with("generator.")) {
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
+Value SoapyDevice::value_of_reported(Id const &id) const {
+  if(id.starts_with("generator.")) {
     return generator != nullptr ? generator->value_of(id) : Value{};
   }
-  if (id == "rf.frequency") {
+  if(id == "rf.frequency") {
     return Value{frequency};
   }
-  if (id == "rf.sample_rate") {
+  if(id == "rf.sample_rate") {
     return Value{sample_rate};
   }
-  if (id == "rf.sample_rate.auto") {
+  if(id == "rf.sample_rate.auto") {
     return Value{sample_rate_auto};
   }
-  if (id == "rf.bandwidth") {
+  if(id == "rf.bandwidth") {
     return Value{bandwidth};
   }
-  if (id == "rf.bandwidth.auto") {
+  if(id == "rf.bandwidth.auto") {
     return Value{bandwidth_auto};
   }
-  if (id == "rf.mimo") {
+  if(id == "rf.mimo") {
     return offers_mimo() ? Value{mimo} : Value{};
   }
-  if (id == "rf.oversampling") {
+  if(id == "rf.oversampling") {
     return has_oversampling ? Value{oversampling} : Value{};
   }
-  if (id == "rf.gfir") {
+  if(id == "rf.gfir") {
     return has_gfir ? Value{gfir_on} : Value{};
   }
-  if (id == "rf.dc_offset_mode") {
-    if (has_dc_offset_mode) {
+  if(id == "rf.dc_offset_mode") {
+    if(has_dc_offset_mode) {
       return Value{dc_offset_mode_auto};
     }
     return pluto_dc_offset_mode ? Value{bb_dc_offset_tracking} : Value{};
   }
-  if (id == "rf.dc_offset.re") {
+  if(id == "rf.dc_offset.re") {
     return has_dc_offset ? Value{dc_offset.real()} : Value{};
   }
-  if (id == "rf.dc_offset.im") {
+  if(id == "rf.dc_offset.im") {
     return has_dc_offset ? Value{dc_offset.imag()} : Value{};
   }
-  if (id == "rf.iq_balance.re") {
+  if(id == "rf.iq_balance.re") {
     return has_iq_balance ? Value{iq_balance.real()} : Value{};
   }
-  if (id == "rf.iq_balance.im") {
+  if(id == "rf.iq_balance.im") {
     return has_iq_balance ? Value{iq_balance.imag()} : Value{};
   }
-  if (id == "rf.iq_tracking") {
+  if(id == "rf.iq_tracking") {
     return iq_tracking.has_value() ? Value{*iq_tracking} : Value{};
   }
-  if (id == "agc.mode") {
-    if (agc_libiio) {
+  if(id == "agc.mode") {
+    if(agc_libiio) {
       return Value{agc_mode};
     }
     return has_gain_mode ? Value{gain_mode_auto ? "slow_attack" : "manual"} : Value{};
   }
-  if (id == "clock.source") {
+  if(id == "clock.source") {
     return has_clocking ? Value{clock_source} : Value{};
   }
-  if (id == "clock.reference_rate") {
+  if(id == "clock.reference_rate") {
     return has_clocking ? Value{reference_clock_rate_hz} : Value{};
   }
-  if (id == "clock.master_rate") {
+  if(id == "clock.master_rate") {
     return has_clocking ? Value{master_clock_rate_hz} : Value{};
   }
-  if (id == "rf.freq_correction") {
+  if(id == "rf.freq_correction") {
     return freq_correction_present ? Value{freq_correction_value} : Value{};
   }
-  if (id == "rf.rssi") {
+  if(id == "rf.rssi") {
     return rssi.has_value() ? Value{*rssi} : Value{};
   }
-  if (id.starts_with("status.")) {
+  if(id.starts_with("status.")) {
     auto const found = std::ranges::find_if(sensors, [&](Sensor const &sensor) { return sensor.id == id; });
     return found == sensors.end() ? Value{} : found->value;
   }
-  if (id == "gain") {
+  if(id == "gain") {
     return Value{gain};
   }
-  if (id.starts_with("gain.")) {
+  if(id.starts_with("gain.")) {
     auto const found = gain_id_to_name.find(id);
-    if (found != gain_id_to_name.end()) {
+    if(found != gain_id_to_name.end()) {
       auto const gain = element_gains.find(found->second);
-      if (gain != element_gains.end()) {
+      if(gain != element_gains.end()) {
         return Value{gain->second};
       }
     }
     return Value{};
   }
-  if (id == "antenna") {
+  if(id == "antenna") {
     auto const found = antenna_name_to_id.find(antenna);
     return found == antenna_name_to_id.end() ? Value{} : Value{found->second};
   }
-  if (id == "channel") {
+  if(id == "channel") {
     return Value{static_cast<std::int64_t>(channel)};
   }
-  if (id == "trace.fft_size") {
+  if(id == "trace.fft_size") {
     return Value{fft_size};
   }
-  if (id == "trace.window") {
-    switch (window) {
+  if(id == "trace.window") {
+    switch(window) {
     case Window::rectangle:
       return Value{std::string{"rectangle"}};
     case Window::hann:
@@ -503,25 +508,25 @@ Value SoapyDevice::value_of_reported(Id const &id) const { // NOLINT(readability
     }
     return Value{};
   }
-  if (id == "max_input_level") {
+  if(id == "max_input_level") {
     return max_input_level_dbm().has_value() ? Value{*max_input_level_dbm()} : Value{};
   }
-  if (id == "info.driver") {
+  if(id == "info.driver") {
     return Value{driver_key};
   }
-  if (id == "info.hardware") {
+  if(id == "info.hardware") {
     return Value{hardware_key};
   }
-  if (id == "info.serial") {
+  if(id == "info.serial") {
     return Value{serial};
   }
-  if (id == "info.name") {
+  if(id == "info.name") {
     return Value{name};
   }
-  if (id == "info.hw_serial") {
+  if(id == "info.hw_serial") {
     return hw_serial.has_value() ? Value{*hw_serial} : Value{};
   }
-  if (id == "info.fw_version") {
+  if(id == "info.fw_version") {
     return fw_version.has_value() ? Value{*fw_version} : Value{};
   }
   return Value{};
@@ -529,12 +534,12 @@ Value SoapyDevice::value_of_reported(Id const &id) const { // NOLINT(readability
 
 // The shapes_data values of the current settings sequence, built once and reused by every frame of the run.
 Values SoapyDevice::provenance_now() {
-  if (provenance_valid) {
+  if(provenance_valid) {
     return provenance;
   }
   Values out;
-  for (Parameter const &param : built_schema.parameters) {
-    if (param.shapes_data) {
+  for(Parameter const &param : built_schema.parameters) {
+    if(param.shapes_data) {
       out.emplace_back(param.id, value_of(param.id));
     }
   }

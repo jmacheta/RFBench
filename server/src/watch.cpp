@@ -21,12 +21,11 @@ namespace rfbench::server {
 namespace {
 
 // A busy or unresponsive time: the UTC of a steady-clock point, null for "no end in sight".
-nlohmann::json until_of(std::optional<steady_time> until, steady_time const &steady_base,
-                        std::chrono::system_clock::time_point const &system_base) {
-  if (!until) {
+nlohmann::json until_of(std::optional<steady_time> until, steady_time const &steady_base, std::chrono::system_clock::time_point const &system_base) {
+  if(!until) {
     return nullptr;
   }
-  if (*until == steady_time::max()) {
+  if(*until == steady_time::max()) {
     return nullptr;
   }
   auto const span = std::chrono::duration_cast<std::chrono::system_clock::duration>(*until - steady_base);
@@ -35,7 +34,7 @@ nlohmann::json until_of(std::optional<steady_time> until, steady_time const &ste
 
 // Adds one frame to the statistics of a device: the interval to the last one and the time in acquire until it.
 void count_frame(FrameStats &stats, steady_time now) {
-  if (stats.has_last_frame) {
+  if(stats.has_last_frame) {
     auto const gap = std::chrono::duration<double, std::milli>(now - stats.last_frame).count();
     stats.interval_sum_ms += gap;
     stats.interval_max_ms = std::max(stats.interval_max_ms, gap);
@@ -51,68 +50,60 @@ void count_frame(FrameStats &stats, steady_time now) {
 
 // The `input_warning` header field of one frame's warning.
 nlohmann::json input_warning_json(measure::InputWarning const &warning) {
-  return nlohmann::json{{"input_warning",
-                         {{"state", warning.state == measure::InputState::over ? "over" : "near"},
-                          {"level", warning.level},
-                          {"max", warning.max}}}};
+  return nlohmann::json{
+      {"input_warning", {{"state", warning.state == measure::InputState::over ? "over" : "near"}, {"level", warning.level}, {"max", warning.max}}}};
 }
 
 // A device.values of the values given.
-nlohmann::json DeviceManager::Impl::values_event(DeviceEntry const &entry, device::Values const &values,
-                                                 std::uint64_t sequence) {
+nlohmann::json DeviceManager::Impl::values_event(DeviceEntry const &entry, device::Values const &values, std::uint64_t sequence) {
   return event("device.values", {{"device", entry.id}, {"values", device::to_json(values)}, {"settings_sequence", sequence}});
 }
 
 // Puts the values into the cache, one entry per id, and moves the settings sequence with them.
 void DeviceManager::Impl::merge_values(Cache &cache, device::Values const &values, std::uint64_t sequence) {
-  for (auto const &[id, value] : values) {
+  for(auto const &[id, value] : values) {
     auto const found = std::ranges::find_if(cache.values, [&](auto const &held) { return held.first == id; });
-    if (found == cache.values.end()) {
+    if(found == cache.values.end()) {
       cache.values.emplace_back(id, value);
     } else {
       found->second = value;
     }
   }
-  if (sequence != 0) {
+  if(sequence != 0) {
     cache.settings_sequence = sequence;
   }
 }
 
 // A fraction the plugin does not know is null in the protocol. The number is constructed directly: braces would
 // build a one-element array.
-nlohmann::json DeviceManager::Impl::fraction_json(double fraction) {
-  return std::isnan(fraction) ? nlohmann::json{} : nlohmann::json(fraction);
-}
+nlohmann::json DeviceManager::Impl::fraction_json(double fraction) { return std::isnan(fraction) ? nlohmann::json{} : nlohmann::json(fraction); }
 
 // A steady time of a plugin as the protocol's UTC, null for time_point::max() and for no end at all.
-nlohmann::json DeviceManager::Impl::until_json(std::optional<steady_time> until) const {
-  return until_of(until, steady_base, system_base);
-}
+nlohmann::json DeviceManager::Impl::until_json(std::optional<steady_time> until) const { return until_of(until, steady_base, system_base); }
 
 // The delivery modes a client wants: the kind's default, then what it asked for.
-std::map<device::Id, std::string> DeviceManager::Impl::watch_modes(DeviceEntry const &entry,
-                                                                   nlohmann::json const &params, std::string &why) {
+std::map<device::Id, std::string> DeviceManager::Impl::watch_modes(DeviceEntry const &entry, nlohmann::json const &params, std::string &why) {
   std::map<device::Id, std::string> modes;
-  for (auto const &stream : entry.cache.schema.streams) {
+  for(auto const &stream : entry.cache.schema.streams) {
     // IQ and the spectra computed from it cost bandwidth or time: only on request
     bool const on_request = stream.kind == device::StreamKind::iq || !stream.source.empty();
     modes.emplace(stream.id, on_request ? std::string{"none"} : std::string{"latest"});
   }
   auto const streams = params.find("streams");
-  if (streams == params.end()) {
+  if(streams == params.end()) {
     return modes;
   }
-  if (!streams->is_object()) {
+  if(!streams->is_object()) {
     why = "streams is not an object";
     return {};
   }
-  for (auto const &[stream, mode] : streams->items()) {
-    if (!mode.is_string()) {
+  for(auto const &[stream, mode] : streams->items()) {
+    if(!mode.is_string()) {
       why = "the mode of " + stream + " is not a string";
       return {};
     }
     std::string const text = mode.get<std::string>();
-    if (text != "latest" && text != "all" && text != "none") {
+    if(text != "latest" && text != "all" && text != "none") {
       why = "the mode of " + stream + " is not latest, all or none";
       return {};
     }
@@ -121,41 +112,40 @@ std::map<device::Id, std::string> DeviceManager::Impl::watch_modes(DeviceEntry c
   return modes;
 }
 
-void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                   std::string const &device_id, nlohmann::json const &params, RequestLog const &log) {
+void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
+                                   nlohmann::json const &params, RequestLog const &log) {
   QueuedAnswer answered;
   {
     std::scoped_lock const lock{mutex};
     auto const found = devices.find(device_id);
-    if (found == devices.end() || !found->second->ready()) {
+    if(found == devices.end() || !found->second->ready()) {
       answered = refuse(who, id, "no_such_device", "there is no device " + device_id, log);
     } else {
       DeviceEntry &entry = *found->second;
       auto const held = clients.find(client);
-      if (held != clients.end()) {
+      if(held != clients.end()) {
         std::string why;
         auto const modes = watch_modes(entry, params, why);
-        if (!why.empty()) {
+        if(!why.empty()) {
           answered = refuse(who, id, "bad_request", why, log);
         } else {
           held->second->queue->set_streams(device_id, modes);
           bool const first = entry.watchers.insert(client).second;
           answered = queue_answer(held->second->queue, client, id, nlohmann::json::object(), log);
-          if (first) { // a client that watches again only changes its stream choices
+          if(first) {                            // a client that watches again only changes its stream choices
             entry.stats.new_window(clock.now()); // the frame statistics start with the first watcher
             std::shared_ptr<SendQueue> const &queue = held->second->queue;
-            if (entry.cache.has_schema) {
+            if(entry.cache.has_schema) {
               queue->push_text(event("device.schema", {{"device", device_id}, {"schema", device::to_json(entry.cache.schema)}}));
               queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
             }
-            if (entry.cache.busy_until.has_value()) {
-              queue->push_text(event("device.busy", {{"device", device_id}, {"busy", true},
-                                                     {"until", until_json(entry.cache.busy_until)},
-                                                     {"note", entry.cache.busy_note}}));
-            }
-            if (entry.cache.unresponsive_since.has_value()) {
+            if(entry.cache.busy_until.has_value()) {
               queue->push_text(
-                  event("device.unresponsive", {{"device", device_id}, {"since", until_json(entry.cache.unresponsive_since)}}));
+                  event("device.busy",
+                        {{"device", device_id}, {"busy", true}, {"until", until_json(entry.cache.busy_until)}, {"note", entry.cache.busy_note}}));
+            }
+            if(entry.cache.unresponsive_since.has_value()) {
+              queue->push_text(event("device.unresponsive", {{"device", device_id}, {"since", until_json(entry.cache.unresponsive_since)}}));
             }
             entry.runner->watch(); // the runner reads every value and starts the acquire loop
           }
@@ -166,17 +156,17 @@ void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client>
   write_answer(answered);
 }
 
-void DeviceManager::Impl::do_unwatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                     std::string const &device_id, RequestLog const &log) {
+void DeviceManager::Impl::do_unwatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
+                                     RequestLog const &log) {
   QueuedAnswer answered;
   {
     std::scoped_lock const lock{mutex};
     auto const found = devices.find(device_id);
-    if (found == devices.end() || !found->second->ready()) {
+    if(found == devices.end() || !found->second->ready()) {
       answered = refuse(who, id, "no_such_device", "there is no device " + device_id, log);
     } else {
       DeviceEntry &entry = *found->second;
-      if (entry.watchers.erase(client) > 0) {
+      if(entry.watchers.erase(client) > 0) {
         entry.runner->unwatch(); // the runner's watch count follows the watcher set, one per client
       }
       drop_measures(entry, client);
@@ -187,8 +177,7 @@ void DeviceManager::Impl::do_unwatch(ClientId const &client, std::weak_ptr<Clien
 }
 
 // The runner's schema event: the cache takes the schema and the values, and everyone who asked to open is answered.
-void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, device::Values const &values,
-                                    std::uint64_t sequence) {
+void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, device::Values const &values, std::uint64_t sequence) {
   std::vector<OpenWaiter> waiters;
   std::string opened;
   {
@@ -202,28 +191,28 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
     merge_values(entry.cache, values, sequence);
     device::Values reported = values;
     label_calibration(entry, reported);
-    if (entry.label.empty()) {
+    if(entry.label.empty()) {
       entry.label = entry.cache.schema.device_label;
     }
-    if (first_schema) {
+    if(first_schema) {
       opened = "opened " + entry.id + " " + entry.address + " " + entry.label;
     }
     waiters.swap(entry.opening);
     std::string why;
     auto const defaults = watch_modes(entry, nlohmann::json::object(), why);
-    for (auto const &client : entry.watchers) { // a schema with new streams: the watchers get their kind defaults
+    for(auto const &client : entry.watchers) { // a schema with new streams: the watchers get their kind defaults
       auto const held = clients.find(client);
-      if (held != clients.end()) {
+      if(held != clients.end()) {
         held->second->queue->set_streams(entry.id, defaults, true);
       }
     }
     push_to_watchers(entry, event("device.schema", {{"device", entry.id}, {"schema", device::to_json(entry.cache.schema)}}));
     push_to_watchers(entry, values_event(entry, entry.cache.values, entry.cache.settings_sequence));
   }
-  if (!opened.empty()) {
+  if(!opened.empty()) {
     logging::server_log(device::Level::info, opened);
   }
-  for (auto const &waiter : waiters) {
+  for(auto const &waiter : waiters) {
     reply(waiter.client, waiter.id, nlohmann::json{{"device", entry.id}}, waiter.log);
   }
 }
@@ -248,26 +237,25 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
   std::vector<std::shared_ptr<SpectrumJob>> retired; // destroyed, and so joined, after the lock is released
   std::scoped_lock const lock{mutex};
   auto const frame = calibrate_frame(entry, raw);
-  if (entry.watchers.empty()) {
+  if(entry.watchers.empty()) {
     return;
   }
   count_frame(entry.stats, clock.now());
   entry.last_frames[frame->stream] = frame; // the device's last raw frame, for the measure.load check
   nlohmann::json extra;
-  if (auto const warning = measure::input_warning(*frame, entry.cache.schema, entry.cache.values);
-      warning.has_value()) {
+  if(auto const warning = measure::input_warning(*frame, entry.cache.schema, entry.cache.values); warning.has_value()) {
     extra = input_warning_json(warning.value());
   }
   EncodedFrame shared;
-  for (ClientId const &watcher : entry.watchers) {
+  for(ClientId const &watcher : entry.watchers) {
     auto const client = clients.find(watcher);
-    if (client == clients.end() || !client->second->queue->wants(entry.id, frame->stream)) {
+    if(client == clients.end() || !client->second->queue->wants(entry.id, frame->stream)) {
       continue;
     }
     auto &memory = entry.memories[std::pair{watcher, frame->stream}];
     EncodedFrame bytes = measured_frame(entry, watcher, frame, memory, extra);
-    if (bytes == nullptr) {
-      if (shared == nullptr) {
+    if(bytes == nullptr) {
+      if(shared == nullptr) {
         shared = std::make_shared<std::string const>(device::encode_frame(*frame, entry.id, extra));
       }
       bytes = shared;
@@ -281,10 +269,8 @@ void DeviceManager::Impl::on_busy(DeviceEntry &entry, std::optional<steady_time>
   std::scoped_lock const lock{mutex};
   entry.cache.busy_until = until;
   entry.cache.busy_note = std::move(note);
-  push_to_watchers(entry, event("device.busy", {{"device", entry.id},
-                                                {"busy", until.has_value()},
-                                                {"until", until_json(until)},
-                                                {"note", entry.cache.busy_note}}));
+  push_to_watchers(entry, event("device.busy",
+                                {{"device", entry.id}, {"busy", until.has_value()}, {"until", until_json(until)}, {"note", entry.cache.busy_note}}));
 }
 
 void DeviceManager::Impl::on_unresponsive(DeviceEntry &entry, std::optional<steady_time> since) {
@@ -293,33 +279,28 @@ void DeviceManager::Impl::on_unresponsive(DeviceEntry &entry, std::optional<stea
     std::scoped_lock const lock{mutex};
     entry.cache.unresponsive_since = since;
     push_to_watchers(entry, event("device.unresponsive", {{"device", entry.id}, {"since", until_json(since)}}));
-    note = since.has_value() ? entry.id + " unresponsive since " + until_json(since).get<std::string>()
-                             : entry.id + " responsive again";
+    note = since.has_value() ? entry.id + " unresponsive since " + until_json(since).get<std::string>() : entry.id + " responsive again";
   }
   logging::server_log(device::Level::info, note);
 }
 
 // The progress of an action goes to the client that started it; the sweep's progress goes to the watchers.
-void DeviceManager::Impl::on_progress(DeviceEntry &entry, device::OperationId operation, double fraction,
-                                      std::string note) {
+void DeviceManager::Impl::on_progress(DeviceEntry &entry, device::OperationId operation, double fraction, std::string note) {
   std::scoped_lock const lock{mutex};
-  if (operation == 0) {
-    push_to_watchers(entry, event("device.progress",
-                                  {{"device", entry.id}, {"fraction", fraction_json(fraction)}, {"note", std::move(note)}}));
+  if(operation == 0) {
+    push_to_watchers(entry, event("device.progress", {{"device", entry.id}, {"fraction", fraction_json(fraction)}, {"note", std::move(note)}}));
     return;
   }
-  for (auto const &[id, held] : operations) {
-    if (held->entry.lock().get() != &entry || held->runner_op != operation) {
+  for(auto const &[id, held] : operations) {
+    if(held->entry.lock().get() != &entry || held->runner_op != operation) {
       continue;
     }
     auto const client = clients.find(held->client);
-    if (client == clients.end()) {
+    if(client == clients.end()) {
       return;
     }
-    client->second->queue->push_text(event("operation.progress",
-                                           {{"operation", held->id},
-                                            {"fraction", fraction_json(fraction)},
-                                            {"note", std::move(note)}}));
+    client->second->queue->push_text(
+        event("operation.progress", {{"operation", held->id}, {"fraction", fraction_json(fraction)}, {"note", std::move(note)}}));
     return;
   }
 }

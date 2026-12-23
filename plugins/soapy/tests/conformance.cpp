@@ -20,16 +20,43 @@ using rfbench::plugins::soapy::fake::fake;
 // The calls that only read: the discovery and identity of the device, its ranges and the current settings.
 std::vector<rfbench::conformance::ReadOnlyCommand> read_only_commands() {
   std::vector<rfbench::conformance::ReadOnlyCommand> commands;
-  for (char const *name : {"driver_key", "hardware_key", "hardware_info"}) {
+  for(char const *name : {"driver_key", "hardware_key", "hardware_info"}) {
     commands.push_back({name, "the device's identity"});
   }
-  for (char const *name : {"num_channels", "frequency_range", "sample_rate_range", "bandwidth_range", "gain_range", "gain_range_element",
-                           "list_gains", "list_antennas", "get_frequency", "get_sample_rate", "get_bandwidth", "get_gain",
-                           "get_gain_element", "get_antenna", "has_dc_offset_mode", "get_dc_offset_mode", "has_dc_offset",
-                           "get_dc_offset", "list_sensors", "sensor_info", "list_sensors_channel", "sensor_info_channel", "has_iq_balance",
-                           "get_iq_balance", "has_gain_mode", "list_clock_sources", "get_clock_source", "get_reference_clock_rate",
-                           "get_master_clock_rate", "read_device_setting", "read_setting", "iio_device_attr_read", "iio_channel_attr_read"}) {
-    for (char const *direction : {"", " 0", " 1"}) {
+  for(char const *name : {"num_channels",
+                          "frequency_range",
+                          "sample_rate_range",
+                          "bandwidth_range",
+                          "gain_range",
+                          "gain_range_element",
+                          "list_gains",
+                          "list_antennas",
+                          "get_frequency",
+                          "get_sample_rate",
+                          "get_bandwidth",
+                          "get_gain",
+                          "get_gain_element",
+                          "get_antenna",
+                          "has_dc_offset_mode",
+                          "get_dc_offset_mode",
+                          "has_dc_offset",
+                          "get_dc_offset",
+                          "list_sensors",
+                          "sensor_info",
+                          "list_sensors_channel",
+                          "sensor_info_channel",
+                          "has_iq_balance",
+                          "get_iq_balance",
+                          "has_gain_mode",
+                          "list_clock_sources",
+                          "get_clock_source",
+                          "get_reference_clock_rate",
+                          "get_master_clock_rate",
+                          "read_device_setting",
+                          "read_setting",
+                          "iio_device_attr_read",
+                          "iio_channel_attr_read"}) {
+    for(char const *direction : {"", " 0", " 1"}) {
       commands.push_back({std::string{name} + direction, "the device's ranges, settings and sensors"});
     }
   }
@@ -49,7 +76,7 @@ std::vector<Fixture> fixtures() {
   };
   fixture.sent = [] {
     std::vector<std::string> log;
-    for (auto const &call : fake().calls()) {
+    for(auto const &call : fake().calls()) {
       log.push_back(call.direction < 0 ? call.method : call.method + " " + std::to_string(call.direction));
     }
     return log;

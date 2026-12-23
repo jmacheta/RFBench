@@ -1,8 +1,8 @@
 // The conformance suite against a device that keeps every rule, and then breaks one at a time: each check must pass the
 // first and fail the second with the message of the broken rule.
 
-#include <gtest/gtest.h>
 #include <gtest/gtest-spi.h>
+#include <gtest/gtest.h>
 
 #include <algorithm>
 #include <chrono>
@@ -51,7 +51,7 @@ public:
   ScriptedDevice(std::string fault, Log log) : fault(std::move(fault)), log(std::move(log)) {}
 
   device::Schema schema() override {
-    if (is("schema sends")) {
+    if(is("schema sends")) {
       log->emplace_back("SET 1");
     }
     device::Schema out;
@@ -70,40 +70,40 @@ public:
     action.long_running = true;
     action.cancellable = true;
     out.actions = {action};
-    out.streams = {{.id = "s", .label = "S", .kind = device::StreamKind::trace, .channels = {"c"}, .group = "g"}};
+    out.streams = {{.id = "s", .label = "S", .kind = device::StreamKind::trace, .channels = {"c"}, .group = "g", .source = {}}};
     break_schema(out);
     return out;
   }
 
-  device::Result<Values> read(std::span<const device::Id> ids, device::Progress & /*progress*/) override {
-    if (is("read throws")) {
+  device::Result<Values> read(std::span<device::Id const> ids, device::Progress & /*progress*/) override {
+    if(is("read throws")) {
       throw std::runtime_error("lost the port");
     }
-    if (is("read throws an int")) {
+    if(is("read throws an int")) {
       throw 1; // NOLINT(hicpp-exception-baseclass): what a plugin may do
     }
-    if (is("read fails")) {
+    if(is("read fails")) {
       return std::unexpected(device::Error{.code = device::Code::io_error, .message = "no reply", .id = ""});
     }
     Values all{{"level", Value{level}}, {"mode", Value{mode}}, {"rbw", Value{100.0}}};
-    if (is("read misses a value")) {
+    if(is("read misses a value")) {
       all.pop_back();
     }
-    if (is("read has the wrong type")) {
+    if(is("read has the wrong type")) {
       all[2].second = Value{std::string{"100"}};
     }
-    if (is("read has an unknown choice")) {
+    if(is("read has an unknown choice")) {
       all[1].second = Value{std::string{"z"}};
     }
-    if (is("read is out of range")) {
+    if(is("read is out of range")) {
       all[0].second = Value{11.0};
     }
-    if (ids.empty() || is("read of one gives all")) {
+    if(ids.empty() || is("read of one gives all")) {
       return all;
     }
     Values out;
-    for (auto const &entry : all) {
-      if (std::ranges::contains(ids, entry.first)) {
+    for(auto const &entry : all) {
+      if(std::ranges::contains(ids, entry.first)) {
         out.push_back(entry);
       }
     }
@@ -111,11 +111,11 @@ public:
   }
 
   device::Result<device::WriteReport> write(Values const &changes, device::Progress & /*progress*/) override {
-    if (is("write fails")) {
+    if(is("write fails")) {
       return std::unexpected(device::Error{.code = device::Code::io_error, .message = "no reply", .id = ""});
     }
     device::WriteReport report;
-    for (auto const &[id, asked] : changes) {
+    for(auto const &[id, asked] : changes) {
       report.results.push_back(write_one(id, asked, report.changed));
     }
     report.settings_sequence = sequence;
@@ -123,17 +123,17 @@ public:
   }
 
   device::Result<Values> run(device::Id const &action, Values const & /*arguments*/, device::Progress &progress) override {
-    if (action != "go") {
-      if (is("any action runs")) {
+    if(action != "go") {
+      if(is("any action runs")) {
         return Values{};
       }
       return std::unexpected(device::Error{.code = device::Code::unsupported, .message = "no action", .id = action});
     }
-    for (int step = 0; step < 100; ++step) {
-      if (!is("go reports nothing")) {
+    for(int step = 0; step < 100; ++step) {
+      if(!is("go reports nothing")) {
         progress.report(0.5, "going");
       }
-      if (progress.stop_requested() == StopReason::cancel && !is("go ignores a cancel")) {
+      if(progress.stop_requested() == StopReason::cancel && !is("go ignores a cancel")) {
         return std::unexpected(device::Error{.code = device::Code::cancelled, .message = "cancelled", .id = action});
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -142,16 +142,16 @@ public:
   }
 
   device::Result<void> acquire(device::Sink &sink) override {
-    if (is("acquire fails")) {
+    if(is("acquire fails")) {
       return std::unexpected(device::Error{.code = device::Code::io_error, .message = "no sweep", .id = ""});
     }
-    while (sink.stop_requested() == StopReason::none) {
-      if (!is("no frame")) {
+    while(sink.stop_requested() == StopReason::none) {
+      if(!is("no frame")) {
         sink.frame(make_frame());
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    if (is("slow to stop")) {
+    if(is("slow to stop")) {
       std::this_thread::sleep_for(std::chrono::milliseconds(150));
     }
     return {};
@@ -164,51 +164,51 @@ private:
     auto &level = out.parameters[0];
     auto &mode = out.parameters[1];
     auto &rbw = out.parameters[2];
-    if (is("two parameters share an id")) {
+    if(is("two parameters share an id")) {
       mode.id = "level";
-    } else if (is("min above max")) {
+    } else if(is("min above max")) {
       level.ranges = {{.min = 10, .max = 0, .step = 0}};
-    } else if (is("negative step")) {
+    } else if(is("negative step")) {
       level.ranges = {{.min = 0, .max = 10, .step = -1}};
-    } else if (is("ranges on a choice")) {
+    } else if(is("ranges on a choice")) {
       mode.ranges = level.ranges;
       mode.allowed = {1};
-    } else if (is("a choice without choices")) {
+    } else if(is("a choice without choices")) {
       mode.choices.clear();
-    } else if (is("two choices share an id")) {
+    } else if(is("two choices share an id")) {
       mode.choices[1].id = "a";
-    } else if (is("choices on a number")) {
+    } else if(is("choices on a number")) {
       level.choices = mode.choices;
-    } else if (is("columns on a number")) {
+    } else if(is("columns on a number")) {
       level.columns = {"x"};
-    } else if (is("two groups share an id")) {
+    } else if(is("two groups share an id")) {
       out.groups.push_back(out.groups.front());
-    } else if (is("a group without its parent")) {
+    } else if(is("a group without its parent")) {
       out.groups.push_back({.id = "h", .label = "H", .parent = "nowhere"});
-    } else if (is("names of no group")) {
+    } else if(is("names of no group")) {
       level.group = "nowhere";
       out.actions[0].group = "nowhere";
       out.streams[0].group = "nowhere";
-    } else if (is("unknown tag")) {
+    } else if(is("unknown tag")) {
       rbw.tag = "spectrum.colour";
-    } else if (is("tag on another id")) {
+    } else if(is("tag on another id")) {
       level.tag = "spectrum.rbw";
-    } else if (is("wrong unit")) {
+    } else if(is("wrong unit")) {
       rbw.unit = "s";
-    } else if (is("wrong shapes_data")) {
+    } else if(is("wrong shapes_data")) {
       rbw.shapes_data = false;
-    } else if (is("ref level without a unit")) {
+    } else if(is("ref level without a unit")) {
       rbw = parameter("ref_level", Type::real, "spectrum.ref_level", "dBm");
       rbw.access = Access::read;
-    } else if (is("unknown action tag")) {
+    } else if(is("unknown action tag")) {
       out.actions[0].tag = "spectrum.dance";
-    } else if (is("action tag on another id")) {
+    } else if(is("action tag on another id")) {
       out.actions[0].tag = "spectrum.single_sweep";
-    } else if (is("two actions share an id")) {
+    } else if(is("two actions share an id")) {
       out.actions.push_back(out.actions.front());
-    } else if (is("two streams share an id")) {
+    } else if(is("two streams share an id")) {
       out.streams.push_back(out.streams.front());
-    } else if (is("go is not cancellable")) {
+    } else if(is("go is not cancellable")) {
       out.actions[0].cancellable = false;
       out.actions[0].long_running = false;
     }
@@ -216,40 +216,40 @@ private:
 
   device::WriteResult write_one(device::Id const &id, Value const &asked, Values &changed) {
     auto const refused = [&](Value held) {
-      if (is("a refused write sends")) {
+      if(is("a refused write sends")) {
         log->emplace_back("SET 2");
       }
       Outcome const answered = is("a refused write applies") ? Outcome::applied : Outcome::rejected;
       return device::WriteResult{.id = id, .outcome = answered, .value = std::move(held), .message = "refused"};
     };
-    if (id == "level") {
+    if(id == "level") {
       double const number = std::get<double>(asked);
       double taken = std::clamp(number, 0.0, 10.0);
       Outcome const outcome = taken == number ? Outcome::applied : Outcome::coerced;
-      if (outcome == Outcome::coerced) {
-        if (is("out of range applies")) {
+      if(outcome == Outcome::coerced) {
+        if(is("out of range applies")) {
           return {.id = id, .outcome = Outcome::applied, .value = asked, .message = ""};
         }
-        if (is("coerced to no limit")) {
+        if(is("coerced to no limit")) {
           taken = 7;
         }
-        if (is("out of range is rejected and sends")) {
+        if(is("out of range is rejected and sends")) {
           log->emplace_back("SET 3");
           return {.id = id, .outcome = Outcome::rejected, .value = Value{level}, .message = "too high"};
         }
       }
       level = taken;
-      if (!is("the sequence stays")) {
+      if(!is("the sequence stays")) {
         ++sequence;
       }
-      if (!is("not in changed")) {
+      if(!is("not in changed")) {
         changed.emplace_back(id, Value{is("changed differs") ? taken + 1 : taken});
       }
       return {.id = id, .outcome = outcome, .value = Value{taken}, .message = ""};
     }
-    if (id == "mode" && (std::get<std::string>(asked) == "a" || std::get<std::string>(asked) == "b")) {
+    if(id == "mode" && (std::get<std::string>(asked) == "a" || std::get<std::string>(asked) == "b")) {
       mode = std::get<std::string>(asked);
-      if (is("the sequence moves")) {
+      if(is("the sequence moves")) {
         ++sequence;
       }
       changed.emplace_back(id, Value{mode});
@@ -262,11 +262,9 @@ private:
     device::Frame frame;
     frame.stream = is("frame of an unknown stream") ? "t" : "s";
     frame.settings_sequence = is("frame from the future") ? sequence + 1 : sequence;
-    frame.x = device::Axis{.points = device::Grid{.start = 0, .stop = 1, .count = 2},
-                           .unit = is("wrong x unit") ? "s" : "Hz"};
-    frame.channels = {device::Channel{.id = is("wrong channel") ? "d" : "c",
-                                      .unit = "dBm",
-                                      .data = std::vector<float>(is("short channel") ? 1 : 2, -1.0F)}};
+    frame.x = device::Axis{.points = device::Grid{.start = 0, .stop = 1, .count = 2}, .unit = is("wrong x unit") ? "s" : "Hz"};
+    frame.channels = {
+        device::Channel{.id = is("wrong channel") ? "d" : "c", .unit = "dBm", .data = std::vector<float>(is("short channel") ? 1 : 2, -1.0F)}};
     return frame;
   }
 
@@ -285,7 +283,7 @@ Fixture fixture(std::string const &fault) {
   out.module = RFBENCH_UT_MODULE_OK;
   out.open = [fault, log](Check, device::Host &, device::Progress &) -> device::Result<std::unique_ptr<device::Device>> {
     log->emplace_back(fault == "open changes a setting" ? "SET 0" : "ID?");
-    if (fault == "open fails") {
+    if(fault == "open fails") {
       return std::unexpected(device::Error{.code = device::Code::io_error, .message = "no device", .id = ""});
     }
     return std::make_unique<ScriptedDevice>(fault, log);
@@ -305,13 +303,12 @@ Fixture fixture(std::string const &fault) {
 std::string failures(Fixture const &target, Check check) {
   testing::TestPartResultArray results;
   {
-    testing::ScopedFakeTestPartResultReporter const reporter{
-        testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &results};
+    testing::ScopedFakeTestPartResultReporter const reporter{testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &results};
     rfbench::conformance::run(target, check);
   }
   std::string out;
-  for (int index = 0; index < results.size(); ++index) {
-    if (results.GetTestPartResult(index).failed()) {
+  for(int index = 0; index < results.size(); ++index) {
+    if(results.GetTestPartResult(index).failed()) {
       out += results.GetTestPartResult(index).message();
       out += '\n';
     }
@@ -320,8 +317,8 @@ std::string failures(Fixture const &target, Check check) {
 }
 
 TEST(Conformance, ADeviceThatKeepsEveryRulePassesEveryCheck) {
-  for (auto const check : {Check::schema, Check::open_close, Check::read, Check::write, Check::acquire, Check::stop,
-                           Check::errors, Check::module_abi}) {
+  for(auto const check :
+      {Check::schema, Check::open_close, Check::read, Check::write, Check::acquire, Check::stop, Check::errors, Check::module_abi}) {
     EXPECT_EQ(failures(fixture(""), check), "") << static_cast<int>(check);
   }
 }
@@ -389,7 +386,7 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::stop, "go reports nothing", "reports no progress"},
       {Check::stop, "go ignores a cancel", "ended without cancellation"},
   };
-  for (auto const &one : broken) {
+  for(auto const &one : broken) {
     auto const said = failures(fixture(one.fault), one.check);
     EXPECT_NE(said.find(one.message), std::string::npos) << one.fault << ": " << said;
   }

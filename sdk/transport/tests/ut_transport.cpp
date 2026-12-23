@@ -1,7 +1,7 @@
 // The transport library: recording and replay, the serial port on a pseudo-terminal, TCP on the loopback interface, SCPI over replays, USB
 // enumeration over a made-up sysfs, and child processes.
-#include <cctype>
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -17,18 +17,18 @@
 
 #include <gtest/gtest.h>
 #ifndef _WIN32
-#  include <fcntl.h>
-#  include <pthread.h>
-#  include <sys/file.h>
-#  include <termios.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/file.h>
+#include <termios.h>
 #endif
 
+#include "rfbench/test_support/posix.hpp"
 #include "rfbench/transport/process.hpp"
 #include "rfbench/transport/scpi.hpp"
 #include "rfbench/transport/serial_port.hpp"
 #include "rfbench/transport/stream.hpp"
 #include "rfbench/transport/tcp_socket.hpp"
-#include "rfbench/test_support/posix.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
 namespace {
@@ -45,8 +45,7 @@ public:
     written += data;
     return {};
   }
-  rfbench::transport::Result<std::string>
-  read_until(std::string_view delimiter, [[maybe_unused]] std::chrono::milliseconds timeout) override {
+  rfbench::transport::Result<std::string> read_until(std::string_view delimiter, [[maybe_unused]] std::chrono::milliseconds timeout) override {
     if(replies.empty()) {
       return std::unexpected{rfbench::transport::Error{.status = Status::timeout, .message = "nothing"}};
     }
@@ -122,7 +121,7 @@ TEST(Recording, DiscardInputReachesTheStreamAndWritesNoLine) {
   std::ifstream input{file};
   std::string line;
   int lines = 0;
-  while (std::getline(input, line)) {
+  while(std::getline(input, line)) {
     ++lines;
   }
   EXPECT_EQ(lines, 1); // the header only
@@ -241,7 +240,8 @@ struct Terminal {
     EXPECT_GE(master, 0);
     EXPECT_EQ(::grantpt(master), 0);
     EXPECT_EQ(::unlockpt(master), 0);
-    slave = ::ptsname(master); // NOLINT(concurrency-mt-unsafe): ptsname is the POSIX interface; this test owns the terminal and no other thread calls it
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): ptsname is the POSIX interface; this test owns the terminal and no other thread calls it
+    slave = ::ptsname(master);
   }
   Terminal(Terminal const &) = delete;
   Terminal &operator=(Terminal const &) = delete;
@@ -292,7 +292,8 @@ TEST(SerialPort, IsExclusiveAndRefusesWhatItCannotOpen) {
 
 TEST(SerialPort, RefusesAPortThatAnotherProgramLocked) {
   Terminal const terminal;
-  int const other = ::open(terminal.slave.c_str(), O_RDWR | O_NOCTTY); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; without O_CREAT no mode follows the flags
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; without O_CREAT no mode follows the flags
+  int const other = ::open(terminal.slave.c_str(), O_RDWR | O_NOCTTY);
   ASSERT_GE(other, 0);
   ASSERT_EQ(::flock(other, LOCK_EX | LOCK_NB), 0); // a program that ignores the exclusive-open flag, as flock users do
   EXPECT_EQ(rfbench::transport::SerialPort::open(terminal.slave, 115200).error().status, Status::in_use);
@@ -301,7 +302,8 @@ TEST(SerialPort, RefusesAPortThatAnotherProgramLocked) {
 
 TEST(SerialPort, RestoresTheSettingsItFoundWhenItCloses) {
   Terminal const terminal;
-  int const other = ::open(terminal.slave.c_str(), O_RDWR | O_NOCTTY); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; the port's settings are those of the terminal, whoever opens it
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): open's signature is variadic; the port's settings are those of the terminal, whoever opens it
+  int const other = ::open(terminal.slave.c_str(), O_RDWR | O_NOCTTY);
   ASSERT_GE(other, 0);
   termios before{};
   ASSERT_EQ(::tcgetattr(other, &before), 0);
@@ -437,12 +439,15 @@ public:
     port = ntohs(address.sin_port);
     thread = std::thread{[this] {
       auto const connection = ::accept(listener, nullptr, nullptr);
+      if(connection == static_cast<rfbench::test_support::socket_t>(-1)) {
+        return;
+      }
       std::string line;
       char byte = 0;
       while(::recv(connection, &byte, 1, 0) == 1) {
         line += static_cast<char>(std::toupper(static_cast<unsigned char>(byte)));
         if(byte == '\n') {
-          std::ignore = ::send(connection, line.data(), static_cast<int>(line.size()), 0);
+          std::ignore = rfbench::test_support::send_text(connection, line);
           line.clear();
         }
       }
@@ -467,8 +472,8 @@ private:
 
 // A replayed SCPI session of an instrument with the event status register only.
 [[nodiscard]] std::unique_ptr<rfbench::transport::Scpi>
-scpi_replay(std::string const &name, std::string const &lines, // NOLINT(bugprone-easily-swappable-parameters): the two strings are the recording's file name and its lines; every caller names them
-            bool const &aborted,
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two strings are the recording's file name and its lines; every caller names them
+scpi_replay(std::string const &name, std::string const &lines, bool const &aborted,
             rfbench::transport::ScpiDialect dialect = {
                 .terminator = "\n", .error_query = "*ESR?", .errors = rfbench::transport::ScpiErrors::event_status, .timeout = 50ms}) {
   auto const file = temporary(name);
@@ -615,9 +620,10 @@ private:
 
 TEST(Scpi, TheReplyOfAQueryAbortedInFlightIsNotTheNextCommandsEventStatus) {
   bool aborted = true;
-  rfbench::transport::Scpi scpi{std::make_unique<SlowStream>(),
-                                {.terminator = "\n", .error_query = "*ESR?", .errors = rfbench::transport::ScpiErrors::event_status, .timeout = 200ms, .abort_grace = 50ms},
-                                [&aborted] { return aborted; }};
+  rfbench::transport::Scpi scpi{
+      std::make_unique<SlowStream>(),
+      {.terminator = "\n", .error_query = "*ESR?", .errors = rfbench::transport::ScpiErrors::event_status, .timeout = 200ms, .abort_grace = 50ms},
+      [&aborted] { return aborted; }};
   EXPECT_EQ(scpi.query("X:ACQ:FIN?").error().status, Status::aborted);
   aborted = false; // NOLINT(clang-analyzer-deadcode.DeadStores): read through the abort function the Scpi holds
   EXPECT_TRUE(scpi.command("X:ACQ:STOP").has_value());
@@ -666,8 +672,7 @@ TEST(ChildProcess, StopKillsAProgramThatIgnoresSigterm) {
 }
 #else
 TEST(ChildProcess, RunsAProgramAndStopsIt) {
-  auto started = rfbench::transport::ChildProcess::start("C:\\windows\\system32\\cmd.exe", {"/c", "ping -n 30 127.0.0.1"},
-                                                         {"RFBENCH_TEST=1"});
+  auto started = rfbench::transport::ChildProcess::start("C:\\windows\\system32\\cmd.exe", {"/c", "ping -n 30 127.0.0.1"}, {"RFBENCH_TEST=1"});
   ASSERT_TRUE(started.has_value()) << started.error().message;
   EXPECT_TRUE(started->is_running());
   auto const begin = std::chrono::steady_clock::now();

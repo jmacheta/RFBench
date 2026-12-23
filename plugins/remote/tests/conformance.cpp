@@ -24,8 +24,8 @@ using rfbench::conformance::Fixture;
 class RelayServer final : public ::testing::Environment {
 public:
   void SetUp() override {
-    manager = std::make_unique<rfbench::server::DeviceManager>(
-        std::vector<std::filesystem::path>{RFBENCH_UT_REMOTE_SERVER_PLUGINS}, std::vector<std::string>{});
+    manager = std::make_unique<rfbench::server::DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_REMOTE_SERVER_PLUGINS},
+                                                               std::vector<std::string>{});
     server.emplace(rfbench::server::HttpServer::start(*manager, "127.0.0.1", 0, ".").value());
     address = "remote:127.0.0.1:" + std::to_string(server->port());
   }
@@ -77,8 +77,7 @@ std::vector<Fixture> fixtures() {
   vna.module = RFBENCH_UT_MODULE_REMOTE;
   vna.open = relayed("sim:vna%3Fspeed%3D1000");
   vna.x_units = {{"s_parameters", "Hz"}};
-  vna.opt_outs = {{Check::open_close, "", "the relay has no call log"},
-                  {Check::stop, "cancel", "sim:vna has no cancellable action"}};
+  vna.opt_outs = {{Check::open_close, "", "the relay has no call log"}, {Check::stop, "cancel", "sim:vna has no cancellable action"}};
 
   return {analyzer, vna};
 }

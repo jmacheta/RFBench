@@ -29,8 +29,8 @@ device::DiscoveryContext DeviceManager::Impl::discovery_context(std::vector<std:
   std::vector<std::string> open_addresses;
   {
     std::scoped_lock const lock{mutex};
-    for (auto const &[address, held] : by_address) {
-      if (auto const entry = held.lock(); entry != nullptr && !entry->closing) {
+    for(auto const &[address, held] : by_address) {
+      if(auto const entry = held.lock(); entry != nullptr && !entry->closing) {
         open_addresses.push_back(address);
       }
     }
@@ -53,35 +53,34 @@ void DeviceManager::Impl::probe_serial(std::string const &address, std::shared_p
   std::vector<device::Found> result;
   try {
     result = library->driver().discover(context);
-  } catch (...) { // NOLINT(bugprone-empty-catch): a driver that throws leaves the address without serial
+  } catch(...) { // NOLINT(bugprone-empty-catch): a driver that throws leaves the address without serial
   }
   std::scoped_lock const lock{mutex};
-  for (auto &item : result) {
+  for(auto &item : result) {
     discovered[item.address] = std::move(item);
   }
   probed.insert(address);
 }
 
-void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                         RequestLog const &log) {
+void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log) {
   device::DiscoveryContext const context = discovery_context(configured);
 
   auto const found = std::make_shared<std::vector<device::Found>>();
   auto const found_mutex = std::make_shared<std::mutex>();
   auto const remaining = std::make_shared<std::atomic<std::size_t>>(loaded_plugins.size());
-  if (loaded_plugins.empty()) {
+  if(loaded_plugins.empty()) {
     finish_discover(who, id, found, log);
     return;
   }
-  for (auto const &[name, library] : loaded_plugins) {
+  for(auto const &[name, library] : loaded_plugins) {
     post([this, who, id, context, library, found, found_mutex, remaining, log] {
       try {
         auto const result = library->driver().discover(context);
         std::scoped_lock const lock{*found_mutex};
         found->insert(found->end(), result.begin(), result.end());
-      } catch (...) { // NOLINT(bugprone-empty-catch): a driver that throws leaves its devices unlisted; the round still answers
+      } catch(...) { // NOLINT(bugprone-empty-catch): a driver that throws leaves its devices unlisted; the round still answers
       }
-      if (--*remaining == 0) {
+      if(--*remaining == 0) {
         finish_discover(who, id, found, log);
       }
     });
@@ -94,8 +93,7 @@ auto DeviceManager::Impl::listing_key(std::string const &address, std::string co
 }
 
 void DeviceManager::Impl::finish_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                          std::shared_ptr<std::vector<device::Found>> const &found,
-                                          RequestLog const &log) {
+                                          std::shared_ptr<std::vector<device::Found>> const &found, RequestLog const &log) {
   nlohmann::json devices = nlohmann::json::array();
   // The drivers answer in the order their tasks finish; the list a client sees is sorted.
   std::ranges::sort(*found, [](device::Found const &left, device::Found const &right) {
@@ -103,7 +101,7 @@ void DeviceManager::Impl::finish_discover(std::weak_ptr<Client> const &who, nloh
   });
   {
     std::scoped_lock const lock{mutex};
-    for (auto const &item : *found) {
+    for(auto const &item : *found) {
       discovered[item.address] = item; // a later round overwrites an address; the others stay
       nlohmann::json listed{{"address", item.address}, {"label", item.label}, {"serial", item.serial}, {"in_use", item.in_use}};
       auto const held = by_address.find(item.address);
@@ -126,16 +124,15 @@ void DeviceManager::Impl::do_list(std::weak_ptr<Client> const &who, nlohmann::js
   nlohmann::json listed = nlohmann::json::array();
   {
     std::scoped_lock const lock{mutex};
-    for (auto const &[device_id, entry] : devices) {
-      if (!entry->ready()) {
+    for(auto const &[device_id, entry] : devices) {
+      if(!entry->ready()) {
         continue;
       }
       listed.push_back(nlohmann::json{{"device", device_id},
                                       {"address", entry->address},
                                       {"label", entry->label},
                                       {"serial", entry->serial},
-                                      {"controller", entry->controller.has_value() ? nlohmann::json(*entry->controller)
-                                                                                  : nlohmann::json{}}});
+                                      {"controller", entry->controller.has_value() ? nlohmann::json(*entry->controller) : nlohmann::json{}}});
     }
   }
   // Sorted like the discovery list, so the order does not follow the ids' text order.

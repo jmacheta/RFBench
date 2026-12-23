@@ -13,9 +13,9 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <format>
+#include <functional>
 #include <memory>
 #include <mutex>
-#include <functional>
 #include <optional>
 #include <print>
 #include <ranges>
@@ -82,7 +82,7 @@ v::ReturnStatus guarded_enable(bool enabled) {
   return guard().real.TRKGEN_SetEnable(enabled);
 }
 v::ReturnStatus guarded_level(double dbm) {
-  if (!(dbm <= -20.0)) {
+  if(!(dbm <= -20.0)) {
     guard().refuse("TRKGEN_SetOutputLevel(" + std::to_string(dbm) + ")");
     return v::errorParameter;
   }
@@ -90,7 +90,7 @@ v::ReturnStatus guarded_level(double dbm) {
   return guard().real.TRKGEN_SetOutputLevel(dbm);
 }
 v::ReturnStatus guarded_gnss(bool enabled) {
-  if (enabled) {
+  if(enabled) {
     guard().refuse("GNSS_SetAntennaPower(true)");
     return v::errorParameter;
   }
@@ -184,8 +184,8 @@ public:
 };
 
 double real_of(Values const &values, std::string_view id) {
-  for (auto const &[value_id, value] : values) {
-    if (value_id == id && std::holds_alternative<double>(value)) {
+  for(auto const &[value_id, value] : values) {
+    if(value_id == id && std::holds_alternative<double>(value)) {
       return std::get<double>(value);
     }
   }
@@ -193,8 +193,8 @@ double real_of(Values const &values, std::string_view id) {
 }
 
 Value const *find(Values const &values, std::string_view id) {
-  for (auto const &[value_id, value] : values) {
-    if (value_id == id) {
+  for(auto const &[value_id, value] : values) {
+    if(value_id == id) {
       return &value;
     }
   }
@@ -222,19 +222,19 @@ Stats stats_of(Frame const &frame) {
 class RsaHardware : public testing::Test {
 protected:
   void SetUp() override {
-    if (!test_support::hardware_requested()) {
+    if(!test_support::hardware_requested()) {
       GTEST_SKIP() << "RFBENCH_HARDWARE=1 is not set";
     }
     auto real = load_vendor_library(library_candidates());
     ASSERT_TRUE(real.has_value()) << real.error().message;
     api = guarded(*real);
-    for (auto const &usb : transport::list_usb_devices()) {
-      if (usb.vendor_id == 0x0699 && usb.product.starts_with("RSA") && !usb.serial.empty()) {
+    for(auto const &usb : transport::list_usb_devices()) {
+      if(usb.vendor_id == 0x0699 && usb.product.starts_with("RSA") && !usb.serial.empty()) {
         serial = usb.serial;
         break;
       }
     }
-    if (serial.empty()) {
+    if(serial.empty()) {
       GTEST_SKIP() << "no RSA (USB 0699, product RSA*) on the bus"; // the basic tier skips when the instrument is absent
     }
     ready = true;
@@ -242,10 +242,10 @@ protected:
 
   // Every output off, the device closed and the disconnect finished, also when the test failed.
   void TearDown() override {
-    if (!ready) {
+    if(!ready) {
       return;
     }
-    if (device != nullptr) {
+    if(device != nullptr) {
       BenchSink quiet;
       std::ignore = device->write({{Id{"generator.output"}, Value{false}}}, quiet);
       device.reset();
@@ -267,12 +267,12 @@ protected:
   std::optional<WriteReport> write_ok(Values const &changes, char const *what = "") {
     auto report = device->write(changes, sink);
     EXPECT_TRUE(report.has_value()) << what << ": " << (report.has_value() ? "" : report.error().message);
-    if (!report.has_value()) {
+    if(!report.has_value()) {
       return std::nullopt;
     }
-    for (auto const &result : report->results) {
+    for(auto const &result : report->results) {
       EXPECT_NE(result.outcome, Outcome::rejected) << what << ": " << result.id << ": " << result.message;
-      if (result.outcome == Outcome::coerced) {
+      if(result.outcome == Outcome::coerced) {
         std::println("[coerced] {} {}", what, result.id);
       }
     }
@@ -282,16 +282,16 @@ protected:
   // The first frame whose settings sequence is at least min_sequence, within limit.
   std::optional<Frame> next_frame(std::uint64_t min_sequence, std::chrono::seconds limit = 80s) {
     auto const end = std::chrono::steady_clock::now() + limit;
-    while (std::chrono::steady_clock::now() < end) {
+    while(std::chrono::steady_clock::now() < end) {
       auto const have = sink.frames().size();
       sink.pause_after_frames(have + 1);
       auto const result = device->acquire(sink);
       EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
-      if (!result.has_value()) {
+      if(!result.has_value()) {
         return std::nullopt;
       }
       auto const frames = sink.frames();
-      if (frames.size() > have && frames.back().settings_sequence >= min_sequence) {
+      if(frames.size() > have && frames.back().settings_sequence >= min_sequence) {
         return frames.back();
       }
     }
@@ -351,7 +351,7 @@ public:
     {
       std::scoped_lock const lock{mutex};
       ++closed_count;
-      if (reason.has_value()) {
+      if(reason.has_value()) {
         close_error = reason->message;
         disconnected = reason->code == Code::disconnected;
       }
@@ -374,8 +374,7 @@ public:
 };
 
 // The result of a runner write, waited for.
-std::optional<WriteReport> runner_write(DeviceRunner &runner, RunnerRecorder &recorder, Values changes,
-                                        std::chrono::milliseconds limit = 30s) {
+std::optional<WriteReport> runner_write(DeviceRunner &runner, RunnerRecorder &recorder, Values changes, std::chrono::milliseconds limit = 30s) {
   std::optional<Result<WriteReport>> done;
   runner.write(std::move(changes), [&](Result<WriteReport> result) {
     {
@@ -384,7 +383,7 @@ std::optional<WriteReport> runner_write(DeviceRunner &runner, RunnerRecorder &re
     }
     recorder.cv.notify_all();
   });
-  if (!recorder.wait_for([&] { return done.has_value(); }, limit) || !done->has_value()) {
+  if(!recorder.wait_for([&] { return done.has_value(); }, limit) || !done->has_value()) {
     return std::nullopt;
   }
   return **done;
@@ -416,35 +415,33 @@ TEST_F(RsaHardware, ARsaOpens) {
   EXPECT_EQ(std::get<std::string>(*find(*all, "info.serial")), serial);
   // The open reads the device's state and changes nothing, so the generator and the GNSS power are what the device
   // holds; the test prints them instead of expecting them off.
-  std::println("[open] generator.output {}, gnss.antenna_power {}",
-               std::get<bool>(*find(*all, "generator.output")) ? "true" : "false",
+  std::println("[open] generator.output {}, gnss.antenna_power {}", std::get<bool>(*find(*all, "generator.output")) ? "true" : "false",
                std::get<bool>(*find(*all, "gnss.antenna_power")) ? "true" : "false");
   auto const schema = device->schema();
-  std::println("[open] {} fw={} fpga={} hw={} api={}", schema.device_label,
-               std::get<std::string>(*find(*all, "info.firmware")), std::get<std::string>(*find(*all, "info.fpga")),
-               std::get<std::string>(*find(*all, "info.hardware")), std::get<std::string>(*find(*all, "info.api_version")));
-  for (auto const &parameter : schema.parameters) {
-    if (parameter.id == "sweep.center") {
+  std::println("[open] {} fw={} fpga={} hw={} api={}", schema.device_label, std::get<std::string>(*find(*all, "info.firmware")),
+               std::get<std::string>(*find(*all, "info.fpga")), std::get<std::string>(*find(*all, "info.hardware")),
+               std::get<std::string>(*find(*all, "info.api_version")));
+  for(auto const &parameter : schema.parameters) {
+    if(parameter.id == "sweep.center") {
       EXPECT_DOUBLE_EQ(parameter.ranges.at(0).min, 9e3);
       EXPECT_DOUBLE_EQ(parameter.ranges.at(0).max, 7.5e9);
     }
-    if (parameter.id == "sweep.points") {
+    if(parameter.id == "sweep.points") {
       EXPECT_GE(parameter.ranges.at(0).min, 801.0);
       std::println("[open] points {}..{}", parameter.ranges.at(0).min, parameter.ranges.at(0).max);
     }
-    if (parameter.id == "rbw" || parameter.id == "sweep.span") {
+    if(parameter.id == "rbw" || parameter.id == "sweep.span") {
       std::println("[open] {} {}..{}", parameter.id, parameter.ranges.at(0).min, parameter.ranges.at(0).max);
     }
   }
-  std::println("[open] sweep.center {:g}, span {:g}, rbw {:g}, points {}, reference {:g}", real_of(*all, "sweep.center"),
-               real_of(*all, "sweep.span"), real_of(*all, "rbw"), std::get<std::int64_t>(*find(*all, "sweep.points")),
-               real_of(*all, "ref_level"));
+  std::println("[open] sweep.center {:g}, span {:g}, rbw {:g}, points {}, reference {:g}", real_of(*all, "sweep.center"), real_of(*all, "sweep.span"),
+               real_of(*all, "rbw"), std::get<std::int64_t>(*find(*all, "sweep.points")), real_of(*all, "ref_level"));
 }
 
 // The advanced tier: the floor bounds are an assertion on what the RF input sees, so the test runs only with the setup
 // rsa_loopback_<dB>db (the tracking generator through that attenuation into the input; the generator stays off).
 TEST_F(RsaHardware, ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor) {
-  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+  if(!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db (the tracking generator through that attenuation into the RF input)";
   }
   open();
@@ -458,8 +455,8 @@ TEST_F(RsaHardware, ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor) {
   auto const frame = next_frame(report->settings_sequence);
   ASSERT_TRUE(frame.has_value());
   auto const stats = stats_of(*frame);
-  std::println("[noise] min {:.2f} median {:.2f} max {:.2f} dBm, max-median {:.2f} dB, {} points, sequence {}", stats.min, stats.median,
-               stats.max, stats.max - stats.median, std::get<std::vector<float>>(frame->channels[0].data).size(),
+  std::println("[noise] min {:.2f} median {:.2f} max {:.2f} dBm, max-median {:.2f} dB, {} points, sequence {}", stats.min, stats.median, stats.max,
+               stats.max - stats.median, std::get<std::vector<float>>(frame->channels[0].data).size(),
                static_cast<unsigned long long>(frame->settings_sequence));
   EXPECT_TRUE(stats.finite);
   EXPECT_GE(stats.min, -105.0);
@@ -471,10 +468,10 @@ TEST_F(RsaHardware, ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor) {
 // The advanced tier: the setup rsa_loopback_<dB>db names the tracking generator's attenuation into the RF input.
 TEST_F(RsaHardware, ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel) {
   auto const loopback = test_support::rf_setup_parameter("rsa_loopback_", "db");
-  if (!loopback.has_value()) {
+  if(!loopback.has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db (the tracking generator through that attenuation into the RF input)";
   }
-  if (*loopback < 20.0) {
+  if(*loopback < 20.0) {
     FAIL() << "the rsa_loopback setup must name at least 20 dB of attenuation, got " << *loopback;
   }
   double const loopback_db = *loopback;
@@ -524,13 +521,13 @@ TEST_F(RsaHardware, ARsaReadsBackTheSettingsAndRecordsTheCoercions) {
     auto const read = device->read(std::vector<Id>{id}, sink);
     ASSERT_TRUE(read.has_value());
     auto const &back = read->at(0).second;
-    if (std::holds_alternative<double>(back)) {
+    if(std::holds_alternative<double>(back)) {
       EXPECT_DOUBLE_EQ(std::get<double>(back), std::get<double>(result.value)) << id;
     } else {
       EXPECT_EQ(back.index(), result.value.index()) << id;
     }
-    if (result.outcome == Outcome::coerced) {
-      if (auto const *level = std::get_if<double>(&result.value); level != nullptr) {
+    if(result.outcome == Outcome::coerced) {
+      if(auto const *level = std::get_if<double>(&result.value); level != nullptr) {
         std::println("[coerced] {}: wrote {:.9g}, read back {:.9g}", id, std::get<double>(value), *level);
       } else {
         std::println("[coerced] {}", id);
@@ -539,13 +536,13 @@ TEST_F(RsaHardware, ARsaReadsBackTheSettingsAndRecordsTheCoercions) {
   };
   check_one("sweep.center", Value{1.0e9});
   check_one("sweep.span", Value{1e9});
-  for (std::int64_t points : {801, 4001, 64001}) {
+  for(std::int64_t points : {801, 4001, 64001}) {
     check_one("sweep.points", Value{points});
   }
-  for (double rbw : {10.0, 3e3, 1e6, 10e6}) {
+  for(double rbw : {10.0, 3e3, 1e6, 10e6}) {
     check_one("rbw", Value{rbw});
   }
-  for (char const *window : {"kaiser", "mil_6db", "blackman_harris", "rectangle", "flat_top", "hann"}) {
+  for(char const *window : {"kaiser", "mil_6db", "blackman_harris", "rectangle", "flat_top", "hann"}) {
     check_one("window", Value{std::string{window}});
   }
   check_one("ref_level", Value{-20.0});
@@ -553,25 +550,27 @@ TEST_F(RsaHardware, ARsaReadsBackTheSettingsAndRecordsTheCoercions) {
   check_one("attenuation", Value{10.0});
   check_one("preamp", Value{true});
   check_one("preamp", Value{false});
-  for (char const *detector : {"peak", "neg_peak", "rms", "sample"}) {
+  for(char const *detector : {"peak", "neg_peak", "rms", "sample"}) {
     check_one("detector", Value{std::string{detector}});
   }
 
   // which of span and edges the library adjusts, and whether the grid is inclusive
-  for (auto const &[center, span, points] : {std::tuple{1.0e9, 1e9, std::int64_t{801}}, std::tuple{1.0e9, 123456789.0, std::int64_t{4001}},
-                                             std::tuple{2.5e9, 1e6, std::int64_t{64001}}}) {
+  for(auto const &[center, span, points] :
+      {std::tuple{1.0e9, 1e9, std::int64_t{801}}, std::tuple{1.0e9, 123456789.0, std::int64_t{4001}}, std::tuple{2.5e9, 1e6, std::int64_t{64001}}}) {
     // the RBW goes first: a span below the RBW is refused (1103)
-    ASSERT_TRUE(write_ok({{Id{"rbw"}, Value{10e3}}, {Id{"sweep.center"}, Value{center}}, {Id{"sweep.span"}, Value{span}}, {Id{"sweep.points"}, Value{points}}}).has_value());
+    ASSERT_TRUE(
+        write_ok(
+            {{Id{"rbw"}, Value{10e3}}, {Id{"sweep.center"}, Value{center}}, {Id{"sweep.span"}, Value{span}}, {Id{"sweep.points"}, Value{points}}})
+            .has_value());
     v::Spectrum_Settings device_settings{};
     ASSERT_EQ(api.SPECTRUM_GetSettings(&device_settings), v::noError);
-    std::println("[grid] center {:.1f} span {:.1f} points {}: span {:.3f} start {:.3f} stop {:.3f} (center-span/2 {:.3f}, center+span/2 {:.3f}) step {:.6f}, step*(points-1) {:.3f} vs stop-start {:.3f} => {}",
-                 center, span, points, device_settings.span, device_settings.actualStartFreq, device_settings.actualStopFreq,
-                 center - (span / 2), center + (span / 2), device_settings.actualFreqStepSize,
-                 device_settings.actualFreqStepSize * static_cast<double>(points - 1),
+    std::println("[grid] center {:.1f} span {:.1f} points {}: span {:.3f} start {:.3f} stop {:.3f} (center-span/2 {:.3f}, center+span/2 {:.3f}) step "
+                 "{:.6f}, step*(points-1) {:.3f} vs stop-start {:.3f} => {}",
+                 center, span, points, device_settings.span, device_settings.actualStartFreq, device_settings.actualStopFreq, center - (span / 2),
+                 center + (span / 2), device_settings.actualFreqStepSize, device_settings.actualFreqStepSize * static_cast<double>(points - 1),
                  device_settings.actualStopFreq - device_settings.actualStartFreq,
                  std::abs((device_settings.actualFreqStepSize * static_cast<double>(points - 1)) -
-                          (device_settings.actualStopFreq - device_settings.actualStartFreq)) <
-                         1e-6 * span
+                          (device_settings.actualStopFreq - device_settings.actualStartFreq)) < 1e-6 * span
                      ? "inclusive"
                      : "not inclusive");
     EXPECT_NEAR(device_settings.actualStartFreq, center - (span / 2), span * 0.05);
@@ -597,7 +596,8 @@ TEST_F(RsaHardware, ARsaReadsBackTheSettingsAndRecordsTheCoercions) {
 
 TEST_F(RsaHardware, ARsaCloseDuringAnAcquisitionReturnsWithin200Ms) {
   open();
-  ASSERT_TRUE(write_ok({{Id{"sweep.center"}, Value{1.5e9}}, {Id{"sweep.span"}, Value{3e9}}, {Id{"sweep.points"}, Value{std::int64_t{801}}}}).has_value());
+  ASSERT_TRUE(
+      write_ok({{Id{"sweep.center"}, Value{1.5e9}}, {Id{"sweep.span"}, Value{3e9}}, {Id{"sweep.points"}, Value{std::int64_t{801}}}}).has_value());
   RunnerRecorder recorder;
   runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
   guard().note("-- watch");
@@ -606,8 +606,7 @@ TEST_F(RsaHardware, ARsaCloseDuringAnAcquisitionReturnsWithin200Ms) {
   auto const start = std::chrono::steady_clock::now();
   runner->close();
   auto const elapsed = std::chrono::steady_clock::now() - start;
-  std::println("[close] returned after {} ms",
-               static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()));
+  std::println("[close] returned after {} ms", static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()));
   EXPECT_LT(elapsed, 200ms);
   runner.reset();
   ASSERT_TRUE(wait_until_released(30s));
@@ -623,7 +622,7 @@ TEST_F(RsaHardware, ARsaCloseDuringAnAcquisitionReturnsWithin200Ms) {
   auto const disconnect = index("DEVICE_Disconnect");
   EXPECT_LT(stop, disconnect);
   EXPECT_LT(disconnect, static_cast<std::ptrdiff_t>(log.size()));
-  for (auto const &entry : log | std::views::drop(static_cast<std::size_t>(stop))) {
+  for(auto const &entry : log | std::views::drop(static_cast<std::size_t>(stop))) {
     EXPECT_FALSE(entry.starts_with("TRKGEN_")) << "the close switched the generator: " << entry;
   }
   open(); // the next open succeeds
@@ -631,7 +630,8 @@ TEST_F(RsaHardware, ARsaCloseDuringAnAcquisitionReturnsWithin200Ms) {
 
 TEST_F(RsaHardware, ARsaWriteDuringAnAcquisitionAbortsItAndTheNextFrameCarriesTheNewSettings) {
   open();
-  ASSERT_TRUE(write_ok({{Id{"sweep.center"}, Value{1.5e9}}, {Id{"sweep.span"}, Value{3e9}}, {Id{"sweep.points"}, Value{std::int64_t{801}}}}).has_value());
+  ASSERT_TRUE(
+      write_ok({{Id{"sweep.center"}, Value{1.5e9}}, {Id{"sweep.span"}, Value{3e9}}, {Id{"sweep.points"}, Value{std::int64_t{801}}}}).has_value());
   sink.pause_after_reports(1);
   ASSERT_TRUE(device->acquire(sink).has_value());
   ASSERT_GE(sink.reports(), 1U);
@@ -657,9 +657,9 @@ TEST_F(RsaHardware, ARsaReadDuringAnAcquisitionWaitsKeepsTheFrameAndTimesTheAcqu
     double rbw;
     std::int64_t points;
   };
-  for (Case const point_case : {Case{.rbw = 100e3, .points = 801}, Case{.rbw = 10.0, .points = 801}, Case{.rbw = 3e3, .points = 801},
-                                Case{.rbw = 1e6, .points = 801}, Case{.rbw = 10e6, .points = 801}, Case{.rbw = 100e3, .points = 4001},
-                                Case{.rbw = 100e3, .points = 64001}}) {
+  for(Case const point_case :
+      {Case{.rbw = 100e3, .points = 801}, Case{.rbw = 10.0, .points = 801}, Case{.rbw = 3e3, .points = 801}, Case{.rbw = 1e6, .points = 801},
+       Case{.rbw = 10e6, .points = 801}, Case{.rbw = 100e3, .points = 4001}, Case{.rbw = 100e3, .points = 64001}}) {
     auto const report = write_ok({{Id{"sweep.center"}, Value{1.05e9}},
                                   {Id{"sweep.span"}, Value{1e9}},
                                   {Id{"rbw"}, Value{point_case.rbw}},
@@ -699,9 +699,7 @@ TEST_F(RsaHardware, ARsaReadDuringAnAcquisitionWaitsKeepsTheFrameAndTimesTheAcqu
 class RunnerOff {
 public:
   RunnerOff(DeviceRunner &runner, RunnerRecorder &recorder) : runner(runner), recorder(recorder) {}
-  ~RunnerOff() {
-    std::ignore = runner_write(runner, recorder, {{Id{"generator.output"}, Value{false}}});
-  }
+  ~RunnerOff() { std::ignore = runner_write(runner, recorder, {{Id{"generator.output"}, Value{false}}}); }
   RunnerOff(RunnerOff const &) = delete;
   RunnerOff &operator=(RunnerOff const &) = delete;
   RunnerOff(RunnerOff &&) = delete;
@@ -715,7 +713,7 @@ private:
 // The advanced tier: the test switches the generator on, which needs the setup rsa_loopback_<dB>db (the attenuator
 // cabling into the unit's own input) even though it measures nothing from it.
 TEST_F(RsaHardware, ARsaRunsInARunnerForSixtySeconds) {
-  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+  if(!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on, which needs the attenuator cabling";
   }
   open();
@@ -765,8 +763,8 @@ TEST_F(RsaHardware, ARsaRunsInARunnerForSixtySeconds) {
     std::scoped_lock const lock{recorder.mutex};
     EXPECT_FALSE(recorder.disconnected) << recorder.close_error;
   }
-  std::println("[runner] {:.1f} s run, {} frames",
-               std::chrono::duration<double>(std::chrono::steady_clock::now() - phase_start).count(), frames_now());
+  std::println("[runner] {:.1f} s run, {} frames", std::chrono::duration<double>(std::chrono::steady_clock::now() - phase_start).count(),
+               frames_now());
   runner->close();
 }
 
@@ -774,7 +772,7 @@ TEST_F(RsaHardware, ARsaRunsInARunnerForSixtySeconds) {
 // the fixture's teardown switches the output off through the plugin. The advanced tier: the test switches the generator
 // on, which needs the setup rsa_loopback_<dB>db.
 TEST_F(RsaHardware, ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack) {
-  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+  if(!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on, which needs the attenuator cabling";
   }
   open();
@@ -782,7 +780,7 @@ TEST_F(RsaHardware, ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack) {
   device.reset(); // closed with the generator on: the close ends the session only
   ASSERT_TRUE(wait_until_released(30s));
   auto const log = guard().entries();
-  for (auto const &entry : log) {
+  for(auto const &entry : log) {
     EXPECT_NE(entry, "TRKGEN_SetEnable(false)") << "the close switched the generator off";
     EXPECT_NE(entry, "GNSS_SetAntennaPower(false)") << "the close switched the GNSS power off";
   }
@@ -809,7 +807,7 @@ TEST_F(RsaHardware, ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack) {
 // to −50 dBm, the −50 dBm tone up to −45 dBm). Needs rsa_loopback_<dB>db.
 TEST_F(RsaHardware, ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached) {
   auto const loopback = test_support::rf_setup_parameter("rsa_loopback_", "db");
-  if (!loopback.has_value()) {
+  if(!loopback.has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
   }
   double const trigger_dbm = -20.0 - *loopback + 5.0;
@@ -878,7 +876,7 @@ double channel_max(Frame const &frame, std::size_t channel) {
 // (50 ohm), the reference level reads back in the unit, trace 2 joins the frame and the VBW reads back. Needs
 // rsa_loopback_<dB>db.
 TEST_F(RsaHardware, ARsaUnitsTracesAndVbwMatchTheDevice) {
-  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+  if(!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
   }
   open();
@@ -916,8 +914,8 @@ TEST_F(RsaHardware, ARsaUnitsTracesAndVbwMatchTheDevice) {
   auto const reference = device->write({{Id{"ref_level"}, Value{std::sqrt(std::pow(10.0, (-30.0 - 30.0) / 10.0) * 50.0)}}}, sink);
   ASSERT_TRUE(reference.has_value());
   auto const *const reference_v = std::get_if<double>(&reference->results.at(0).value);
-  std::println("[unit V] tone {:.2f} dBm -> {:.4g} V expected, the device shows {:.4g} V ({:+.2f} dB); ref_level reads {:.4g} V ({})",
-               tone_dbm, expected_v, tone_v, 20.0 * std::log10(tone_v / expected_v), reference_v != nullptr ? *reference_v : 0.0,
+  std::println("[unit V] tone {:.2f} dBm -> {:.4g} V expected, the device shows {:.4g} V ({:+.2f} dB); ref_level reads {:.4g} V ({})", tone_dbm,
+               expected_v, tone_v, 20.0 * std::log10(tone_v / expected_v), reference_v != nullptr ? *reference_v : 0.0,
                static_cast<int>(reference->results.at(0).outcome));
   EXPECT_NEAR(20.0 * std::log10(tone_v / expected_v), 0.0, 1.0);
   ASSERT_NE(reference_v, nullptr);
@@ -939,7 +937,7 @@ TEST_F(RsaHardware, ARsaUnitsTracesAndVbwMatchTheDevice) {
                     "trace 2 and VBW");
   ASSERT_TRUE(report.has_value());
   EXPECT_TRUE(report->schema_changed);
-  for (auto const &result : report->results) {
+  for(auto const &result : report->results) {
     EXPECT_EQ(result.outcome, Outcome::applied) << result.id;
   }
   frame = next_frame(report->settings_sequence);
@@ -983,7 +981,7 @@ TEST_F(RsaHardware, ARsaReferenceSourceRoundTrips) {
   auto const gnss_installed = find(current_values(*device, {"gps.receiver"}), "gps.receiver") != nullptr;
   Values start = current_values(*device, {"clock.source"});
   ASSERT_NE(find(start, "clock.source"), nullptr);
-  if (gnss_installed) {
+  if(gnss_installed) {
     start.push_back(current_values(*device, {"gps.receiver"}).front());
   }
   RestoreOnExit const restore{*device, start};
@@ -1014,19 +1012,21 @@ struct RateRow {
 };
 
 TEST_F(RsaHardware, ARsaMeasuresTheFrameRate) {
-  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+  if(!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
   }
   // The sweep entries come first: SPECTRUM_SetSettings is sent at the position of the first entry that shares it, and a
   // span wider than twice the old center would fail with 1104 before the center write.
   std::vector<RateRow> rows;
-  Values const clean{{Id{"trigger.mode"}, Value{"auto"}}, {Id{"preamp"}, Value{false}}, {Id{"trace[2].enabled"}, Value{false}},
-                     {Id{"trace[3].enabled"}, Value{false}}, {Id{"sweep.points"}, Value{std::int64_t{801}}},
+  Values const clean{{Id{"trigger.mode"}, Value{"auto"}},
+                     {Id{"preamp"}, Value{false}},
+                     {Id{"trace[2].enabled"}, Value{false}},
+                     {Id{"trace[3].enabled"}, Value{false}},
+                     {Id{"sweep.points"}, Value{std::int64_t{801}}},
                      {Id{"ref_level"}, Value{-30.0}}};
-  for (auto const &[span, center, rbws] : std::vector<std::tuple<double, double, std::vector<double>>>{
-           {1e6, 1e9, {1e3, 10e3}}, {40e6, 1e9, {10e3, 100e3, 1e6}}, {1e9, 1.5e9, {100e3, 1e6}}, {1.5e9, 1.5e9, {100e3, 1e6}},
-           {6e9, 3.2e9, {1e6}}}) {
-    for (double const rbw : rbws) {
+  for(auto const &[span, center, rbws] : std::vector<std::tuple<double, double, std::vector<double>>>{
+          {1e6, 1e9, {1e3, 10e3}}, {40e6, 1e9, {10e3, 100e3, 1e6}}, {1e9, 1.5e9, {100e3, 1e6}}, {1.5e9, 1.5e9, {100e3, 1e6}}, {6e9, 3.2e9, {1e6}}}) {
+    for(double const rbw : rbws) {
       Values settings{{Id{"sweep.center"}, Value{center}}, {Id{"sweep.span"}, Value{span}}, {Id{"rbw"}, Value{rbw}}};
       settings.insert(settings.end(), clean.begin(), clean.end());
       rows.push_back({std::format("span {:g} Hz rbw {:g} Hz", span, rbw), std::move(settings), span <= 40e6 ? 50.0 : 0.0});
@@ -1036,31 +1036,30 @@ TEST_F(RsaHardware, ARsaMeasuresTheFrameRate) {
   GeneratorOff const off{*device};
   ASSERT_TRUE(write_ok({{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}, "generator").has_value());
   std::println("[rate] {:<42} {:>6} {:>12} {:>9} {:>14}", "row", "frames", "acquisition", "frames/s", "first acq");
-  for (auto const &row : rows) {
+  for(auto const &row : rows) {
     auto const report = write_ok(row.settings, row.label.c_str());
-    if (!report.has_value()) {
+    if(!report.has_value()) {
       continue;
     }
     auto const first = next_frame(report->settings_sequence, 40s);
-    if (!first.has_value()) {
+    if(!first.has_value()) {
       continue;
     }
     auto const have = sink.frames().size();
     auto const began = std::chrono::steady_clock::now();
-    sink.script([&] {
-      return (sink.frames().size() >= have + 20 || std::chrono::steady_clock::now() - began > 8s) ? StopReason::pause : StopReason::none;
-    });
+    sink.script(
+        [&] { return (sink.frames().size() >= have + 20 || std::chrono::steady_clock::now() - began > 8s) ? StopReason::pause : StopReason::none; });
     EXPECT_TRUE(device->acquire(sink).has_value());
     auto const elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     auto const count = std::max<std::size_t>(1, sink.frames().size() - have);
     auto const frames = sink.frames();
     double acquisition_ms = 0;
-    for (auto const index : std::views::iota(have, frames.size())) {
+    for(auto const index : std::views::iota(have, frames.size())) {
       acquisition_ms += std::chrono::duration<double, std::milli>(frames[index].time - frames[index].time_start).count();
     }
     acquisition_ms /= static_cast<double>(count);
     double const rate = 1000.0 * static_cast<double>(count) / elapsed;
-    if (row.min_fps > 0) {
+    if(row.min_fps > 0) {
       EXPECT_GE(rate, row.min_fps) << row.label;
     }
     std::println("[rate] {:<42} {:>6} {:>10.1f}ms {:>9.2f} {:>12.0f}ms", row.label, sink.frames().size() - have, acquisition_ms, rate,
@@ -1086,8 +1085,7 @@ TEST_F(RsaHardware, ARsaMaximumInputLevelFollowsTheAttenuationAndTheCenter) {
                                       {Id{"sweep.center"}, *find(start, "sweep.center")},
                                       {Id{"sweep.span"}, *find(start, "sweep.span")},
                                       {Id{"rbw"}, *find(start, "rbw")}}};
-  RestoreOnExit const restore_attenuation{
-      *device, {{Id{"attenuation.auto"}, Value{false}}, {Id{"attenuation"}, *find(start, "attenuation")}}};
+  RestoreOnExit const restore_attenuation{*device, {{Id{"attenuation.auto"}, Value{false}}, {Id{"attenuation"}, *find(start, "attenuation")}}};
   auto const maximum = [&] {
     BenchSink quiet;
     auto const read = device->read(std::vector<Id>{"max_input_level"}, quiet);
@@ -1095,8 +1093,12 @@ TEST_F(RsaHardware, ARsaMaximumInputLevelFollowsTheAttenuationAndTheCenter) {
     return read.has_value() ? real_of(*read, "max_input_level") : std::nan("");
   };
   // the window the rule reads is set first: center 1 GHz, span and RBW fixed so the writes below are deterministic
-  auto report = write_ok({{Id{"attenuation.auto"}, Value{false}}, {Id{"attenuation"}, Value{0.0}}, {Id{"sweep.center"}, Value{1e9}},
-                          {Id{"sweep.span"}, Value{1e6}}, {Id{"rbw"}, Value{10e3}}}, "the window");
+  auto report = write_ok({{Id{"attenuation.auto"}, Value{false}},
+                          {Id{"attenuation"}, Value{0.0}},
+                          {Id{"sweep.center"}, Value{1e9}},
+                          {Id{"sweep.span"}, Value{1e6}},
+                          {Id{"rbw"}, Value{10e3}}},
+                         "the window");
   ASSERT_TRUE(report.has_value());
   EXPECT_DOUBLE_EQ(maximum(), 20.0) << "0 dB attenuation and a 1 GHz center: the data sheet's +20 dBm";
   report = write_ok({{Id{"attenuation"}, Value{30.0}}}, "attenuation 30 dB");
@@ -1131,17 +1133,21 @@ TEST_F(RsaHardware, ARsaMaximumInputLevelFollowsTheAttenuationAndTheCenter) {
 // overloaded acquisition.
 TEST_F(RsaHardware, ARsaOverrangeShowsInTheStatus) {
   auto const loopback = test_support::rf_setup_parameter("rsa_loopback_", "db");
-  if (!loopback.has_value()) {
+  if(!loopback.has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
   }
   open();
   GeneratorOff const off{*device};
   RestoreOnExit const restore{*device, {{Id{"preamp"}, Value{false}}, {Id{"attenuation.auto"}, Value{true}}, {Id{"ref_level"}, Value{-30.0}}}};
   auto const settings = [&](bool preamp, double ref_level_dbm) {
-    return Values{{Id{"sweep.center"}, Value{1e9}},   {Id{"sweep.span"}, Value{10e6}},
-                  {Id{"rbw"}, Value{100e3}},          {Id{"sweep.points"}, Value{std::int64_t{801}}},
-                  {Id{"attenuation.auto"}, Value{false}}, {Id{"attenuation"}, Value{0.0}},
-                  {Id{"preamp"}, Value{preamp}},      {Id{"ref_level"}, Value{ref_level_dbm}}};
+    return Values{{Id{"sweep.center"}, Value{1e9}},
+                  {Id{"sweep.span"}, Value{10e6}},
+                  {Id{"rbw"}, Value{100e3}},
+                  {Id{"sweep.points"}, Value{std::int64_t{801}}},
+                  {Id{"attenuation.auto"}, Value{false}},
+                  {Id{"attenuation"}, Value{0.0}},
+                  {Id{"preamp"}, Value{preamp}},
+                  {Id{"ref_level"}, Value{ref_level_dbm}}};
   };
   ASSERT_TRUE(write_ok({{Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}}, "generator").has_value());
   auto const flags = [&] {
@@ -1149,8 +1155,8 @@ TEST_F(RsaHardware, ARsaOverrangeShowsInTheStatus) {
     return std::pair{std::get<bool>(*find(values, "status.adc_overrange")), std::get<bool>(*find(values, "status.event_overrange"))};
   };
   auto const acq_status = [](Frame const &frame) {
-    for (auto const &[id, value] : frame.info) {
-      if (id == "acq_status") {
+    for(auto const &[id, value] : frame.info) {
+      if(id == "acq_status") {
         return std::get<std::int64_t>(value);
       }
     }
@@ -1169,8 +1175,8 @@ TEST_F(RsaHardware, ARsaOverrangeShowsInTheStatus) {
   ASSERT_TRUE(report.has_value());
   frame = next_frame(report->settings_sequence);
   ASSERT_TRUE(frame.has_value());
-  std::println("[overload] overload:  {}, acq_status {}, status.adc_overrange / event_overrange {} / {}", frame->overload,
-               acq_status(*frame), flags().first, flags().second);
+  std::println("[overload] overload:  {}, acq_status {}, status.adc_overrange / event_overrange {} / {}", frame->overload, acq_status(*frame),
+               flags().first, flags().second);
   EXPECT_TRUE(frame->overload);
   EXPECT_EQ(acq_status(*frame) % 2, 1);
   EXPECT_EQ(flags(), (std::pair{true, true}));
@@ -1196,12 +1202,12 @@ TEST_F(RsaHardware, ARsaOverrangeShowsInTheStatus) {
   ASSERT_EQ(real.SPECTRUM_SetEnable(true), v::noError);
   ASSERT_EQ(real.DEVICE_Run(), v::noError);
   auto const acquire_raw = [&](int count) {
-    for (int index = 0; index < count; ++index) {
+    for(int index = 0; index < count; ++index) {
       ASSERT_EQ(real.SPECTRUM_AcquireTrace(), v::noError);
       bool ready = false;
       auto const began = std::chrono::steady_clock::now();
       auto const deadline = began + 5s; // the generator stays on until TearDown if this fails
-      while (!ready) {
+      while(!ready) {
         ASSERT_EQ(real.SPECTRUM_WaitForTraceReady(100, &ready), v::noError);
         ASSERT_TRUE(ready || std::chrono::steady_clock::now() < deadline) << "no trace within 5 s";
       }
@@ -1244,16 +1250,22 @@ TEST_F(RsaHardware, ARsaOverrangeShowsInTheStatus) {
 // The IF power trigger on the bench: in `normal` mode it gates the swept SPECTRUM_AcquireTrace by its level, the
 // position reads back, and DEVEVENT_TRIGGER is set by an acquisition in either mode. The tone is -50 dBm at the input.
 TEST_F(RsaHardware, ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEvent) {
-  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+  if(!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
   }
   open();
   GeneratorOff const off{*device};
   RestoreOnExit const restore{*device, {{Id{"trigger.mode"}, Value{"auto"}}}};
-  ASSERT_TRUE(write_ok({{Id{"sweep.center"}, Value{1e9}}, {Id{"sweep.span"}, Value{10e6}}, {Id{"rbw"}, Value{100e3}},
-                        {Id{"sweep.points"}, Value{std::int64_t{801}}}, {Id{"ref_level"}, Value{-30.0}},
-                        {Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}, {Id{"trigger.source"}, Value{"video"}},
-                        {Id{"trigger.slope"}, Value{"rising"}}, {Id{"trigger.position"}, Value{25.0}}},
+  ASSERT_TRUE(write_ok({{Id{"sweep.center"}, Value{1e9}},
+                        {Id{"sweep.span"}, Value{10e6}},
+                        {Id{"rbw"}, Value{100e3}},
+                        {Id{"sweep.points"}, Value{std::int64_t{801}}},
+                        {Id{"ref_level"}, Value{-30.0}},
+                        {Id{"generator.level"}, Value{-20.0}},
+                        {Id{"generator.output"}, Value{true}},
+                        {Id{"trigger.source"}, Value{"video"}},
+                        {Id{"trigger.slope"}, Value{"rising"}},
+                        {Id{"trigger.position"}, Value{25.0}}},
                        "setup")
                   .has_value());
   EXPECT_DOUBLE_EQ(real_of(current_values(*device, {"trigger.position"}), "trigger.position"), 25.0);
@@ -1278,14 +1290,14 @@ TEST_F(RsaHardware, ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEv
     EXPECT_EQ(real.SPECTRUM_SetEnable(true), v::noError);
     EXPECT_EQ(real.DEVICE_Run(), v::noError);
     bool occurred = false;
-    for (int index = 0; index < 3; ++index) {
+    for(int index = 0; index < 3; ++index) {
       EXPECT_EQ(real.SPECTRUM_AcquireTrace(), v::noError);
       bool ready = false;
       auto const began = std::chrono::steady_clock::now();
       auto const deadline = began + 5s; // the generator stays on until TearDown if this fails
-      while (!ready) {
+      while(!ready) {
         EXPECT_EQ(real.SPECTRUM_WaitForTraceReady(100, &ready), v::noError);
-        if (!ready && std::chrono::steady_clock::now() >= deadline) {
+        if(!ready && std::chrono::steady_clock::now() >= deadline) {
           ADD_FAILURE() << "no trace within 5 s";
           real.DEVICE_Stop();
           return false;
@@ -1312,16 +1324,22 @@ TEST_F(RsaHardware, ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEv
 // Zero span from the IQ block on the bench: the tracking generator's tone at the center reads as a flat line in time at
 // its level, the sweep time sets the window, and the level follows the generator.
 TEST_F(RsaHardware, ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel) {
-  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+  if(!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
   }
   open();
   GeneratorOff const off{*device};
   RestoreOnExit const restore{*device, {{Id{"sweep.span"}, Value{40e6}}}};
-  auto report = write_ok({{Id{"sweep.center"}, Value{1e9}}, {Id{"sweep.span"}, Value{10e6}}, {Id{"rbw"}, Value{100e3}},
-                          {Id{"sweep.points"}, Value{std::int64_t{801}}}, {Id{"ref_level"}, Value{-30.0}}, {Id{"preamp"}, Value{false}},
-                          {Id{"trace[2].enabled"}, Value{false}}, {Id{"trigger.mode"}, Value{"auto"}},
-                          {Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}},
+  auto report = write_ok({{Id{"sweep.center"}, Value{1e9}},
+                          {Id{"sweep.span"}, Value{10e6}},
+                          {Id{"rbw"}, Value{100e3}},
+                          {Id{"sweep.points"}, Value{std::int64_t{801}}},
+                          {Id{"ref_level"}, Value{-30.0}},
+                          {Id{"preamp"}, Value{false}},
+                          {Id{"trace[2].enabled"}, Value{false}},
+                          {Id{"trigger.mode"}, Value{"auto"}},
+                          {Id{"generator.level"}, Value{-20.0}},
+                          {Id{"generator.output"}, Value{true}}},
                          "spectrum");
   ASSERT_TRUE(report.has_value());
   auto const spectrum = next_frame(report->settings_sequence);
@@ -1342,8 +1360,8 @@ TEST_F(RsaHardware, ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel) {
   double const high = *std::ranges::max_element(line);
   double const low = *std::ranges::min_element(line);
   double const mean = std::ranges::fold_left(line, 0.0, std::plus<>{}) / static_cast<double>(line.size());
-  std::println("[zero span] spectrum peak {:.2f} dBm; line min {:.2f} mean {:.2f} max {:.2f} dBm, x 0..{:.4f} s, {} points, overload {}", spectrum_peak, low,
-               mean, high, grid.stop, grid.count, zero->overload);
+  std::println("[zero span] spectrum peak {:.2f} dBm; line min {:.2f} mean {:.2f} max {:.2f} dBm, x 0..{:.4f} s, {} points, overload {}",
+               spectrum_peak, low, mean, high, grid.stop, grid.count, zero->overload);
   EXPECT_NEAR(mean, spectrum_peak, 1.0) << "the IQ level agrees with the spectrum peak of the same tone (bench: +0.2 to +0.3 dB)";
   EXPECT_LT(high - low, 1.0) << "a steady tone is a flat line (bench: 0.5 dB)";
   EXPECT_FALSE(zero->overload);
@@ -1375,7 +1393,6 @@ TEST_F(RsaHardware, ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel) {
   EXPECT_LT(noise_mean, mean - 20.0);
 }
 
-
 // ---- the IQ stream ----
 
 // Counts the blocks an acquire delivers: the samples, the flagged blocks and where x ended; ends the acquire after a time.
@@ -1392,7 +1409,7 @@ public:
 
   void add(Frame const &frame) {
     auto const &grid = std::get<Grid>(frame.x.points);
-    if (blocks == 0) {
+    if(blocks == 0) {
       first_start = grid.start;
       first_time = std::chrono::steady_clock::now();
     }
@@ -1443,14 +1460,19 @@ public:
 };
 
 TEST_F(RsaHardware, ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc) {
-  if (!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
+  if(!test_support::rf_setup_parameter("rsa_loopback_", "db").has_value()) {
     GTEST_SKIP() << "RFBENCH_RF_SETUP does not name rsa_loopback_<dB>db: the test switches the generator on";
   }
   open();
   GeneratorOff const off{*device};
-  auto report = write_ok({{Id{"mode"}, Value{std::string{"iq"}}}, {Id{"iq.center"}, Value{1e9}}, {Id{"iq.sample_rate"}, Value{56e6 / 512}},
-                          {Id{"ref_level"}, Value{-30.0}}, {Id{"preamp"}, Value{false}}, {Id{"trigger.mode"}, Value{"auto"}},
-                          {Id{"generator.level"}, Value{-20.0}}, {Id{"generator.output"}, Value{true}}},
+  auto report = write_ok({{Id{"mode"}, Value{std::string{"iq"}}},
+                          {Id{"iq.center"}, Value{1e9}},
+                          {Id{"iq.sample_rate"}, Value{56e6 / 512}},
+                          {Id{"ref_level"}, Value{-30.0}},
+                          {Id{"preamp"}, Value{false}},
+                          {Id{"trigger.mode"}, Value{"auto"}},
+                          {Id{"generator.level"}, Value{-20.0}},
+                          {Id{"generator.output"}, Value{true}}},
                          "iq mode");
   ASSERT_TRUE(report.has_value());
   EXPECT_TRUE(report->schema_changed);
@@ -1458,7 +1480,7 @@ TEST_F(RsaHardware, ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc) {
   auto const mean_dbm = [](Frame const &frame) {
     auto const &samples = std::get<std::vector<std::complex<float>>>(frame.channels.at(0).data);
     double watts = 0;
-    for (auto const &sample : samples) {
+    for(auto const &sample : samples) {
       watts += std::norm(sample) / 100.0;
     }
     return (10.0 * std::log10(watts / static_cast<double>(samples.size()))) + 30.0;
@@ -1471,12 +1493,13 @@ TEST_F(RsaHardware, ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc) {
   auto const &samples = std::get<std::vector<std::complex<float>>>(tone->channels.at(0).data);
   ASSERT_EQ(samples.size(), std::get<Grid>(tone->x.points).count);
   std::complex<double> sum = 0;
-  for (auto const &sample : samples) {
+  for(auto const &sample : samples) {
     sum += std::complex<double>{sample};
   }
   double const dc_dbm = (10.0 * std::log10(std::norm(sum / static_cast<double>(samples.size())) / 100.0)) + 30.0;
   double const level = mean_dbm(*tone);
-  std::println("[iq] tone: block {} samples, mean power {:.2f} dBm, DC component {:.2f} dBm, overload {}", samples.size(), level, dc_dbm, tone->overload);
+  std::println("[iq] tone: block {} samples, mean power {:.2f} dBm, DC component {:.2f} dBm, overload {}", samples.size(), level, dc_dbm,
+               tone->overload);
   EXPECT_NEAR(level, -50.0, 1.5) << "-20 dBm through the loopback's 30 dB (bench: -50.7)";
   EXPECT_NEAR(dc_dbm, level, 0.5) << "the tone is at the center: all of the power is DC";
   EXPECT_FALSE(tone->overload);
@@ -1521,7 +1544,7 @@ TEST_F(RsaHardware, ARsaIqStreamSustainsEveryRateWithoutADroppedBlock) {
     CountSink through;
   };
   std::vector<Row> rows;
-  for (int step = 0; step < 13; ++step) {
+  for(int step = 0; step < 13; ++step) {
     double const rate = 56e6 / static_cast<double>(1U << static_cast<unsigned>(step));
     auto const report = write_ok({{Id{"iq.sample_rate"}, Value{rate}}}, "rate");
     ASSERT_TRUE(report.has_value());
@@ -1535,7 +1558,7 @@ TEST_F(RsaHardware, ARsaIqStreamSustainsEveryRateWithoutADroppedBlock) {
   IqRecorder recorder;
   runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
   runner->watch();
-  for (auto &row : rows) {
+  for(auto &row : rows) {
     ASSERT_TRUE(runner_write(*runner, recorder, {{Id{"iq.sample_rate"}, Value{row.rate}}}).has_value());
     auto const before = recorder.snapshot();
     std::this_thread::sleep_for(3s);
@@ -1547,15 +1570,17 @@ TEST_F(RsaHardware, ARsaIqStreamSustainsEveryRateWithoutADroppedBlock) {
     row.through.overloads -= before.overloads;
   }
   std::println("[iq rate] rate(S/s) | own: blocks samples/s gaps first-gap | runner: blocks samples/s gaps");
-  for (auto const &row : rows) {
+  for(auto const &row : rows) {
     double const through_rate = static_cast<double>(row.through.samples) / 3.0;
-    std::println("[iq rate] {:.0f} | {} {:.0f} ({:.4f}) {} {} | {} {:.0f} ({:.4f}) {}", row.rate, row.own.blocks, row.own.rate(), row.own.rate() / row.rate,
-                 row.own.gaps, row.own.first_block_gap, row.through.blocks, through_rate, through_rate / row.rate, row.through.gaps);
+    std::println("[iq rate] {:.0f} | {} {:.0f} ({:.4f}) {} {} | {} {:.0f} ({:.4f}) {}", row.rate, row.own.blocks, row.own.rate(),
+                 row.own.rate() / row.rate, row.own.gaps, row.own.first_block_gap, row.through.blocks, through_rate, through_rate / row.rate,
+                 row.through.gaps);
     EXPECT_GT(row.own.rate(), 0.99 * row.rate) << row.rate;
     EXPECT_LE(row.own.gaps, 1U) << row.rate << ": only the first block of a run may carry a gap";
     EXPECT_GT(through_rate, 0.95 * row.rate) << row.rate;
     EXPECT_LE(row.through.gaps, 1U) << row.rate;
-    EXPECT_NEAR(row.own.last_stop - row.own.first_start, static_cast<double>(row.own.samples) / row.rate, 0.01 * static_cast<double>(row.own.samples) / row.rate)
+    EXPECT_NEAR(row.own.last_stop - row.own.first_start, static_cast<double>(row.own.samples) / row.rate,
+                0.01 * static_cast<double>(row.own.samples) / row.rate)
         << row.rate << ": x follows the samples";
   }
   runner->close();

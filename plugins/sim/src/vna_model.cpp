@@ -57,9 +57,9 @@ std::array<std::complex<double>, 4> band_pass_s_parameters(double frequency_hz) 
   double const detune = (frequency_hz / center_hz) - (center_hz / std::max(frequency_hz, 1.0));
   Complex const imag{0, 1};
   Abcd network = port_line(omega);
-  for (auto [index, element] : enumerate(prototype)) {
+  for(auto [index, element] : enumerate(prototype)) {
     // The band-pass transform: a prototype shunt C becomes a parallel resonator, a series L a series resonator.
-    if (index % 2 == 0) {
+    if(index % 2 == 0) {
       Complex const admittance = (element / (fractional_bandwidth * z0_ohm)) * ((imag * detune) + (1.0 / resonator_q));
       network = network * Abcd{.a = 1, .b = 0, .c = admittance, .d = 1};
     } else {

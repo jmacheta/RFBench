@@ -35,32 +35,27 @@ using Complex = std::complex<double>;
 // s11, s21, s12, s22
 using Four = std::array<Complex, 4>;
 
-constexpr Four net_a{{{0.2, 0.1}, {0.7, -0.4}, {0.65, -0.35}, {-0.15, 0.25}}};  // file port 1 at the VNA
-constexpr Four net_b{{{0.1, -0.3}, {0.5, 0.6}, {0.55, 0.55}, {0.3, 0.05}}};     // file port 1 at the DUT
+constexpr Four net_a{{{0.2, 0.1}, {0.7, -0.4}, {0.65, -0.35}, {-0.15, 0.25}}}; // file port 1 at the VNA
+constexpr Four net_b{{{0.1, -0.3}, {0.5, 0.6}, {0.55, 0.55}, {0.3, 0.05}}};    // file port 1 at the DUT
 constexpr Four dut{{{0.4, 0.3}, {0.25, -0.5}, {0.2, -0.45}, {-0.35, -0.2}}};
 // DUT between A and B.
-constexpr Four measured{{{0.436061136, 0.051907156},
-                         {0.226888410, -0.170305604},
-                         {0.166005273, -0.156136334},
-                         {0.436966144, -0.086857660}}};
+constexpr Four measured{{{0.436061136, 0.051907156}, {0.226888410, -0.170305604}, {0.166005273, -0.156136334}, {0.436966144, -0.086857660}}};
 // The DUT's reflection behind A, a one-port.
 constexpr Complex measured_one_port{0.448499516, 0.017328170};
 
 constexpr std::array<char const *, 4> ids{"s11", "s21", "s12", "s22"};
 
 // A frame holding the named S-parameters of `values` at every point of 1-3 GHz.
-std::shared_ptr<Frame const> s_frame(Four const &values, std::vector<std::size_t> const &which = {0, 1, 2, 3},
-                                     std::uint32_t count = 3, double start = 1e9, double stop = 3e9) {
+std::shared_ptr<Frame const> s_frame(Four const &values, std::vector<std::size_t> const &which = {0, 1, 2, 3}, std::uint32_t count = 3,
+                                     double start = 1e9, double stop = 3e9) {
   auto out = std::make_shared<Frame>();
   out->stream = "s_parameters";
   out->sequence = 1;
   out->settings_sequence = 1;
   out->x = device::Axis{.points = device::Grid{.start = start, .stop = stop, .count = count}, .unit = "Hz"};
-  for (auto const index : which) {
-    out->channels.push_back(device::Channel{
-        .id = ids[index],
-        .unit = "",
-        .data = std::vector<std::complex<float>>(count, std::complex<float>(values[index]))});
+  for(auto const index : which) {
+    out->channels.push_back(
+        device::Channel{.id = ids[index], .unit = "", .data = std::vector<std::complex<float>>(count, std::complex<float>(values[index]))});
   }
   return out;
 }
@@ -70,14 +65,14 @@ Complex at(Frame const &frame, std::size_t channel, std::size_t point = 1) {
 }
 
 // A fixture of the same network at every frequency from `low` to `high`.
-FixtureSpec fixture(Four const &values, std::uint8_t port, std::uint8_t vna_side = 1,
-                    FixtureMode mode = FixtureMode::deembed, double low = 0.5e9, double high = 4e9) {
+FixtureSpec fixture(Four const &values, std::uint8_t port, std::uint8_t vna_side = 1, FixtureMode mode = FixtureMode::deembed, double low = 0.5e9,
+                    double high = 4e9) {
   return {.name = "f" + std::to_string(port),
-                     .port = port,
-                     .mode = mode,
-                     .vna_side = vna_side,
-                     .enabled = true,
-                     .points = {{.f = low, .s = values}, {.f = high, .s = values}}};
+          .port = port,
+          .mode = mode,
+          .vna_side = vna_side,
+          .enabled = true,
+          .points = {{.f = low, .s = values}, {.f = high, .s = values}}};
 }
 
 void expect_near(Complex got, Complex want, double tolerance = 1e-6) {
@@ -91,14 +86,13 @@ TEST(Deembed, AMismatchedDutBetweenMismatchedFixturesMatchesTheReference) {
   auto const out = apply_deembed(s_frame(measured), {}, {}, fixtures);
   ASSERT_TRUE(out.applied);
   EXPECT_TRUE(out.warnings.empty());
-  for (std::size_t index = 0; index < 4; ++index) {
+  for(std::size_t index = 0; index < 4; ++index) {
     expect_near(at(*out.frame, index), dut[index]);
   }
   // Embedding the same networks around the DUT gives the measurement.
-  std::vector<FixtureSpec> const embed{fixture(net_a, 1, 1, FixtureMode::embed),
-                                       fixture(net_b, 2, 2, FixtureMode::embed)};
+  std::vector<FixtureSpec> const embed{fixture(net_a, 1, 1, FixtureMode::embed), fixture(net_b, 2, 2, FixtureMode::embed)};
   auto const back = apply_deembed(s_frame(dut), {}, {}, embed);
-  for (std::size_t index = 0; index < 4; ++index) {
+  for(std::size_t index = 0; index < 4; ++index) {
     expect_near(at(*back.frame, index), measured[index]);
   }
 }
@@ -114,7 +108,7 @@ TEST(Deembed, DeembedAfterEmbedIsTheIdentityOverAList) {
   fixtures.push_back(fixture(net_a, 2));
   fixtures.back().name = "undo 2";
   auto const out = apply_deembed(s_frame(dut), {}, {}, fixtures);
-  for (std::size_t index = 0; index < 4; ++index) {
+  for(std::size_t index = 0; index < 4; ++index) {
     expect_near(at(*out.frame, index), dut[index], 1e-5);
   }
 }
@@ -158,8 +152,7 @@ TEST(Deembed, NoTransmissionAndPointsOutsideTheFileHaveNoValue) {
 
 TEST(Deembed, AFileIsInterpolatedInRealAndImaginaryPart) {
   // A through whose transmission goes from 1 to j: halfway it is (0.5, 0.5).
-  FixtureSpec line{.name = "l", .points = {{.f = 1e9, .s = {{{0, 0}, {1, 0}, {1, 0}, {0, 0}}}},
-                                           {.f = 3e9, .s = {{{0, 0}, {0, 1}, {0, 1}, {0, 0}}}}}};
+  FixtureSpec line{.name = "l", .points = {{.f = 1e9, .s = {{{0, 0}, {1, 0}, {1, 0}, {0, 0}}}}, {.f = 3e9, .s = {{{0, 0}, {0, 1}, {0, 1}, {0, 0}}}}}};
   line.mode = FixtureMode::embed;
   auto const out = apply_deembed(s_frame({Complex{0.5, 0}}, {0}), {}, {}, {line});
   expect_near(at(*out.frame, 0), Complex{0.5, 0.5} * Complex{0.5, 0.5} * 0.5);
@@ -171,15 +164,12 @@ TEST(Deembed, AKnownLineIsRemovedByThePortExtension) {
   extension.ports[0] = {.delay = 100e-12, .loss = 0.5, .loss_hz = 1e9, .dc_loss = 0.2};
   extension.ports[1] = {.delay = 250e-12};
   double const loss_1 = 0.2 + (0.5 * std::numbers::sqrt2);
-  auto const line = [](double loss_db, double delay) {
-    return std::polar(std::pow(10.0, -loss_db / 20), -2 * std::numbers::pi * 2e9 * delay);
-  };
+  auto const line = [](double loss_db, double delay) { return std::polar(std::pow(10.0, -loss_db / 20), -2 * std::numbers::pi * 2e9 * delay); };
   Complex const port_1 = line(loss_1, 100e-12);
   Complex const port_2 = line(0, 250e-12);
-  Four const seen{dut[0] * port_1 * port_1, dut[1] * port_1 * port_2, dut[2] * port_1 * port_2,
-                  dut[3] * port_2 * port_2};
+  Four const seen{dut[0] * port_1 * port_1, dut[1] * port_1 * port_2, dut[2] * port_1 * port_2, dut[3] * port_2 * port_2};
   auto const out = apply_deembed(s_frame(seen), {}, extension, {});
-  for (std::size_t index = 0; index < 4; ++index) {
+  for(std::size_t index = 0; index < 4; ++index) {
     expect_near(at(*out.frame, index), dut[index]);
   }
   ASSERT_EQ(out.frame->provenance.size(), 1U);
@@ -191,17 +181,16 @@ TEST(Deembed, AKnownLineIsRemovedByThePortExtension) {
 std::shared_ptr<Frame const> terminated(double gamma, double delay, double dc_db, double root_db, std::uint32_t count) {
   auto out = std::make_shared<Frame>(*s_frame({}, {0}, count, 0.1e9, 3e9));
   auto &values = std::get<std::vector<std::complex<float>>>(out->channels[0].data);
-  for (std::size_t index = 0; index < count; ++index) {
+  for(std::size_t index = 0; index < count; ++index) {
     double const freq = 0.1e9 + (2.9e9 * static_cast<double>(index) / (count - 1));
     double const loss = dc_db + (root_db * std::sqrt(freq / 3e9));
-    values[index] = std::complex<float>(
-        gamma * std::polar(std::pow(10.0, -2 * loss / 20), -4 * std::numbers::pi * freq * delay));
+    values[index] = std::complex<float>(gamma * std::polar(std::pow(10.0, -2 * loss / 20), -4 * std::numbers::pi * freq * delay));
   }
   return out;
 }
 
 TEST(Deembed, TheAutoExtensionFitsDelayAndLoss) {
-  for (double const gamma : {1.0, -1.0}) {
+  for(double const gamma : {1.0, -1.0}) {
     auto const fit = auto_extension(*terminated(gamma, 800e-12, 0.3, 1.2, 201), 1);
     ASSERT_TRUE(fit.has_value()) << fit.error();
     EXPECT_NEAR(fit->extension.delay, 800e-12, 1e-15);
@@ -220,8 +209,7 @@ TEST(Deembed, TheAutoExtensionSaysWhyItCannotFit) {
   EXPECT_EQ(why(*terminated(1, 0, 0, 0, 2)), "too few points for a fit");
   EXPECT_EQ(why(*s_frame(dut, {0}, 5, 1e9, 1e9)), "the sweep has no frequency span");
   EXPECT_EQ(why(*terminated(1, 0, 0, 0, 5), 2), "the frame has no s22");
-  EXPECT_EQ(why(*s_frame({Complex{0.1, 0}}, {0})),
-            "the reflection is not close to total (s11 is -20.0 dB at a point): connect an open or a short");
+  EXPECT_EQ(why(*s_frame({Complex{0.1, 0}}, {0})), "the reflection is not close to total (s11 is -20.0 dB at a point): connect an open or a short");
 }
 
 TEST(Deembed, AChangedExtensionRestartsAHoldAndSettingsAreChecked) {
@@ -300,9 +288,9 @@ TEST(Deembed, AFullCorrectionOfALargeTraceIsTimed) {
   settings.extension.on = true;
   settings.extension.ports[0] = {.delay = 1e-10, .loss = 0.5};
   std::vector<FixtureSpec> fixtures{fixture(net_a, 1), fixture(net_b, 2, 2)};
-  for (auto &one : fixtures) {
+  for(auto &one : fixtures) {
     one.points.clear();
-    for (int index = 0; index < 1024; ++index) {
+    for(int index = 0; index < 1024; ++index) {
       one.points.push_back({.f = 0.5e9 + (index * 3.5e6), .s = net_a});
     }
   }
@@ -310,13 +298,13 @@ TEST(Deembed, AFullCorrectionOfALargeTraceIsTimed) {
   auto const run = [&frame](ExtensionSpec const &extension, std::vector<FixtureSpec> const &list) {
     constexpr int rounds = 50;
     auto const begin = std::chrono::steady_clock::now();
-    for (int round = 0; round < rounds; ++round) {
+    for(int round = 0; round < rounds; ++round) {
       EXPECT_TRUE(apply_deembed(frame, {}, extension, list).applied);
     }
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count() / rounds;
   };
-  std::cout << "10001 points, four channels: extension " << run(settings.extension, {}) << " ms, two fixtures "
-            << run({}, fixtures) << " ms, both " << run(settings.extension, fixtures) << " ms\n";
+  std::cout << "10001 points, four channels: extension " << run(settings.extension, {}) << " ms, two fixtures " << run({}, fixtures) << " ms, both "
+            << run(settings.extension, fixtures) << " ms\n";
 }
 
 } // namespace

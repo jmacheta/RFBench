@@ -40,9 +40,9 @@ struct StreamRead {
 // The metadata one sensor carries: the device's getSensorInfo answer, copied out so the interface does not leak
 // SoapySDR's ArgInfo.
 struct SoapySensorInfo {
-  bool is_bool = false;    // the sensor reads as a boolean (a lock flag) rather than a real
-  std::string unit;        // the device's unit string ("C", "V", "A", …); "" when none
-  std::string name;        // the device's sensor name
+  bool is_bool = false; // the sensor reads as a boolean (a lock flag) rather than a real
+  std::string unit;     // the device's unit string ("C", "V", "A", …); "" when none
+  std::string name;     // the device's sensor name
 };
 
 class Soapy {
@@ -117,8 +117,7 @@ public:
   // Settings: the channel-level and the device-level read/write; a read answers std::nullopt when the driver throws or
   // carries no such setting.
   virtual std::optional<std::string> read_setting(int direction, std::size_t channel, std::string const &key) = 0;
-  virtual device::Result<void> write_setting(int direction, std::size_t channel, std::string const &key,
-                                             std::string const &value) = 0;
+  virtual device::Result<void> write_setting(int direction, std::size_t channel, std::string const &key, std::string const &value) = 0;
   virtual std::optional<std::string> read_device_setting(std::string const &key) = 0;
   virtual device::Result<void> write_device_setting(std::string const &key, std::string const &value) = 0;
 
@@ -134,12 +133,10 @@ public:
   // libiio attributes: the plugin's own context, present for a plutosdr device over the Ethernet transport only. A read
   // answers std::nullopt and a write an Error{Code::unsupported} when there is no context or the attribute is absent.
   virtual std::optional<std::string> iio_device_attr_read(std::string const &device, std::string const &attr) = 0;
-  virtual device::Result<void> iio_device_attr_write(std::string const &device, std::string const &attr,
-                                                     std::string const &value) = 0;
-  virtual std::optional<std::string> iio_channel_attr_read(std::string const &device, std::string const &channel,
-                                                           std::string const &attr) = 0;
-  virtual device::Result<void> iio_channel_attr_write(std::string const &device, std::string const &channel,
-                                                      std::string const &attr, std::string const &value) = 0;
+  virtual device::Result<void> iio_device_attr_write(std::string const &device, std::string const &attr, std::string const &value) = 0;
+  virtual std::optional<std::string> iio_channel_attr_read(std::string const &device, std::string const &channel, std::string const &attr) = 0;
+  virtual device::Result<void> iio_channel_attr_write(std::string const &device, std::string const &channel, std::string const &attr,
+                                                      std::string const &value) = 0;
 };
 
 } // namespace rfbench::plugins::soapy

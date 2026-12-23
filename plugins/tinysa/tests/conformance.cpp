@@ -26,13 +26,11 @@ struct Harness {
   std::shared_ptr<std::vector<std::string>> writes = std::make_shared<std::vector<std::string>>();
 };
 
-std::filesystem::path recording(char const *name) {
-  return std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / (std::string{name} + ".jsonl");
-}
+std::filesystem::path recording(char const *name) { return std::filesystem::path{RFBENCH_UT_TINYSA_DATA} / (std::string{name} + ".jsonl"); }
 
 // The recording a check replays: the one of its own sequence, or nothing when there is none.
 char const *recording_of(Check check) {
-  switch (check) {
+  switch(check) {
   case Check::acquire:
     return "ATinySaScansOnceWhenArmed";
   case Check::schema:
@@ -50,8 +48,8 @@ char const *recording_of(Check check) {
 // The commands the plugin wrote, each without its line end: the commands as the device received them.
 std::vector<std::string> commands_of(std::vector<std::string> const &writes) {
   std::vector<std::string> commands;
-  for (auto command : writes) {
-    while (!command.empty() && (command.back() == '\r' || command.back() == '\n')) {
+  for(auto command : writes) {
+    while(!command.empty() && (command.back() == '\r' || command.back() == '\n')) {
       command.pop_back();
     }
     commands.push_back(command);
@@ -66,10 +64,10 @@ std::vector<Fixture> fixtures() {
   fixture.label = "tinysa";
   fixture.name = "tinysa";
   fixture.module = RFBENCH_UT_MODULE_TINYSA;
-  fixture.open = [harness](Check check, rfbench::device::Host &host, rfbench::device::Progress &progress)
-      -> rfbench::device::Result<std::unique_ptr<rfbench::device::Device>> {
+  fixture.open = [harness](Check check, rfbench::device::Host &host,
+                           rfbench::device::Progress &progress) -> rfbench::device::Result<std::unique_ptr<rfbench::device::Device>> {
     auto replayed = transport::replay(recording(recording_of(check)));
-    if (!replayed.has_value()) {
+    if(!replayed.has_value()) {
       return std::unexpected(rfbench::device::to_device_error(replayed.error()));
     }
     harness->writes = std::make_shared<std::vector<std::string>>();
@@ -93,10 +91,12 @@ std::vector<Fixture> fixtures() {
       {"ext_gain", "the external gain query; it changes nothing"},
   };
   // the scan's write: the recording holds it between the open and the scan (the values of ut_tinysa.cpp's short_window)
-  fixture.running = rfbench::conformance::Running{
-      .values = {{"sweep.center", Value{98e6}}, {"sweep.span", Value{1e6}}, {"sweep.points", Value{std::int64_t{200}}},
-                 {"rbw.auto", Value{true}}, {"sweep_time", Value{0.1}}},
-      .action = std::nullopt};
+  fixture.running = rfbench::conformance::Running{.values = {{"sweep.center", Value{98e6}},
+                                                             {"sweep.span", Value{1e6}},
+                                                             {"sweep.points", Value{std::int64_t{200}}},
+                                                             {"rbw.auto", Value{true}},
+                                                             {"sweep_time", Value{0.1}}},
+                                                  .action = std::nullopt};
   fixture.x_units = {{"spectrum", "Hz"}};
   fixture.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "the device reports levels in dBm"};
   fixture.shapes_data_deviations = {{"ref_level", false, "the tinySA's ref_level is a display value"}};

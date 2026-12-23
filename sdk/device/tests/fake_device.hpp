@@ -31,7 +31,7 @@ using SteadyTime = std::chrono::steady_clock::time_point;
 using namespace std::chrono_literals;
 
 inline char const *code_name(Code code) {
-  switch (code) {
+  switch(code) {
   case Code::invalid_argument:
     return "invalid_argument";
   case Code::unsupported:
@@ -53,7 +53,7 @@ inline char const *code_name(Code code) {
 }
 
 inline char const *stop_name(StopReason reason) {
-  switch (reason) {
+  switch(reason) {
   case StopReason::none:
     return "none";
   case StopReason::pause:
@@ -70,12 +70,12 @@ inline char const *stop_name(StopReason reason) {
 
 // One recorded event, device call or done callback, in arrival order, with the thread that produced it.
 struct Entry {
-  std::string kind;                             // schema, values, frame, busy, unresponsive, progress, closed, log,
-                                                // done_values, done_write, acquire_begin, acquire, stop, run, at, begin
-  std::uint64_t number = 0;                     // settings sequence, frame sequence, operation id, call count
-  std::optional<SteadyTime> time;               // busy until, unresponsive since, clock at a device call
-  std::string text;                             // note, stream, label, message, code or reason name, "ok"
-  Values values;                                // the values of a values event
+  std::string kind;               // schema, values, frame, busy, unresponsive, progress, closed, log,
+                                  // done_values, done_write, acquire_begin, acquire, stop, run, at, begin
+  std::uint64_t number = 0;       // settings sequence, frame sequence, operation id, call count
+  std::optional<SteadyTime> time; // busy until, unresponsive since, clock at a device call
+  std::string text;               // note, stream, label, message, code or reason name, "ok"
+  Values values;                  // the values of a values event
   std::thread::id thread = std::this_thread::get_id();
 };
 
@@ -93,7 +93,7 @@ public:
   std::function<void(Frame const &)> on_frame; // a test hook: looks at the delivered frame
 
   void frame(std::shared_ptr<Frame const> frame) override {
-    if (on_frame) {
+    if(on_frame) {
       on_frame(*frame);
     }
     add(Entry{.kind = "frame", .number = frame->sequence, .text = frame->stream});
@@ -101,9 +101,7 @@ public:
 
   void acquire_started() override { add(Entry{.kind = "acquire_begin"}); }
 
-  void busy(std::optional<SteadyTime> until, std::string note) override {
-    add(Entry{.kind = "busy", .time = until, .text = std::move(note)});
-  }
+  void busy(std::optional<SteadyTime> until, std::string note) override { add(Entry{.kind = "busy", .time = until, .text = std::move(note)}); }
 
   void unresponsive(std::optional<SteadyTime> since) override { add(Entry{.kind = "unresponsive", .time = since}); }
 
@@ -124,7 +122,7 @@ public:
   void add(Entry entry) {
     std::scoped_lock const lock{mutex};
     entries.push_back(entry);
-    if (on_add) {
+    if(on_add) {
       on_add(entries.back()); // the event handler runs under the recorder's recursive mutex, on the caller's thread
     }
     condition.notify_all();
@@ -135,7 +133,7 @@ public:
   [[nodiscard]] std::size_t count(std::string_view kind) {
     std::scoped_lock const lock{mutex};
     std::size_t n = 0;
-    for (auto const &entry : entries) {
+    for(auto const &entry : entries) {
       n += entry.kind == kind;
     }
     return n;
@@ -144,8 +142,8 @@ public:
   // The last entry of the kind, or nullopt.
   [[nodiscard]] std::optional<Entry> last(std::string_view kind) {
     std::scoped_lock const lock{mutex};
-    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
-      if (it->kind == kind) {
+    for(auto it = entries.rbegin(); it != entries.rend(); ++it) {
+      if(it->kind == kind) {
         return *it;
       }
     }
@@ -155,8 +153,8 @@ public:
   // The index of the n-th entry of the kind in arrival order, or entries.size() when there are fewer.
   [[nodiscard]] std::size_t index_of(std::string_view kind, std::size_t occurrence) {
     std::scoped_lock const lock{mutex};
-    for (std::size_t index = 0; index < entries.size(); ++index) {
-      if (entries[index].kind == kind && occurrence-- == 0) {
+    for(std::size_t index = 0; index < entries.size(); ++index) {
+      if(entries[index].kind == kind && occurrence-- == 0) {
         return index;
       }
     }
@@ -166,8 +164,8 @@ public:
   [[nodiscard]] std::vector<Entry> of(std::string_view kind) {
     std::scoped_lock const lock{mutex};
     std::vector<Entry> found;
-    for (auto const &entry : entries) {
-      if (entry.kind == kind) {
+    for(auto const &entry : entries) {
+      if(entry.kind == kind) {
         found.push_back(entry);
       }
     }
@@ -195,14 +193,15 @@ public:
   [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
 
 private:
-  Recorder &recorder; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): the proxy borrows the recorder the test owns; a pointer would only add a check that can never fail
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): the proxy borrows the recorder the test owns; a pointer would only add a check that can never fail
+  Recorder &recorder;
 };
 
 // A Device whose every method is a script the test installs; every call is recorded through the Recorder.
 class FakeDevice final : public Device {
 public:
   std::function<Schema()> schema_fn;
-  std::function<Result<Values>(std::span<const Id>, Progress &)> read_fn;
+  std::function<Result<Values>(std::span<Id const>, Progress &)> read_fn;
   std::function<Result<WriteReport>(Values const &, Progress &)> write_fn;
   std::function<Result<Values>(Id const &, Values const &, Progress &)> run_fn;
   std::function<Result<void>(Sink &)> acquire_fn;
@@ -212,12 +211,10 @@ public:
   Schema schema() override { return schema_fn ? schema_fn() : Schema{}; }
 
   using Device::read;
-  Result<Values> read(std::span<const Id> ids, Progress &progress) override {
-    return read_fn ? read_fn(ids, progress) : Values{};
-  }
+  Result<Values> read(std::span<Id const> ids, Progress &progress) override { return read_fn ? read_fn(ids, progress) : Values{}; }
 
   Result<WriteReport> write(Values const &changes, Progress &progress) override {
-    if (write_fn) {
+    if(write_fn) {
       return write_fn(changes, progress);
     }
     WriteReport report;
@@ -226,21 +223,21 @@ public:
   }
 
   Result<Values> run(Id const &action, Values const &arguments, Progress &progress) override {
-    if (rec != nullptr) {
+    if(rec != nullptr) {
       rec->add(Entry{.kind = "run", .text = action});
     }
     return run_fn ? run_fn(action, arguments, progress) : Values{};
   }
 
   Result<void> acquire(Sink &sink) override {
-    if (rec != nullptr) {
+    if(rec != nullptr) {
       rec->add(Entry{.kind = "acquire"});
     }
     return acquire_fn ? acquire_fn(sink) : Result<void>{};
   }
 
   ~FakeDevice() override {
-    if (destructor_fn) {
+    if(destructor_fn) {
       destructor_fn();
     }
   }
@@ -250,7 +247,7 @@ public:
 inline std::function<Result<void>(Sink &, Recorder &)> loop_until_stop() {
   return [](Sink &sink, Recorder &rec) -> Result<void> {
     StopReason reason = StopReason::none;
-    while ((reason = sink.stop_requested()) == StopReason::none) {
+    while((reason = sink.stop_requested()) == StopReason::none) {
       std::this_thread::sleep_for(1ms);
     }
     rec.add(Entry{.kind = "stop", .text = stop_name(reason)});
@@ -269,12 +266,10 @@ struct Harness {
 
   Harness() { dev->rec = rec.get(); }
 
-  void start() {
-    runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<HostProxy>(*rec), *rec, clock);
-  }
+  void start() { runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<HostProxy>(*rec), *rec, clock); }
 
   ~Harness() {
-    if (runner != nullptr) {
+    if(runner != nullptr) {
       runner->close();
     }
   }

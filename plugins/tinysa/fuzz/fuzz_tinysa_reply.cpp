@@ -18,11 +18,11 @@ constexpr std::size_t reply_points_modulus = 300;
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
   std::string const text(data, data + size); // the input as bytes of text
-  if (size == 0) {
+  if(size == 0) {
     return 0;
   }
   std::string_view const reply(text.data() + 1, size - 1);
-  switch (data[0] % decoder_count) {
+  switch(data[0] % decoder_count) {
   case 0:
     std::ignore = parse_trace(reply);
     break;

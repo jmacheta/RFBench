@@ -29,15 +29,13 @@ struct Harness {
   std::shared_ptr<SpyLog> log;
 };
 
-std::filesystem::path recording(char const *name) {
-  return std::filesystem::path{RFBENCH_UT_FSH_DATA} / (std::string{name} + ".jsonl");
-}
+std::filesystem::path recording(char const *name) { return std::filesystem::path{RFBENCH_UT_FSH_DATA} / (std::string{name} + ".jsonl"); }
 
 // The writes of the log, each without its line end: the commands as the plugin sent them.
 std::vector<std::string> commands_of(SpyLog const &log) {
   std::vector<std::string> commands;
-  for (auto const &entry : log.entries()) {
-    if (entry.write) {
+  for(auto const &entry : log.entries()) {
+    if(entry.write) {
       commands.push_back(entry.data.substr(0, entry.data.find('\n')));
     }
   }
@@ -46,7 +44,7 @@ std::vector<std::string> commands_of(SpyLog const &log) {
 
 // The recording a check replays: the one of its own sequence, or nothing when there is none.
 char const *recording_of(Check check) {
-  switch (check) {
+  switch(check) {
   case Check::schema:
   case Check::open_close:
   case Check::errors:
@@ -71,10 +69,10 @@ std::vector<Fixture> fixtures() {
   fixture.label = "fsh";
   fixture.name = "fsh";
   fixture.module = RFBENCH_UT_MODULE_FSH;
-  fixture.open = [harness](Check check, rfbench::device::Host &host, rfbench::device::Progress &progress)
-      -> rfbench::device::Result<std::unique_ptr<rfbench::device::Device>> {
+  fixture.open = [harness](Check check, rfbench::device::Host &host,
+                           rfbench::device::Progress &progress) -> rfbench::device::Result<std::unique_ptr<rfbench::device::Device>> {
     auto replayed = transport::replay(recording(recording_of(check)));
-    if (!replayed.has_value()) {
+    if(!replayed.has_value()) {
       return std::unexpected(rfbench::device::to_device_error(replayed.error()));
     }
     harness->log = std::make_shared<SpyLog>();
@@ -89,7 +87,10 @@ std::vector<Fixture> fixtures() {
       {"*OPT?", "the device's options; it changes no setting"},
       {"*CLS", "it clears the status registers and changes no setting"},
       {"INST?", "the mode read; it changes no setting"},
-      {"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:POW?;:FREQ:OFFS?;:DISP:TRAC:Y:RPOS?;:DISP:TRAC:Y:SPAC?;:TRIG:LEV:VID?;:FREQ:CENT:STEP?", "queries of the current settings; they change no setting"},
+      {"FREQ:CENT?;:FREQ:SPAN?;:BAND?;:BAND:AUTO?;:BAND:VID?;:BAND:VID:AUTO?;:DET?;:DISP:TRAC:MODE?;:SWE:COUN?;:DISP:TRAC:Y:RLEV?;:DISP:TRAC:Y:RLEV:"
+       "OFFS?;:INP:ATT?;:INP:ATT:AUTO?;:INP:GAIN:STAT?;:SWE:TIME?;:SWE:TIME:AUTO?;:TRIG:SOUR?;:TRIG:SLOP?;:INP:IMP?;:ROSC:SOUR?;:DISP:TRAC:Y?;:UNIT:"
+       "POW?;:FREQ:OFFS?;:DISP:TRAC:Y:RPOS?;:DISP:TRAC:Y:SPAC?;:TRIG:LEV:VID?;:FREQ:CENT:STEP?",
+       "queries of the current settings; they change no setting"},
       {"SYST:POW:SOUR?", "the power source query; it changes no setting"},
       {"SYST:POW:STAT?", "the power state query; it changes no setting"},
       {"MMEM:CDIR?", "the current-directory query; it changes no setting"},
@@ -106,13 +107,19 @@ std::vector<Fixture> fixtures() {
   fixture.shapes_data_deviations = {{"ref_level", true, "the FSH's ref_level sets the input range"}};
   fixture.x_units = {{"spectrum", "Hz"}};
   // The values the unit tests write before a sweep (AFshSweepsOnce): the running state of acquire
-  fixture.running = rfbench::conformance::Running{
-      .values = {{"sweep.center", Value{433.92e6}}, {"sweep.span", Value{2e6}}, {"rbw.auto", Value{false}}, {"rbw", Value{30e3}},
-                 {"vbw.auto", Value{true}}, {"trace[1].mode", Value{std::string{"clear_write"}}},
-                 {"trace[1].average_count", Value{std::int64_t{1}}}, {"ref_level", Value{-30.0}},
-                 {"attenuation.auto", Value{false}}, {"attenuation", Value{10.0}}, {"preamp", Value{false}},
-                 {"sweep_time.auto", Value{true}}},
-      .action = std::nullopt};
+  fixture.running = rfbench::conformance::Running{.values = {{"sweep.center", Value{433.92e6}},
+                                                             {"sweep.span", Value{2e6}},
+                                                             {"rbw.auto", Value{false}},
+                                                             {"rbw", Value{30e3}},
+                                                             {"vbw.auto", Value{true}},
+                                                             {"trace[1].mode", Value{std::string{"clear_write"}}},
+                                                             {"trace[1].average_count", Value{std::int64_t{1}}},
+                                                             {"ref_level", Value{-30.0}},
+                                                             {"attenuation.auto", Value{false}},
+                                                             {"attenuation", Value{10.0}},
+                                                             {"preamp", Value{false}},
+                                                             {"sweep_time.auto", Value{true}}},
+                                                  .action = std::nullopt};
   fixture.opt_outs = {
       {Check::read, "", "no recording of the check's sequence: no session replays read({}) right after open"},
       {Check::write, "", "no recording of the check's sequence: no session replays one-entry writes"},

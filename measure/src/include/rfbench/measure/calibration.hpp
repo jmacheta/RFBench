@@ -39,9 +39,9 @@ struct PortStandards {
 
 // The through between two calibrated VNA ports.
 struct ThroughStandard {
-  unsigned first = 1;  // VNA port
-  unsigned second = 2; // VNA port
-  Coefficient through; // as the box stores it: its port 1 is the lower of the two LibreCAL ports
+  unsigned first = 1;           // VNA port
+  unsigned second = 2;          // VNA port
+  Coefficient through;          // as the box stores it: its port 1 is the lower of the two LibreCAL ports
   std::vector<Complex> raw_s11; // 1 = first, 2 = second
   std::vector<Complex> raw_s21;
   std::vector<Complex> raw_s12;

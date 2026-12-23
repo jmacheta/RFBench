@@ -39,8 +39,7 @@ constexpr auto limit = std::chrono::seconds(5);
 class Http : public ::testing::Test {
 protected:
   void SetUp() override {
-    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_HTTP_PLUGINS},
-                                               std::vector<std::string>{});
+    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_HTTP_PLUGINS}, std::vector<std::string>{});
     webui = std::filesystem::temp_directory_path() / ("rfbench_ut_http_" + std::to_string(static_cast<long>(getpid())));
     std::filesystem::create_directories(webui);
     auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui);
@@ -55,8 +54,7 @@ protected:
     std::filesystem::remove_all(webui, ignored);
   }
 
-  [[nodiscard]] static nlohmann::json request(int id, std::string const &method,
-                                              nlohmann::json params = nlohmann::json::object()) {
+  [[nodiscard]] static nlohmann::json request(int id, std::string const &method, nlohmann::json params = nlohmann::json::object()) {
     return nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}};
   }
 
@@ -77,7 +75,7 @@ TEST_F(Http, AWebSocketClientCompletesHello) {
   EXPECT_EQ((*answer)["result"]["server"].get<std::string>().rfind("rfbench ", 0), 0U);
   // The server answers with the plugins it loaded; the sim one is among them.
   bool has_sim = false;
-  for (auto const &plugin : (*answer)["result"]["plugins"]) {
+  for(auto const &plugin : (*answer)["result"]["plugins"]) {
     has_sim = has_sim || plugin == "sim";
   }
   EXPECT_TRUE(has_sim);
@@ -128,7 +126,7 @@ TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
   WsClient silent;
   WsClient alive;
   silent.answers_pings = false;
-  for (WsClient *const client : {&silent, &alive}) {
+  for(WsClient *const client : {&silent, &alive}) {
     ASSERT_TRUE(client->connect(server->port(), std::chrono::steady_clock::now() + limit));
     client->send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
     ASSERT_TRUE(client->wait_answer(1).has_value());
@@ -146,7 +144,7 @@ TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
   // The server releases the control as it drops the client, a moment after the client sees the end.
   auto const end = std::chrono::steady_clock::now() + limit;
   bool free = false;
-  for (int id = 2; !free && std::chrono::steady_clock::now() < end; ++id) {
+  for(int id = 2; !free && std::chrono::steady_clock::now() < end; ++id) {
     alive.send(request(id, "device.take_control", {{"device", device}}));
     auto const answer = alive.wait_answer(id);
     ASSERT_TRUE(answer.has_value());
@@ -159,7 +157,7 @@ TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
 TEST_F(Http, AClientThatStopsReadingAStreamLosesItsControlWithinTheDocumentedTime) {
   WsClient silent;
   WsClient alive;
-  for (WsClient *const client : {&silent, &alive}) {
+  for(WsClient *const client : {&silent, &alive}) {
     ASSERT_TRUE(client->connect(server->port(), std::chrono::steady_clock::now() + limit));
     client->send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
     ASSERT_TRUE(client->wait_answer(1).has_value());
@@ -180,7 +178,7 @@ TEST_F(Http, AClientThatStopsReadingAStreamLosesItsControlWithinTheDocumentedTim
   auto const stopped = std::chrono::steady_clock::now();
   auto const end = stopped + std::chrono::seconds(35);
   bool free = false;
-  for (int id = 2; !free && std::chrono::steady_clock::now() < end; ++id) {
+  for(int id = 2; !free && std::chrono::steady_clock::now() < end; ++id) {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     alive.send(request(id, "device.take_control", {{"device", device}}));
     auto const answer = alive.wait_answer(id);
@@ -231,7 +229,7 @@ TEST_F(Http, EveryMethodAnswersOverWebSocket) {
   };
   auto const has_result = [](std::optional<nlohmann::json> const &answer, std::string const &method) {
     EXPECT_TRUE(answer.has_value()) << method;
-    if (!answer.has_value()) {
+    if(!answer.has_value()) {
       return nlohmann::json{};
     }
     EXPECT_TRUE(answer->contains("result")) << method << answer->dump();
@@ -245,7 +243,7 @@ TEST_F(Http, EveryMethodAnswersOverWebSocket) {
   auto const discovered = has_result(ask("devices.discover"), "devices.discover");
   ASSERT_FALSE(discovered.is_null());
   bool found_sim = false;
-  for (auto const &device : discovered["devices"]) {
+  for(auto const &device : discovered["devices"]) {
     found_sim = found_sim || device["address"] == "sim:analyzer";
   }
   EXPECT_TRUE(found_sim);
@@ -267,10 +265,8 @@ TEST_F(Http, EveryMethodAnswersOverWebSocket) {
   auto const read = has_result(ask("device.read", {{"device", device}, {"ids", nlohmann::json::array()}}), "device.read");
   ASSERT_FALSE(read.is_null());
 
-  auto const written =
-      has_result(ask("device.write", {{"device", device},
-                                      {"changes", nlohmann::json::array({nlohmann::json::array({"rbw", 1000.0})})}}),
-                 "device.write");
+  auto const written = has_result(
+      ask("device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"rbw", 1000.0})})}}), "device.write");
   ASSERT_FALSE(written.is_null());
 
   auto const run = has_result(ask("device.run", {{"device", device}, {"action", "self_test"}}), "device.run");
@@ -331,14 +327,18 @@ TEST_F(Http, StaticFilesAreServed) {
 
   // A file next to the webui directory is out of the document root.
   std::filesystem::path const outside = webui.parent_path() / (webui.filename().string() + "_secret.txt");
-  { std::ofstream{outside} << "secret\n"; }
+  {
+    std::ofstream{outside} << "secret\n";
+  }
   body.clear();
   EXPECT_EQ(http_get(server->port(), "/../" + outside.filename().string(), body), 404);
   std::filesystem::remove(outside);
 
   // A directory is not listed.
   std::filesystem::create_directories(webui / "assets");
-  { std::ofstream{webui / "assets" / "a.js"} << "x\n"; }
+  {
+    std::ofstream{webui / "assets" / "a.js"} << "x\n";
+  }
   body.clear();
   int const status = http_get(server->port(), "/assets/", body);
   EXPECT_TRUE(status == 403 || status == 404) << status;

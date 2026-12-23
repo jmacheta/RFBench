@@ -30,17 +30,17 @@ namespace rfbench::test_support {
 [[nodiscard]] inline std::vector<std::string> rf_setups() {
   char const *value = std::getenv("RFBENCH_RF_SETUP"); // NOLINT(concurrency-mt-unsafe): the bench tests are single-threaded, so getenv never races
   std::vector<std::string> names;
-  if (value == nullptr) {
+  if(value == nullptr) {
     return names;
   }
   std::string_view const rest{value};
-  for (std::size_t start = 0;;) {
+  for(std::size_t start = 0;;) {
     auto const comma = rest.find(',', start);
     auto const end = comma == std::string_view::npos ? rest.size() : comma;
-    if (end > start) {
+    if(end > start) {
       names.emplace_back(rest.substr(start, end - start));
     }
-    if (comma == std::string_view::npos) {
+    if(comma == std::string_view::npos) {
       break;
     }
     start = comma + 1;
@@ -50,8 +50,8 @@ namespace rfbench::test_support {
 
 // True when RFBENCH_RF_SETUP lists `name`; an advanced test skips with the name it needs when this is false.
 [[nodiscard]] inline bool rf_setup(std::string_view name) {
-  for (std::string const &listed : rf_setups()) {
-    if (listed == name) {
+  for(std::string const &listed : rf_setups()) {
+    if(listed == name) {
       return true;
     }
   }
@@ -67,17 +67,17 @@ namespace rfbench::test_support {
  * @return the parsed number, or nothing when no listed name has that shape and parses fully as a number
  */
 [[nodiscard]] inline std::optional<double> rf_setup_parameter(std::string_view prefix, std::string_view unit_suffix) {
-  for (std::string const &listed : rf_setups()) {
-    if (!listed.starts_with(prefix) || !listed.ends_with(unit_suffix) || listed.size() < prefix.size() + unit_suffix.size()) {
+  for(std::string const &listed : rf_setups()) {
+    if(!listed.starts_with(prefix) || !listed.ends_with(unit_suffix) || listed.size() < prefix.size() + unit_suffix.size()) {
       continue;
     }
     std::string const number = listed.substr(prefix.size(), listed.size() - prefix.size() - unit_suffix.size());
-    if (number.empty()) {
+    if(number.empty()) {
       continue;
     }
     double value = 0;
     auto const [last, error] = std::from_chars(number.data(), number.data() + number.size(), value);
-    if (error == std::errc{} && last == number.data() + number.size()) {
+    if(error == std::errc{} && last == number.data() + number.size()) {
       return value;
     }
   }

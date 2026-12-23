@@ -265,7 +265,7 @@ struct SpectrumAnalyzerSettings {
   std::uint64_t f_stop = 0;
   std::uint32_t rbw = 0;
   std::uint16_t points = 0;
-  std::uint8_t window = 0; // 0 none, 1 kaiser, 2 hann, 3 flattop (FW FPGA.hpp:98)
+  std::uint8_t window = 0;   // 0 none, 1 kaiser, 2 hann, 3 flattop (FW FPGA.hpp:98)
   std::uint8_t detector = 0; // 0 positive peak, 1 negative peak, 2 sample, 3 normal, 4 average (FW SpectrumAnalyzer.hpp:8)
   bool signal_id = false;
   bool use_dft = false;
@@ -324,7 +324,7 @@ struct CalPoint {
 // amplitude correction is on as the GUI sets it (GUI librevnadriver.cpp:607).
 struct GeneratorSettings {
   std::uint64_t frequency = 0;
-  std::int16_t cdbm_level = 0; // 1/100 dBm
+  std::int16_t cdbm_level = 0;  // 1/100 dBm
   std::uint8_t active_port = 0; // 0 off, 1 port 1, 2 port 2
   bool apply_amplitude_correction = true;
 };

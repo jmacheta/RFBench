@@ -30,7 +30,7 @@ std::mutex mutex;
 
 // One device Level as the spdlog level of the same name.
 spdlog::level::level_enum to_spdlog(device::Level level) {
-  switch (level) {
+  switch(level) {
   case device::Level::trace:
     return spdlog::level::trace;
   case device::Level::debug:
@@ -53,7 +53,7 @@ spdlog::level::level_enum to_spdlog(device::Level level) {
  * @return the logger
  */
 std::shared_ptr<spdlog::logger> logger_of(std::string const &name) {
-  if (auto const found = spdlog::get(name); found != nullptr) {
+  if(auto const found = spdlog::get(name); found != nullptr) {
     return found;
   }
   auto created = std::make_shared<spdlog::logger>(name, sinks.begin(), sinks.end());
@@ -72,7 +72,7 @@ std::shared_ptr<spdlog::logger> logger_of(std::string const &name) {
  * @param message what to write
  */
 void write(std::string const &name, device::Level level, std::string const &message) {
-  if (level < kept) {
+  if(level < kept) {
     return;
   }
   std::shared_ptr<spdlog::logger> logger;
@@ -90,7 +90,7 @@ void start(device::Level level, std::filesystem::path const &file) {
   kept = level;
   sinks.clear();
   sinks.push_back(std::make_shared<spdlog::sinks::stderr_color_sink_mt>());
-  if (!file.empty()) {
+  if(!file.empty()) {
     sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(file.string(), false));
   }
   spdlog::drop_all(); // a logger made before start() would keep its empty sinks; every logger is remade with them
@@ -102,8 +102,6 @@ device::Level level() { return kept; }
 
 void server_log(device::Level level, std::string const &message) { write("server", level, message); }
 
-void plugin_log(std::string const &plugin, device::Level level, std::string const &message) {
-  write(plugin, level, message);
-}
+void plugin_log(std::string const &plugin, device::Level level, std::string const &message) { write(plugin, level, message); }
 
 } // namespace rfbench::server::logging

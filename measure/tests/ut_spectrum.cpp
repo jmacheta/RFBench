@@ -1,6 +1,7 @@
 // The spectrum of IQ: levels and frequencies of synthetic tones and noise, the restarts and the computed stream.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -29,7 +30,7 @@ constexpr double center = 100e6;
 
 device::Schema iq_schema() {
   device::Schema schema;
-  for (auto const *id : {"iq.center", "iq.sample_rate"}) {
+  for(auto const *id : {"iq.center", "iq.sample_rate"}) {
     device::Parameter parameter{};
     parameter.id = id;
     parameter.tag = id;
@@ -40,15 +41,16 @@ device::Schema iq_schema() {
   rbw.id = "rbw";
   rbw.tag = "spectrum.rbw";
   schema.parameters.push_back(rbw);
-  schema.streams.push_back(device::Stream{.id = "rx", .label = "RX", .kind = device::StreamKind::iq, .channels = {"rx[1]"},
-                                          .group = "", .source = ""});
+  schema.streams.push_back(
+      device::Stream{.id = "rx", .label = "RX", .kind = device::StreamKind::iq, .channels = {"rx[1]"}, .group = "", .source = ""});
   return schema;
 }
 
 // A tone of the amplitude at `offset` Hz from the center, sample n counted from `first`.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the amplitude and the offset, in the order of the comment
 Samples tone(double amplitude, double offset, std::size_t count, std::size_t first = 0) {
   Samples samples(count);
-  for (std::size_t n = 0; n < count; ++n) {
+  for(std::size_t n = 0; n < count; ++n) {
     double const phase = 2 * std::numbers::pi * offset * static_cast<double>(first + n) / rate;
     samples[n] = std::complex<float>(std::polar(amplitude, phase));
   }
@@ -69,9 +71,8 @@ struct Source {
     frame.sequence = ++sequence;
     frame.settings_sequence = 1;
     double const length = static_cast<double>(samples.size()) / sample_rate;
-    frame.x = device::Axis{.points = device::Grid{.start = time, .stop = time + length,
-                                                  .count = static_cast<std::uint32_t>(samples.size())},
-                           .unit = "s"};
+    frame.x =
+        device::Axis{.points = device::Grid{.start = time, .stop = time + length, .count = static_cast<std::uint32_t>(samples.size())}, .unit = "s"};
     time += length;
     frame.provenance = {{"iq.center", tuned}, {"iq.sample_rate", sample_rate}, {"rbw", 1000.0}};
     frame.channels.push_back(device::Channel{.id = "rx[1]", .unit = unit, .data = std::move(samples)});
@@ -79,22 +80,18 @@ struct Source {
   }
 };
 
-std::vector<float> const &levels(device::Frame const &frame) {
-  return std::get<std::vector<float>>(frame.channels.at(0).data);
-}
+std::vector<float> const &levels(device::Frame const &frame) { return std::get<std::vector<float>>(frame.channels.at(0).data); }
 
 double frequency(device::Frame const &frame, std::size_t index) {
   auto const &grid = std::get<device::Grid>(frame.x.points);
-  return grid.start + (grid.stop - grid.start) * static_cast<double>(index) / (grid.count - 1);
+  return grid.start + ((grid.stop - grid.start) * static_cast<double>(index) / (grid.count - 1));
 }
 
-std::size_t peak(device::Frame const &frame) {
-  return static_cast<std::size_t>(std::ranges::max_element(levels(frame)) - levels(frame).begin());
-}
+std::size_t peak(device::Frame const &frame) { return static_cast<std::size_t>(std::ranges::max_element(levels(frame)) - levels(frame).begin()); }
 
 template <class T> T provenance(device::Frame const &frame, std::string const &id) {
-  for (auto const &[key, value] : frame.provenance) {
-    if (key == id) {
+  for(auto const &[key, value] : frame.provenance) {
+    if(key == id) {
       return std::get<T>(value);
     }
   }
@@ -102,11 +99,9 @@ template <class T> T provenance(device::Frame const &frame, std::string const &i
   return {};
 }
 
-Frames run(IqSpectrum &spectrum, Source &source, Samples samples) {
-  return spectrum.add(source.block(std::move(samples)), iq_schema());
-}
+Frames run(IqSpectrum &spectrum, Source &source, Samples samples) { return spectrum.add(source.block(std::move(samples)), iq_schema()); }
 
-constexpr std::size_t one_update = 9 * 4096; // nine FFTs reach 1/30 s at 1.024 MS/s
+constexpr std::size_t one_update = std::size_t{9} * 4096; // nine FFTs reach 1/30 s at 1.024 MS/s
 
 std::shared_ptr<device::Frame const> one(SpectrumSpec spec, Samples samples, std::string unit = "") {
   IqSpectrum spectrum{spec};
@@ -116,12 +111,11 @@ std::shared_ptr<device::Frame const> one(SpectrumSpec spec, Samples samples, std
   return frames.empty() ? std::make_shared<device::Frame const>() : frames.front();
 }
 
-constexpr SpectrumWindow all_windows[] = {SpectrumWindow::rectangle, SpectrumWindow::hann,
-                                          SpectrumWindow::blackman_harris, SpectrumWindow::flat_top};
+constexpr std::array all_windows = {SpectrumWindow::rectangle, SpectrumWindow::hann, SpectrumWindow::blackman_harris, SpectrumWindow::flat_top};
 
 TEST(IqSpectrumLevels, AToneOnABinReadsItsAmplitudeAtItsFrequencyOnItsSide) {
-  for (auto const window : all_windows) {
-    for (double const offset : {100e3, -100e3, 0.0}) {
+  for(auto const window : all_windows) {
+    for(double const offset : {100e3, -100e3, 0.0}) {
       auto const frame = one({.window = window}, tone(0.1, offset, one_update));
       ASSERT_EQ(levels(*frame).size(), 4096U);
       EXPECT_NEAR(frequency(*frame, peak(*frame)), center + offset, 1.0) << static_cast<int>(window);
@@ -129,8 +123,8 @@ TEST(IqSpectrumLevels, AToneOnABinReadsItsAmplitudeAtItsFrequencyOnItsSide) {
       EXPECT_EQ(frame->channels[0].unit, "dBFS");
       EXPECT_EQ(frame->stream, "rx.spectrum");
       EXPECT_EQ(frame->x.unit, "Hz");
-      if (offset != 0.0) { // the image position stays empty
-        auto const image = static_cast<std::size_t>(std::llround(2048 - offset / 250));
+      if(offset != 0.0) { // the image position stays empty
+        auto const image = static_cast<std::size_t>(std::llround(2048 - (offset / 250)));
         EXPECT_LT(levels(*frame)[image], -80.0);
       }
     }
@@ -140,8 +134,8 @@ TEST(IqSpectrumLevels, AToneOnABinReadsItsAmplitudeAtItsFrequencyOnItsSide) {
 TEST(IqSpectrumLevels, AToneBetweenBinsLosesTheWindowsScalloping) {
   auto const between = tone(1.0, 100e3 + 125, one_update);
   EXPECT_NEAR(levels(*one({.window = SpectrumWindow::flat_top}, between))[2448], 0.0, 0.02);
-  auto const bh = one({.window = SpectrumWindow::blackman_harris}, between);
-  EXPECT_NEAR(levels(*bh)[peak(*bh)], -0.83, 0.05);
+  auto const harris = one({.window = SpectrumWindow::blackman_harris}, between);
+  EXPECT_NEAR(levels(*harris)[peak(*harris)], -0.83, 0.05);
   auto const rectangle = one({.window = SpectrumWindow::rectangle}, between);
   EXPECT_NEAR(levels(*rectangle)[peak(*rectangle)], -3.92, 0.05);
 }
@@ -154,36 +148,35 @@ TEST(IqSpectrumLevels, VoltsAreDbmAtFiftyOhm) {
 }
 
 TEST(IqSpectrumLevels, NoiseReadsItsPowerInTheReportedRbw) {
-  std::mt19937 random{1};
+  std::mt19937 random{1}; // NOLINT(cert-msc32-c,cert-msc51-cpp): the same noise in every run
   std::normal_distribution<float> normal{0.0F, 0.01F};
   double const power = 2 * 0.01 * 0.01;
-  for (auto const window : all_windows) {
+  for(auto const window : all_windows) {
     IqSpectrum spectrum{{.window = window}};
     Source source;
     double sum = 0;
     std::size_t bins = 0;
     double rbw = 0;
-    for (int update = 0; update < 10; ++update) {
+    for(int update = 0; update < 10; ++update) {
       Samples noise(one_update);
       std::ranges::generate(noise, [&] { return std::complex<float>(normal(random), normal(random)); });
-      for (auto const &frame : run(spectrum, source, std::move(noise))) {
+      for(auto const &frame : run(spectrum, source, std::move(noise))) {
         rbw = provenance<double>(*frame, "fft.rbw");
         EXPECT_EQ(provenance<double>(*frame, "fft.enbw_ratio"), 1.0);
-        for (float const level : levels(*frame)) {
+        for(float const level : levels(*frame)) {
           sum += std::pow(10.0, level / 10.0);
           ++bins;
         }
       }
     }
     ASSERT_GT(bins, 0U);
-    EXPECT_NEAR(10 * std::log10(sum / static_cast<double>(bins)), 10 * std::log10(power * rbw / rate), 0.1)
-        << static_cast<int>(window);
+    EXPECT_NEAR(10 * std::log10(sum / static_cast<double>(bins)), 10 * std::log10(power * rbw / rate), 0.1) << static_cast<int>(window);
   }
 }
 
 TEST(IqSpectrumSettings, TheRbwSetsTheFftSizeAndTheFrameSaysWhatRan) {
   auto const frame = one({.rbw = 1000, .window = SpectrumWindow::hann}, tone(1.0, 0, one_update));
-  double const rbw = provenance<double>(*frame, "fft.rbw");
+  auto const rbw = provenance<double>(*frame, "fft.rbw");
   EXPECT_NEAR(rbw, 1000, 30);
   auto const size = provenance<std::int64_t>(*frame, "fft.size");
   EXPECT_DOUBLE_EQ(rbw, 1.5 * rate / static_cast<double>(size));
@@ -192,7 +185,7 @@ TEST(IqSpectrumSettings, TheRbwSetsTheFftSizeAndTheFrameSaysWhatRan) {
   EXPECT_EQ(provenance<std::string>(*frame, "fft.detector"), "average");
   EXPECT_GE(provenance<std::int64_t>(*frame, "fft.averages"), 1);
   EXPECT_DOUBLE_EQ(provenance<double>(*frame, "iq.center"), center);
-  for (auto const &entry : frame->provenance) {
+  for(auto const &entry : frame->provenance) {
     EXPECT_NE(entry.first, "rbw") << "the device's own trace RBW does not describe this spectrum";
   }
 }
@@ -203,7 +196,7 @@ TEST(IqSpectrumSettings, AnRbwOutOfReachIsClampedToTheSizeLimits) {
   auto const fine = run(narrow, source, tone(1.0, 0, 65536));
   ASSERT_EQ(fine.size(), 1U);
   EXPECT_EQ(provenance<std::int64_t>(*fine[0], "fft.size"), 65536);
-  auto const coarse = one({.rbw = 1e9}, tone(1.0, 0, 64 * 534));
+  auto const coarse = one({.rbw = 1e9}, tone(1.0, 0, std::size_t{64} * 534));
   EXPECT_EQ(provenance<std::int64_t>(*coarse, "fft.size"), 64);
 }
 
@@ -224,15 +217,15 @@ TEST(IqSpectrumStream, BlocksSmallerAndLargerThanTheFftGiveTheSameFrames) {
   IqSpectrum small{{}};
   Source second;
   Frames got;
-  for (std::size_t offset = 0; offset < all.size(); offset += 1000) {
+  for(std::size_t offset = 0; offset < all.size(); offset += 1000) {
     auto const length = std::min<std::size_t>(1000, all.size() - offset);
     auto const begin = all.begin() + static_cast<long>(offset);
-    for (auto &frame : run(small, second, Samples(begin, begin + static_cast<long>(length)))) {
+    for(auto &frame : run(small, second, Samples(begin, begin + static_cast<long>(length)))) {
       got.push_back(std::move(frame));
     }
   }
   ASSERT_EQ(got.size(), expected.size());
-  for (std::size_t index = 0; index < got.size(); ++index) {
+  for(std::size_t index = 0; index < got.size(); ++index) {
     EXPECT_EQ(levels(*got[index]), levels(*expected[index]));
     EXPECT_EQ(got[index]->sequence, index + 1);
   }
@@ -241,7 +234,7 @@ TEST(IqSpectrumStream, BlocksSmallerAndLargerThanTheFftGiveTheSameFrames) {
 TEST(IqSpectrumStream, AtMostThirtyUpdatesPerSecondOfStreamTime) {
   IqSpectrum spectrum{{.rbw = 4000}};
   Source source;
-  auto const frames = run(spectrum, source, tone(1.0, 0, static_cast<std::size_t>(rate)));
+  auto const frames = run(spectrum, source, tone(1.0, 0.0, static_cast<std::size_t>(rate)));
   EXPECT_LE(frames.size(), 30U);
   EXPECT_GE(frames.size(), 27U);
 }
@@ -253,16 +246,15 @@ TEST(IqSpectrumStream, NoFftMixesSamplesAcrossAChange) {
     void (*apply)(Source &, device::Frame &);
     bool gap;
   };
-  Change const changes[] = {
-      {"gap", [](Source &, device::Frame &frame) { frame.gap = true; }, true},
-      {"sequence jump", [](Source &, device::Frame &frame) { ++frame.sequence; }, false},
-      {"settings", [](Source &, device::Frame &frame) { ++frame.settings_sequence; }, false},
-      {"center", [](Source &, device::Frame &frame) { frame.provenance[0].second = center + 1e6; }, false},
-      {"stream time",
-       [](Source &, device::Frame &frame) { std::get<device::Grid>(frame.x.points).start += 1.0; }, false},
-      {"rate", [](Source &, device::Frame &frame) { frame.provenance[1].second = 2 * rate; }, false},
-  };
-  for (auto const &change : changes) {
+  std::array<Change, 6> const changes = {{
+      {.name = "gap", .apply = [](Source &, device::Frame &frame) { frame.gap = true; }, .gap = true},
+      {.name = "sequence jump", .apply = [](Source &, device::Frame &frame) { ++frame.sequence; }, .gap = false},
+      {.name = "settings", .apply = [](Source &, device::Frame &frame) { ++frame.settings_sequence; }, .gap = false},
+      {.name = "center", .apply = [](Source &, device::Frame &frame) { frame.provenance[0].second = center + 1e6; }, .gap = false},
+      {.name = "stream time", .apply = [](Source &, device::Frame &frame) { std::get<device::Grid>(frame.x.points).start += 1.0; }, .gap = false},
+      {.name = "rate", .apply = [](Source &, device::Frame &frame) { frame.provenance[1].second = 2 * rate; }, .gap = false},
+  }};
+  for(auto const &change : changes) {
     IqSpectrum spectrum{{}};
     Source source;
     EXPECT_TRUE(run(spectrum, source, tone(1.0, 100e3, 2048)).empty());
@@ -274,7 +266,7 @@ TEST(IqSpectrumStream, NoFftMixesSamplesAcrossAChange) {
     ASSERT_GT(bin, 0) << change.name;
     auto const &first = levels(*frames[0]);
     double const spacing = (frequency(*frames[0], 1) - frequency(*frames[0], 0));
-    auto const old_tone = static_cast<std::size_t>(std::llround(2048 + 100e3 / spacing));
+    auto const old_tone = static_cast<std::size_t>(std::llround(2048 + (100e3 / spacing)));
     EXPECT_LT(first[old_tone], -80.0) << change.name;
     EXPECT_EQ(frames[0]->gap, change.gap) << change.name;
   }

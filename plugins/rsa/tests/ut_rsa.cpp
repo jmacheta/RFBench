@@ -37,8 +37,8 @@ using fake::fake;
 namespace v = rfbench::plugins::rsa::vendor;
 
 constexpr char const *serial = "B010676";
-constexpr std::array<char const *, 7> acquisition_flag_ids_for_test = {"status.adc_overrange",  "status.ref_osc_unlock", "status.low_supply",
-                                                                       "status.data_lost",      "status.event_overrange", "status.event_trigger",
+constexpr std::array<char const *, 7> acquisition_flag_ids_for_test = {"status.adc_overrange", "status.ref_osc_unlock",  "status.low_supply",
+                                                                       "status.data_lost",     "status.event_overrange", "status.event_trigger",
                                                                        "status.event_1pps"};
 
 // Records what the plugin tells its caller; stop_requested follows a script.
@@ -141,8 +141,8 @@ private:
 };
 
 Value const *find(Values const &values, std::string_view id) {
-  for (auto const &[value_id, value] : values) {
-    if (value_id == id) {
+  for(auto const &[value_id, value] : values) {
+    if(value_id == id) {
       return &value;
     }
   }
@@ -150,19 +150,19 @@ Value const *find(Values const &values, std::string_view id) {
 }
 
 bool values_equal_for_test(Value const &first, Value const &second) {
-  if (first.index() != second.index()) {
+  if(first.index() != second.index()) {
     return false;
   }
-  if (auto const *number = std::get_if<double>(&first); number != nullptr) {
+  if(auto const *number = std::get_if<double>(&first); number != nullptr) {
     return *number == std::get<double>(second);
   }
-  if (auto const *flag = std::get_if<bool>(&first); flag != nullptr) {
+  if(auto const *flag = std::get_if<bool>(&first); flag != nullptr) {
     return *flag == std::get<bool>(second);
   }
-  if (auto const *integer = std::get_if<std::int64_t>(&first); integer != nullptr) {
+  if(auto const *integer = std::get_if<std::int64_t>(&first); integer != nullptr) {
     return *integer == std::get<std::int64_t>(second);
   }
-  if (auto const *text = std::get_if<std::string>(&first); text != nullptr) {
+  if(auto const *text = std::get_if<std::string>(&first); text != nullptr) {
     return *text == std::get<std::string>(second);
   }
   return true;
@@ -179,8 +179,8 @@ Parameter const *parameter_of(Schema const &schema, std::string_view id) {
 }
 
 WriteResult const &result_for(WriteReport const &report, std::string_view id) {
-  for (auto const &result : report.results) {
-    if (result.id == id) {
+  for(auto const &result : report.results) {
+    if(result.id == id) {
       return result;
     }
   }
@@ -191,7 +191,7 @@ WriteResult const &result_for(WriteReport const &report, std::string_view id) {
 
 // The call names without their arguments.
 std::vector<std::string> names(std::vector<std::string> calls) {
-  for (auto &call : calls) {
+  for(auto &call : calls) {
     call = call.substr(0, call.find('('));
   }
   return calls;
@@ -202,9 +202,9 @@ bool contains(std::vector<std::string> const &calls, std::string const &prefix) 
 }
 
 std::ptrdiff_t position(std::vector<std::string> const &calls, std::string const &prefix, std::size_t from = 0) {
-  for (auto const [position, call] : enumerate(calls)) {
+  for(auto const [position, call] : enumerate(calls)) {
     auto const index = static_cast<std::size_t>(position);
-    if (index >= from && call.starts_with(prefix)) {
+    if(index >= from && call.starts_with(prefix)) {
       return static_cast<std::ptrdiff_t>(index);
     }
   }
@@ -219,8 +219,8 @@ std::vector<std::string> mutating(std::vector<std::string> calls) {
 
 bool wait_for(std::function<bool()> const &condition, std::chrono::milliseconds limit = 5s) {
   auto const end = std::chrono::steady_clock::now() + limit;
-  while (!condition()) {
-    if (std::chrono::steady_clock::now() > end) {
+  while(!condition()) {
+    if(std::chrono::steady_clock::now() > end) {
       return false;
     }
     std::this_thread::sleep_for(1ms);
@@ -282,11 +282,8 @@ DiscoveryContext usb_context(std::vector<transport::UsbDevice> usb) {
 }
 
 transport::UsbDevice rsa_usb(std::string serial_number = serial, std::string product = "RSA507A") {
-  return transport::UsbDevice{.vendor_id = 0x0699,
-                              .product_id = 0xa500,
-                              .serial = std::move(serial_number),
-                              .product = std::move(product),
-                              .manufacturer = "Tektronix"};
+  return transport::UsbDevice{
+      .vendor_id = 0x0699, .product_id = 0xa500, .serial = std::move(serial_number), .product = std::move(product), .manufacturer = "Tektronix"};
 }
 
 TEST_F(Rsa, TheRsaModuleLoads) {
@@ -381,7 +378,7 @@ TEST_F(Rsa, ARsaMissingLibraryIsUnsupportedAndNamesEveryCandidate) {
   bool fail_load = true;
   RsaDriver driver{[&]() -> Result<Api> {
                      ++loads;
-                     if (fail_load) {
+                     if(fail_load) {
                        return std::unexpected{Error{.code = Code::unsupported, .message = "no library", .id = {}}};
                      }
                      return fake::make_api();
@@ -416,15 +413,47 @@ TEST_F(Rsa, ARsaOpensIntoTheAnalyzer) {
   open();
   // The open reads every value with the library's getters and changes nothing — no preset, no default, no output
   // switched off, no stop of a running measurement.
-  std::vector<std::string> const expected = {
-      "DEVICE_GetAPIVersion", "DEVICE_Search", "DEVICE_Connect", "DEVICE_GetInfo", "TRKGEN_GetHwInstalled", "GNSS_GetHwInstalled",
-      "CONFIG_GetMinCenterFreq", "CONFIG_GetMaxCenterFreq", "SPECTRUM_GetLimits", "IQBLK_GetMinIQBandwidth", "IQBLK_GetMaxIQBandwidth", "IQSTREAM_GetMinAcqBandwidth", "IQSTREAM_GetMaxAcqBandwidth",
-      "CONFIG_GetCenterFreq", "SPECTRUM_GetSettings", "CONFIG_GetReferenceLevel", "CONFIG_GetAutoAttenuationEnable", "CONFIG_GetRFAttenuator", "CONFIG_GetRFPreampEnable",
-      "SPECTRUM_GetTraceType", "SPECTRUM_GetTraceType", "SPECTRUM_GetTraceType", "TRIG_GetTriggerMode", "TRIG_GetTriggerSource", "TRIG_GetTriggerTransition",
-      "TRIG_GetIFPowerTriggerLevel", "TRIG_GetTriggerPositionPercent", "TRKGEN_GetEnable", "DEVICE_GetOverTemperatureStatus",
-      "ALIGN_GetWarmupStatus", "ALIGN_GetAlignmentNeeded", "GNSS_GetAntennaPower", "CONFIG_GetFrequencyReferenceSource",
-      "CONFIG_GetExternalRefFrequency", "GNSS_GetEnable", "CONFIG_GetModeGnssFreqRefCorrection", "CONFIG_GetStatusGnssFreqRefCorrection",
-      "CONFIG_GetEnableGnssTimeRefAlign", "CONFIG_GetStatusGnssTimeRefAlign", "REFTIME_GetReferenceTimeSource", "POWER_GetStatus"};
+  std::vector<std::string> const expected = {"DEVICE_GetAPIVersion",
+                                             "DEVICE_Search",
+                                             "DEVICE_Connect",
+                                             "DEVICE_GetInfo",
+                                             "TRKGEN_GetHwInstalled",
+                                             "GNSS_GetHwInstalled",
+                                             "CONFIG_GetMinCenterFreq",
+                                             "CONFIG_GetMaxCenterFreq",
+                                             "SPECTRUM_GetLimits",
+                                             "IQBLK_GetMinIQBandwidth",
+                                             "IQBLK_GetMaxIQBandwidth",
+                                             "IQSTREAM_GetMinAcqBandwidth",
+                                             "IQSTREAM_GetMaxAcqBandwidth",
+                                             "CONFIG_GetCenterFreq",
+                                             "SPECTRUM_GetSettings",
+                                             "CONFIG_GetReferenceLevel",
+                                             "CONFIG_GetAutoAttenuationEnable",
+                                             "CONFIG_GetRFAttenuator",
+                                             "CONFIG_GetRFPreampEnable",
+                                             "SPECTRUM_GetTraceType",
+                                             "SPECTRUM_GetTraceType",
+                                             "SPECTRUM_GetTraceType",
+                                             "TRIG_GetTriggerMode",
+                                             "TRIG_GetTriggerSource",
+                                             "TRIG_GetTriggerTransition",
+                                             "TRIG_GetIFPowerTriggerLevel",
+                                             "TRIG_GetTriggerPositionPercent",
+                                             "TRKGEN_GetEnable",
+                                             "DEVICE_GetOverTemperatureStatus",
+                                             "ALIGN_GetWarmupStatus",
+                                             "ALIGN_GetAlignmentNeeded",
+                                             "GNSS_GetAntennaPower",
+                                             "CONFIG_GetFrequencyReferenceSource",
+                                             "CONFIG_GetExternalRefFrequency",
+                                             "GNSS_GetEnable",
+                                             "CONFIG_GetModeGnssFreqRefCorrection",
+                                             "CONFIG_GetStatusGnssFreqRefCorrection",
+                                             "CONFIG_GetEnableGnssTimeRefAlign",
+                                             "CONFIG_GetStatusGnssTimeRefAlign",
+                                             "REFTIME_GetReferenceTimeSource",
+                                             "POWER_GetStatus"};
   EXPECT_EQ(names(fake().calls()), expected);
   auto const calls = fake().calls();
   EXPECT_EQ(calls[2], "DEVICE_Connect(1)");
@@ -460,7 +489,7 @@ TEST_F(Rsa, ARsaWithoutGeneratorAndGnssOpensWithoutTheirCallsAndRows) {
   EXPECT_FALSE(contains(calls, "TRKGEN_GetEnable"));
   EXPECT_FALSE(contains(calls, "GNSS_SetAntennaPower"));
   EXPECT_FALSE(contains(calls, "GNSS_GetAntennaPower"));
-  for (auto const &parameter : dev().schema().parameters) {
+  for(auto const &parameter : dev().schema().parameters) {
     EXPECT_FALSE(parameter.id.starts_with("generator.") || parameter.id.starts_with("gnss.") || parameter.id.starts_with("gps.") ||
                  parameter.id.starts_with("position.") || parameter.id.starts_with("status.gnss_"))
         << parameter.id;
@@ -615,13 +644,13 @@ TEST_F(Rsa, ARsaWritesAndReadsBackEveryParameter) {
       {"detector", Value{std::string{"rms"}}, "SPECTRUM_SetTraceType(0,1,2)"},
       {"continuous", Value{false}, ""},
   };
-  for (Row const &row : rows) {
+  for(Row const &row : rows) {
     fake().clear_calls();
     auto const report = written({{row.id, row.value}});
     auto const &result = result_for(report, row.id);
     EXPECT_EQ(result.outcome, Outcome::applied) << row.id << ": " << result.message;
     EXPECT_TRUE(values_equal_for_test(result.value, row.value)) << row.id;
-    if (!row.call.empty()) {
+    if(!row.call.empty()) {
       EXPECT_TRUE(std::ranges::any_of(fake().calls(), [&](std::string const &call) { return call.find(row.call) != std::string::npos; }))
           << row.id << " did not log " << row.call;
     }
@@ -713,8 +742,8 @@ TEST_F(Rsa, ARsaTracesTwoAndThreeAreSchemaChangesAndFramesCarryTheEnabledOnes) {
   EXPECT_TRUE(contains(fake().calls(), "SPECTRUM_SetTraceType(1,0,3)"));
 
   fake().clear_calls();
-  auto const enable = written({{Id{"trace[3].enabled"}, Value{true}}, {Id{"trace[3].detector"}, Value{std::string{"peak"}}},
-                               {Id{"trace[2].enabled"}, Value{true}}});
+  auto const enable =
+      written({{Id{"trace[3].enabled"}, Value{true}}, {Id{"trace[3].detector"}, Value{std::string{"peak"}}}, {Id{"trace[2].enabled"}, Value{true}}});
   EXPECT_TRUE(enable.schema_changed);
   EXPECT_EQ(result_for(enable, "trace[3].enabled").outcome, Outcome::applied);
   EXPECT_EQ(result_for(enable, "trace[3].detector").outcome, Outcome::applied);
@@ -731,7 +760,7 @@ TEST_F(Rsa, ARsaTracesTwoAndThreeAreSchemaChangesAndFramesCarryTheEnabledOnes) {
   EXPECT_EQ(fake().count_of("SPECTRUM_GetTraceInfo"), 1);
   Frame const frame = probe.frames().at(0);
   ASSERT_EQ(frame.channels.size(), 3U);
-  for (auto const [index, expected] : enumerate(std::array<float, 3>{-100.0F, -90.0F, -80.0F})) {
+  for(auto const [index, expected] : enumerate(std::array<float, 3>{-100.0F, -90.0F, -80.0F})) {
     EXPECT_EQ(frame.channels[static_cast<std::size_t>(index)].id, "trace[" + std::to_string(index + 1) + "]");
     EXPECT_FLOAT_EQ(std::get<std::vector<float>>(frame.channels[static_cast<std::size_t>(index)].data)[0], expected);
   }
@@ -773,21 +802,23 @@ TEST_F(Rsa, ARsaUnitPowerSendsTheVendorUnitConvertsTheReferenceLevelAndLabelsThe
       {"dBm", 0, 0.0, -20.0, -20.0},
   };
   EXPECT_EQ(real(values({"ref_level"}), "ref_level"), 0.0);
-  for (Row const &row : rows) {
+  for(Row const &row : rows) {
     fake().reference = 0;
     fake().clear_calls();
     auto const report = written({{Id{"unit.power"}, Value{std::string{row.id}}}});
     EXPECT_TRUE(report.schema_changed) << row.id;
     EXPECT_EQ(result_for(report, "unit.power").outcome, Outcome::applied) << row.id;
     auto const calls = fake().calls();
-    EXPECT_NE(calls.at(static_cast<std::size_t>(position(calls, "SPECTRUM_SetSettings"))).find("unit=" + std::to_string(row.vendor)), std::string::npos) << row.id;
+    EXPECT_NE(calls.at(static_cast<std::size_t>(position(calls, "SPECTRUM_SetSettings"))).find("unit=" + std::to_string(row.vendor)),
+              std::string::npos)
+        << row.id;
     EXPECT_FALSE(contains(calls, "CONFIG_SetReferenceLevel")) << "the unit write leaves the level";
     EXPECT_NEAR(real(values({"ref_level"}), "ref_level"), row.zero_dbm_level, 1e-9) << row.id;
     auto const &schema = dev().schema();
     auto const *const level = parameter_of(schema, "ref_level");
     EXPECT_EQ(level->unit, row.id);
-    if (std::string_view{row.id} == "W") {
-      EXPECT_NEAR(level->ranges.at(0).max, 1.0, 1e-12); // +30 dBm
+    if(std::string_view{row.id} == "W") {
+      EXPECT_NEAR(level->ranges.at(0).max, 1.0, 1e-12);   // +30 dBm
       EXPECT_NEAR(level->ranges.at(0).min, 1e-16, 1e-24); // -130 dBm
     }
     EXPECT_EQ(std::get<std::string>(*find(values({"unit.power"}), "unit.power")), row.id);
@@ -858,7 +889,7 @@ TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
       {"trigger.level", Value{-35.0}, "TRIG_SetIFPowerTriggerLevel(-35)"},
       {"trigger.position", Value{25.0}, "TRIG_SetTriggerPositionPercent(25)"},
   };
-  for (Row const &row : rows) {
+  for(Row const &row : rows) {
     fake().clear_calls();
     auto const report = written({{row.id, row.value}});
     auto const &result = result_for(report, row.id);
@@ -883,10 +914,10 @@ TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
   EXPECT_TRUE(contains(fake().calls(), "TRIG_SetTriggerTransition(1)"));
 
   auto const tag_of = [&](std::string_view id, std::string_view choice) -> std::string {
-    for (Parameter const &parameter : dev().schema().parameters) {
-      if (parameter.id == id) {
-        for (Choice const &candidate : parameter.choices) {
-          if (candidate.id == choice) {
+    for(Parameter const &parameter : dev().schema().parameters) {
+      if(parameter.id == id) {
+        for(Choice const &candidate : parameter.choices) {
+          if(candidate.id == choice) {
             return candidate.tag_value;
           }
         }
@@ -914,9 +945,8 @@ TEST_F(Rsa, ARsaWritesAndReadsBackTheTrigger) {
 
   // An unknown choice, a value of the wrong type and a non-finite level are rejected without a call and a read-back.
   fake().clear_calls();
-  auto const rejected = written({{Id{"trigger.mode"}, Value{std::string{"single"}}},
-                                 {Id{"trigger.slope"}, Value{true}},
-                                 {Id{"trigger.level"}, Value{std::nan("")}}});
+  auto const rejected =
+      written({{Id{"trigger.mode"}, Value{std::string{"single"}}}, {Id{"trigger.slope"}, Value{true}}, {Id{"trigger.level"}, Value{std::nan("")}}});
   EXPECT_EQ(result_for(rejected, "trigger.mode").outcome, Outcome::rejected);
   EXPECT_EQ(result_for(rejected, "trigger.slope").outcome, Outcome::rejected);
   EXPECT_EQ(result_for(rejected, "trigger.level").outcome, Outcome::rejected);
@@ -950,7 +980,7 @@ TEST_F(Rsa, ARsaSweepEntriesApplyInOrderAndAnInvalidOneRejectsAllWithoutACall) {
   auto const rejected_without_call = [&](Values const &changes, std::vector<Id> const &ids) {
     fake().clear_calls();
     auto const sweep_report = written(changes);
-    for (auto const &id : ids) {
+    for(auto const &id : ids) {
       EXPECT_EQ(result_for(sweep_report, id).outcome, Outcome::rejected) << id;
     }
     EXPECT_FALSE(contains(mutating(fake().calls()), "SPECTRUM_Set")) << "no sweep call";
@@ -1161,7 +1191,8 @@ TEST_F(Rsa, ARsaWriteStopsTheDeviceBeforeTheFirstSetCallAndSendsOneSetSettings) 
   ASSERT_EQ(calls.size(), 4U);
   EXPECT_EQ(calls[0], "DEVICE_Stop");
   EXPECT_EQ(calls[1], "CONFIG_SetReferenceLevel(-20)");
-  EXPECT_EQ(calls[2], "SPECTRUM_SetSettings(span=1000000 rbw=1000 points=1001 window=0 vbw=0 vbw_on=0 unit=0)") << "one call, at the first sweep entry";
+  EXPECT_EQ(calls[2], "SPECTRUM_SetSettings(span=1000000 rbw=1000 points=1001 window=0 vbw=0 vbw_on=0 unit=0)")
+      << "one call, at the first sweep entry";
   EXPECT_EQ(calls[3], "CONFIG_SetRFPreampEnable(1)");
   EXPECT_FALSE(fake().running);
 
@@ -1186,8 +1217,8 @@ TEST_F(Rsa, ARsaSetSettingsStatuses1101_1103_1104RejectOnlyTheirEntries) {
     fake().fail("SPECTRUM_SetSettings", status);
     auto const report = written(all);
     std::set<Id> ids;
-    for (auto const &result : report.results) {
-      if (result.outcome == Outcome::rejected) {
+    for(auto const &result : report.results) {
+      if(result.outcome == Outcome::rejected) {
         ids.insert(result.id);
         EXPECT_NE(result.message.find("(" + std::to_string(status) + ")"), std::string::npos) << result.message;
       }
@@ -1208,7 +1239,7 @@ TEST_F(Rsa, ARsaSetSettingsStatuses1101_1103_1104RejectOnlyTheirEntries) {
   EXPECT_EQ(result_for(report, "preamp").outcome, Outcome::applied);
 
   // these statuses end the write with the mapped Error
-  for (auto const &[status, code] : std::vector<std::pair<int, Code>>{{3001, Code::timeout}, {101, Code::disconnected}}) {
+  for(auto const &[status, code] : std::vector<std::pair<int, Code>>{{3001, Code::timeout}, {101, Code::disconnected}}) {
     fake().fail("SPECTRUM_SetSettings", status);
     auto const failed = write(all);
     ASSERT_FALSE(failed.has_value()) << status;
@@ -1248,7 +1279,7 @@ TEST_F(Rsa, ARsaWritesToReadOnlyParametersAreRejected) {
                                {Id{"position.latitude"}, Value{1.0}},
                                {Id{"position.fix"}, Value{std::string{"gps"}}}});
   EXPECT_EQ(report.results.size(), 6U);
-  for (auto const &result : report.results) {
+  for(auto const &result : report.results) {
     EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
     EXPECT_EQ(result.message, "read-only") << result.id;
   }
@@ -1295,7 +1326,7 @@ TEST_F(Rsa, ARsaGeneratorRulesForLevelAndSwitchOn) {
   EXPECT_TRUE(mutating(fake().calls()).empty());
 
   // A level above -3 dBm is applied as the device takes it — the plugin adds no limit of its own; NaN is rejected.
-  for (double level : {-2.9, 0.0}) {
+  for(double level : {-2.9, 0.0}) {
     report = written({{Id{"generator.level"}, Value{level}}});
     EXPECT_EQ(result_for(report, "generator.level").outcome, Outcome::applied) << level;
     EXPECT_DOUBLE_EQ(std::get<double>(result_for(report, "generator.level").value), level);
@@ -1344,8 +1375,7 @@ TEST_F(Rsa, ARsaFailedGeneratorLevelSwitchesTheOutputOffAgainAndRejects) {
   fake().fail("TRKGEN_SetOutputLevel", 302);
   fake().clear_calls();
   auto const report = written({{Id{"generator.level"}, Value{-25.0}}, {Id{"generator.output"}, Value{true}}});
-  EXPECT_EQ(mutating(fake().calls()),
-            (std::vector<std::string>{"TRKGEN_SetEnable(1)", "TRKGEN_SetOutputLevel(-25)", "TRKGEN_SetEnable(0)"}));
+  EXPECT_EQ(mutating(fake().calls()), (std::vector<std::string>{"TRKGEN_SetEnable(1)", "TRKGEN_SetOutputLevel(-25)", "TRKGEN_SetEnable(0)"}));
   EXPECT_EQ(result_for(report, "generator.level").outcome, Outcome::rejected);
   EXPECT_EQ(result_for(report, "generator.output").outcome, Outcome::rejected);
   EXPECT_FALSE(fake().generator_on);
@@ -1367,21 +1397,20 @@ TEST_F(Rsa, ARsaFailedGeneratorLevelSwitchesTheOutputOffAgainAndRejects) {
 // A removed device, met at any call of a write, a read or an acquisition: the operation ends in an error or rejects an
 // entry, and never reports success.
 TEST_F(Rsa, ARsaRemovedDeviceAtAnyVendorCallFailsTheOperation) {
-  Values const changes{{Id{"sweep.center"}, Value{1.0e9}},     {Id{"sweep.span"}, Value{10.0e6}},
-                       {Id{"rbw"}, Value{100.0e3}},            {Id{"ref_level"}, Value{-30.0}},
-                       {Id{"attenuation.auto"}, Value{false}}, {Id{"attenuation"}, Value{10.0}},
-                       {Id{"generator.level"}, Value{-25.0}},  {Id{"generator.output"}, Value{true}}};
+  Values const changes{{Id{"sweep.center"}, Value{1.0e9}},    {Id{"sweep.span"}, Value{10.0e6}},      {Id{"rbw"}, Value{100.0e3}},
+                       {Id{"ref_level"}, Value{-30.0}},       {Id{"attenuation.auto"}, Value{false}}, {Id{"attenuation"}, Value{10.0}},
+                       {Id{"generator.level"}, Value{-25.0}}, {Id{"generator.output"}, Value{true}}};
   auto const run_one = [&](std::string const &operation) -> bool { // true when it succeeded in full
-    if (operation == "read") {
+    if(operation == "read") {
       return dev().read(std::vector<Id>{}, probe).has_value();
     }
-    if (operation == "acquire") {
+    if(operation == "acquire") {
       return acquire_until(probe.frames().size() + 1).has_value();
     }
     auto const report = write(changes);
     return report.has_value() && std::ranges::none_of(report->results, [](WriteResult const &result) { return result.outcome == Outcome::rejected; });
   };
-  for (std::string const operation : {"write", "read", "acquire"}) {
+  for(std::string const operation : {"write", "read", "acquire"}) {
     device.reset();
     ASSERT_TRUE(wait_until_released(5s));
     fake().reset();
@@ -1390,11 +1419,11 @@ TEST_F(Rsa, ARsaRemovedDeviceAtAnyVendorCallFailsTheOperation) {
     fake().clear_calls();
     ASSERT_TRUE(run_one(operation)) << operation;
     std::set<std::string> functions;
-    for (std::string const &call : fake().calls()) {
+    for(std::string const &call : fake().calls()) {
       functions.insert(call.substr(0, call.find('(')));
     }
     ASSERT_FALSE(functions.empty()) << operation;
-    for (std::string const &function : functions) {
+    for(std::string const &function : functions) {
       device.reset();
       ASSERT_TRUE(wait_until_released(5s));
       fake().reset();
@@ -1456,11 +1485,11 @@ TEST_F(Rsa, ARsaTraceBecomesAFrameWithProvenanceSequenceAndFlags) {
     int info;
   };
   std::size_t total = 1;
-  for (Case const status_case : {Case{.status = 0x1, .gap = false, .overload = true, .uncalibrated = false, .info = 1},
-                                 Case{.status = 0x2, .gap = false, .overload = false, .uncalibrated = true, .info = 2},
-                                 Case{.status = 0x20, .gap = true, .overload = false, .uncalibrated = false, .info = 0x20},
-                                 Case{.status = 0x10, .gap = false, .overload = false, .uncalibrated = false, .info = 0x10},
-                                 Case{.status = 0xFFCC, .gap = false, .overload = false, .uncalibrated = false, .info = 0x00}}) {
+  for(Case const status_case : {Case{.status = 0x1, .gap = false, .overload = true, .uncalibrated = false, .info = 1},
+                                Case{.status = 0x2, .gap = false, .overload = false, .uncalibrated = true, .info = 2},
+                                Case{.status = 0x20, .gap = true, .overload = false, .uncalibrated = false, .info = 0x20},
+                                Case{.status = 0x10, .gap = false, .overload = false, .uncalibrated = false, .info = 0x10},
+                                Case{.status = 0xFFCC, .gap = false, .overload = false, .uncalibrated = false, .info = 0x00}}) {
     fake().trace_info.acqDataStatus = status_case.status;
     ASSERT_TRUE(acquire_until(++total).has_value());
     Frame const delivered = probe.frames().back();
@@ -1496,7 +1525,7 @@ TEST_F(Rsa, ARsaWaitsInSlicesOfAtMost40MsAndStopsPausesOrCancelsWithinOne) {
   fake().clear_calls();
   std::atomic<bool> closing{false};
   probe.script([&] {
-    if (fake().count_of("SPECTRUM_WaitForTraceReady") >= 2) {
+    if(fake().count_of("SPECTRUM_WaitForTraceReady") >= 2) {
       closing = true;
     }
     return closing ? StopReason::close : StopReason::none;
@@ -1527,10 +1556,9 @@ TEST_F(Rsa, ARsaReadDuringAnAcquisitionKeepsTheHeldFrameAndAcquireDeliversItFirs
   EXPECT_DOUBLE_EQ(real(read, "sweep.center"), 1.5e9);
   auto const calls = fake().calls();
   ASSERT_GE(calls.size(), 5U);
-  EXPECT_EQ(names(calls),
-            (std::vector<std::string>{"SPECTRUM_WaitForTraceReady", "SPECTRUM_WaitForTraceReady", "SPECTRUM_WaitForTraceReady",
-                                      "SPECTRUM_GetTrace", "SPECTRUM_GetTraceInfo", "DEVICE_GetEventStatus", "DEVICE_GetEventStatus",
-                                      "DEVICE_GetEventStatus", "CONFIG_GetCenterFreq"}))
+  EXPECT_EQ(names(calls), (std::vector<std::string>{"SPECTRUM_WaitForTraceReady", "SPECTRUM_WaitForTraceReady", "SPECTRUM_WaitForTraceReady",
+                                                    "SPECTRUM_GetTrace", "SPECTRUM_GetTraceInfo", "DEVICE_GetEventStatus", "DEVICE_GetEventStatus",
+                                                    "DEVICE_GetEventStatus", "CONFIG_GetCenterFreq"}))
       << "no other call while the acquisition is pending";
   EXPECT_TRUE(probe.frames().empty());
 
@@ -1575,10 +1603,10 @@ TEST_F(Rsa, ARsaStoppedAcquiresOnlyWhenArmedPollsStatusEveryTenSecondsAndSingleS
   EXPECT_TRUE(fake().calls().empty()) << "not armed and no poll due";
   clock.advance(10s);
   EXPECT_TRUE(dev().acquire(probe).has_value());
-  EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_GetOverTemperatureStatus", "ALIGN_GetWarmupStatus", "ALIGN_GetAlignmentNeeded",
-                                                      "GNSS_GetEnable", "CONFIG_GetModeGnssFreqRefCorrection", "CONFIG_GetStatusGnssFreqRefCorrection",
-                                                      "CONFIG_GetEnableGnssTimeRefAlign", "CONFIG_GetStatusGnssTimeRefAlign",
-                                                      "REFTIME_GetReferenceTimeSource"}))
+  EXPECT_EQ(fake().calls(),
+            (std::vector<std::string>{"DEVICE_GetOverTemperatureStatus", "ALIGN_GetWarmupStatus", "ALIGN_GetAlignmentNeeded", "GNSS_GetEnable",
+                                      "CONFIG_GetModeGnssFreqRefCorrection", "CONFIG_GetStatusGnssFreqRefCorrection",
+                                      "CONFIG_GetEnableGnssTimeRefAlign", "CONFIG_GetStatusGnssTimeRefAlign", "REFTIME_GetReferenceTimeSource"}))
       << "the status Gets, the receiver and its corrections and the reference time; no power Get without power rows";
   EXPECT_TRUE(probe.changed_values().empty());
   clock.advance(9s);
@@ -1735,29 +1763,28 @@ TEST_F(Rsa, ARsaVendorStatusesMapToErrorCodes) {
     int status;
     Code code;
   };
-  std::vector<Row> const rows = {{101, Code::disconnected}, {3101, Code::disconnected}, {3102, Code::disconnected},
-                                 {3103, Code::disconnected}, {3104, Code::disconnected}, {3106, Code::disconnected},
-                                 {102, Code::unsupported},   {3105, Code::unsupported},   {3001, Code::timeout},
-                                 {3002, Code::io_error},     {302, Code::invalid_argument}, {1101, Code::invalid_argument},
-                                 {1103, Code::invalid_argument}, {1104, Code::invalid_argument}, {106, Code::device_error},
-                                 {107, Code::device_error},  {103, Code::device_error},   {3004, Code::device_error},
-                                 {1102, Code::device_error}};
-  for (Row const &row : rows) {
+  std::vector<Row> const rows = {
+      {101, Code::disconnected},      {3101, Code::disconnected},     {3102, Code::disconnected},    {3103, Code::disconnected},
+      {3104, Code::disconnected},     {3106, Code::disconnected},     {102, Code::unsupported},      {3105, Code::unsupported},
+      {3001, Code::timeout},          {3002, Code::io_error},         {302, Code::invalid_argument}, {1101, Code::invalid_argument},
+      {1103, Code::invalid_argument}, {1104, Code::invalid_argument}, {106, Code::device_error},     {107, Code::device_error},
+      {103, Code::device_error},      {3004, Code::device_error},     {1102, Code::device_error}};
+  for(Row const &row : rows) {
     fake().fail("CONFIG_GetCenterFreq", row.status);
     auto const read = dev().read(std::vector<Id>{"sweep.center"}, probe);
     ASSERT_FALSE(read.has_value()) << row.status;
     EXPECT_EQ(read.error().code, row.code) << row.status;
     EXPECT_EQ(read.error().id, "sweep.center");
-    EXPECT_EQ(read.error().message, "RSA CONFIG_GetCenterFreq failed: " +
-                                        std::string{fake::Calls::DEVICE_GetErrorString(static_cast<vendor::ReturnStatus>(row.status))} +
-                                        " (" + std::to_string(row.status) + ")");
+    EXPECT_EQ(read.error().message,
+              "RSA CONFIG_GetCenterFreq failed: " + std::string{fake::Calls::DEVICE_GetErrorString(static_cast<vendor::ReturnStatus>(row.status))} +
+                  " (" + std::to_string(row.status) + ")");
   }
   // inside write: the rejecting set rejects, the end set ends the write, other statuses reject with the vendor text
-  for (Row const &row : rows) {
+  for(Row const &row : rows) {
     fake().fail("CONFIG_SetReferenceLevel", row.status);
     auto const report = write({{Id{"ref_level"}, Value{-20.0}}});
     bool const ends = row.code == Code::disconnected || row.code == Code::unsupported || row.code == Code::timeout || row.code == Code::io_error;
-    if (ends) {
+    if(ends) {
       ASSERT_FALSE(report.has_value()) << row.status;
       EXPECT_EQ(report.error().code, row.code) << row.status;
     } else {
@@ -1838,7 +1865,9 @@ TEST_F(Rsa, ARsaGnssReceiverSystemAntennaAndCorrectionsReadAndWrite) {
   EXPECT_EQ(result_for(switched_on, "gps.receiver").outcome, Outcome::applied);
   EXPECT_TRUE(contains(fake().calls(), "GNSS_SetEnable(1)"));
   EXPECT_TRUE(fake().gnss_enabled);
-  auto const reported = [&](std::string_view id) { return std::ranges::any_of(switched_on.changed, [&](auto const &entry) { return entry.first == id; }); };
+  auto const reported = [&](std::string_view id) {
+    return std::ranges::any_of(switched_on.changed, [&](auto const &entry) { return entry.first == id; });
+  };
   EXPECT_TRUE(reported("gps.receiver"));
   EXPECT_TRUE(reported("gnss.system")) << "the system reads gps_glonass once the receiver is on (bench)";
   EXPECT_EQ(std::get<std::string>(*find(values({"gnss.system"}), "gnss.system")), "gps_glonass");
@@ -1882,7 +1911,7 @@ TEST_F(Rsa, ARsaGnssReceiverSystemAntennaAndCorrectionsReadAndWrite) {
 // sentence is ignored.
 TEST_F(Rsa, ARsaPositionComesFromTheGgaSentencesOfTheNavMessageBuffer) {
   open();
-  for (std::string_view const id : {"position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites"}) {
+  for(std::string_view const id : {"position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites"}) {
     Schema const schema_copy = dev().schema(); // schema() returns a copy: keep it alive while a pointer into it is used
     auto const *parameter = parameter_of(schema_copy, id);
     ASSERT_NE(parameter, nullptr) << id;
@@ -1987,7 +2016,7 @@ TEST_F(Rsa, ARsaReadsTheReferenceTimeSource) {
 TEST_F(Rsa, ARsaPowerRowsExistOnlyWhenPowerStatusAnswersAtOpen) {
   open();
   EXPECT_TRUE(contains(fake().calls(), "POWER_GetStatus"));
-  for (auto const &parameter : dev().schema().parameters) {
+  for(auto const &parameter : dev().schema().parameters) {
     EXPECT_FALSE(parameter.id.starts_with("status.battery_") || parameter.id == "status.external_power") << parameter.id;
   }
   fake().clear_calls();
@@ -1997,8 +2026,12 @@ TEST_F(Rsa, ARsaPowerRowsExistOnlyWhenPowerStatusAnswersAtOpen) {
   ASSERT_TRUE(wait_until_released(5s));
 
   fake().power_status = v::noError;
-  fake().power_info = v::POWER_INFO{.externalPowerPresent = true, .batteryPresent = true, .batteryChargeLevel = 73.5, .batteryCharging = true,
-                                    .batteryOverTemperature = false, .batteryHardwareError = true};
+  fake().power_info = v::POWER_INFO{.externalPowerPresent = true,
+                                    .batteryPresent = true,
+                                    .batteryChargeLevel = 73.5,
+                                    .batteryCharging = true,
+                                    .batteryOverTemperature = false,
+                                    .batteryHardwareError = true};
   open();
   auto const all = values();
   EXPECT_TRUE(std::get<bool>(*find(all, "status.external_power")));
@@ -2031,7 +2064,7 @@ TEST_F(Rsa, ARsaPowerStatusOfAnotherFailureLeavesTheRowsOutAndADisconnectFailsTh
 // does not, and frame.info keeps acq_status.
 TEST_F(Rsa, ARsaAcquisitionFlagsAndEventsFollowEveryFrameAndAreReportedWhenTheyChange) {
   open();
-  for (char const *const id : acquisition_flag_ids_for_test) {
+  for(char const *const id : acquisition_flag_ids_for_test) {
     Schema const schema_copy = dev().schema(); // schema() returns a copy: keep it alive while a pointer into it is used
     auto const *parameter = parameter_of(schema_copy, id);
     ASSERT_NE(parameter, nullptr) << id;
@@ -2144,7 +2177,7 @@ TEST_F(Rsa, ARsaSpanZeroIsZeroSpanItsWindowIsTheCenterAndItConfiguresTheIqBlock)
   open();
   fake().clear_calls();
   auto report = written({{Id{"rbw"}, Value{100e3}}, {Id{"sweep.span"}, Value{0.0}}});
-  for (auto const &result : report.results) {
+  for(auto const &result : report.results) {
     EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
   }
   auto const state = values({"sweep.span", "sweep.start", "sweep.stop", "sweep.center", "sweep_time"});
@@ -2172,7 +2205,10 @@ TEST_F(Rsa, ARsaSpanZeroIsZeroSpanItsWindowIsTheCenterAndItConfiguresTheIqBlock)
 TEST_F(Rsa, ARsaZeroSpanFrameIsTheLevelAgainstTimeOfOneIqBlockReducedByEachTracesDetector) {
   open();
   fake().iq_levels_dbm = {-60.0, -50.0, -40.0, -30.0}; // every group of points holds all four levels
-  written({{Id{"rbw"}, Value{1e6}}, {Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{19224.0 / 1.75e6}}, {Id{"trace[2].enabled"}, Value{true}},
+  written({{Id{"rbw"}, Value{1e6}},
+           {Id{"sweep.span"}, Value{0.0}},
+           {Id{"sweep_time"}, Value{19224.0 / 1.75e6}},
+           {Id{"trace[2].enabled"}, Value{true}},
            {Id{"trace[3].enabled"}, Value{true}}});
   fake().clear_calls();
   ASSERT_TRUE(acquire_until(1).has_value());
@@ -2187,13 +2223,14 @@ TEST_F(Rsa, ARsaZeroSpanFrameIsTheLevelAgainstTimeOfOneIqBlockReducedByEachTrace
   EXPECT_EQ(grid.count, 801U);
   ASSERT_EQ(frame.channels.size(), 3U);
   double const rms_dbm = 10.0 * std::log10((1e-6 + 1e-5 + 1e-4 + 1e-3) / 4.0); // the mean of the powers in mW: 24 samples a point, six of each level
-  std::array<double, 3> const expected = {-30.0, -60.0, rms_dbm}; // the fake's detectors: positive peak, negative peak, RMS
-  for (auto const [index, channel] : enumerate(frame.channels)) {
+  std::array<double, 3> const expected = {-30.0, -60.0, rms_dbm};              // the fake's detectors: positive peak, negative peak, RMS
+  for(auto const [index, channel] : enumerate(frame.channels)) {
     EXPECT_EQ(channel.unit, "dBm");
     auto const &data = std::get<std::vector<float>>(channel.data);
     ASSERT_EQ(data.size(), 801U);
-    EXPECT_TRUE(std::ranges::all_of(data, [&](float level) { return std::abs(static_cast<double>(level) - expected[static_cast<std::size_t>(index)]) < 0.01; }))
-        << channel.id;
+    EXPECT_TRUE(std::ranges::all_of(data, [&](float level) {
+      return std::abs(static_cast<double>(level) - expected[static_cast<std::size_t>(index)]) < 0.01;
+    })) << channel.id;
   }
   EXPECT_DOUBLE_EQ(real(frame.provenance, "sweep.span"), 0.0);
   EXPECT_DOUBLE_EQ(real(frame.provenance, "sweep_time"), 19224.0 / 1.75e6);
@@ -2255,10 +2292,10 @@ TEST_F(Rsa, ARsaZeroSpanFlagsFollowTheIqBlockStatusAndTheSpectrumComesBackWithAS
     bool gap, overload, uncalibrated;
   };
   std::size_t total = 0;
-  for (Case const status_case : {Case{.status = v::IQBLK_STATUS_INPUT_OVERRANGE, .gap = false, .overload = true, .uncalibrated = false},
-                                 Case{.status = v::IQBLK_STATUS_FREQREF_UNLOCKED, .gap = false, .overload = false, .uncalibrated = true},
-                                 Case{.status = v::IQBLK_STATUS_ACQ_SYS_ERROR, .gap = true, .overload = false, .uncalibrated = false},
-                                 Case{.status = v::IQBLK_STATUS_DATA_XFER_ERROR, .gap = true, .overload = false, .uncalibrated = false}}) {
+  for(Case const status_case : {Case{.status = v::IQBLK_STATUS_INPUT_OVERRANGE, .gap = false, .overload = true, .uncalibrated = false},
+                                Case{.status = v::IQBLK_STATUS_FREQREF_UNLOCKED, .gap = false, .overload = false, .uncalibrated = true},
+                                Case{.status = v::IQBLK_STATUS_ACQ_SYS_ERROR, .gap = true, .overload = false, .uncalibrated = false},
+                                Case{.status = v::IQBLK_STATUS_DATA_XFER_ERROR, .gap = true, .overload = false, .uncalibrated = false}}) {
     fake().iq_status = status_case.status;
     ASSERT_TRUE(acquire_until(++total).has_value());
     auto const frame = probe.frames().back();
@@ -2279,7 +2316,6 @@ TEST_F(Rsa, ARsaZeroSpanFlagsFollowTheIqBlockStatusAndTheSpectrumComesBackWithAS
   EXPECT_TRUE(contains(calls, "SPECTRUM_AcquireTrace"));
   EXPECT_FALSE(contains(calls, "IQBLK_AcquireIQData"));
 }
-
 
 // ---- the IQ mode ----
 
@@ -2306,10 +2342,12 @@ TEST_F(Rsa, ARsaIqModeIsAModeWriteThatSwapsTheSpectrumForTheIqStreamAndBack) {
   EXPECT_FALSE(fake().running) << "the mode change stops the device";
   EXPECT_EQ(std::get<std::string>(*find(values({"mode"}), "mode")), "iq");
   auto const &schema = dev().schema();
-  for (char const *id : {"iq.center", "iq.sample_rate", "iq.bandwidth", "ref_level", "preamp", "trigger.mode", "generator.level", "status.adc_overrange"}) {
+  for(char const *id :
+      {"iq.center", "iq.sample_rate", "iq.bandwidth", "ref_level", "preamp", "trigger.mode", "generator.level", "status.adc_overrange"}) {
     EXPECT_NE(parameter_of(schema, id), nullptr) << id;
   }
-  for (char const *id : {"sweep.span", "sweep.points", "rbw", "window", "vbw", "unit.power", "detector", "trace[2].enabled", "sweep_time", "continuous"}) {
+  for(char const *id :
+      {"sweep.span", "sweep.points", "rbw", "window", "vbw", "unit.power", "detector", "trace[2].enabled", "sweep_time", "continuous"}) {
     EXPECT_EQ(parameter_of(schema, id), nullptr) << id;
   }
   ASSERT_EQ(schema.streams.size(), 1U);
@@ -2353,7 +2391,7 @@ TEST_F(Rsa, ARsaIqStreamDeliversCf32BlocksWithXFromTheTimestampsAndStopsTheStrea
   EXPECT_EQ(calls.back(), "IQSTREAM_Stop") << "idle ends the stream";
   EXPECT_FALSE(fake().streaming);
   double const rate = 56e6;
-  for (auto const [position_in_run, frame] : enumerate(frames)) {
+  for(auto const [position_in_run, frame] : enumerate(frames)) {
     EXPECT_EQ(frame.stream, "rx");
     EXPECT_EQ(frame.x.unit, "s");
     auto const &grid = std::get<Grid>(frame.x.points);
@@ -2472,12 +2510,12 @@ TEST_F(Rsa, ARsaIqStreamFlagsFollowTheNonStickyStatusBitsAndASettingsChangeResta
     bool gap, overload;
   };
   std::size_t total = 0;
-  for (Case const status_case : {Case{.status = v::IQSTRM_STATUS_OVERRANGE, .gap = false, .overload = true},
-                                 Case{.status = v::IQSTRM_STATUS_XFER_DISCONTINUITY, .gap = true, .overload = false},
-                                 Case{.status = v::IQSTRM_STATUS_IBUFFOVFLOW, .gap = true, .overload = false},
-                                 Case{.status = v::IQSTRM_STATUS_OBUFFOVFLOW, .gap = true, .overload = false},
-                                 Case{.status = v::IQSTRM_STATUS_IBUFF75PCT | v::IQSTRM_STATUS_OBUFF75PCT, .gap = false, .overload = false},
-                                 Case{.status = 0x40020000U, .gap = false, .overload = false}}) { // the sticky bits are the run's, not the block's
+  for(Case const status_case : {Case{.status = v::IQSTRM_STATUS_OVERRANGE, .gap = false, .overload = true},
+                                Case{.status = v::IQSTRM_STATUS_XFER_DISCONTINUITY, .gap = true, .overload = false},
+                                Case{.status = v::IQSTRM_STATUS_IBUFFOVFLOW, .gap = true, .overload = false},
+                                Case{.status = v::IQSTRM_STATUS_OBUFFOVFLOW, .gap = true, .overload = false},
+                                Case{.status = v::IQSTRM_STATUS_IBUFF75PCT | v::IQSTRM_STATUS_OBUFF75PCT, .gap = false, .overload = false},
+                                Case{.status = 0x40020000U, .gap = false, .overload = false}}) { // the sticky bits are the run's, not the block's
     fake().stream_status = status_case.status;
     ASSERT_TRUE(acquire_until(++total).has_value());
     auto const frame = probe.frames().back();
@@ -2523,7 +2561,7 @@ std::string slurp(std::string const &name) {
 // The number after "key": in a flat JSON object, NaN when the key is absent or null.
 double json_number(std::string const &text, std::string const &key) {
   auto const found = text.find("\"" + key + "\":");
-  if (found == std::string::npos) {
+  if(found == std::string::npos) {
     return std::nan("");
   }
   auto const start = text.find_first_not_of(' ', found + key.size() + 3);
@@ -2533,7 +2571,7 @@ double json_number(std::string const &text, std::string const &key) {
 } // namespace
 
 TEST(RsaRecordings, EveryIqCaptureHasItsStatedSettingsAndLevel) {
-  for (char const *name : {"iq_tone_n4", "iq_noise_n4", "iq_tone_n9", "iq_noise_n9"}) {
+  for(char const *name : {"iq_tone_n4", "iq_noise_n4", "iq_tone_n9", "iq_noise_n9"}) {
     std::string const json = slurp(std::string{name} + ".json");
     ASSERT_FALSE(json.empty()) << name;
     std::string const data = slurp(std::string{name} + ".cf32");
@@ -2548,7 +2586,7 @@ TEST(RsaRecordings, EveryIqCaptureHasItsStatedSettingsAndLevel) {
     std::memcpy(samples.data(), data.data(), data.size());
     double watts = 0;
     std::complex<double> sum = 0;
-    for (auto const &sample : samples) {
+    for(auto const &sample : samples) {
       watts += std::norm(sample) / 100.0;
       sum += std::complex<double>{sample};
     }
@@ -2556,9 +2594,10 @@ TEST(RsaRecordings, EveryIqCaptureHasItsStatedSettingsAndLevel) {
     double const dc_dbm = (10.0 * std::log10(std::norm(sum / static_cast<double>(count)) / 100.0)) + 30.0;
     EXPECT_NEAR(mean_dbm, json_number(json, "measured_mean_power_dbm"), 0.01) << name;
     EXPECT_NEAR(dc_dbm, json_number(json, "measured_dc_power_dbm"), 0.01) << name;
-    if (json.find("\"generator_on\": true") != std::string::npos) {
+    if(json.find("\"generator_on\": true") != std::string::npos) {
       EXPECT_LE(json_number(json, "generator_level_dbm"), -20.0) << name;
-      EXPECT_NEAR(mean_dbm, json_number(json, "expected_tone_dbm"), json_number(json, "tone_tolerance_db")) << name << ": the tone at the loopback's level";
+      EXPECT_NEAR(mean_dbm, json_number(json, "expected_tone_dbm"), json_number(json, "tone_tolerance_db"))
+          << name << ": the tone at the loopback's level";
       EXPECT_NEAR(dc_dbm, mean_dbm, 0.5) << name << ": the tone is at the center, all of the power is DC";
     } else {
       EXPECT_LT(mean_dbm, -65.0) << name << ": the generator off leaves the noise";
@@ -2581,11 +2620,13 @@ TEST(RsaRecordings, TheDpxCaptureHasItsStatedShapeAndTheToneAtItsLevel) {
   std::vector<float> values(length * traces);
   std::memcpy(values.data(), data.data(), data.size());
   auto const peak = static_cast<std::size_t>(json_number(json, "tone_index"));
-  for (std::size_t trace = 0; trace < traces; ++trace) {
+  for(std::size_t trace = 0; trace < traces; ++trace) {
     auto const first = values.begin() + static_cast<std::ptrdiff_t>(trace * length);
-    EXPECT_EQ(static_cast<std::size_t>(std::ranges::max_element(first, first + static_cast<std::ptrdiff_t>(length)) - first), peak) << "trace " << trace << " peaks at the center";
+    EXPECT_EQ(static_cast<std::size_t>(std::ranges::max_element(first, first + static_cast<std::ptrdiff_t>(length)) - first), peak)
+        << "trace " << trace << " peaks at the center";
   }
   double const peak_dbm = (10.0 * std::log10(static_cast<double>(values[peak]))) + 30.0; // the max hold trace is in W
   EXPECT_NEAR(peak_dbm, json_number(json, "expected_tone_dbm"), json_number(json, "tone_tolerance_db"));
-  EXPECT_LT((10.0 * std::log10(static_cast<double>(values[length + 100]))) + 30.0, peak_dbm - 30.0) << "the min trace away from the tone is the noise floor";
+  EXPECT_LT((10.0 * std::log10(static_cast<double>(values[length + 100]))) + 30.0, peak_dbm - 30.0)
+      << "the min trace away from the tone is the noise floor";
 }
