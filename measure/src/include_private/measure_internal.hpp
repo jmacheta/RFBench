@@ -287,6 +287,23 @@ inline std::string detector_of(device::Frame const &frame, device::Schema const 
 }
 
 /**
+ * What the device's own trace mode does on one channel: the channel's `<id>.mode`, else the stream's.
+ *
+ * @param frame the frame
+ * @param schema the schema
+ * @param channel the channel's id
+ *
+ * @return the tag_value, "" when the device has none
+ */
+inline std::string device_mode_of(device::Frame const &frame, device::Schema const &schema, device::Id const &channel) {
+  auto const *const own = parameter_with_id(schema, channel + ".mode");
+  if(own != nullptr && own->tag == "spectrum.trace_mode") {
+    return choice_tag_value(*own, frame);
+  }
+  return tag_value_of(frame, schema, "spectrum.trace_mode");
+}
+
+/**
  * What the noise density reads from a frame's provenance: the RBW, the ENBW ratio, the stream's detector, the device
  * trace mode and the averaging domain, by their tags.
  *

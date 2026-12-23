@@ -97,6 +97,7 @@ struct Stream {
   std::vector<Id> channels;          // the channels every frame of the stream carries, in this order (§6)
   std::string group;
   Id source;                         // set by the server only: the `iq` stream a computed spectrum comes from
+  std::string y_unit;                // two-dimensional frames (§6): the unit of their y axis, "s" when the rows are time
 };
 
 struct Group { Id id; std::string label; std::string parent; };   // parent "" = top level; display order = schema order
@@ -561,6 +562,9 @@ struct Frame {
   channel enabled) is a schema change. A layer-2 processed frame is the exception: its channels are one per non-blank
   layer-2 trace plus the raw channels no non-blank trace sources ([measurement.md#traces](measurement.md#traces)), not one per
   `Stream::channels` entry.
+- A stream whose frames carry `y` states `y_unit`, the unit of that axis (the conformance suite holds the two together), so
+  a client picks the way to show a stream before its first frame: rows in `s` are a history over time, newest first;
+  rows in a level unit are an image over the level, row 0 the top.
 - `sequence` lets every consumer detect frames dropped on the way (a jump); `gap` reports data lost before the frame was made.
 
 **Zero span.** `spectrum.span` 0 is zero span: the level at the center frequency against time. The trace frame's `x` is

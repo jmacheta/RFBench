@@ -240,6 +240,8 @@ Each [trace](#traces) has a mode: `clear_write` (no processing), `average`, `max
   segment (webui.md#layer-2). A device
   that holds or averages itself (the soapy plugin's `trace[1].mode`, the sim's) and layer 2 are independent: the device
   panel sets one, the Traces tab the other.
+  A noise marker reads the device trace mode of the channel it sits on (that channel's `trace[n].mode`, else the tagged
+  parameter).
 
 ## VNA formats
 

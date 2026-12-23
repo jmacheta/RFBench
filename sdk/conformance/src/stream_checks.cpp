@@ -111,6 +111,11 @@ void check_iq_provenance(Frame const &frame, Schema const &schema) {
   }
 }
 
+// A two-dimensional frame's y axis is in the unit its stream states, and only such a stream's frames have one.
+void check_y_axis(Frame const &frame, device::Stream const &stream) {
+  EXPECT_EQ(frame.y.has_value() ? frame.y->unit : std::string{}, stream.y_unit) << frame.stream << ": the frame's y axis is not the stream's";
+}
+
 /**
  * Checks one frame against the schema: its stream, channels, value counts, x unit and settings sequence.
  *
@@ -139,6 +144,7 @@ void check_frame(Frame const &frame, Schema const &schema, Fixture const &fixtur
     std::size_t const size = std::visit([](auto const &data) { return data.size(); }, channel.data);
     EXPECT_EQ(size, per_channel) << frame.stream << " " << channel.id << " holds " << size << " values";
   }
+  check_y_axis(frame, *stream);
   if(stream->kind == device::StreamKind::iq) {
     check_iq_provenance(frame, schema);
   }

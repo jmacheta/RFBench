@@ -130,8 +130,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - Without the control token the panel is read-only and offers "Take control".
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
 - **Plots**: one trace tile per `trace` stream, one line per channel (S-parameter streams have the views of
-  [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams and 2-D frames are not
-  plotted): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis with the channel unit, the readout corner of
+  [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams are not plotted, and a stream
+  of two-dimensional frames has the [image views](#image-views) instead): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis with the channel unit, the readout corner of
   Layer 2 in the plot's top-right corner, the provenance line of Layer 2 under the plot and — when the plot's
   "Provenance" toggle is pressed — the full provenance of the shown frame (RBW, detector, trace mode, …). Frames whose settings sequence is older than
   the last write are drawn greyed until a valid one arrives. A plot redraws at most once per animation frame with the newest
@@ -174,6 +174,22 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   bin the column's maximum came from, the time of the row's frame and the row's own level — the resampled value its
   pixels were coloured from, so a level outside the scale reads back its true one; it follows the rows that scroll under
   the pointer and shows only where a drawn row is.
+- <a id="image-views"></a>**Image views** (`lib/spectral2d.ts`, `src/PersistenceView.svelte`,
+  `src/SpectrogramView.svelte`, `src/ColorScale.svelte`): a trace stream whose schema entry states a `y_unit` delivers
+  two-dimensional frames, and the trace, waterfall and Traces/Markers/Measure lists leave it out. The `y_unit` picks the
+  view: `s` is a **Spectrogram**, any other unit a **Persistence**. A device with such a stream starts with its own
+  layout: one tile, or two stacked when there is a spectrogram (persistence on top).
+  - **Persistence** is the trace view of the device's one-dimensional spectrum stream (the one of the same group, else the
+    first) with the hit bitmap painted under the traces; the traces, markers, axis controls and context menu are those of
+    a trace tile. The level axis starts as the bitmap's own (a manual range or Autoscale goes before it), and a legend
+    names each trace with its `trace[n].mode`. A cell without a hit is transparent; the colour is logarithmic in the hit
+    count. The colour scale runs from 0 to the next 1-2-5 step above the most hit cell seen since the window changed, so
+    it grows and does not shrink.
+  - **Spectrogram** draws the frame's rows as they come, the newest on top, frequency across with the trace plot's side
+    margins, the age of the first, middle and last row beside it and a readout under the cursor. Its colour scale is the
+    device's level axis, else the first complete sweep's lowest to highest level in whole 10 dB steps, held.
+  - Both have the colour scale as a row under the plot: a legend, typed Min and Max (the user's range, kept in the tile
+    settings `ranges.colour` with its unit), **Auto** to drop it, and the palette (`palette`).
 - **Value axes** (`lib/axis.ts`, `src/AxisControl.svelte`): no value axis moves from sweep to sweep. A device that
   carries the tags `spectrum.ref_level` and `spectrum.display_range` gives a spectrum's level axis
   `ref_level − display_range … ref_level`, and it moves with those values. Every other axis is fitted to the first

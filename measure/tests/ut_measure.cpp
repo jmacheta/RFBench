@@ -587,6 +587,30 @@ TEST(Measure, ANoiseMarkerUsesNoCorrectionForAnRmsDetectorAndTheEnbwRatioWhenPre
   EXPECT_TRUE(density[0].warnings.empty());
 }
 
+TEST(Measure, ANoiseMarkerReadsTheDeviceTraceModeOfItsOwnChannel) {
+  // Trace 1 is held by the device, trace 2 is not: only trace 2 has a noise density.
+  auto two = std::make_shared<Frame>(*frame({-100, -100, -100}, "dBm", 1, 0, 2));
+  two->channels.push_back(two->channels.front());
+  two->channels.back().id = "trace[2]";
+  auto [tags, with_values] =
+      with_prov(two, rfbench::measure::Provenance{
+                         .rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "max_hold", .average_domain = ""});
+  device::Parameter second;
+  second.id = "trace[2].mode";
+  second.type = device::Type::choice;
+  second.tag = "spectrum.trace_mode";
+  second.choices = {{.id = "clear", .label = "Clear/write", .tag_value = "clear_write"}};
+  tags.parameters.push_back(second);
+  auto valued = std::make_shared<Frame>(*with_values);
+  valued->provenance.emplace_back("trace[2].mode", std::string{"clear"});
+  std::vector<MarkerSpec> specs{marker("m1", MarkerKind::noise), marker("m2", MarkerKind::noise)};
+  specs[0].x = specs[1].x = 1;
+  specs[1].channel = "trace[2]";
+  auto const readouts = rfbench::measure::evaluate_markers(*valued, tags, specs, places_of(specs, *valued, TraceMode::clear_write), 0);
+  EXPECT_FALSE(readouts[0].noise.has_value());
+  EXPECT_TRUE(readouts[1].noise.has_value());
+}
+
 TEST(Measure, ANoiseMarkerSaysSoWhenTheProvenanceLacksATerm) {
   auto const input = frame({-100, -100, -100}, "dBm", 1, 0, 2);
   MarkerSpec noise = marker("m1", MarkerKind::noise);

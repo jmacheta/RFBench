@@ -453,8 +453,9 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
     Trace const &trace = *slot;
     readout.channel = channel.id;
     readout.unit = channel.unit;
-    // The noise density reads the detector of the channel the marker reads.
+    // The noise density reads the detector and the device trace mode of the channel the marker reads.
     prov.detector = detector_of(frame, schema, channel.id);
+    prov.device_trace_mode = device_mode_of(frame, schema, channel.id);
     Placed where = place(spec, trace, placed_of(spec.of), excursion, readout);
     if(auto const *values = std::get_if<std::vector<float>>(&channel.data);
        where.found && values != nullptr && spec.kind != MarkerKind::ndb && std::isnan((*values)[where.index])) {

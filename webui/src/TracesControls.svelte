@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isImage } from "./lib/spectral2d";
   import { commaNumber, formatSI, parseQuantity } from "./lib/format";
   import {
     detectorParameter,
@@ -29,7 +30,7 @@
 
   const measure = $derived(measureOf(session));
   const schema = $derived(session.schema);
-  const streams = $derived((schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0));
+  const streams = $derived((schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0 && !isImage(stream)));
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
   const channels = $derived(streams.find((candidate) => candidate.id === stream)?.channels ?? []);

@@ -9,6 +9,7 @@
   import type { KeyAction } from "./lib/keys";
   import PlotMenu from "./PlotMenu.svelte";
   import TracePlot from "./TracePlot.svelte";
+  import type { Underlay } from "./lib/spectral2d";
   import Divider from "./Divider.svelte";
   import { partSizes } from "./lib/layout";
   import TraceReadout from "./TraceReadout.svelte";
@@ -24,12 +25,14 @@
     settings,
     onSettings,
     scheme,
+    underlay = undefined,
   }: {
     session: DeviceSession;
     stream: SchemaStream;
     settings: Record<string, JsonValue>;
     onSettings: (patch: Record<string, JsonValue>) => void;
     scheme: "light" | "dark";
+    underlay?: Underlay; // painted under the traces, with the level axis it calls for
   } = $props();
   const schema = $derived(session.schema as SchemaJson);
   const values = $derived(session.values);
@@ -237,6 +240,9 @@
       if (autoscale) {
         return null;
       }
+      if (underlay?.axis != null) {
+        return underlay.axis;
+      }
       // The device's level axis is in its own unit and level: corrected values and a math result have their own.
       const chain = header?.transducers ?? null;
       if (deviceLevel !== null && chain === null && !applied) {
@@ -414,6 +420,7 @@
         {session}
         {unit}
         {scheme}
+        {underlay}
         {stale}
         streamId={stream.id}
         label={unit.trace === undefined ? streamLabel : `${streamLabel} T${unit.trace}`}

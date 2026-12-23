@@ -303,6 +303,11 @@ Result<Stream> stream_from_json(nlohmann::json const &json) {
     return std::unexpected(source.error());
   }
   stream.source = *source;
+  auto const y_unit = field_string(json, "y_unit");
+  if(!y_unit.has_value()) {
+    return std::unexpected(y_unit.error());
+  }
+  stream.y_unit = *y_unit;
   return stream;
 }
 
@@ -397,6 +402,9 @@ nlohmann::json to_json(Schema const &schema) {
                                      {"group", stream.group}});
     if(!stream.source.empty()) {
       streams.back()["source"] = stream.source;
+    }
+    if(!stream.y_unit.empty()) {
+      streams.back()["y_unit"] = stream.y_unit;
     }
   }
   return nlohmann::json{

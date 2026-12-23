@@ -11,6 +11,7 @@
   import type { PlotUnit } from "./lib/plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";
+  import type { Underlay } from "./lib/spectral2d";
   import { drawClipSigns, type Range } from "./lib/axis";
 
   // One plot of a trace view: the uPlot instance of one PlotUnit, the markers drawn on it, and the pointer and keyboard
@@ -19,6 +20,7 @@
     session,
     unit,
     scheme,
+    underlay = undefined,
     stale,
     streamId,
     label,
@@ -42,6 +44,7 @@
     session: DeviceSession;
     unit: PlotUnit;
     scheme: "light" | "dark";
+    underlay?: Underlay; // painted over the grid and under the traces
     stale: boolean;
     streamId: string;
     label: string;
@@ -161,6 +164,13 @@
     el.dataset.yUnit = current.data.series[0]?.unit ?? ""; // the y axis label the plot shows, for the tests
   });
 
+  // A new underlay repaints; the traces' paths stay.
+  $effect(() => {
+    if (underlay !== undefined) {
+      plot?.redraw(false);
+    }
+  });
+
   /**
    * Reads one colour from the CSS custom properties of the current scheme (src/styles.css), so the plot follows the
    * scheme; a property that is not set falls back to `fallback`.
@@ -194,7 +204,10 @@
     }
     const grid = plotColor("--uplot-grid", "#c9ccd2");
     const axis_color = plotColor("--uplot-axis", "#5a6068");
-    const hooks: { draw?: ((u: uPlot) => void)[]; setScale?: ((u: uPlot, key: string) => void)[] } = { draw: [drawArt, drawMarkers, drawClip] };
+    const hooks: { drawAxes?: ((u: uPlot) => void)[]; draw?: ((u: uPlot) => void)[]; setScale?: ((u: uPlot, key: string) => void)[] } = {
+      drawAxes: [(u) => underlay?.draw(u, plotXUnit)],
+      draw: [drawArt, drawMarkers, drawClip],
+    };
     if (onScale !== undefined) {
       // The split plots share the x scale: a zoom of one moves the others, and the window attributes follow the zoom.
       hooks.setScale = [(u, key) => {
