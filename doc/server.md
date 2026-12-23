@@ -156,6 +156,27 @@ open, `request` per text message, `disconnect` on close, and runs the client's s
 A client's message that comes in several WebSocket frames (a browser splits a large one, such as a calibration file) is
 put together before it is parsed; one above 32 MiB closes the connection.
 
+## Process host
+
+A plugin runs in the server or in `rfb-plugin-host` (`sdk/host`), a program next to `rfb`. It runs in the host when an
+empty file `rfbench_plugin_<name>.host` lies beside its module (`rsa`; `rfbench_add_plugin(... HOSTED)` writes it).
+`--plugin-host <name>=on|off` overrides the file for debugging. The server never loads a hosted module.
+
+The server sees a `HostedDriver`: each `discover` and each `open` starts a host, and the `Device` it returns makes every
+call of the model in that process while the `DeviceRunner`, its watchdog and layer 2 stay in the server.
+
+- **Channel.** A socket pair on Linux, a one-instance named pipe on Windows, reachable by the server and its host only.
+  Messages are `[uint32 length][kind][payload]`: JSON, or a frame as the protocol's binary message. Both sides bound the
+  size (64 MiB) and the nesting and give up on anything malformed; the server then stops the host.
+- **A host that ends** gives `disconnected`, "the <name> plugin host ended unexpectedly"; a watched device closes, and
+  opens again in a new host.
+- **A host that hangs** is reported `unresponsive` by the watchdog as any device. Closing the device, or shutting down,
+  asks the running call to stop and stops the host 3 s later (SIGTERM, then SIGKILL); a close that does not end is stopped
+  after 3 s, a discovery 0.5 s after its deadline. A hung `open` ends only with the server, and like any hung open it
+  holds up the other opens of its plugin until then.
+- **The server ends** (also killed): on Linux the hosts get SIGKILL (the parent-death signal), on Windows their job
+  object ends them. No host outlives it.
+
 ## Threads
 
 | Thread | Owner | Does |

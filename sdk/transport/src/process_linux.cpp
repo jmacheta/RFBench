@@ -132,7 +132,7 @@ Result<int> spawn(std::filesystem::path const &program, std::vector<std::string>
       ::setpgid(0, 0); // a Ctrl+C in the terminal reaches the parent only, which then stops its programs
       sigset_t none;
       ::sigemptyset(&none);
-      ::sigprocmask(SIG_SETMASK, &none, nullptr);
+      ::sigprocmask(SIG_SETMASK, &none, nullptr); // NOLINT(concurrency-mt-unsafe): the child has one thread
       ::dup2(null, STDIN_FILENO);
       if (channel < 0) {
         ::dup2(null, STDOUT_FILENO);
@@ -211,6 +211,7 @@ Channel::~Channel() {
   }
 }
 
+// NOLINTNEXTLINE(readability-make-member-function-const): it moves bytes through the channel
 Result<std::size_t> Channel::read_some(std::span<char> buffer, std::chrono::milliseconds timeout) {
   auto const ready = posix::wait_for(static_cast<int>(handle), POLLIN, timeout);
   if (!ready.has_value()) {
@@ -229,6 +230,7 @@ Result<std::size_t> Channel::read_some(std::span<char> buffer, std::chrono::mill
   return std::unexpected{Error{.status = Status::disconnected, .message = "the channel was closed"}};
 }
 
+// NOLINTNEXTLINE(readability-make-member-function-const): it moves bytes through the channel
 Result<void> Channel::write_all(std::string_view data, std::chrono::milliseconds timeout) {
   while (!data.empty()) {
     ssize_t const count = ::send(static_cast<int>(handle), data.data(), data.size(), MSG_DONTWAIT | MSG_NOSIGNAL);

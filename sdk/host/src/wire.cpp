@@ -7,16 +7,16 @@
 
 namespace rfbench::host {
 
-bool Wire::send(char kind, std::string_view message, std::chrono::milliseconds timeout) {
-  if (message.size() > max_message_bytes) {
+bool Wire::send(char kind, std::string_view payload, std::chrono::milliseconds timeout) {
+  if (payload.size() > max_message_bytes) {
     return false;
   }
-  std::array<char, 5> head{};
-  auto const length = static_cast<std::uint32_t>(message.size());
+  std::array<char, header_bytes> head{};
+  auto const length = static_cast<std::uint32_t>(payload.size());
   std::memcpy(head.data(), &length, sizeof(length)); // both ends run on the same machine
   head[4] = kind;
   std::scoped_lock const lock{writing};
-  return channel.write_all({head.data(), head.size()}, timeout).has_value() && channel.write_all(message, timeout).has_value();
+  return channel.write_all({head.data(), head.size()}, timeout).has_value() && channel.write_all(payload, timeout).has_value();
 }
 
 std::expected<std::optional<Message>, std::string> Wire::receive(std::chrono::milliseconds timeout) {

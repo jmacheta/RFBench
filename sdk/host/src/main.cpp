@@ -4,12 +4,15 @@
 #include <chrono>
 #include <cstdio>
 #include <optional>
+#include <print>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
 
 #ifdef _WIN32
+#  include <crtdbg.h>
+#  include <stdlib.h>
 #  include <windows.h>
 #  include <tlhelp32.h>
 #endif
@@ -86,6 +89,7 @@ public:
 
   void send(json const &message) { std::ignore = wire.send_json(message); }
 
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): it borrows what outlives it
   host::Wire &wire;
 
 private:
@@ -133,6 +137,7 @@ public:
   void schema_changed() override { server.send({{"event", "schema_changed"}}); }
 
 private:
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): it borrows what outlives it
   Server &server;
 };
 
@@ -149,6 +154,7 @@ public:
   [[nodiscard]] std::filesystem::path data_directory() const override { return directory; }
 
 private:
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members): it borrows what outlives it
   Server &server;
   device::Level level;
   std::filesystem::path directory;
@@ -239,6 +245,7 @@ json device_call(device::Device &device, json const &request, Relay &relay) {
   throw Malformed{"an unknown call"};
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): one loop over the calls, in the order they arrive
 void serve(Server &server, std::filesystem::path const &module, std::string const &name) {
   std::shared_ptr<device::PluginLibrary> library;
   std::unique_ptr<ForwardedHost> forwarded;
@@ -312,15 +319,23 @@ void serve(Server &server, std::filesystem::path const &module, std::string cons
 
 } // namespace
 
+// NOLINTNEXTLINE(bugprone-exception-escape): std::println to stderr in the handler is all that can throw there
 int main(int argc, char **argv) {
+#ifdef _WIN32
+  // a crash in the plugin ends the process: no dialog may hold it open
+  SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+  _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+  _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+  _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+#endif
   if (argc != 4) {
-    std::fputs("rfb-plugin-host is started by rfb: <module> <name> <channel>\n", stderr);
+    std::println(stderr, "rfb-plugin-host is started by rfb: <module> <name> <channel>");
     return 2;
   }
   try {
     auto channel = transport::Channel::inherited(argv[3]);
     if (!channel.has_value()) {
-      std::fprintf(stderr, "rfb-plugin-host: %s\n", channel.error().message.c_str());
+      std::println(stderr, "rfb-plugin-host: {}", channel.error().message);
       return 2;
     }
     host::Wire wire{std::move(*channel)};
@@ -328,7 +343,7 @@ int main(int argc, char **argv) {
     serve(server, argv[1], argv[2]);
     return 0;
   } catch (std::exception const &e) {
-    std::fprintf(stderr, "rfb-plugin-host: %s\n", e.what());
+    std::println(stderr, "rfb-plugin-host: {}", e.what());
     return 1;
   }
 }

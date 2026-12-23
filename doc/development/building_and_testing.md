@@ -88,6 +88,7 @@ allocations of the whole process, the clients included. `dropped` counts the fra
 | `--mode latest\|all` | the clients' delivery mode | `latest` |
 | `--block <n>` | complex samples per IQ block | 16384 |
 | `--points <n>` | points of each of the large trace's two channels | 100000 |
+| `--host on` | run each case's device in a plugin host | off |
 | `--rate <values/s>` | pace the replay device, per channel; 0: as fast as possible | 0 |
 | `--device <address>` `--stream <id>` | one case on any device, e.g. `soapy:driver=lime`, instead of the three | — |
 | `--write <id>=<value>` | a setting of that device, repeatable | — |

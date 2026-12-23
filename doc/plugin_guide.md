@@ -68,9 +68,16 @@ pass `transport::replay(file)`.
 | `tcp_socket.hpp` | `TcpSocket::connect(host, port, timeout)` |
 | `scpi.hpp` | `Scpi` over a stream: `write`, `command`, `query`, `check_errors` (error queue or `*ESR?`), `poll` for completion, `read_reply`; a late reply to an abandoned query is discarded; its `is_aborted` callback ends a wait early, and a dialect with `abort_grace` first waits that long for the reply of the call it aborts and drops it (default 0); binary blocks (`#4...`) are not supported by `Scpi`; the FSH reads them from the stream directly (fsh.md §2d) |
 | `usb_serial.hpp` | `list_usb_serial_ports()` and `list_usb_devices()`, from sysfs on Linux and SetupAPI on Windows; discovery gets both in `DiscoveryContext` |
-| `process.hpp` | `ChildProcess`: start a helper program, stop it |
+| `process.hpp` | `ChildProcess`: start a helper program, stop it; `start_with_channel` gives it a private `Channel` back |
 | recording (in `stream.hpp`) | `record(stream, file)` wraps a stream and writes every exchange to JSONL; `replay(file)` returns a stream that plays it back |
 | tracing (in `stream.hpp`) | `traced(stream, sink)` wraps a stream and reports every write and every successful read to `sink`, one line each, for the log at `Level::trace` |
+
+## Running in a process of its own
+
+A plugin whose vendor library may hang, crash or allow one connection per process is built with
+`rfbench_add_plugin(<name> ... HOSTED)` and then runs in `rfb-plugin-host`
+([server internals](server.md#process-host)). Nothing in its code changes; `--plugin-host <name>=off` runs it in the
+server for a debugger.
 
 ## Rules
 

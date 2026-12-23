@@ -2,8 +2,10 @@
 // is left. Through the server's DeviceManager, over the sim module and a hostile test module.
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -34,8 +36,10 @@ using namespace std::chrono_literals;
 using nlohmann::json;
 using std::chrono::steady_clock;
 
+// NOLINTBEGIN(cert-err58-cpp): a test binary that cannot build a path has nothing to do
 std::filesystem::path const program{RFBENCH_UT_HOST_PROGRAM};
 std::filesystem::path const hostile_module{RFBENCH_UT_MODULE_HOSTILE};
+// NOLINTEND(cert-err58-cpp)
 
 // A DeviceManager over the sim and the hostile module, both hosted, and one client of it.
 class Server {
@@ -71,12 +75,12 @@ public:
 
   json call(std::string const &method, json params, std::chrono::milliseconds limit = 10s) {
     send(method, std::move(params));
-    auto const answer = next([this](json const &m) { return m.contains("id") && m["id"] == last_id; }, limit);
+    auto const answer = next([this](json const &message) { return message.contains("id") && message["id"] == last_id; }, limit);
     return answer.value_or(json{{"error", {{"code", "no answer"}}}});
   }
 
   std::optional<json> event(std::string const &name, std::string const &device, std::chrono::milliseconds limit = 10s) {
-    return next([&](json const &m) { return m.value("event", "") == name && m["params"].value("device", "") == device; }, limit);
+    return next([&](json const &message) { return message.value("event", "") == name && message["params"].value("device", "") == device; }, limit);
   }
 
   std::string open(std::string const &address) {
@@ -139,6 +143,8 @@ bool gone(pid_t pid, std::chrono::milliseconds limit) {
   return false;
 }
 
+// a macro, so that a failure names the line that asked
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #  define EXPECT_NO_CHILDREN() EXPECT_TRUE(children().empty()) << "a host process was left"
 #else
 #  define EXPECT_NO_CHILDREN()
@@ -149,9 +155,9 @@ class Listener final : public device::Host, public device::Sink {
 public:
   void log(device::Level level, std::string message) override { logs.push_back(std::to_string(static_cast<int>(level)) + " " + message); }
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
-  void report(double fraction, std::string_view note) override { reports.push_back(std::string{note} + " " + std::to_string(fraction)); }
+  void report(double fraction, std::string_view note) override { reports.push_back(std::format("{} {}", note, fraction)); }
   void busy_until(steady_clock::time_point end, std::string_view note) override {
-    busy.push_back(std::string{note});
+    busy.emplace_back(note);
     busy_left = end - steady_clock::now();
   }
   void not_busy() override { busy.emplace_back(""); }
@@ -269,8 +275,8 @@ TEST(Host, TwoHostsRunAtOnceAndDiscoveryListsAsInProcess) {
   auto const found = server.call("devices.discover", json::object());
   ASSERT_TRUE(found.contains("result")) << found;
   auto const &devices = found["result"]["devices"];
-  EXPECT_TRUE(std::ranges::any_of(devices, [](json const &d) { return d["address"] == "hostile:x" && d["serial"] == "H1"; })) << found;
-  EXPECT_TRUE(std::ranges::any_of(devices, [](json const &d) { return d["address"] == "sim:analyzer"; })) << found;
+  EXPECT_TRUE(std::ranges::any_of(devices, [](json const &entry) { return entry["address"] == "hostile:x" && entry["serial"] == "H1"; })) << found;
+  EXPECT_TRUE(std::ranges::any_of(devices, [](json const &entry) { return entry["address"] == "sim:analyzer"; })) << found;
   auto const first = server.open("sim:analyzer");
   auto const second = server.open("sim:vna");
   EXPECT_TRUE(server.streams(first, "spectrum"));
@@ -308,8 +314,8 @@ TEST(Host, AHungDiscoveryIsStoppedAndTheRoundAnswers) {
   auto const found = server.call("devices.discover", json::object(), 15s);
   ASSERT_TRUE(found.contains("result")) << found;
   auto const &devices = found["result"]["devices"];
-  EXPECT_TRUE(std::ranges::any_of(devices, [](json const &d) { return d["address"] == "sim:analyzer"; })) << found;
-  EXPECT_TRUE(std::ranges::none_of(devices, [](json const &d) { return d["address"] == "hostile:x"; })) << found;
+  EXPECT_TRUE(std::ranges::any_of(devices, [](json const &entry) { return entry["address"] == "sim:analyzer"; })) << found;
+  EXPECT_TRUE(std::ranges::none_of(devices, [](json const &entry) { return entry["address"] == "hostile:x"; })) << found;
   EXPECT_NO_CHILDREN();
 }
 
@@ -407,7 +413,7 @@ TEST(Host, AKilledServerTakesItsHostsWithIt) {
     }
     std::thread([&] { std::ignore = (*hung)->write({{"level", 1.0}}, listener); }).detach();
     std::this_thread::sleep_for(200ms);
-    ::raise(SIGKILL);
+    std::ignore = ::raise(SIGKILL);
   }
   ::close(ends[1]);
   std::vector<pid_t> hosts;
@@ -435,13 +441,13 @@ TEST(Host, AHostThatBreaksTheProtocolIsStopped) {
   auto const answer = script.string() + ".answer";
   auto const message = [](std::string const &payload) {
     auto const length = static_cast<std::uint32_t>(payload.size());
-    return std::string{reinterpret_cast<char const *>(&length), sizeof(length)} + "J" + payload;
+    return std::string{std::bit_cast<std::array<char, sizeof(length)>>(length).data(), sizeof(length)} + "J" + payload;
   };
   // an open answered with a length beyond the limit, with a result nested too deep, and with no JSON
   std::vector<std::string> const answers{std::string("\xff\xff\xff\xff") + "J",
                                          message(R"({"result":)" + std::string(40, '[') + std::string(40, ']') + "}"), message("no")};
   for (auto const &bytes : answers) {
-    std::ofstream{answer} << bytes;
+    std::ofstream{answer} << bytes; // NOLINT(cert-err33-c): a file not written fails the expectations below
     std::ofstream{script} << "#!/bin/sh\ncat '" << answer << "' >&3\nexec sleep 30\n";
     std::filesystem::permissions(script, std::filesystem::perms::owner_all);
     Listener listener;

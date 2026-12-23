@@ -35,11 +35,12 @@ public:
     if (auto const file = option("linger"); !file.empty()) {
       std::thread([file] {
         std::this_thread::sleep_for(std::chrono::milliseconds{300});
-        std::ofstream{file} << "done";
+        std::ofstream{file} << "done"; // NOLINT(cert-err33-c): the test sees whether the file is there
       }).detach();
     }
   }
 
+  // NOLINTBEGIN(clang-diagnostic-missing-designated-field-initializers): the other fields are their defaults
   Schema schema() override {
     Schema schema;
     schema.device_label = "Hostile";
@@ -52,6 +53,7 @@ public:
     schema.streams = {{.id = "trace", .label = "Trace", .channels = {"a"}}};
     return schema;
   }
+  // NOLINTEND(clang-diagnostic-missing-designated-field-initializers)
 
   using Device::read;
   Result<Values> read(std::span<const Id> /*ids*/, Progress &progress) override {
@@ -67,7 +69,7 @@ public:
 
   Result<WriteReport> write(Values const &changes, Progress & /*progress*/) override {
     if (option("hang") == "write") {
-      std::signal(SIGTERM, SIG_IGN); // as a vendor library may
+      std::ignore = std::signal(SIGTERM, SIG_IGN); // as a vendor library may
       hang();
     }
     WriteReport report;

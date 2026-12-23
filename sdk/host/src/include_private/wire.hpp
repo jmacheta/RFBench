@@ -21,6 +21,7 @@
 namespace rfbench::host {
 
 constexpr std::size_t max_message_bytes = 64U << 20U;
+constexpr std::size_t header_bytes = 5; // the length and the kind
 
 struct Message {
   bool is_frame = false;
@@ -44,7 +45,7 @@ public:
 private:
   transport::Channel channel;
   std::mutex writing;
-  std::array<char, 5> header{};
+  std::array<char, header_bytes> header{};
   std::string payload;
   std::size_t received = 0; // of the header, then of the payload
   bool in_payload = false;

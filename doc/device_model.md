@@ -202,6 +202,11 @@ in the state its measurement needed).
   `Error{Code::cancelled}` when it had not finished.
 - `Driver` methods are called from the server's worker threads. `open` calls of one driver run one at a time; `discover`
   may run while an `open` of the same driver runs.
+- A plugin may run in a process of its own ([server internals](server.md#process-host)); the rules above hold there too.
+  Its code does not know: `stop_requested()` reads what the server pushed to the host, `Host::log` lines written while no
+  call runs arrive with the next call, and after the `Device` is destroyed the process lives up to 2 s for the threads the
+  plugin left running.
+
 
 ### 4.2 read and write
 
@@ -784,7 +789,5 @@ Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view tex
   `std::shared_ptr<Frame const> Sink::take(Id const &stream)` (nullptr when none); `DeviceRunner::send(stream, frame)`
   returns `false` when its bounded queue is full; the runner keeps `acquire` running while input is queued. The protocol gets
   a binary frame from the controller to the server and a credit event.
-- **Process host.** `rfb-plugin-host` runs `Driver::discover` and `open` as well as the `Device` in its own process;
-  `stop_requested()` reads a flag the server pushes to the host.
 - **Recording of any device.** A `Device` decorator that records calls and `Sink` output with the codec of §11, and a replay
   `Device`, for plugins without a byte stream (SoapySDR, RSA).

@@ -68,8 +68,8 @@ public:
     return std::make_unique<Process>(name, std::move(*spawned));
   }
 
-  Process(std::string const &name, transport::Spawned spawned)
-      : name(name), child(std::move(spawned.process)), wire(std::in_place, std::move(spawned.channel)) {}
+  Process(std::string name, transport::Spawned spawned)
+      : name(std::move(name)), child(std::move(spawned.process)), wire(std::in_place, std::move(spawned.channel)) {}
 
   Process(Process const &) = delete;
   Process &operator=(Process const &) = delete;
@@ -100,7 +100,7 @@ public:
     }
     auto close_deadline = no_limit;
     while (true) {
-      auto const message = wire->receive(poll_step);
+      auto const message = wire->receive(poll_step); // NOLINT(bugprone-unchecked-optional-access): end() alone resets it, and returns
       if (!message.has_value()) {
         return std::unexpected(end("ended unexpectedly"));
       }
@@ -115,7 +115,7 @@ public:
       }
       if (auto const now = progress.stop_requested(); now != stop) {
         stop = now;
-        std::ignore = wire->send_json({{"stop", static_cast<int>(stop)}}, send_patience);
+        std::ignore = wire->send_json({{"stop", static_cast<int>(stop)}}, send_patience); // NOLINT(bugprone-unchecked-optional-access): as above
       }
       if (stop == device::StopReason::close && close_deadline == no_limit) {
         close_deadline = steady_clock::now() + stop_grace;
@@ -131,7 +131,7 @@ public:
 private:
   // nullopt: the message was an event.
   std::optional<device::Result<json>> take(Message const &message, device::Progress &progress, device::Sink *sink,
-                                           device::Host *host) {
+                                           device::Host *host) const {
     if (message.is_frame) {
       auto decoded = value_or_throw(device::decode_frame(message.payload));
       if (sink != nullptr) {

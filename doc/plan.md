@@ -115,18 +115,13 @@ The spectrum from IQ frames computed in layer 2; the soapy plugin delivers the I
 plugin-side. The step also delivers the IQ and sample-rate tags: the IQ stream's center frequency and sample rate, and
 the SDR receiver controls, carry no tags until then.
 
-### P10b — Process host
-
-`rfb-plugin-host` loads one plugin module in a process of its own per device, runs its discovery, open and device there,
-and speaks the protocol to the server; used for vendor libraries (Tektronix RSA) that may hang or allow one connection
-per process. Plugin code does not change; the `rsa` plugin moves into it unchanged.
-
 ### Final — formatting and lint
 
 clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint job. It runs after every other step.
 
 ## Open gaps
 
+- The `rsa` plugin in its plugin host is unverified on the instrument.
 - The Windows build is tested under Wine only. On a Windows machine with instruments: the serial port and the USB lists
   (COM names, VID, PID, serial number and product from SetupAPI), the LibreVNA through WinUSB, the RSA with `RSA_API.dll`,
   and the console control events.
