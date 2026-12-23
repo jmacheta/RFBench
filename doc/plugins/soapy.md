@@ -102,6 +102,8 @@ off, `close` and the destructor try again, and a success clears the fault. A kil
 
 **Switch-on** order: the TX sample rate (the receiver's), the TX LO, antenna and bandwidth, every gain element written and
 read back, then `setupStream` with `skipCal=true` and `activateStream`. The gains are the lowest at every open.
+The TX LO is read back after every write of it; more than 1 kHz off the request (the synthesizer steps of the AD9363 and
+the LMS7002M are below 30 Hz) stops the switch-on, or switches a running output off.
 
 The unit tests (`ASoapyMakesNoTransmitCall` for the lime fake, `ASoapyPlutoMakesNoTransmitCall` for the plutosdr fake,
 §6e) assert that with the output never switched on the fake saw no transmit call (on the plutosdr, only the switch-off at

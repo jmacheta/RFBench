@@ -37,6 +37,9 @@ constexpr long soapysdr_underflow = -7;
 constexpr auto underrun_slack = std::chrono::milliseconds(10);
 // A gain read back this far above the request stops the switch-on: the device's own rounding stays below it.
 constexpr double gain_tolerance_db = 1.0;
+// A TX LO read back this far from the request is refused: above the synthesizer steps of the AD9363 (a few Hz) and the
+// LMS7002M (under 30 Hz).
+constexpr double lo_tolerance_hz = 1e3;
 
 // The widest modulating rate, deviation and tone spacing a write takes, and the lowest digital level.
 constexpr double modulation_limit_hz = 1e7;
@@ -513,8 +516,20 @@ Result<void> Generator::set_rate(double sample_rate) {
   return {};
 }
 
+// Writes the LO and reads it back; a driver that drops the write would transmit elsewhere.
 Result<void> Generator::set_lo() {
-  return sdr.set_frequency(soapysdr_tx, tx_channel, lo_hz());
+  double const wanted = lo_hz();
+  if (auto const set = sdr.set_frequency(soapysdr_tx, tx_channel, wanted); !set.has_value()) {
+    return set;
+  }
+  double const back = sdr.get_frequency(soapysdr_tx, tx_channel);
+  if (!(std::abs(back - wanted) <= lo_tolerance_hz)) {
+    return std::unexpected{Error{.code = Code::device_error,
+                                 .message = "soapy: the TX LO reads " + std::to_string(back) + " Hz after " +
+                                            std::to_string(wanted) + " Hz was set",
+                                 .id = ""}};
+  }
+  return {};
 }
 
 // Writes one gain element and reads it back; a device that answers more than was asked is not switched on.

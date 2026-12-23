@@ -122,6 +122,7 @@ struct Fake {
   // returns this code while it is not 0; one write waits this long before it takes its samples.
   std::set<std::string> fail_tx;
   double tx_gain_surplus = 0;
+  bool tx_drop_frequency = false; // set_frequency answers ok and keeps the old LO
   long tx_write_result = 0;
   std::chrono::microseconds tx_stall_once{0};
   // What the TX stream did
@@ -224,6 +225,7 @@ struct Fake {
     tx_antenna = "BAND1";
     tx_gains = {{"PAD", 30}, {"IAMP", 0}};
     fail_tx.clear();
+    tx_drop_frequency = false;
     tx_gain_surplus = 0;
     tx_write_result = 0;
     tx_stall_once = std::chrono::microseconds{0};
@@ -573,7 +575,9 @@ public:
     if (direction == s::soapysdr_tx) {
       auto const done = fake().tx_call("set_frequency");
       if (done.has_value()) {
-        fake().tx_frequency = frequency_hz;
+        if (!fake().tx_drop_frequency) {
+          fake().tx_frequency = frequency_hz;
+        }
       }
       return done;
     }

@@ -2745,6 +2745,17 @@ TEST_F(Generator, ASoapyTheTransmitThreadSaysThatItsOffFailedAndTheCloseTriesAga
   expect_off_on_the_device();
 }
 
+TEST_F(Generator, ASoapyRefusesAnLoThatReadsBackElsewhere) {
+  open_pluto();
+  (void)written({{Id{"generator.frequency"}, Value{433e6}}});
+  fake::fake().tx_drop_frequency = true;
+  auto const refused = output(true);
+  EXPECT_EQ(refused.outcome, Outcome::rejected);
+  EXPECT_NE(refused.message.find("TX LO reads"), std::string::npos) << refused.message;
+  EXPECT_FALSE(output_is_on());
+  EXPECT_EQ(std::ranges::count(fake::fake().tx_writes(), std::string{"setup_stream"}), 0);
+}
+
 TEST_F(Generator, ASoapyADeadTransmitStreamSwitchesTheOutputOffByItself) {
   for (long const code : {-2L, -1L}) { // a stream error at once, a stream that takes nothing after its time limit
     SCOPED_TRACE(code);
