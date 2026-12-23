@@ -6,6 +6,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -225,7 +226,10 @@ void HttpServer::Impl::send_messages(WsClient &client) {
 device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string const &bind, std::uint16_t port,
                                              std::filesystem::path const &webui, std::chrono::milliseconds ping) {
   std::string const listening = bind + ":" + std::to_string(port);
-  std::string const root = webui.string();
+  // Windows: civetweb answers 404 for every file below a short (8.3) path, so it gets the full one.
+  std::error_code unresolved;
+  auto const full = std::filesystem::weakly_canonical(webui, unresolved);
+  std::string const root = (unresolved ? webui : full).string();
   std::string const ping_ms = std::to_string(ping.count());
   // tcp_nodelay: without it a small request or answer waits up to the peer's delayed ACK (~40 ms measured), which
   // would put every command behind frames on the wire.
