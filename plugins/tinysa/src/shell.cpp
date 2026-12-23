@@ -57,6 +57,7 @@ std::optional<double> parse_number(std::string_view text) {
 
 } // namespace
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the text read and the line looked for in it, as find takes them
 std::optional<std::string_view> after_echo(std::string_view reply, std::string_view command) {
   while (!reply.empty()) {
     const auto end = reply.find('\n');
