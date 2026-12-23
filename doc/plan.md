@@ -55,10 +55,6 @@ Drag panels to rearrange, tab groups in the tile workspace. Only when asked for.
 
 Compare with the FSH's own transducer on the bench. Needs the FSH.
 
-### Q9j — Port extension and de-embedding
-
-Port extension, de-embedding/embedding with Touchstone, auto extension.
-
 ### Q9k — Phase noise, SEM and spurious
 
 Phase noise, FM deviation, frequency estimate from IQ, SEM and spurious search with a mask table. Depends on Q10; it

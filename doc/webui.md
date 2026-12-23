@@ -296,7 +296,15 @@ Nothing is device-specific: it works on every trace stream.
   the frame's x unit, the y, and a remove button; **+ Add point** adds a row), **Export JSON** and **Export CSV** buttons
   (`measure.limit.export`, the file downloads), and the section's **Stop on fail** switch (`stop_on_fail` of
   `measure.set`: a failing frame stops the device's run; the verdicts live on the plot's badge and the readout
-  corner). Below it, on streams that are no S-parameter stream, the **Transducers** section
+  corner). Below it, on S-parameter streams, the **De-embedding** section
+  (doc/measurement.md#port-extension-and-fixtures): the **Port extension** switch; per port the delay, loss, the
+  frequency of that loss and the DC loss, a length in m with a velocity factor as another way to enter the delay, and
+  **Auto port n (open or short)**, which fits the port from the current sweep, sets the values, switches the extension
+  on and shows the delay up to which the fit is unambiguous (`measure.extension.auto`); per port the fixtures — an apply
+  switch, **↑** (apply earlier), a trash, the action (De-embed, Embed) and the file port that **Faces VNA** — and
+  **Import .s2p to port n…** (`measure.fixture.import`, the file's name names the fixture). Its warnings show under the
+  lists and in the provenance line. Settings are kept as the other layer 2 settings are. On streams that are no
+  S-parameter stream, the **Transducers** section
   (doc/measurement.md#transducers): **+ Add factor** (a 0 dB loss across the window), **Import…** (a JSON or CSV file,
   `measure.transducer.import`), and one collapsible section per factor — its name, kind and point count, an apply
   switch and a trash — and inside: the name, the kind, a point table (frequency in an SI text field, factor in dB),
@@ -460,7 +468,8 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   an S-parameter tile — writes the frame's raw complex data as layer 2 delivered it, not the display format, as
   Touchstone 1.1: the browser holds the frame after smoothing, a time gate, memory math and averaging may have
   changed it, so behind the `!` comment naming the device and the time, `!` lines name the processing that is active —
-  `! smoothing <n> %`, `! time gate <start>..<stop> s`, `! memory math <slot>`, `! averaging <n>` — then the option
+  `! port extension <ports>`, `! fixtures <list>` (both from the frame's provenance, so only when they went into the
+  data), `! smoothing <n> %`, `! time gate <start>..<stop> s`, `! memory math <slot>`, `! averaging <n>` — then the option
   line `# Hz S RI R 50`, one line per frequency with the re and im of every parameter. The file is `.s2p` in the
   spec's column order S11 S21 S12 S22 when the frame holds all four S-parameters, `.s1p` with the one reflection
   channel when the frame holds one on a Hz x axis (a one-port file holds one column; the transmissions of such a
@@ -733,6 +742,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   added factor is named in the provenance line, a table covering part of the window warns, and an imported antenna factor
   turns the axis into dBµV/m, with `transducers-light.png` and `transducers-dark.png` of the plot, and edited factors
   move the axis while a leading gap leaves Autoscale a finite range;
+  `deembed.spec.ts`, on its own server (port 19170, `sim:vna`) — an imported fixture warns until all four S-parameters
+  are measured, and the Touchstone export names it and the port extension;
   `vna-formats.spec.ts`, on its own server (port 18980, `sim:vna`) — smoothing flattens the drawn log magnitude, a phase
   limit line shows its `FAIL` and its `PASS` badge, a ripple band shows its bracket (`data-bands`) and the `ripple`
   badge's result and loses the bracket in another format, the marker reads its impedance in the Smith chart's corner,

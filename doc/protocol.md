@@ -47,7 +47,7 @@ call was not carried out; a write entry the device refused is not an error but a
 | `calibration.clear` | `{"device"}` | `{}`; the VNA's frames are raw again |
 | `calibration.save` | `{"device"}` | `{"file": "<base64>"}`; also kept by the server for the VNA's serial |
 | `calibration.load` | `{"device", "file": "<base64>", "force": bool}` (`file` and `force` optional) | `{"calibration": "<label>"}` |
-| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "measurement", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail", "transducers": [...]}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
+| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "measurement", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail", "transducers": [...], "port_extension", "fixtures": [...]}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream, of every trace |
 | `measure.store` | `{"device", "stream", "slot", "trace"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
 | `measure.clear` | `{"device", "stream", "slot"}` | `{}`; empties the slot |
@@ -58,6 +58,8 @@ call was not carried out; a write entry the device refused is not an error but a
 | `measure.ripple.import` | `{"device", "stream", "file": "<base64>"}` | `{"ripple": [...]}`; parses the file — JSON (one table object or an array of them) or CSV, sniffed by the first non-blank byte (`{` or `[` is JSON, any other CSV) — merges its tables into the client's settings of the stream (a table whose id is held replaces it, the rest append), checks them and answers with the effective list ([Ripple files](#ripple-files)) |
 | `measure.ripple.export` | `{"device", "stream", "id", "format"}` | `{"file": "<base64>"}`; the table `id` as JSON (its `measure.set` ripple object) or CSV (`format`, `json` the default, or `csv`) ([Ripple files](#ripple-files)) |
 | `measure.transducer.import` | `{"device", "stream", "file": "<base64>"}` | `{"transducers": [...]}`; parses the file (JSON or CSV), merges its factors into the client's chain of the stream by name, checks it and answers with the effective chain ([Transducer files](#transducer-files)) |
+| `measure.fixture.import` | `{"device", "stream", "port", "name", "file": "<base64>"}` | `{"fixtures": [...]}`; parses a Touchstone two-port file into a fixture of port 1 or 2, checks the list and answers with the effective one ([Fixture files](#fixture-files)) |
+| `measure.extension.auto` | `{"device", "stream", "port"}` | `{"delay", "loss", "loss_hz", "dc_loss", "max_delay"}`: the [auto extension](measurement.md#port-extension-and-fixtures) of the port from the device's last frame; `max_delay` is the alias-free limit of the delay in s. It changes nothing |
 | `measure.transducer.export` | `{"device", "stream", "name", "format"}` | `{"file": "<base64>"}`; the factor `name` as JSON (its `measure.set` object) or CSV (`format`, `json` the default, or `csv`) |
 
 A device id is `<plugin>_<serial>`: the plugin's name and the serial of the device's `devices.discover` entry, with
@@ -116,6 +118,7 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `measure.limit.import`, `measure.limit.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and line refusals ([Limit files](#limit-files)); the export also refuses `id is not a string`, `the stream has no limit line <id>` and `format is not json or csv` |
 | `measure.ripple.import`, `measure.ripple.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and table refusals ([Ripple files](#ripple-files)); the export also refuses `id is not a string`, `the stream has no ripple table <id>` and `format is not json or csv` |
 | `measure.transducer.import`, `measure.transducer.export` | `bad_request` when `stream` names no trace stream of the device; `transducers do not apply to an S-parameter stream`; the file, size and factor refusals ([Transducer files](#transducer-files)); the export also refuses `the stream has no transducer <name>` and `format is not json or csv` |
+| `measure.fixture.import`, `measure.extension.auto` | `bad_request` when `stream` names no trace stream of the device; `port extension and fixtures apply only to an S-parameter stream`; `port is not 1 or 2`; the import also refuses `name is not a non-empty string`, `the file is too large`, a parser's `line <n>: …` and a list that breaks a rule; the auto extension `no frame yet` and the fit's reason |
 
 ### Events
 
@@ -238,7 +241,8 @@ The server computes markers and trace processing per client ([measurement](measu
 a device may call these methods; the settings belong to the calling client and the device's trace stream, and are dropped
 when the client unwatches the device or disconnects. A frame layer 2 does not use is sent as the device's frame,
 without a `measure` header — unless the client has a transducer chain: then it is sent corrected, with a `measure` header
-of empty `traces` and `markers` and the `transducers` entry. An
+of empty `traces` and `markers` and the `transducers` entry; with a port extension or fixtures on, likewise, with the
+`deembed` entry. An
 S-parameter stream is another exception: it is processed with the default settings, so its frames carry a `measure`
 header even for a client that set nothing ([measurement](measurement.md#group-delay)).
 
@@ -268,6 +272,8 @@ dropped. All `measure.*` methods apply to it as to a device's trace stream.
 | `ripple` | array, default empty: the stream's [ripple tables](measurement.md#ripple-limits), up to 8; each `{"id", "name", "trace_no", "format", "bands"}`: `id` a non-empty string, unique in the list; `name` the display name (optional); `trace_no` (integer 1–6, default 1); `format` one of `logmag` (the default), `phase`, `delay`, `swr`, `mag`, `re`, `im` or `unwrap`; `bands` 1–64 `{"f1", "f2", "max"}` numbers, `f1 < f2` and all finite, the band's edges in the frame's x unit and `max` the ripple limit in the format's unit, at least 0 |
 | `stop_on_fail` | boolean, default false: a failing frame stops the device's continuous run — the server writes the parameter tagged `spectrum.continuous` to `false`, the way the Stop button does, when the schema carries it, it is writable and its value is true ([measurement](measurement.md#limit-lines)) |
 | `transducers` | array, default empty: the stream's [transducer chain](measurement.md#transducers), up to 8; each `{"name", "enabled", "kind", "points"}`: `name` a non-empty string, unique in the list; `enabled` a boolean, default true; `kind` `loss`, `gain` or `antenna` (at most one enabled); `points` 2–1024 `[Hz, dB]` pairs, the frequencies ascending above 0. Refused on an S-parameter stream |
+| `port_extension` | object, default off: `{"on", "ports": [port 1, port 2]}`, each port `{"delay", "loss", "loss_hz", "dc_loss"}` — s, dB, Hz above 0 (default 1e9), dB; every number default 0 but `loss_hz`; other fields are ignored ([measurement](measurement.md#port-extension-and-fixtures)). `on` only on an S-parameter stream |
+| `fixtures` | array, default empty: the stream's [fixtures](measurement.md#port-extension-and-fixtures), up to 8, each port's in the order they apply; each `{"name", "port", "mode", "vna_side", "enabled", "points"}`: `name` non-empty, unique per port; `port` 1 or 2; `mode` `deembed` (default) or `embed`; `vna_side` 1 (default) or 2, the file port that faces the VNA; `enabled` default true; `points` 2–1024 rows `[Hz, re S11, im S11, re S21, im S21, re S12, im S12, re S22, im S22]`, ascending from 0 Hz. Only on an S-parameter stream |
 | `spectrum` | object, only for a computed spectrum stream, absent or `null`: the defaults; `{"rbw", "window", "detector"}`, every field optional: `rbw` a number of at least 0, the noise bandwidth of a bin in Hz, 0 (default) automatic (4096 points over the sample rate), met as closely as an FFT size of 64–65536 points allows; `window` `rectangle`, `hann`, `blackman_harris` (default) or `flat_top`; `detector` `average` (default) or `peak`. Refused: `spectrum is not an object`, `spectrum.rbw is not a number of at least 0`, `spectrum.window is not rectangle, hann, blackman_harris or flat_top`, `spectrum.detector is not average or peak`, `spectrum applies only to a computed spectrum stream` |
 | `memory_math` | a slot name `MEM1`–`MEM4`, or absent/`null` for none — any other value is refused with `bad_request`: the trace math ([measurement](measurement.md#trace-math)) — data − memory in dB on real channels, data / memory on complex ones — replacing the displayed live trace |
 
@@ -279,6 +285,15 @@ refusals read `transducers is not an array`, `a transducer must be an object wit
 `transducer X: a factor holds 2-1024 points`, `transducer X: the points are not ascending frequencies above 0 with a
 number each`, `a transducer name is empty or used twice`, `more than 8 transducer factors`, `more than one antenna factor
 is enabled` and `transducers do not apply to an S-parameter stream` (X the factor's name).
+
+While the port extension or a fixture is on, the `measure` header of an S-parameter frame carries `deembed`:
+`{"warnings": [...]}`, why points have no value or the fixtures do not apply; the frame's provenance names what
+applied (`port_extension`, `fixtures`). The refusals read `port_extension is not {on, ports: [port 1, port 2]} with
+numbers`, `port_extension: delay, loss and dc_loss are numbers and loss_hz is above 0`, `fixtures is not an array`,
+`a fixture must be an object with the fixture fields`, `fixture X: points are not [Hz, 8 numbers] rows`,
+`fixture X: a fixture holds 2-1024 points`, `fixture X: the points are not ascending frequencies from 0 with numbers`,
+`a fixture name is empty or used twice on a port`, `a fixture's port and vna_side are 1 or 2`, `more than 8 fixtures`
+and `port extension and fixtures apply only to an S-parameter stream`.
 
 A marker's `id` is a non-empty string, unique in the list; `kind` is `x`, `peak`, `min`, `next_peak`, `peak_left`,
 `peak_right`, `ndb` or `noise`; `channel` (a channel of the stream; absent, the marker sits on trace `trace_no`'s
@@ -356,7 +371,7 @@ names is refused with `trace_mode is not clear_write, average, max_hold or min_h
 2–10000 with `average_count is not within 2-10000`; a `traces` entry's `count` is checked whatever its mode. A change of
 a trace's mode, source or count restarts that trace's average or hold; a switch to `view` freezes its last result
 instead. Settings whose traces are all `clear_write` or `blank` and carry no math, without markers, without limit lines,
-without ripple tables, without a transducer factor, without a measurement, without `memory_math`, with a smoothing of 0, a time domain of `off` and the default
+without ripple tables, without a transducer factor, with the port extension off and no fixture, without a measurement, without `memory_math`, with a smoothing of 0, a time domain of `off` and the default
 delay aperture, end the processing: the client receives the
 device's frames again. The kinds and fields are additive: a settings object saved with fewer fields still loads, each
 field it lacks reading as its default — one with only the marker kinds `x`, `peak`, `next_peak` and `ndb` loads, one
@@ -413,6 +428,13 @@ one factor: a first row `# kind=<loss|gain|antenna> name=<name>` (the name takes
 name the stream holds replaces it. The import refuses a malformed file with `the file is not JSON`,
 `the CSV needs a header row`, `the CSV header's kind is not loss, gain or antenna` or `the CSV row is not f,db`, and a
 chain that breaks a rule with that rule's refusal.
+
+### Fixture files
+
+`measure.fixture.import` carries a Touchstone 1.1 `.s2p` file ([measurement](measurement.md#port-extension-and-fixtures)),
+base64-encoded in `file`, under the 65536-byte cap of the limit files; `name` names the fixture and `port` its VNA port.
+A file under a name the port holds replaces that fixture's points and keeps its `mode`, `vna_side` and `enabled`;
+another appends a `deembed` entry with `vna_side` 1. There is no export: the client holds the points.
 
 ### Memory slots
 
