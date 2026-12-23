@@ -53,7 +53,7 @@ interface DoneEvent {
   operation: string;
   result?: Record<string, JsonValue>;
   error?: { code: string; message: string; target?: string };
-  // A calibration that succeeded but could not put the devices back.
+  // A calibration that could not put the devices back, whatever its outcome.
   restore_problem?: string;
 }
 
@@ -437,7 +437,8 @@ export class DeviceSession {
   private onDone(event: DoneEvent): void {
     this.finished.add(event.operation);
     const held = this.running[event.operation];
-    const text = event.error !== undefined ? (event.error.message === "" ? event.error.code : event.error.message) : formatResult(event.result ?? {});
+    const outcome = event.error !== undefined ? (event.error.message === "" ? event.error.code : event.error.message) : formatResult(event.result ?? {});
+    const text = event.restore_problem === undefined ? outcome : `${outcome}; the devices were not put back: ${event.restore_problem}`;
     if (held === undefined) {
       if (this.starting === 0) {
         return; // another device's operation: every session hears every done event

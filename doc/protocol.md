@@ -73,7 +73,11 @@ A client id (`c1`, `c2`, ...) is assigned when the WebSocket connection is accep
 in `device.control` events.
 
 A client silent for 5 s gets a WebSocket ping, and one that answers none of six (about 35 s) is disconnected, which
-releases what it controls. Browsers and most libraries answer pings by themselves.
+releases what it controls. Browsers and most libraries answer pings by themselves. A send that makes no progress for
+10 s ends the connection too, as the pings of a client that stopped reading wait behind it: during a stream that fills
+the connection, its control is free after about 27 s (26.6 s measured over localhost). A stream so slow that it fills
+the send buffers only shortly before the sixth ping can add up to 20 s to the 35 s. A client that reads slowly stays
+connected while it takes some data every 10 s.
 
 - Opening does not take control and does not watch. A device stays open until `device.close` by its controller, a
   `disconnected` error, or server exit; a device without a controller may be closed by any client.
@@ -127,7 +131,7 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `device.log` | `{"device", "level", "message"}` — levels `debug` and above; `trace` stays in the server log |
 | `operation.progress` | `{"operation", "fraction" (null when unknown), "note"}` |
 | `device.progress` | `{"device", "fraction" (null when unknown), "note"}` — sweep progress reported by `acquire` |
-| `operation.done` | `{"operation", "result": {id: value}}` or `{"operation", "error": {...}}`; a calibration's may carry `restore_problem` ([Calibration](#calibration)) |
+| `operation.done` | `{"operation", "result": {id: value}}` or `{"operation", "error": {...}}`; a calibration's may carry `restore_problem` beside either ([Calibration](#calibration)) |
 
 ## Calibration
 
@@ -164,8 +168,8 @@ and the VNA has its settings back (of a device that was lost, nothing), and then
   not sweeping over frequency); `device_error` (an incomplete sweep, a missing coefficient, a port that does not see its
   standards, no solution); or the error of a device call.
 
-A module or VNA that does not take a restoring write, or takes it changed, is not back as it was. A `result` then has
-beside it `"restore_problem": "<what was not taken>"`; an `error` has the same text appended to its `message`.
+A module or VNA that does not take a restoring write, or takes it changed, is not back as it was. The `operation.done`
+then has `"restore_problem": "<what was not taken>"` beside its `result` or `error`.
 
 **The active calibration** belongs to the VNA, for every client, until `calibration.clear`, a new run or load, or the
 device's close. The server corrects the S-parameter frames before layer 2, and the VNA's parameter tagged

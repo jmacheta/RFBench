@@ -28,6 +28,10 @@
 - The device processes one command at a time and reads nothing while a command runs.
 - `scan` prints levels of −100 dBm as `-:.000000e+01`; `scanraw`, which the plugin reads (§2b), gives −100 dBm as the uint16 2368.
 - The plugin waits at most 2 s for the prompt after a command (sweeps excepted, §2b).
+- A reply belongs to the command whose echo it carries. A reply without the echo of the command just sent is the late
+  reply of an earlier one: the plugin skips it and reads on until the command's own time limit, also while it reads a
+  scan. The echo of a discarded trigger scan and its `{}` flush may stand ahead of the command's echo (§2b). Two sends of
+  the same command are not told apart.
 - Known replies (bench unit; between the echo and `ch> `): `version` → `tinySA4_v1.4-200-g26fc821` (the
   2026-12-10 build answers `tinySA4_v1.4-347-gb87432b`, §1) / `HW Version:V0.5.4
   max2871`; `info` → `tinySA ULTRA+ ZS407` then copyright and version lines; `rbw` → `usage: rbw 0.2..850|auto` / `30kHz`

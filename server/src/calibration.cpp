@@ -900,14 +900,11 @@ void DeviceManager::Impl::Sequence::operator()() {
   nlohmann::json done{{"operation", run->operation}};
   if (result) {
     done["result"] = std::move(*result);
-    if (!problem.empty()) {
-      done["restore_problem"] = problem;
-    }
   } else {
-    if (!problem.empty()) {
-      result.error().message += "; restoring the devices failed: " + problem;
-    }
     done["error"] = device::to_json(result.error());
+  }
+  if (!problem.empty()) {
+    done["restore_problem"] = problem;
   }
   logging::server_log(result ? device::Level::info : device::Level::warning,
                       "calibration " + run->operation + ": " + (result ? "done" : result.error().message));

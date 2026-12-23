@@ -226,5 +226,9 @@ describe("SessionPool", () => {
     expect(session.calibrating).toBe(false);
     expect(session.calibration?.done?.error?.code).toBe("cancelled");
     expect(session.operationStatus).toEqual({ label: "Calibration", text: "cancelled", error: true });
+    await session.startCalibration("e1", {});
+    const running = session.calibration!.operation!;
+    emit("operation.done", { operation: running, error: { code: "cancelled", message: "" }, restore_problem: "no answer" });
+    expect(session.operationStatus?.text).toBe("cancelled; the devices were not put back: no answer");
   });
 });

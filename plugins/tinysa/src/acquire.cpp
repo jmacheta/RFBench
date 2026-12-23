@@ -110,6 +110,9 @@ Result<bool> TinySaDevice::read_scan(Progress &progress, bool for_command) {
       continue;
     }
     std::string_view chunk = *got;
+    if (!after_echo(chunk, scan.command).has_value()) {
+      continue; // the late reply of an earlier command, ahead of the scan's
+    }
     if (chunk.ends_with(prompt)) {
       chunk.remove_suffix(prompt.size());
     }
@@ -181,8 +184,8 @@ Result<void> TinySaDevice::start_scan(Progress &progress) {
     set_busy(progress, scan.scan_start + seconds_duration(estimate));
   }
   // Only the three-argument form: every other option starts an endless binary stream, never sent.
-  const auto command = "scanraw " + format_hz(scan.start_hz) + " " + format_hz(scan.stop_hz) + " " + std::to_string(scan.points);
-  auto const written = stream->write(command + "\r");
+  scan.command = "scanraw " + format_hz(scan.start_hz) + " " + format_hz(scan.stop_hz) + " " + std::to_string(scan.points);
+  auto const written = stream->write(scan.command + "\r");
   if (!written.has_value()) {
     scan = Scan{};
     return std::unexpected(to_device_error(written.error()));

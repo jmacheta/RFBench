@@ -57,6 +57,22 @@ std::optional<double> parse_number(std::string_view text) {
 
 } // namespace
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the text read and the line looked for in it, as find takes them
+std::optional<std::string_view> after_echo(std::string_view reply, std::string_view command) {
+  while (!reply.empty()) {
+    const auto end = reply.find('\n');
+    auto line = trim(reply.substr(0, end));
+    reply = end == std::string_view::npos ? std::string_view{} : reply.substr(end + 1);
+    if (line.starts_with("{}")) {
+      line = trim(line.substr(2));
+    }
+    if (line == command) {
+      return reply;
+    }
+  }
+  return std::nullopt;
+}
+
 // A number with an optional unit: `30kHz`, `4248 mV`, `1500 ms`; hz-, s-family and mV come back in SI units.
 std::optional<double> parse_with_unit(std::string_view text) {
   text = trim(text);
@@ -156,7 +172,7 @@ std::string format_plain(double value) {
   return text;
 }
 
-Result<std::string> TinySaDevice::read_prompt(Progress &progress, std::chrono::milliseconds timeout) {
+Result<std::string> TinySaDevice::read_reply(std::string_view command, Progress &progress, std::chrono::milliseconds timeout) {
   auto const deadline = std::chrono::steady_clock::now() + timeout;
   for (;;) {
     if (auto const stop = progress.stop_requested(); stop == StopReason::close || stop == StopReason::cancel) {
@@ -168,7 +184,14 @@ Result<std::string> TinySaDevice::read_prompt(Progress &progress, std::chrono::m
     }
     auto const got = stream->read_until(prompt, slice);
     if (got.has_value()) {
-      return std::string{*got}; // the raw reply: echo, output lines, prompt
+      std::string_view reply = *got;
+      if (reply.ends_with(prompt)) {
+        reply.remove_suffix(prompt.size());
+      }
+      if (auto const output = after_echo(reply, command); output.has_value()) {
+        return std::string{*output};
+      }
+      continue; // the late reply of an earlier command: it answers nothing now
     }
     if (got.error().status == transport::Status::timeout) {
       continue; // the bytes read so far stay in the stream
@@ -186,17 +209,11 @@ Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progre
   // reply carries the flushed `{}`.
   auto const timeout = slow_reply ? first_reply_timeout : command_timeout;
   slow_reply = false;
-  auto const raw = read_prompt(progress, timeout);
-  if (!raw.has_value()) {
-    return std::unexpected(raw.error());
+  auto const output = read_reply(command, progress, timeout);
+  if (!output.has_value()) {
+    return std::unexpected(output.error());
   }
-  std::string_view body = *raw;
-  if (body.ends_with(prompt)) {
-    body.remove_suffix(prompt.size());
-  }
-  const auto echo_end = body.find('\n'); // the device echoes the command line first
-  body = echo_end == std::string_view::npos ? std::string_view{} : body.substr(echo_end + 1);
-  body = trim(body);
+  std::string_view body = trim(*output);
   // A scan the previous session left waiting flushes its empty `{}` block onto the first reply it rides, ahead of that
   // reply's value; the flush is stale and never part of a value, so it is stripped here.
   if (body.starts_with("{}")) {

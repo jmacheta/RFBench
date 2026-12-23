@@ -244,6 +244,13 @@ public:
   }
   transport::Result<std::string> read_until(std::string_view delimiter, std::chrono::milliseconds timeout) override {
     if (pending.has_value()) {
+      // an answer holding the delimiter is several replies, each read on its own
+      auto const end = pending->find(delimiter);
+      if (end != std::string::npos) {
+        std::string out = pending->substr(0, end + delimiter.size());
+        pending->erase(0, end + delimiter.size());
+        return out;
+      }
       std::string out = *pending + std::string{delimiter};
       pending.reset();
       return out;
@@ -675,6 +682,31 @@ TEST(TinySa, ATinySaLostSwitchOnWhoseOffFailsReadsOn) {
   ASSERT_TRUE(read.has_value());
   ASSERT_EQ(read->size(), 1U);
   EXPECT_TRUE(std::get<bool>(read->front().second));
+}
+
+// The reply to `output on` that comes after its time limit is the next thing read: it confirms no switch-off.
+TEST(TinySa, ATinySaLateReplyToSwitchOnDoesNotConfirmTheSwitchOff) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["mode low output"] = "mode low output\r\n";
+  session.stream->answers["output off"] = "output on\r\n"; // the late reply, and none to the off itself
+  ASSERT_TRUE(session.device->write({{Id{"mode"}, Value{std::string{"generator"}}}}, session.progress).has_value());
+  ASSERT_FALSE(session.device->write({{Id{"generator.output"}, Value{true}}}, session.progress).has_value());
+  auto const read = session.device->read({Id{"generator.output"}}, session.progress);
+  ASSERT_TRUE(read.has_value()) << read.error().message;
+  EXPECT_TRUE(std::get<bool>(read->front().second));
+}
+
+// Each command takes its own reply: an earlier command's that comes first is skipped, so no value shifts to the next read.
+TEST(TinySa, ATinySaSkipsTheLateReplyOfAnEarlierCommand) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["rbw"] = "attenuate\r\n5\r\nch> {}rbw\r\n30kHz\r\n";
+  session.stream->answers["attenuate"] = "attenuate\r\n10\r\n";
+  auto const values = session.device->read({Id{"rbw"}, Id{"attenuation"}}, session.progress);
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), 30e3);
+  EXPECT_DOUBLE_EQ(std::get<double>(values->at(1).second), 10.0);
 }
 
 // The generator mode is offered; its writes go to the device in the generator mode and are rejected outside it. The
@@ -1841,6 +1873,17 @@ TEST(TinySa, ATinySaUnpluggedDuringAScanEndsAcquireAsDisconnected) {
   ASSERT_FALSE(acquired.has_value());
   EXPECT_EQ(acquired.error().code, Code::disconnected);
   EXPECT_TRUE(session.progress.frames().empty());
+}
+
+TEST(TinySa, ATinySaScanSkipsTheLateReplyOfAnEarlierCommand) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["mode low input"] = "mode low input\r\n";
+  session.stream->answers[open_window_scan] = "rbw 10\r\nch> " + scan_reply();
+  session.progress.pause_after_frames(1);
+  auto const acquired = session.device->acquire(session.progress);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  EXPECT_EQ(session.progress.frames().size(), 1U);
 }
 
 TEST(TinySa, ATinySaMalformedScanOutputIsADeviceErrorAndTheNextScanRuns) {

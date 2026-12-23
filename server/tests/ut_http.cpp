@@ -11,10 +11,12 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -151,6 +153,71 @@ TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
     free = answer->contains("result");
   }
   EXPECT_TRUE(free);
+}
+
+// The same during a stream: the sender blocks on the full socket, and the pings wait behind it. Takes about 27 s.
+TEST_F(Http, AClientThatStopsReadingAStreamLosesItsControlWithinTheDocumentedTime) {
+  WsClient silent;
+  WsClient alive;
+  for (WsClient *const client : {&silent, &alive}) {
+    ASSERT_TRUE(client->connect(server->port(), std::chrono::steady_clock::now() + limit));
+    client->send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
+    ASSERT_TRUE(client->wait_answer(1).has_value());
+  }
+  // IQ at the sim's rate fills the socket's buffers at once.
+  silent.send(request(2, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
+  auto const opened = silent.wait_answer(2);
+  ASSERT_TRUE(opened.has_value() && opened->contains("result"));
+  auto const device = (*opened)["result"]["device"];
+  silent.send(request(3, "device.take_control", {{"device", device}}));
+  ASSERT_TRUE(silent.wait_answer(3).has_value());
+  silent.send(request(4, "device.watch", {{"device", device}}));
+  ASSERT_TRUE(silent.wait_answer(4).has_value());
+  ASSERT_TRUE(silent.wait_binary().has_value()); // the stream runs
+
+  silent.reads = false;
+  silent.answers_pings = false;
+  auto const stopped = std::chrono::steady_clock::now();
+  auto const end = stopped + std::chrono::seconds(35);
+  bool free = false;
+  for (int id = 2; !free && std::chrono::steady_clock::now() < end; ++id) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    alive.send(request(id, "device.take_control", {{"device", device}}));
+    auto const answer = alive.wait_answer(id);
+    ASSERT_TRUE(answer.has_value());
+    free = answer->contains("result");
+  }
+  auto const taken = std::chrono::duration<double>(std::chrono::steady_clock::now() - stopped).count();
+  RecordProperty("released_after_s", std::to_string(taken));
+  std::cout << "control free after " << taken << " s\n";
+  silent.reads = true;
+  EXPECT_TRUE(free);
+}
+
+// A send waits 10 s for a client to take something: a shorter stall costs it nothing.
+TEST_F(Http, AClientThatReadsAgainAfterAShortStallKeepsItsConnectionAndControl) {
+  WsClient slow;
+  ASSERT_TRUE(slow.connect(server->port(), std::chrono::steady_clock::now() + limit));
+  slow.send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
+  ASSERT_TRUE(slow.wait_answer(1).has_value());
+  slow.send(request(2, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
+  auto const opened = slow.wait_answer(2);
+  ASSERT_TRUE(opened.has_value() && opened->contains("result"));
+  auto const device = (*opened)["result"]["device"];
+  slow.send(request(3, "device.take_control", {{"device", device}}));
+  ASSERT_TRUE(slow.wait_answer(3).has_value());
+  slow.send(request(4, "device.watch", {{"device", device}}));
+  ASSERT_TRUE(slow.wait_answer(4).has_value());
+  ASSERT_TRUE(slow.wait_binary().has_value());
+
+  slow.reads = false;
+  std::this_thread::sleep_for(std::chrono::seconds(10));
+  slow.reads = true;
+  EXPECT_FALSE(slow.wait_closed(std::chrono::seconds(5)));
+  slow.send(request(5, "device.release_control", {{"device", device}}));
+  auto const released = slow.wait_answer(5);
+  ASSERT_TRUE(released.has_value());
+  EXPECT_TRUE(released->contains("result")) << released->dump();
 }
 
 TEST_F(Http, EveryMethodAnswersOverWebSocket) {
