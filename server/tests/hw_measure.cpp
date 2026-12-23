@@ -26,6 +26,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rfbench/device/json.hpp"
+#include "rfbench/measure/measure.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/test_support/hw_tiers.hpp"
 
@@ -424,6 +425,28 @@ protected:
     std::println("{}", line);
   }
 
+  // The auto extension of a port on the open or the short against the same fit over the factory coefficients.
+  void expect_auto_extension(std::string const &what, device::Frame frame, int port, nlohmann::json const &table) {
+    auto const answer = call("measure.extension.auto", {{"device", vna}, {"stream", frame.stream}, {"port", port}});
+    ASSERT_TRUE(answer.contains("delay")) << what << " port " << port << ": " << answer.dump();
+    auto const channel = std::ranges::find(frame.channels, std::format("s{0}{0}", port), &device::Channel::id);
+    ASSERT_NE(channel, frame.channels.end());
+    auto &data = std::get<std::vector<std::complex<float>>>(channel->data);
+    auto const &grid = std::get<device::Grid>(frame.x.points);
+    for (std::size_t point = 0; point < data.size(); ++point) {
+      data[point] = std::complex<float>{
+          at(table, grid.start + ((grid.stop - grid.start) * static_cast<double>(point) / (grid.count - 1)), 0)};
+    }
+    auto const factory = rfbench::measure::auto_extension(frame, static_cast<unsigned>(port));
+    ASSERT_TRUE(factory.has_value()) << factory.error();
+    double const delay = answer["delay"].get<double>();
+    double const loss = answer["loss"].get<double>();
+    std::println("[M] auto extension on the {} of port {}: {:.2f} ps, {:.3f} dB; factory {:.2f} ps, {:.3f} dB", what, port,
+                 delay * 1e12, loss, factory->extension.delay * 1e12, factory->extension.loss);
+    EXPECT_NEAR(delay, factory->extension.delay, 1e-12) << what << " port " << port;
+    EXPECT_NEAR(loss, factory->extension.loss, 0.1) << what << " port " << port;
+  }
+
   std::unique_ptr<DeviceManager> manager;
   ClientId client;
   std::string vna;
@@ -465,6 +488,9 @@ TEST_F(HwCalibration, TheCorrectedStandardsAgreeWithTheFactoryCoefficients) {
       auto const table = coefficients("p" + std::to_string(port) + "_" + standard);
       std::string const channel = "s" + std::to_string(port) + std::to_string(port);
       compare(standard, *frame, channel, [&](double hertz) { return at(table, hertz, 0); }, 0.025, 0.005);
+      if (standard != "load") {
+        expect_auto_extension(standard, *frame, port, table);
+      }
     }
     for (std::string const channel : {"s21", "s12"}) {
       compare(standard, *frame, channel, [](double) { return std::complex<double>{}; }, 0.04, 0.005);
