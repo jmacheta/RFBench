@@ -57,7 +57,7 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(
     rfbench_hw_tinysa
     TEST_FILTER
-    "-TinySaHardware.ATinySaRunsInARunnerForSixtySeconds:TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime:TinySaHardware.ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen:TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak:TinySaHardware.ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel"
+    "-TinySaHardware.ATinySaRunsInARunnerForSixtySeconds:TinySaHardware.ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTime:TinySaHardware.ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen:TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak"
     PROPERTIES LABELS hardware
     TIMEOUT 120
   )
@@ -77,7 +77,7 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(
     rfbench_hw_tinysa
     TEST_FILTER
-    "TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak:TinySaHardware.ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel"
+    "TinySaHardware.ATinySaSweepsTheFmBand:TinySaHardware.ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak"
     PROPERTIES LABELS hardware_rf
     TIMEOUT 120
   )
