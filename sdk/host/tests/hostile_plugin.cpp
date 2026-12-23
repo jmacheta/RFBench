@@ -22,7 +22,7 @@ using namespace rfbench::device;
   }
 }
 
-std::atomic<int> sessions_ending = 0;
+std::atomic<int> sessions_ending = 0; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): the detached threads outlive every device
 
 class Hostile final : public Device {
 public:
