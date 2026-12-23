@@ -82,7 +82,10 @@ public:
   // One entry of a write, other than generator.output. While the output is on the change goes to the device at once.
   [[nodiscard]] device::WriteResult write(device::Id const &id, device::Value const &value);
 
+  // The transmit side runs.
   [[nodiscard]] bool is_on() const { return on && !faulted.load(); }
+  // What generator.output reads: an off that failed is not off.
+  [[nodiscard]] bool reads_on() const { return is_on() || stuck.load(); }
 
   /**
    * Switches the output on at a sample rate: the LO, the bandwidth and the gain are set and the gain read back while no
@@ -94,7 +97,8 @@ public:
 
   /**
    * Switches the output off: the thread joined, the gain lowest, the stream deactivated and closed. Sends nothing when
-   * the output was never switched on since the last successful off.
+   * the output was never switched on since the last successful off. A failed off keeps the output reading on, says so
+   * in the fault and in the error, and the next off tries again.
    */
   [[nodiscard]] device::Result<void> off();
 
@@ -107,7 +111,7 @@ public:
   [[nodiscard]] device::Result<void> resume(double sample_rate);
 
   [[nodiscard]] std::uint64_t underruns() const { return underrun_count.load(); }
-  // Why the output switched itself off; empty otherwise.
+  // Why the output switched itself off, or why it could not be switched off; empty otherwise.
   [[nodiscard]] std::string fault() const;
 
 private:
@@ -118,6 +122,8 @@ private:
   [[nodiscard]] device::Result<void> set_lo();
   // The gain lowest, the stream deactivated and closed: every step runs, the first failure is returned.
   [[nodiscard]] device::Result<void> shut_down();
+  // Takes the outcome of a shut_down(); a failed one comes back with the message the fault carries.
+  [[nodiscard]] device::Result<void> settle(device::Result<void> done);
   void launch();
   void run(std::stop_token const &stop);
   void fail(std::string message);
@@ -149,6 +155,7 @@ private:
   double rate = 0; // the TX sample rate the device reports
   WaveformSource source;
   std::atomic<bool> faulted{false};
+  std::atomic<bool> stuck{false}; // the last shut_down() failed
   std::atomic<std::uint64_t> underrun_count{0};
   mutable std::mutex fault_mutex;
   std::string fault_message;

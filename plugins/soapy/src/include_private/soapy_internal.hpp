@@ -366,6 +366,7 @@ private:
   std::unique_ptr<Soapy> sdr;
   std::unique_ptr<Generator> generator; // after sdr, so it goes first; null without a TX channel
   bool reported_output = false;         // what the clients were last told, so a fault is reported once
+  std::string reported_fault;           // the generator.fault the clients were last told
   std::uint64_t reported_underruns = 0;
 
   // The RX wire format this device sets up; the CS16 path converts the module's int16 blocks by cs16_full_scale.

@@ -115,8 +115,8 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     // A fault may have switched the output off since the clients were told: this write reports it then.
     if (param.id == "generator.output") {
       before.back().second = Value{reported_output};
-    } else if (param.id == "generator.fault" && reported_output) {
-      before.back().second = Value{std::string{}};
+    } else if (param.id == "generator.fault") {
+      before.back().second = Value{reported_fault};
     }
   }
   // The window, RBW and sweep.points entries act on the plugin's state in request order; the derivation runs once after
@@ -334,7 +334,7 @@ void SoapyDevice::switch_output_on(WriteState &state, std::vector<WriteResult> &
     }
   }
   result.outcome = done.has_value() ? Outcome::applied : Outcome::rejected;
-  result.value = Value{generator->is_on()};
+  result.value = Value{generator->reads_on()};
   if (!done.has_value()) {
     result.message = done.error().message;
   }
@@ -1277,12 +1277,13 @@ void SoapyDevice::report_changes(WriteReport &report, Values const &before, bool
     provenance_valid = false; // the frames of the new run carry the new values
   }
   report.settings_sequence = settings_sequence;
-  reported_output = generator != nullptr && generator->is_on();
+  reported_output = generator != nullptr && generator->reads_on();
+  reported_fault = generator != nullptr ? generator->fault() : std::string{};
 }
 
 Result<Values> SoapyDevice::run(Id const &action, [[maybe_unused]] Values const &arguments,
                                 [[maybe_unused]] Progress &progress) {
-  if (action == "calibrate_rx" && generator != nullptr && generator->is_on()) {
+  if (action == "calibrate_rx" && generator != nullptr && generator->reads_on()) {
     // The LimeSDR's RX calibration drives the chip's own TX path.
     return std::unexpected{Error{.code = Code::busy, .message = "soapy: switch the output off before calibrating", .id = action}};
   }

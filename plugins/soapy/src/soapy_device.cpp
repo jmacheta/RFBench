@@ -344,18 +344,22 @@ void SoapyDevice::poll_sensors(device::Sink &sink) {
     }
   }
   if (generator != nullptr) {
-    bool const output = generator->is_on();
+    bool const output = generator->reads_on();
+    std::string const why = generator->fault();
     auto const count = generator->underruns();
     if (count != reported_underruns) {
       reported_underruns = count;
       changed.emplace_back("generator.underruns", value_of("generator.underruns"));
     }
-    if (output != reported_output) { // a fault switched it off: the data's settings moved
+    if (output != reported_output || why != reported_fault) { // a fault of the transmit thread
+      if (output != reported_output) { // it switched the output off: the data's settings moved
+        ++settings_sequence;
+        provenance_valid = false;
+      }
       reported_output = output;
-      ++settings_sequence;
-      provenance_valid = false;
+      reported_fault = why;
       changed.emplace_back("generator.output", Value{output});
-      changed.emplace_back("generator.fault", Value{generator->fault()});
+      changed.emplace_back("generator.fault", Value{why});
     }
   }
   if (!changed.empty()) {

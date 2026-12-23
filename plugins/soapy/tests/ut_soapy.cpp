@@ -2660,8 +2660,9 @@ TEST_F(Generator, ASoapyAFailedSwitchOnLeavesTheOutputOff) {
     auto const result = output(true);
     EXPECT_EQ(result.outcome, Outcome::rejected);
     EXPECT_NE(result.message.find("refused"), std::string::npos) << result.message;
-    EXPECT_FALSE(output_is_on());
     EXPECT_FALSE(fake::fake().tx_stream_open);
+    // A gain that cannot be written fails the off too.
+    EXPECT_EQ(output_is_on(), std::string{failing} == "set_gain_element");
     if (std::string{failing} != "set_gain_element") {
       EXPECT_DOUBLE_EQ(tx_gain(), 0.0);
     }
@@ -2683,11 +2684,65 @@ TEST_F(Generator, ASoapyAFailedStreamStopStillMutesAndClosesAndTheNextOffRetries
   ASSERT_EQ(output(true).outcome, Outcome::applied);
   fake::fake().tx_fail("deactivate_stream");
   EXPECT_EQ(output(false).outcome, Outcome::rejected);
-  expect_off_on_the_device();
+  EXPECT_FALSE(fake::fake().tx_stream_open);
+  EXPECT_DOUBLE_EQ(tx_gain(), 0.0);
+  EXPECT_TRUE(output_is_on()) << "an off that fails is not off";
   fake::fake().tx_fail("");
   auto const gains = std::ranges::count(fake::fake().tx_writes(), std::string{"set_gain_element"});
   EXPECT_EQ(output(false).outcome, Outcome::applied);
   EXPECT_EQ(std::ranges::count(fake::fake().tx_writes(), std::string{"set_gain_element"}), gains + 1);
+}
+
+TEST_F(Generator, ASoapyAFailedOffKeepsTheOutputOnUntilAnOffSucceeds) {
+  std::string const why = "switching off failed: set_gain_element refused; the output may still be on";
+  open_pluto();
+  (void)written({{Id{"generator.gain.pga"}, Value{40.0}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  fake::fake().tx_fail("set_gain_element");
+  auto const failed = output(false);
+  EXPECT_EQ(failed.outcome, Outcome::rejected);
+  EXPECT_EQ(failed.message, why);
+  EXPECT_TRUE(output_is_on());
+  EXPECT_EQ(std::get<std::string>(*find(values({Id{"generator.fault"}}), "generator.fault")), why);
+  for (auto const &[id, value] : {std::pair{Id{"generator.output"}, Value{true}},
+                                  std::pair{Id{"generator.frequency"}, Value{433e6}},
+                                  std::pair{Id{"generator.gain.pga"}, Value{10.0}}}) {
+    auto const refused = written({{id, value}}).results.front();
+    EXPECT_EQ(refused.outcome, Outcome::rejected) << id;
+    EXPECT_EQ(refused.message, why) << id;
+  }
+  EXPECT_EQ(output(false).outcome, Outcome::rejected) << "asked again";
+  EXPECT_DOUBLE_EQ(tx_gain(), 40.0);
+  fake::fake().tx_fail("");
+  EXPECT_EQ(output(false).outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(tx_gain(), 0.0);
+  EXPECT_FALSE(output_is_on());
+  EXPECT_TRUE(std::get<std::string>(*find(values({Id{"generator.fault"}}), "generator.fault")).empty());
+  EXPECT_EQ(output(true).outcome, Outcome::applied);
+}
+
+TEST_F(Generator, ASoapyTheTransmitThreadSaysThatItsOffFailedAndTheCloseTriesAgain) {
+  open_pluto();
+  (void)written({{Id{"generator.gain.pga"}, Value{40.0}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  fake::fake().tx_fail("set_gain_element");
+  {
+    std::scoped_lock const lock{fake::fake().mutex};
+    fake::fake().tx_write_result = -2;
+  }
+  auto const fault = [this] { return std::get<std::string>(*find(values({Id{"generator.fault"}}), "generator.fault")); };
+  ASSERT_TRUE(wait_for([&] { return !fault().empty(); }));
+  EXPECT_EQ(fault(), "switching off failed: set_gain_element refused; the output may still be on");
+  EXPECT_TRUE(output_is_on());
+  acquire_until(probe.frames().size() + 2);
+  bool reported = false;
+  for (auto const &changed : probe.changed_reports()) {
+    reported = reported || find(changed, "generator.fault") != nullptr;
+  }
+  EXPECT_TRUE(reported) << "the output stays on, the fault alone is news";
+  fake::fake().tx_fail("");
+  device.reset();
+  expect_off_on_the_device();
 }
 
 TEST_F(Generator, ASoapyADeadTransmitStreamSwitchesTheOutputOffByItself) {

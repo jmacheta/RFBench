@@ -94,8 +94,11 @@ answer "no context".
 driver powers the TX LO down). It happens on a write of `generator.output` off, on `close` and the destructor, on a failed
 switch-on, when a gain reads back more than 1 dB above the one written, on a TX stream error or a stream that takes no
 sample for 2 s, on a failed or lost receiver, and on a `write` that fails. A fault switches the output off by itself and
-shows in `generator.fault`. The gain is written first, so the output is muted whatever the stream calls do afterwards; a
-step that fails is retried by the next off. A killed process runs none of this: what it leaves is in §6c.
+shows in `generator.fault`. The gain is written first, so the output is muted whatever the stream calls do afterwards.
+**An off that fails is not off:** when a step of it fails, `generator.output` reads on and `generator.fault` reads
+"switching off failed: <reason>; the output may still be on", after a commanded off as after one of the transmit thread.
+Switching on and writes of the frequency, the offset and the gains are refused with that text until an off succeeds; each
+off, `close` and the destructor try again, and a success clears the fault. A killed process runs none of this: what it leaves is in §6c.
 
 **Switch-on** order: the TX sample rate (the receiver's), the TX LO, antenna and bandwidth, every gain element written and
 read back, then `setupStream` with `skipCal=true` and `activateStream`. The gains are the lowest at every open.
@@ -548,7 +551,7 @@ SDR has no absolute level calibration.
 | `generator.antenna` | choice | only when there is more than one TX antenna |
 | `generator.bandwidth` | real, Hz | only when the driver offers TX bandwidths |
 | `generator.underruns` | integer, read | times the transmitter ran out of samples |
-| `generator.fault` | text, read | why the output switched itself off |
+| `generator.fault` | text, read | why the output switched itself off, or that switching it off failed |
 
 A thread of its own writes the stream; the runner's thread joins it around every change of the stream, the rate or a TX
 setting. The waveform is phase-continuous (two 32-bit phase accumulators over one sine table).

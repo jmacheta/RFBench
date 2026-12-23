@@ -252,7 +252,7 @@ void Generator::add_to_schema(Schema &schema) const {
 
 Value Generator::value_of(Id const &id) const {
   if (id == "generator.output") {
-    return Value{is_on()};
+    return Value{reads_on()};
   }
   if (id == "generator.frequency") {
     return Value{frequency_hz};
@@ -305,6 +305,12 @@ WriteResult Generator::write(Id const &id, Value const &value) { // NOLINT(reada
   result.outcome = Outcome::rejected;
   auto const number = number_of(value);
   auto const *const text = std::get_if<std::string>(&value);
+
+  bool const sets_strength = id == "generator.frequency" || id == "generator.offset" || id.starts_with("generator.gain.");
+  if (sets_strength && stuck.load()) {
+    result.message = fault();
+    return result;
+  }
 
   Modulation wanted = modulation;
   double carrier = frequency_hz;
@@ -398,7 +404,7 @@ WriteResult Generator::write(Id const &id, Value const &value) { // NOLINT(reada
       launch();
     } else {
       fail(sent.error().message);
-      (void)off(); // NOLINT(bugprone-unused-return-value): the fault says why; a failure of the off itself is retried by the next off
+      (void)off(); // NOLINT(bugprone-unused-return-value): the fault says why, or that the off failed
     }
   } else {
     frequency_hz = carrier;
@@ -428,6 +434,9 @@ std::optional<std::string> Generator::refusal(Modulation const &wanted, double s
 }
 
 Result<void> Generator::switch_on(double sample_rate) {
+  if (stuck.load()) {
+    return std::unexpected{Error{.code = Code::device_error, .message = fault(), .id = "generator.output"}};
+  }
   if (is_on()) {
     return {};
   }
@@ -550,8 +559,20 @@ Result<void> Generator::off() {
   if (!touched) {
     return {};
   }
-  auto done = shut_down();
+  return settle(shut_down());
+}
+
+Result<void> Generator::settle(Result<void> done) {
   touched = !done.has_value();
+  if (!done.has_value()) {
+    done.error().message = "switching off failed: " + done.error().message + "; the output may still be on";
+    stuck = true; // before fail(): the output must not read off in between
+    fail(done.error().message);
+  } else if (stuck.load()) {
+    std::scoped_lock const lock{fault_mutex};
+    fault_message.clear();
+    stuck = false;
+  }
   return done;
 }
 
@@ -634,12 +655,11 @@ void Generator::run(std::stop_token const &stop) { // NOLINT(readability-functio
       if ((result == 0 || result == soapysdr_timeout) && std::chrono::steady_clock::now() - progressed < stall_limit) {
         continue;
       }
-      if (shut_down().has_value()) {
-        touched = false;
-      }
       // Last: the output reads off only once the device is, and whoever reads that sees what this thread wrote.
-      fail(result == 0 || result == soapysdr_timeout ? std::string{"soapy: the TX stream takes no samples"}
-                                                     : "soapy: writeStream failed with code " + std::to_string(result));
+      if (settle(shut_down()).has_value()) {
+        fail(result == 0 || result == soapysdr_timeout ? std::string{"soapy: the TX stream takes no samples"}
+                                                       : "soapy: writeStream failed with code " + std::to_string(result));
+      }
       return;
     }
   }
