@@ -85,6 +85,24 @@ Result<void> TinySaDevice::refresh_calc(Progress &progress) {
   return Result<void>{}; // text the plugin cannot parse keeps the last copy
 }
 
+// The device computes the channel powers on its own sweeps, which every scan of the plugin interrupts: one of them is run to
+// its end (the device then pauses), the values are read and the device's sweep is resumed.
+Result<void> TinySaDevice::refresh_channel_power(Progress &progress) {
+  channel_power_dbm.reset();
+  auto const sweep = std::chrono::milliseconds(static_cast<std::int64_t>(sweep_time_s * 2000)) + std::chrono::seconds(2);
+  auto const waited = ask("waitscan 1", progress, sweep);
+  auto const body = waited.has_value() ? ask("channel", progress) : waited;
+  auto const resumed = ask("resume", progress); // also after a failure: the device is not left paused
+  if (!body.has_value()) {
+    return std::unexpected(body.error());
+  }
+  if (!resumed.has_value()) {
+    return std::unexpected(resumed.error());
+  }
+  channel_power_dbm = parse_channels(*body);
+  return Result<void>{};
+}
+
 // The device queries a read triggers: the shaping values the plugin re-reads, the battery and the status line.
 Result<void> TinySaDevice::refresh_for_read(Id const &id, Progress &progress, bool &trace_refreshed) {
   if (id == "rbw") {
@@ -145,6 +163,7 @@ Result<Values> TinySaDevice::read(std::span<const Id> ids, Progress &progress) {
   // The shaping values a read can find changed on the device (front panel): a change the plugin detects moves the
   // settings sequence too, not only a write.
   double const rbw_before = rbw_hz;
+  bool channels_refreshed = false; // the three powers share one device sweep
   double const attenuation_before = attenuation_db;
   double const sweep_time_before = sweep_time_s;
   std::optional<double> const ext_gain_before = ext_gain_db;
@@ -158,6 +177,12 @@ Result<Values> TinySaDevice::read(std::span<const Id> ids, Progress &progress) {
     }
     if (auto const error = refresh_for_read(id, progress, trace_refreshed); !error.has_value()) {
       return std::unexpected(error.error());
+    }
+    if (measuring() && !channels_refreshed && id.starts_with("measurement.") && id.ends_with("_power")) {
+      if (auto const error = refresh_channel_power(progress); !error.has_value()) {
+        return std::unexpected(error.error());
+      }
+      channels_refreshed = true;
     }
     out.emplace_back(id, value_of(id));
   }

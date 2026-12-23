@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatParts, formatSI, parseQuantity } from "./lib/format";
+  import { distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
   import {
     defaultMeasurement,
     limitSummary,
@@ -310,6 +311,66 @@
       at !== point ? pair : column === 0 ? [parsed.value, pair[1]] : [pair[0], parsed.value],
     );
     patchTransducer(index, { points });
+  }
+
+  // Port extension and fixtures of an S-parameter stream.
+  const extension = $derived<ExtensionSetting>(settings.port_extension ?? { on: false, ports: [{}, {}] });
+  const fixtures = $derived(settings.fixtures ?? []);
+  let openDeembed = $state(false);
+  let maxDelay = $state<number | null>(null);
+  let fixtureInputs = $state<(HTMLInputElement | undefined)[]>([]);
+  const port_numbers = [1, 2] as const;
+  const extension_fields = [
+    { key: "delay", label: "delay", unit: "s" },
+    { key: "loss", label: "loss", unit: "dB" },
+    { key: "loss_hz", label: "loss at", unit: "Hz" },
+    { key: "dc_loss", label: "DC loss", unit: "dB" },
+  ] as const;
+
+  function patchPort(port: 1 | 2, patch: Partial<PortExtensionSetting>): void {
+    const ports: ExtensionSetting["ports"] = [...extension.ports];
+    ports[port - 1] = { ...ports[port - 1], ...patch };
+    void measure.update(stream, { port_extension: { ...extension, ports } });
+  }
+
+  /** The text of an extension field: the value in its unit, the defaults shown where unset. */
+  function extensionText(port: 1 | 2, key: (typeof extension_fields)[number]["key"], unit: string): string {
+    const value = extension.ports[port - 1][key] ?? (key === "loss_hz" ? 1e9 : 0);
+    if (unit === "dB") {
+      return `${value} dB`;
+    }
+    const parts = formatSI(value, unit);
+    return `${parts.mantissa} ${parts.unit}`;
+  }
+
+  function commitExtension(port: 1 | 2, key: (typeof extension_fields)[number]["key"], unit: string, input: HTMLInputElement): void {
+    fieldError = "";
+    const parsed = parseQuantity(input.value, unit);
+    if (!parsed.ok) {
+      fieldError = parsed.reason;
+      return;
+    }
+    patchPort(port, { [key]: parsed.value });
+  }
+
+  /** The length and the velocity factor are another way to enter the delay; a length is one way. */
+  function commitLength(port: 1 | 2, length: string, factor: string): void {
+    fieldError = "";
+    const metres = Number(length.replace(",", "."));
+    const vf = Number(factor.replace(",", "."));
+    if (!Number.isFinite(metres) || !(vf > 0 && vf <= 1)) {
+      fieldError = "a length is a number in m and a velocity factor above 0 and at most 1";
+      return;
+    }
+    patchPort(port, { velocity_factor: vf, delay: secondsOfDistance(metres, vf, false) });
+  }
+
+  function setFixtures(next: FixtureSetting[]): void {
+    void measure.update(stream, { fixtures: next });
+  }
+
+  function patchFixture(index: number, patch: Partial<FixtureSetting>): void {
+    setFixtures(fixtures.map((fixture, at) => (at === index ? { ...fixture, ...patch } : fixture)));
   }
 
   // The ripple tables of the stream: up to eight, edited in their own section.
@@ -723,6 +784,123 @@
       </div>
     {/if}
   </div>
+  {#if sParameter}
+    <div class="sect" data-testid="deembed">
+      <div class="shead">
+        <button class="shexpand" aria-expanded={openDeembed} onclick={() => (openDeembed = !openDeembed)}>
+          <span class="nm">De-embedding</span>
+          <span class="st">{extension.on ? "extension on" : "extension off"} · {fixtures.filter((fixture) => fixture.enabled !== false).length} fixtures on</span>
+        </button>
+      </div>
+      {#if openDeembed}
+        <div class="sbody">
+          <label class="opt">
+            <input type="checkbox" class="switch" checked={extension.on} onchange={(event) => void measure.update(stream, { port_extension: { ...extension, on: event.currentTarget.checked } })} />
+            Port extension
+          </label>
+          {#each port_numbers as port (port)}
+            {@const delay = extension.ports[port - 1].delay ?? 0}
+            {@const vf = extension.ports[port - 1].velocity_factor ?? 1}
+            <div class="pgrid" data-port={port}>
+              {#each extension_fields as field (field.key)}
+                <div class="lab"><label for={`${session.deviceId}-ext-${port}-${field.key}`}>P{port} {field.label}</label></div>
+                <input
+                  class="box wide"
+                  type="text"
+                  id={`${session.deviceId}-ext-${port}-${field.key}`}
+                  aria-label={`Port ${port} ${field.label}`}
+                  value={extensionText(port, field.key, field.unit)}
+                  onkeydown={(event) => event.key === "Enter" && commitExtension(port, field.key, field.unit, event.currentTarget)}
+                />
+              {/each}
+              <div class="lab"><label for={`${session.deviceId}-ext-${port}-length`}>P{port} length (m)</label></div>
+              <input
+                class="box wide"
+                type="text"
+                inputmode="decimal"
+                id={`${session.deviceId}-ext-${port}-length`}
+                aria-label={`Port ${port} length`}
+                value={String(Number(distanceOfSeconds(delay, vf, false).toPrecision(6)))}
+                onkeydown={(event) => event.key === "Enter" && commitLength(port, event.currentTarget.value, String(vf))}
+              />
+              <div class="lab"><label for={`${session.deviceId}-ext-${port}-vf`}>P{port} vel. factor</label></div>
+              <input
+                class="box wide"
+                type="text"
+                inputmode="decimal"
+                id={`${session.deviceId}-ext-${port}-vf`}
+                aria-label={`Port ${port} velocity factor`}
+                value={String(vf)}
+                onchange={(event) => {
+                  const next = Number(event.currentTarget.value.replace(",", "."));
+                  if (next > 0 && next <= 1) {
+                    patchPort(port, { velocity_factor: next });
+                  }
+                }}
+              />
+            </div>
+            <div class="bar">
+              <button title="Connect an open or a short at the end of the port's line first" onclick={() => void measure.autoExtension(stream, port).then((limit) => (maxDelay = limit ?? maxDelay))}>
+                Auto port {port} (open or short)
+              </button>
+            </div>
+          {/each}
+          {#if maxDelay !== null}
+            <p class="twarn" data-testid="max-delay">The fit is unambiguous up to a delay of {formatSI(maxDelay, "s")} at this point spacing.</p>
+          {/if}
+          {#each port_numbers as port (port)}
+            {#each fixtures as fixture, index (index)}
+              {#if fixture.port === port}
+                <div class="sect" data-fixture={fixture.name}>
+                  <div class="shead">
+                    <span class="nm">P{port} {fixture.name}</span>
+                    <span class="sp">
+                      <input type="checkbox" class="switch" aria-label={`Apply ${fixture.name} on port ${port}`} checked={fixture.enabled !== false} onchange={(event) => patchFixture(index, { enabled: event.currentTarget.checked })} />
+                      <button class="trash" aria-label={`Move ${fixture.name} on port ${port} earlier`} title="Apply earlier" onclick={() => setFixtures(moveFixtureUp(fixtures, index))}>↑</button>
+                      <button class="trash" aria-label={`Delete ${fixture.name} on port ${port}`} title="Delete the fixture" onclick={() => setFixtures(fixtures.filter((_fixture, at) => at !== index))}>🗑</button>
+                    </span>
+                  </div>
+                  <div class="pgrid">
+                    <div class="lab"><label for={`${session.deviceId}-fixture-${index}-mode`}>Action</label></div>
+                    <select class="box wide" id={`${session.deviceId}-fixture-${index}-mode`} aria-label={`Action of ${fixture.name} on port ${port}`} value={fixture.mode} onchange={(event) => patchFixture(index, { mode: event.currentTarget.value === "embed" ? "embed" : "deembed" })}>
+                      <option value="deembed">De-embed (remove)</option>
+                      <option value="embed">Embed (add)</option>
+                    </select>
+                    <div class="lab"><label for={`${session.deviceId}-fixture-${index}-side`}>Faces VNA</label></div>
+                    <select class="box wide" id={`${session.deviceId}-fixture-${index}-side`} aria-label={`VNA side of ${fixture.name} on port ${port}`} value={String(fixture.vna_side)} onchange={(event) => patchFixture(index, { vna_side: event.currentTarget.value === "2" ? 2 : 1 })}>
+                      <option value="1">File port 1</option>
+                      <option value="2">File port 2</option>
+                    </select>
+                  </div>
+                </div>
+              {/if}
+            {/each}
+            <div class="bar">
+              <button onclick={() => fixtureInputs[port - 1]?.click()}>Import .s2p to port {port}…</button>
+              <input
+                hidden
+                bind:this={fixtureInputs[port - 1]}
+                type="file"
+                data-testid={`import-fixture-${port}`}
+                aria-label={`Import a fixture of port ${port}`}
+                accept=".s2p"
+                onchange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file !== undefined) {
+                    void measure.importFixture(stream, port, file);
+                  }
+                }}
+              />
+            </div>
+          {/each}
+          {#each header?.deembed?.warnings ?? [] as warning (warning)}
+            <p class="twarn" data-testid="deembed-warning">{warning}</p>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
   {#if !sParameter}
     <div class="sect" data-testid="transducers">
       <div class="shead">
@@ -1128,6 +1306,11 @@
     align-items: center;
     gap: 0.3rem;
     flex: none;
+  }
+  .opt {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
   }
   .twarn {
     margin: 0;

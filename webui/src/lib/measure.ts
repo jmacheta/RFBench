@@ -349,6 +349,8 @@ export interface StreamSettings {
   delay_aperture_unit?: "pts" | "hz"; // points either side or a frequency span; `pts` by default
   stop_on_fail?: boolean; // a failing frame stops the device's continuous run
   transducers?: TransducerSetting[]; // the transducer chain applied to the trace; none when unset
+  port_extension?: ExtensionSetting; // the port extension of an S-parameter stream; off when unset
+  fixtures?: FixtureSetting[]; // the fixtures of an S-parameter stream; none when unset
   spectrum?: SpectrumSetting; // a computed spectrum stream's FFT settings; unset: the defaults
 }
 
@@ -357,6 +359,49 @@ export interface SpectrumSetting {
   rbw?: number;
   window?: "rectangle" | "hann" | "blackman_harris" | "flat_top";
   detector?: "average" | "peak";
+}
+
+/** What the port extension removes from one port, as `measure.set` takes it; unset fields are none. */
+export interface PortExtensionSetting {
+  delay?: number; // s
+  loss?: number; // dB at loss_hz, growing with the square root of the frequency
+  loss_hz?: number; // Hz, 1e9 when unset
+  dc_loss?: number; // dB
+  velocity_factor?: number; // of the UI's length field only, 1 when unset
+}
+
+/** The port extension of an S-parameter stream as `measure.set` takes it: port 1 and port 2. */
+export interface ExtensionSetting {
+  on: boolean;
+  ports: [PortExtensionSetting, PortExtensionSetting];
+}
+
+/** One fixture as `measure.set` takes it: the points are [Hz, then re and im of S11, S21, S12, S22]. */
+export interface FixtureSetting {
+  name: string;
+  port: 1 | 2;
+  mode: "deembed" | "embed";
+  vna_side: 1 | 2; // the file's port that faces the VNA
+  enabled?: boolean; // true when unset
+  points: number[][];
+}
+
+/**
+ * The fixtures with one moved a place earlier among its port's: it then applies before the one it passed.
+ *
+ * @param fixtures the list
+ * @param index the fixture to move
+ *
+ * @return the new list, the same when the port has none before it
+ */
+export function moveFixtureUp(fixtures: FixtureSetting[], index: number): FixtureSetting[] {
+  const before = fixtures.slice(0, index).map((other) => other.port).lastIndexOf(fixtures[index].port);
+  if (before < 0) {
+    return fixtures;
+  }
+  const next = [...fixtures];
+  [next[before], next[index]] = [next[index], next[before]];
+  return next;
 }
 
 export type TransducerKind = "loss" | "gain" | "antenna";
@@ -1052,6 +1097,7 @@ export interface MeasureHeader {
   time_domain?: TimeDomainReadout | null; // the time domain's result, present only when the mode is other than `off`
   time_gate?: { start: number; stop: number } | null; // the gate's interval in s, present only when the gate is on
   transducers?: { factors: { name: string; kind: TransducerKind }[]; revision?: number; warnings: string[] } | null; // present while the chain applies
+  deembed?: { warnings: string[] } | null; // present while the port extension or a fixture is on
 }
 
 /**
@@ -1943,6 +1989,7 @@ export function measureSegments(measure: MeasureHeader | null): string[] {
   if (chain !== null && chain !== undefined) {
     segments.push(`transducers ${chain.factors.map((factor) => factor.name).join(", ")}`, ...chain.warnings);
   }
+  segments.push(...(measure.deembed?.warnings ?? []));
   return segments;
 }
 

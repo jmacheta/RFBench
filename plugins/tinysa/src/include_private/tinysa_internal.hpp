@@ -11,6 +11,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -40,6 +42,20 @@ constexpr double min_display_range_db = 5.0;                 // the display.rang
 constexpr double max_display_range_db = 200.0;               // the display.range parameter's highest value
 constexpr double min_ext_gain_db = -100.0;                   // the ext_gain parameter's lowest value
 constexpr double max_ext_gain_db = 100.0;                    // the ext_gain parameter's highest value
+constexpr double min_modulation_hz = 100.0;                  // the modulation command's lowest frequency
+constexpr double max_modulation_hz = 6000.0;                 // the modulation command's highest frequency
+constexpr double max_depth_percent = 100.0;                  // the AM depth's highest value
+constexpr double min_deviation_hz = 100.0;                   // the deviation's step on the device
+constexpr double max_deviation_hz = 100e3;                   // the plugin's bound; the firmware documents none
+constexpr double max_level_change_db = 90.0;                 // the levelchange command's widest delta
+
+constexpr double min_channel_width_hz = 100.0;               // the narrowest channel offered
+constexpr double default_channel_width_hz = 200e3;           // the channel width before a write
+
+// The words the firmware takes: the modulations of the Ultra and of the Basic, and the calibration output's frequencies in MHz.
+inline constexpr std::array<std::string_view, 3> ultra_modulations = {"off", "am", "fm"};
+inline constexpr std::array<std::string_view, 4> basic_modulations = {"off", "am", "nfm", "wfm"};
+inline constexpr std::array<std::string_view, 8> calibration_outputs = {"off", "30", "15", "10", "4", "3", "2", "1"};
 
 // The `calc 1` modes the firmware offers: the plugin sends and accepts these, and reads them back.
 inline constexpr std::array<std::string_view, 10> calc_modes = {"off", "minh", "maxh", "maxd",
@@ -112,10 +128,15 @@ inline ModelInfo model_info(Model model) {
 [[nodiscard]] std::optional<double> parse_with_unit(std::string_view text);
 [[nodiscard]] std::string_view value_line(std::string_view body);
 [[nodiscard]] std::optional<std::array<double, 3>> parse_window(std::string_view text);
+// The two numbers of a usage line such as `usage: level -76..-6`.
+[[nodiscard]] std::optional<std::pair<double, double>> parse_range(std::string_view text);
 [[nodiscard]] std::string format_hz(double frequency_hz);
 [[nodiscard]] std::string format_khz(double rbw_hz);
 [[nodiscard]] std::string format_seconds(double seconds);
 [[nodiscard]] std::string format_plain(double value);
+
+// The `channel` reply, three lines `channel[n] : <power>`; nullopt for any other text.
+[[nodiscard]] std::optional<std::array<double, 3>> parse_channels(std::string_view text);
 
 // The Error factory of the plugin's messages.
 inline device::Error device_error(std::string message, device::Id id = {}) {
@@ -201,7 +222,8 @@ public:
   explicit TinySaDevice(std::unique_ptr<transport::Stream> stream) : stream(std::move(stream)) {}
 
   // open_tinysa drives the open sequence through these; the class is private to the plugin's sources.
-  device::Result<std::string> ask(std::string_view command, device::Progress &progress);
+  // at_least lengthens the reply's time limit for a command the device answers after a sweep.
+  device::Result<std::string> ask(std::string_view command, device::Progress &progress, std::chrono::milliseconds at_least = {});
   device::Result<void> sync_input(device::Progress &progress);
   [[nodiscard]] static device::Result<std::unique_ptr<device::Device>>
   open_device(std::unique_ptr<transport::Stream> stream, device::Host &host, device::Progress &progress);
@@ -231,11 +253,18 @@ private:
   device::Result<void> poll_stopped_values(device::Sink &sink); // the battery and display poll while stopped
 
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
-  // The value of one of the three generator ids: the device reports none, so the plugin answers what it wrote.
+  // The value of a generator or calibration output id: the device reports none, so the plugin answers what it wrote.
   [[nodiscard]] device::Value value_of_generator(device::Id const &id) const;
   [[nodiscard]] device::Values provenance_now() const; // every readable shapes_data value now
   [[nodiscard]] device::Schema build_schema() const;
-  [[nodiscard]] ModelInfo info() const { return model_info(model); }
+  // The model's table, with the generator's level range as the device printed it.
+  [[nodiscard]] ModelInfo info() const {
+    ModelInfo table = model_info(model);
+    if (level_range_dbm.has_value()) {
+      std::tie(table.generator_level_min_dbm, table.generator_level_max_dbm) = *level_range_dbm;
+    }
+    return table;
+  }
 
   device::Result<void> refresh_rbw(device::Progress &);
   device::Result<void> refresh_attenuation(device::Progress &);
@@ -245,6 +274,21 @@ private:
   device::Result<void> refresh_calc(device::Progress &);
   device::Result<void> refresh_for_read(device::Id const &id, device::Progress &progress, bool &trace_refreshed);
 
+  // A generator number: clamped to [min, max], rounded when integral, sent after the command; the plugin's copy answers.
+  device::Result<device::WriteResult> write_generator_number(device::Id const &id, std::string_view command, double min,
+                                                             double max, bool integral, device::Value const &value,
+                                                             std::optional<double> &copy, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_generator_sweep(device::Id const &id, device::Value const &value,
+                                                            std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_calibration_output(device::Value const &value, std::size_t index,
+                                                               WriteState &state);
+  device::Result<device::WriteResult> apply_generator_entry(device::Id const &id, device::Value const &value,
+                                                            std::size_t index, WriteState &state);
+  // Channel power: the device's own measurement, over its own window of three channels around the window's middle.
+  [[nodiscard]] std::string measure_command() const;
+  device::Result<device::WriteResult> write_measurement(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_channel_width(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<void> refresh_channel_power(device::Progress &);
   // The write of one non-window entry, dispatched by its id; an error ends the whole write.
   device::Result<device::WriteResult> apply_entry(device::Id const &id, device::Value const &value, std::size_t index,
                                                   WriteState &state);
@@ -267,8 +311,6 @@ private:
                                                         std::optional<std::string> &copy, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_continuous(device::Value const &value);
   device::Result<device::WriteResult> write_mode(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_generator_frequency(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_generator_level(device::Value const &value, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_generator_output(device::Value const &value, std::size_t index, WriteState &state);
   // The acquisition sends the mode it needs when the plugin does not know the device is in the low input.
   device::Result<void> ensure_low_input(device::Progress &progress);
@@ -323,6 +365,29 @@ private:
   std::optional<double> generator_frequency_hz; // the generator's values the plugin writes; the device reports none
   std::optional<double> generator_level_dbm;
   bool generator_output = false;
+  std::optional<std::pair<double, double>> level_range_dbm; // from the usage of `level`, which only the generator mode prints
+  std::optional<std::string> modulation; // no value until a write, as the other generator settings below
+  std::optional<double> modulation_hz;
+  std::optional<double> modulation_depth;
+  std::optional<double> modulation_deviation_hz;
+  std::optional<double> level_change_db;
+  std::optional<double> sweep_start_hz; // the generator's sweep window as the device reports it after a write
+  std::optional<double> sweep_stop_hz;
+  std::optional<std::string> calibration_output; // no value until a write: unknown, not off
+  std::optional<std::string> measurement; // no value until a write: the device does not report it
+  double channel_width_hz = default_channel_width_hz;
+  std::optional<std::array<double, 3>> channel_power_dbm; // lower, main and upper channel, as the last read got them
+  [[nodiscard]] bool measuring() const { return measurement.has_value() && *measurement == "channel_power"; }
+  // A mode change resets the generator's settings on the device: the copies no longer say what it holds.
+  void forget_generator_settings() {
+    modulation.reset();
+    modulation_hz.reset();
+    modulation_depth.reset();
+    modulation_deviation_hz.reset();
+    level_change_db.reset();
+    sweep_start_hz.reset();
+    sweep_stop_hz.reset();
+  }
   bool continuous = true;
   bool armed = false; // the single_sweep action armed one scan
   double battery_v = 0;

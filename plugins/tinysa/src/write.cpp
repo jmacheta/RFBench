@@ -48,7 +48,11 @@ bool value_equals(Value const &left, Value const &right) {
 Result<bool> TinySaDevice::send_command(std::string const &command, std::size_t index, WriteState &state) {
   auto const body = ask(command, state.progress);
   if (body.has_value()) {
-    return true;
+    if (!body->starts_with("usage:")) {
+      return true;
+    }
+    state.results[index].message = "tinysa: the device does not take '" + command + "'"; // it printed its usage
+    return false;
   }
   if (body.error().code == Code::device_error) {
     state.results[index].message = body.error().message; // the device answered `?`: this entry is rejected
@@ -406,67 +410,70 @@ Result<WriteResult> TinySaDevice::write_mode(Value const &value, std::size_t ind
     return WriteResult{.id = "mode", .outcome = Outcome::rejected, .value = Value{}, .message = state.results[index].message};
   }
   mode = *wanted; // the copy answers: the device prints no mode
+  forget_generator_settings();
+  measurement.reset();
+  if (in_generator_mode()) {
+    // A device that prints no range keeps the model's.
+    if (auto const usage = ask("level", state.progress); usage.has_value()) {
+      level_range_dbm = parse_range(*usage);
+      current_schema = build_schema();
+    }
+  }
   state.schema_changed = true;
   return WriteResult{.id = "mode", .outcome = Outcome::applied, .value = value_of("mode"), .message = ""};
 }
 
-// The generator's entries: sent only in the generator mode, where the device takes them.
-Result<WriteResult> TinySaDevice::write_generator_frequency(Value const &value, std::size_t index, WriteState &state) {
+// The generator's entries are sent only in the generator mode, where the device takes them (apply_entry).
+Result<WriteResult> TinySaDevice::write_generator_number(Id const &id, std::string_view command, double min, double max,
+                                                         bool integral, Value const &value, std::optional<double> &copy,
+                                                         std::size_t index, WriteState &state) {
   auto const wanted = parse_scalar_real(value);
   if (!wanted.has_value() || !std::isfinite(*wanted)) {
-    return WriteResult{.id = "generator.frequency", .outcome = Outcome::rejected, .value = Value{}, .message = "not a number"};
+    return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not a number"};
   }
-  if (!in_generator_mode()) {
-    return WriteResult{.id = "generator.frequency", .outcome = Outcome::rejected, .value = Value{},
-                       .message = "the device is not in the generator mode"};
-  }
-  ModelInfo const model = info();
-  double const clamped = std::clamp(*wanted, generator_min_hz, model.generator_f_max_hz);
-  auto const sent = send_command("freq " + format_hz(clamped), index, state);
+  double const clamped = std::clamp(*wanted, min, max);
+  double const chosen = integral ? std::round(clamped) : clamped;
+  auto const sent = send_command(std::string{command} + format_plain(chosen), index, state);
   if (!sent.has_value()) {
     return std::unexpected(sent.error());
   }
   if (!*sent) {
-    return WriteResult{.id = "generator.frequency", .outcome = Outcome::rejected, .value = Value{},
-                       .message = state.results[index].message};
+    return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = state.results[index].message};
   }
-  generator_frequency_hz = clamped;
-  return WriteResult{.id = "generator.frequency", .outcome = clamped == *wanted ? Outcome::applied : Outcome::coerced,
-                     .value = Value{}, .message = ""};
+  copy = chosen;
+  return WriteResult{.id = id, .outcome = chosen == *wanted ? Outcome::applied : Outcome::coerced, .value = Value{},
+                     .message = ""};
 }
 
-Result<WriteResult> TinySaDevice::write_generator_level(Value const &value, std::size_t index, WriteState &state) {
-  auto const wanted = parse_scalar_real(value);
-  if (!wanted.has_value() || !std::isfinite(*wanted)) {
-    return WriteResult{.id = "generator.level", .outcome = Outcome::rejected, .value = Value{}, .message = "not a number"};
+// The generator's frequency sweep is the device's sweep window in the generator mode; the device moves the other edge as it
+// needs, so the window is read back. The analyzer's window copy stays: every scan carries its own.
+Result<WriteResult> TinySaDevice::write_generator_sweep(Id const &id, Value const &value, std::size_t index,
+                                                        WriteState &state) {
+  bool const span = id == "generator.sweep.span";
+  std::string const command = "sweep " + id.substr(std::string_view{"generator.sweep."}.size()) + " ";
+  double const max = info().generator_f_max_hz;
+  std::optional<double> written;
+  auto result = write_generator_number(id, command, span ? 0 : generator_min_hz, span ? max - generator_min_hz : max, true,
+                                       value, written, index, state);
+  if (!result.has_value() || result->outcome == Outcome::rejected) {
+    return result;
   }
-  if (!in_generator_mode()) {
-    return WriteResult{.id = "generator.level", .outcome = Outcome::rejected, .value = Value{},
-                       .message = "the device is not in the generator mode"};
+  auto const body = ask("sweep", state.progress);
+  if (!body.has_value()) {
+    return std::unexpected(body.error());
   }
-  ModelInfo const model = info();
-  double const clamped = std::clamp(*wanted, model.generator_level_min_dbm, model.generator_level_max_dbm);
-  auto const sent = send_command("level " + format_plain(clamped), index, state);
-  if (!sent.has_value()) {
-    return std::unexpected(sent.error());
-  }
-  if (!*sent) {
-    return WriteResult{.id = "generator.level", .outcome = Outcome::rejected, .value = Value{},
-                       .message = state.results[index].message};
-  }
-  generator_level_dbm = clamped;
-  return WriteResult{.id = "generator.level", .outcome = clamped == *wanted ? Outcome::applied : Outcome::coerced,
-                     .value = Value{}, .message = ""};
+  auto const window = parse_window(value_line(*body));
+  sweep_start_hz = window.has_value() ? std::optional{(*window)[0]} : std::nullopt;
+  sweep_stop_hz = window.has_value() ? std::optional{(*window)[1]} : std::nullopt;
+  generator_frequency_hz.reset(); // a sweep, not the one frequency last written
+  state.round_check.emplace_back(index, written.value_or(0));
+  return result;
 }
 
 Result<WriteResult> TinySaDevice::write_generator_output(Value const &value, std::size_t index, WriteState &state) {
   auto const *const wanted = std::get_if<bool>(&value);
   if (wanted == nullptr) {
     return WriteResult{.id = "generator.output", .outcome = Outcome::rejected, .value = Value{}, .message = "not a boolean"};
-  }
-  if (!in_generator_mode()) {
-    return WriteResult{.id = "generator.output", .outcome = Outcome::rejected, .value = Value{},
-                       .message = "the device is not in the generator mode"};
   }
   auto const sent = send_command(*wanted ? "output on" : "output off", index, state);
   if (!sent.has_value()) {
@@ -486,8 +493,157 @@ Result<WriteResult> TinySaDevice::write_generator_output(Value const &value, std
                      .message = ""};
 }
 
+// The calibration output is an RF output the device prints no state of. A switch-on whose reply does not come is followed by
+// an off; an off that is not confirmed leaves the output reading on.
+Result<WriteResult> TinySaDevice::write_calibration_output(Value const &value, std::size_t index, WriteState &state) {
+  auto const *const wanted = std::get_if<std::string>(&value);
+  if (wanted == nullptr || std::ranges::find(calibration_outputs, *wanted) == calibration_outputs.end()) {
+    return WriteResult{.id = "calibration.output", .outcome = Outcome::rejected, .value = Value{},
+                       .message = "not off or a calibration frequency"};
+  }
+  auto const sent = send_command("caloutput " + *wanted, index, state);
+  if (!sent.has_value()) {
+    if (*wanted != "off") {
+      calibration_output = ask("caloutput off", state.progress).has_value() ? std::string{"off"} : *wanted;
+    }
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "calibration.output", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  calibration_output = *wanted;
+  return WriteResult{.id = "calibration.output", .outcome = Outcome::applied, .value = value_of("calibration.output"),
+                     .message = ""};
+}
+
+// The generator's entries are the generator mode's alone.
+Result<WriteResult> TinySaDevice::apply_generator_entry(Id const &id, Value const &value, std::size_t index,
+                                                        WriteState &state) {
+  if (!in_generator_mode()) {
+    return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{},
+                       .message = "the device is not in the generator mode"};
+  }
+  ModelInfo const model = info();
+  if (id == "generator.frequency") {
+    auto result = write_generator_number(id, "freq ", generator_min_hz, model.generator_f_max_hz, true, value,
+                                         generator_frequency_hz, index, state);
+    if (result.has_value() && result->outcome != Outcome::rejected) {
+      sweep_start_hz.reset(); // one frequency ends the sweep
+      sweep_stop_hz.reset();
+    }
+    return result;
+  }
+  if (id == "generator.level") {
+    return write_generator_number(id, "level ", model.generator_level_min_dbm, model.generator_level_max_dbm, false, value,
+                                  generator_level_dbm, index, state);
+  }
+  if (id == "generator.modulation") {
+    auto const words = this->model == Model::basic ? std::span<std::string_view const>{basic_modulations}
+                                                   : std::span<std::string_view const>{ultra_modulations};
+    return write_word_choice(id, "modulation ", words, value, modulation, index, state);
+  }
+  if (id == "generator.modulation.frequency") {
+    return write_generator_number(id, "modulation freq ", min_modulation_hz, max_modulation_hz, true, value, modulation_hz,
+                                  index, state);
+  }
+  if (id == "generator.modulation.depth") {
+    return write_generator_number(id, "modulation depth ", 0, max_depth_percent, true, value, modulation_depth, index, state);
+  }
+  if (id == "generator.modulation.deviation") {
+    return write_generator_number(id, "modulation deviation ", min_deviation_hz, max_deviation_hz, true, value,
+                                  modulation_deviation_hz, index, state);
+  }
+  if (id == "generator.level_change") {
+    return write_generator_number(id, "levelchange ", -max_level_change_db, max_level_change_db, false, value,
+                                  level_change_db, index, state);
+  }
+  if (id == "generator.sweep.start" || id == "generator.sweep.stop" || id == "generator.sweep.span") {
+    return write_generator_sweep(id, value, index, state);
+  }
+  if (id == "generator.sweep.time") {
+    auto result = write_sweep_time(value, index, state);
+    if (result.has_value()) {
+      result->id = id;
+    }
+    return result;
+  }
+  if (id == "generator.output") {
+    return write_generator_output(value, index, state);
+  }
+  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "no such parameter"};
+}
+
+std::string TinySaDevice::measure_command() const {
+  return "measure channel_power " + format_hz((start_hz + stop_hz) / 2) + " " + format_hz(channel_width_hz);
+}
+
+Result<WriteResult> TinySaDevice::write_measurement(Value const &value, std::size_t index, WriteState &state) {
+  auto const *const wanted = std::get_if<std::string>(&value);
+  if (wanted == nullptr || (*wanted != "off" && *wanted != "channel_power")) {
+    return WriteResult{.id = "measurement", .outcome = Outcome::rejected, .value = Value{},
+                       .message = "not off or channel_power"};
+  }
+  if (in_generator_mode()) {
+    return WriteResult{.id = "measurement", .outcome = Outcome::rejected, .value = Value{},
+                       .message = "the generator mode measures nothing"};
+  }
+  if (auto const low = ensure_low_input(state.progress); !low.has_value()) {
+    return std::unexpected(low.error());
+  }
+  bool const switched_on = *wanted == "channel_power";
+  auto const sent = send_command(switched_on ? measure_command() : "measure off", index, state);
+  if (!sent.has_value()) {
+    return std::unexpected(sent.error());
+  }
+  if (!*sent) {
+    return WriteResult{.id = "measurement", .outcome = Outcome::rejected, .value = Value{},
+                       .message = state.results[index].message};
+  }
+  measurement = *wanted;
+  channel_power_dbm.reset();
+  if (switched_on) { // the device set these for the measurement
+    rbw_auto.reset();
+    attenuation_auto.reset();
+    state.read_back_rbw = true;
+    state.read_back_attenuation = true;
+    state.read_back_sweep_time = true;
+    state.read_back_trace = true;
+  } else if (auto const window = send_window(WindowPlan{.indices = {}, .clamped = {}, .start_hz = start_hz, .stop_hz = stop_hz}, state.progress);
+             !window.has_value()) { // `measure off` leaves the measurement's window
+    return std::unexpected(window.error());
+  }
+  return WriteResult{.id = "measurement", .outcome = Outcome::applied, .value = value_of("measurement"), .message = ""};
+}
+
+Result<WriteResult> TinySaDevice::write_channel_width(Value const &value, std::size_t index, WriteState &state) {
+  auto const wanted = parse_scalar_real(value);
+  if (!wanted.has_value() || !std::isfinite(*wanted)) {
+    return WriteResult{.id = "measurement.channel_width", .outcome = Outcome::rejected, .value = Value{},
+                       .message = "not a number"};
+  }
+  double const chosen = std::round(std::clamp(*wanted, min_channel_width_hz, info().f_max_hz / 3));
+  channel_width_hz = chosen;
+  if (measuring()) {
+    auto const sent = send_command(measure_command(), index, state);
+    if (!sent.has_value()) {
+      return std::unexpected(sent.error());
+    }
+    state.read_back_rbw = true;
+    state.read_back_sweep_time = true;
+  }
+  return WriteResult{.id = "measurement.channel_width", .outcome = chosen == *wanted ? Outcome::applied : Outcome::coerced,
+                     .value = value_of("measurement.channel_width"), .message = ""};
+}
+
 // The write of one non-window entry, dispatched by its id; an error ends the whole write.
 Result<WriteResult> TinySaDevice::apply_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
+  if (id.starts_with("generator.")) {
+    return apply_generator_entry(id, value, index, state);
+  }
+  if (find_parameter(current_schema, id) == nullptr) {
+    return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "no such parameter"};
+  }
   if (id == "sweep.points") {
     return write_points(value);
   }
@@ -548,17 +704,16 @@ Result<WriteResult> TinySaDevice::apply_entry(Id const &id, Value const &value, 
   if (id == "mode") {
     return write_mode(value, index, state);
   }
-  if (id == "generator.frequency") {
-    return write_generator_frequency(value, index, state);
+  if (id == "measurement") {
+    return write_measurement(value, index, state);
   }
-  if (id == "generator.level") {
-    return write_generator_level(value, index, state);
+  if (id == "measurement.channel_width") {
+    return write_channel_width(value, index, state);
   }
-  if (id == "generator.output") {
-    return write_generator_output(value, index, state);
+  if (id == "calibration.output") {
+    return write_calibration_output(value, index, state);
   }
-  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{},
-                     .message = find_parameter(current_schema, id) == nullptr ? "no such parameter" : "read-only"};
+  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "read-only"};
 }
 
 // Fills the entries' values as read back and coerces what the device rounds differently.
@@ -635,7 +790,22 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
                          "mode",
                          "generator.frequency",
                          "generator.level",
-                         "generator.output"}) {
+                         "generator.output",
+                         "generator.modulation",
+                         "generator.modulation.frequency",
+                         "generator.modulation.depth",
+                         "generator.modulation.deviation",
+                         "generator.level_change",
+                         "generator.sweep.start",
+                         "generator.sweep.stop",
+                         "generator.sweep.span",
+                         "generator.sweep.time",
+                         "calibration.output",
+                         "measurement",
+                         "measurement.channel_width",
+                         "measurement.lower_power",
+                         "measurement.channel_power",
+                         "measurement.upper_power"}) {
     before.emplace_back(Id{id}, value_of(Id{id}));
   }
 
@@ -657,6 +827,13 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
       // below the new span's minimum, so a batch that sets both cannot apply in the given order; applying the window
       // first keeps every later read-back about the final window.
       window_applied = true;
+      sweep_start_hz.reset(); // the window commands move the device's one sweep window
+      sweep_stop_hz.reset();
+      if (measuring()) { // the measurement follows the window's middle
+        if (auto const again = ask(measure_command(), state.progress); !again.has_value()) {
+          return std::unexpected(again.error());
+        }
+      }
     }
   }
 

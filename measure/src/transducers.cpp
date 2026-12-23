@@ -203,9 +203,9 @@ std::optional<std::string> check_transducers(std::vector<TransducerSpec> const &
   return std::nullopt;
 }
 
-TransducedFrame apply_transducers(std::shared_ptr<device::Frame const> const &frame, device::Schema const &schema,
+CorrectedFrame apply_transducers(std::shared_ptr<device::Frame const> const &frame, device::Schema const &schema,
                             std::vector<TransducerSpec> const &chain, TransducerSum *sum) {
-  TransducedFrame out{.frame = frame, .applied = false, .warnings = {}};
+  CorrectedFrame out{.frame = frame, .applied = false, .warnings = {}};
   bool const zero_span = frame->x.unit == "s";
   if (std::ranges::none_of(chain, &TransducerSpec::enabled) || frame->y.has_value() ||
       (frame->x.unit != "Hz" && !zero_span)) {

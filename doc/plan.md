@@ -55,10 +55,6 @@ Drag panels to rearrange, tab groups in the tile workspace. Only when asked for.
 
 Compare with the FSH's own transducer on the bench. Needs the FSH.
 
-### Q9j — Port extension and de-embedding
-
-Port extension, de-embedding/embedding with Touchstone, auto extension.
-
 ### Q9k — Phase noise, SEM and spurious
 
 Phase noise, FM deviation, frequency estimate from IQ, SEM and spurious search with a mask table. Depends on Q10; it
@@ -71,18 +67,6 @@ demodulation), IQ recording and playback, and the RSA's DPX spectrum and spectro
 persistence views — and the RSA when it can be attached. The export step delivers no recording: there is no
 recording yet — IQ recording and playback are this step's. The RSA probe sources are in
 `~/Dokumenty/strata/rsa_probes/`, their logs in `~/Dokumenty/strata/agents`. Last but one.
-
-### Q7b — tinySA generator
-
-`modulation` (AM, NFM, WFM, Ultra FM/burst), generator frequency sweep, `levelchange` (the level sweep delta), high
-output, calibration output (`caloutput`, an owner decision); scripted tests only, the bench rules of
-[hardware bench](development/hardware_bench.md) (generator levels, output off at the end).
-
-### Q7c — tinySA measurement results
-
-The `measure` family and `channel`: results as read-only values (harmonics, OIP3, phase noise, SNR, −3 dB width, OBW,
-AM/FM depth, THD, channel power, noise figure); an advanced test against layer 2. The tinySA `direct` mode (an Ultra
-spur/high-band mode) stays unimplemented, its purpose unverified.
 
 ### SDR absolute level
 
@@ -117,7 +101,7 @@ clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint jo
 
 - The `rsa` plugin in its plugin host is unverified on the instrument, also that a close with the tracking generator on leaves
   its output off.
-- The Windows build is tested under Wine only. On a Windows machine with instruments: the serial port and the USB lists
+- The Windows build is tested in CI and under Wine, without instruments. On a Windows machine with instruments: the serial port and the USB lists
   (COM names, VID, PID, serial number and product from SetupAPI), the LibreVNA through WinUSB, the RSA with `RSA_API.dll`,
   and the console control events.
 - The FSH rejects an out-of-range number (no recording of its answers to clamped commands); the other plugins coerce to
@@ -127,4 +111,7 @@ clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint jo
 - A close during the first acquire's stream setup takes up to ~2 s.
 - Workspace: a preset replaces a mixed tab's tiles; no tab rename; no way to clear a saved default.
 - The FSH's `device.max_input_level` (it follows the attenuation) is not yet seen on the hardware.
+- tinySA generator: the FM deviation's limit, the signal at the CAL connector, the effect of `levelchange` and of the frequency sweep on the signal,
+  and `modulation burst|ctcss` (not offered).
+- The tinySA's channel power is not compared with layer 2's on a known signal.
 - The FSH power meter (`CALC:PMET:*`, `PMET:*`) needs a power sensor the bench does not have.

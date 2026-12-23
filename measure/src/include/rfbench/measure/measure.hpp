@@ -6,6 +6,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <map>
 #include <memory>
 #include <optional>
@@ -633,11 +634,86 @@ struct TransducerSpec {
   bool operator==(TransducerSpec const &other) const = default;
 };
 
-// A frame with the transducer chain applied.
-struct TransducedFrame {
-  std::shared_ptr<device::Frame const> frame; // the input itself when the chain does not apply
-  bool applied = false;                       // whether the chain applies to the frame
-  std::vector<std::string> warnings;          // why points have no value
+// What the port extension removes from one port: a delay and a loss of the one-way path, so a reflection gets both twice.
+struct PortExtension {
+  double delay = 0;     // s
+  double loss = 0;      // the loss at `loss_hz` that grows with the square root of the frequency, dB
+  double loss_hz = 1e9; // Hz, above 0
+  double dc_loss = 0;   // the loss that does not depend on the frequency, dB
+
+  /**
+   * Whether two extensions are the same.
+   *
+   * @param other the other extension
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(PortExtension const &other) const = default;
+};
+
+// The port extension of a stream's two ports.
+struct ExtensionSpec {
+  bool on = false;
+  std::array<PortExtension, 2> ports = {}; // port 1, port 2
+
+  /**
+   * Whether two settings are the same.
+   *
+   * @param other the other settings
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(ExtensionSpec const &other) const = default;
+};
+
+// One frequency of a two-port file: S11, S21, S12, S22 (the Touchstone column order).
+struct FixturePoint {
+  double f = 0; // Hz
+  std::array<std::complex<double>, 4> s = {};
+
+  /**
+   * Whether two points are the same.
+   *
+   * @param other the other point
+   *
+   * @return true when f and s are equal
+   */
+  bool operator==(FixturePoint const &other) const = default;
+};
+
+// What a fixture's network does: taken off the measurement, or added in front of it.
+enum class FixtureMode : std::uint8_t { deembed, embed };
+
+// One two-port network of a port's fixture list.
+struct FixtureSpec {
+  std::string name;
+  std::uint8_t port = 1;     // the VNA port it sits at, 1 or 2
+  FixtureMode mode = FixtureMode::deembed;
+  std::uint8_t vna_side = 1; // the file's port that faces the VNA, 1 or 2; the other faces the DUT
+  bool enabled = true;
+  std::vector<FixturePoint> points; // ascending in f
+
+  /**
+   * Whether two fixtures are the same.
+   *
+   * @param other the other fixture
+   *
+   * @return true when every field is equal
+   */
+  bool operator==(FixtureSpec const &other) const = default;
+};
+
+// What an auto port extension found at one port.
+struct AutoExtension {
+  PortExtension extension;
+  double max_delay = 0; // the alias-free limit of the delay for the sweep's point spacing, s
+};
+
+// A frame with the stream's corrections applied: the transducer chain or the port extension and the fixtures.
+struct CorrectedFrame {
+  std::shared_ptr<device::Frame const> frame; // the input itself when nothing applies
+  bool applied = false;                       // whether a correction applies to the frame
+  std::vector<std::string> warnings;          // why points have no value or channels stay as they were
 };
 
 // The summed factors of a chain at each point of one axis, kept between frames; cleared when the chain changes.
@@ -659,9 +735,50 @@ struct TransducerSum {
  *
  * @return the corrected frame, or the input itself when no factor is enabled or the frame has no frequency
  */
-[[nodiscard]] TransducedFrame apply_transducers(std::shared_ptr<device::Frame const> const &frame,
+[[nodiscard]] CorrectedFrame apply_transducers(std::shared_ptr<device::Frame const> const &frame,
                                           device::Schema const &schema, std::vector<TransducerSpec> const &chain,
                                           TransducerSum *sum = nullptr);
+
+/**
+ * Applies the port extension, then the fixtures, to the complex S-parameter channels (s11, s21, s12, s22) of a 1-D
+ * frame. The extension applies to each channel by itself. The fixtures need all four channels, or s11 or s22 alone (a
+ * one-port at that port); with any other set the channels keep the extension only and a warning says why. A point
+ * outside a fixture file's frequencies, or with a singular matrix, has no value (NaN). On a zero-span frame the
+ * frequency is the provenance's center frequency. The provenance names what applied in `port_extension` and
+ * `fixtures`.
+ *
+ * @param frame the device's frame
+ * @param schema the device's schema, for the tag of the center frequency
+ * @param extension the port extension
+ * @param fixtures the fixtures of both ports, each port's in the order they apply
+ *
+ * @return the corrected frame, or the input itself when nothing is on or the frame has no S-parameter channel
+ */
+[[nodiscard]] CorrectedFrame apply_deembed(std::shared_ptr<device::Frame const> const &frame,
+                                           device::Schema const &schema, ExtensionSpec const &extension,
+                                           std::vector<FixtureSpec> const &fixtures);
+
+/**
+ * Fits the delay and the loss of a port's extension to a reflection measured with an open or a short at the port's end:
+ * the delay from the slope of the unwrapped phase over frequency (an open and a short differ only in the phase at DC,
+ * which the fit leaves free), the losses by least squares from the magnitude.
+ *
+ * @param frame the device's frame, without any extension
+ * @param port 1 or 2
+ *
+ * @return the fit, or why there is none
+ */
+[[nodiscard]] std::expected<AutoExtension, std::string> auto_extension(device::Frame const &frame, unsigned port);
+
+/**
+ * Parses a Touchstone 1.1 two-port file of S-parameters with a 50 ohm reference; noise data after the network data
+ * is ignored.
+ *
+ * @param text the file
+ *
+ * @return the points, or why the file is refused, with the line number
+ */
+[[nodiscard]] std::expected<std::vector<FixturePoint>, std::string> parse_s2p(std::string_view text);
 
 // What one client asked for on one stream.
 struct Settings {
@@ -678,6 +795,8 @@ struct Settings {
   std::optional<TimeDomainSpec> time_domain = std::nullopt; // the time domain transform; nullopt: off
   std::vector<TransducerSpec> transducers = {}; // the transducer chain, up to 8 factors
   std::optional<SpectrumSpec> spectrum = std::nullopt; // a computed spectrum stream's settings; nullopt: the defaults
+  ExtensionSpec extension = {};           // the port extension of an S-parameter stream
+  std::vector<FixtureSpec> fixtures = {}; // the fixtures of an S-parameter stream, up to 8
 
   /**
    * Whether two settings are the same rule.
@@ -777,7 +896,8 @@ struct Result {
   std::map<device::Id, std::vector<double>> delay;  // the group delay of each complex channel id, in s
   std::map<device::Id, std::vector<double>> unwrap; // the unwrapped phase of each complex channel id, in °
   std::optional<TimeDomainResult> time_domain;      // the time domain's result, when the settings turn it on
-  std::vector<std::string> transducer_warnings;     // why points of the corrected trace have no value
+  bool corrected = false;                           // whether a correction applies to the frame
+  std::vector<std::string> correction_warnings;     // why points of the corrected trace have no value
 };
 
 // The state of an input level warning.
@@ -984,14 +1104,18 @@ public:
                                               Memory const *memory = nullptr);
 
   /**
-   * Applies the stream's transducer chain to a frame, as process() does before anything else.
+   * Applies the stream's corrections to a frame, as process() does before anything else: the transducer chain, or the
+   * port extension and the fixtures.
    *
    * @param raw the device's frame
    * @param schema the device's schema
    *
    * @return the corrected frame
    */
-  [[nodiscard]] TransducedFrame correct(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema) {
+  [[nodiscard]] CorrectedFrame correct(std::shared_ptr<device::Frame const> const &raw, device::Schema const &schema) {
+    if (current.extension.on || !current.fixtures.empty()) {
+      return apply_deembed(raw, schema, current.extension, current.fixtures);
+    }
     return apply_transducers(raw, schema, current.transducers, &transducer_sum);
   }
 

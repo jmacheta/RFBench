@@ -558,7 +558,44 @@ std::optional<std::string> check_vna(Settings const &settings, std::optional<std
   if (auto why = check_transducers(settings.transducers); why.has_value()) {
     return why;
   }
+  if (auto why = check_deembed(settings.extension, settings.fixtures); why.has_value()) {
+    return why;
+  }
   return check_ripple(settings.ripple, window);
+}
+
+/**
+ * Whether two settings correct a frame differently: the enabled transducers' kinds and points, the port extension while
+ * on, or the enabled fixtures. A rename changes no value.
+ *
+ * @param held the settings in force
+ * @param next the new ones
+ *
+ * @return true when the correction differs
+ */
+bool corrects_differently(Settings const &held, Settings const &next) {
+  auto const factors = [](std::vector<TransducerSpec> const &chain) {
+    std::vector<std::pair<TransducerKind, std::vector<TransducerPoint>>> out;
+    for (auto const &factor : chain) {
+      if (factor.enabled) {
+        out.emplace_back(factor.kind, factor.points);
+      }
+    }
+    return out;
+  };
+  auto const fixtures = [](std::vector<FixtureSpec> const &list) {
+    std::vector<FixtureSpec> out;
+    for (auto const &fixture : list) {
+      if (fixture.enabled) {
+        out.push_back(fixture);
+        out.back().name.clear();
+      }
+    }
+    return out;
+  };
+  auto const extension = [](ExtensionSpec const &spec) { return spec.on ? spec : ExtensionSpec{}; };
+  return factors(held.transducers) != factors(next.transducers) || fixtures(held.fixtures) != fixtures(next.fixtures) ||
+         extension(held.extension) != extension(next.extension);
 }
 
 } // namespace
@@ -642,7 +679,8 @@ bool active(Settings const &settings) {
   return processing || !settings.markers.empty() || !settings.memory_math.empty() || settings.measurement.has_value() ||
          !settings.limits.empty() || settings.smoothing > 0 || !settings.ripple.empty() ||
          settings.delay_aperture != DelayAperture{} || time_domain_on ||
-         !settings.transducers.empty() || settings.spectrum.has_value();
+         !settings.transducers.empty() || settings.spectrum.has_value() || settings.extension.on ||
+         !settings.fixtures.empty();
 }
 
 std::optional<std::size_t> Memory::slot_of(std::string const &name) {
@@ -679,17 +717,8 @@ void Processor::configure(Settings settings) {
       state = TraceState{};
     }
   }
-  // A changed chain restarts the averages and holds like a changed device setting; a view stays frozen.
-  auto const enabled = [](std::vector<TransducerSpec> const &chain) {
-    std::vector<std::pair<TransducerKind, std::vector<TransducerPoint>>> out;
-    for (auto const &factor : chain) {
-      if (factor.enabled) {
-        out.emplace_back(factor.kind, factor.points);
-      }
-    }
-    return out;
-  };
-  if (enabled(current.transducers) != enabled(settings.transducers)) {
+  // A changed correction restarts the averages and holds like a changed device setting; a view stays frozen.
+  if (corrects_differently(current, settings)) {
     transducer_sum = {};
     for (auto [index, spec] : enumerate(settings.traces)) {
       if (spec.mode != TraceMode::view) {
@@ -741,11 +770,12 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
   if (raw == nullptr || !raw->complete || raw->y.has_value() || raw->settings_sequence < settings_sequence) {
     return std::nullopt;
   }
-  // The transducer chain corrects the device's trace before anything else reads it.
-  TransducedFrame const corrected = correct(raw, schema);
+  // The transducer chain, or the port extension and the fixtures, correct the device's trace before anything else reads it.
+  CorrectedFrame const corrected = correct(raw, schema);
   std::shared_ptr<device::Frame const> const &frame = corrected.frame;
   Result result;
-  result.transducer_warnings = corrected.warnings;
+  result.corrected = corrected.applied;
+  result.correction_warnings = corrected.warnings;
   result.frame = frame;
   // The device's own provenance restarts holds: the chain's entry carries factor names, and a rename changes no value.
   std::string const provenance = device::to_json(raw->provenance).dump();

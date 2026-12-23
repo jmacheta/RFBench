@@ -38,7 +38,8 @@ Each client keeps its own layer-2 settings and state per (device, trace stream):
 sources, average counts and math, the peak excursion, the markers, the places of markers that do not track, the running
 average or hold of every trace, the memory slots ([Memory traces](#memory-traces)), the
 [measurement](#measurements), the [limit lines](#limit-lines) and the [ripple tables](#ripple-limits), the
-[smoothing](#smoothing), the [group delay aperture](#group-delay) and the [transducer chain](#transducers). Two browser tabs on one device
+[smoothing](#smoothing), the [group delay aperture](#group-delay), the [transducer chain](#transducers) and the
+[port extension and fixtures](#port-extension-and-fixtures). Two browser tabs on one device
 are two users at two screens: one tab's reset or average count never changes what the other sees, and nothing a watcher
 does touches the controller's view. The state is dropped when the client unwatches the device or disconnects; the client
 sends its settings again after a new watch.
@@ -146,6 +147,54 @@ layer 2 does not process (incomplete, or older than the last write) is corrected
 The corrected frame's provenance carries `transducers`, the enabled factors as `name (kind), …` — so the provenance
 line, the CSV export header and the memory files name the chain — and the `measure` header carries
 [`transducers`](protocol.md#layer-2).
+
+## Port extension and fixtures
+
+An S-parameter stream carries a port extension and up to 8 fixtures. Both move the reference plane of the complex
+channels `s11`, `s21`, `s12` and `s22` **before anything else reads them**, in the place where the
+[transducer chain](#transducers) corrects a spectrum: smoothing, the time gate and time domain, the formats, group
+delay, the measurement, math, markers, limit lines, ripple tables and memory stores all see the moved plane. A frame
+without these channels is untouched, the [calibration](#calibration) stays as it is, and a frame layer 2 does not
+process is corrected too. The port extension applies first, then the fixtures; each is switched on its own.
+
+**Port extension.** Per port a delay τ (s, one way) and a one-way loss L(f) = DC loss + loss · √(f / f₀) in dB, with
+`loss` given at f₀. Port p contributes a_p = 10^(L_p/20) · e^(j2πfτ_p), and S_ij is multiplied by a_i · a_j: a
+reflection gets twice its port's share, a transmission the sum of both ports.
+
+**Auto extension.** From the device's last frame, with an open or a short at the end of the port's line: the delay is
+the slope of the reflection's unwrapped phase over frequency (least squares, the phase at 0 Hz left free, so an open
+and a short need no telling apart: they differ only there), the two losses the least-squares fit of −½ · return loss
+against √(f / f_max), answered with `loss_hz` f_max. The unwrap takes every step between neighbouring points the
+short way round, so the delay is unambiguous only up to **1 / (4 · Δf)** (Δf the point spacing); a longer line gives
+a wrong value that nothing in the data shows. It is refused with fewer than 3 points, without a frequency span, and
+when any point's reflection is below −10 dB (`the reflection is not close to total`). The fit changes no setting: the
+client sets the values.
+
+**Fixtures.** Per port an ordered list of two-port networks from Touchstone files, each `deembed` (taken off) or
+`embed` (added), with `vna_side`, the file port that faces the VNA (the other faces the DUT), and an enable switch.
+The entries apply in list order, each at the VNA side of the data as it stands: de-embedding peels networks from the
+VNA's plane inward, so the first entry is the one nearest the VNA; an embedded network stands between the VNA and
+what the data was before it.
+
+- **All four S-parameters** in the frame: the two-port is computed on wave cascade (T) matrices, port 1's networks on
+  the left, port 2's on the right. A point where a matrix is singular — no transmission, S21 = 0 — has no value (NaN).
+- **Only `s11`, or only `s22`:** the DUT is a one-port at that port, exact for such a DUT; the other port's fixtures do
+  not apply (a warning when the port has none of its own).
+- **Any other set** (a forward-only sweep delivers `s11` and `s21`): the fixtures do not apply, the channels keep the
+  port extension only, and a warning says why.
+- **A file's points** are interpolated linearly in real and imaginary part and never extrapolated: a frequency outside a
+  file that applies has no value, with a warning, as with the [transducers](#transducers).
+- **Zero span** (x in s) takes the provenance's center frequency; a frame with no frequency is left as it is, with a
+  warning.
+
+**Files.** Touchstone 1.1 two-port (`.s2p`): option line `# <Hz|kHz|MHz|GHz> S <MA|DB|RI> R 50` (defaults GHz, MA),
+`!` comments, one line per frequency with the frequency and S11, S21, S12, S22 as pairs, frequencies ascending; noise
+data after the network data is ignored. Refused with the line number: another parameter kind, a reference impedance
+other than 50 Ω, Touchstone 2, a malformed line. A fixture holds 2–2001 points.
+
+**Changing** what is on — a value of the extension, a fixture's points, action, side or order — restarts the averages
+and holds as a changed transducer chain does; a `view` trace and the memory traces keep what they were computed with.
+The corrected frame's provenance carries `port_extension` and `fixtures`, only when that step went into the data.
 
 ## Trace processing
 
@@ -961,7 +1010,8 @@ its file travels with the answer of its store or load.
 
 Processing runs in the device's frame event, for every frame the runner delivers (so averages and holds include the
 frames a `latest` delivery drops), under the server's manager mutex: per client with settings, one pass over the points
-of every processing trace's source channel, one per point and enabled [transducer factor](#transducers), one pass per channel for the trace math when it is on, one per marker, one
+of every processing trace's source channel, one per point and enabled [transducer factor](#transducers), one per point for
+the [port extension and the fixtures](#port-extension-and-fixtures), one pass per channel for the trace math when it is on, one per marker, one
 per [limit line](#limit-lines), one per [ripple table](#ripple-limits), one per complex channel for the
 [smoothing](#smoothing) and the group delay when a processor runs, one zero-padded FFT per complex channel for the
 [time domain](#time-domain) when its mode is other than `off`, and one frame encoding. The `delay` arrays of a VNA
@@ -969,5 +1019,7 @@ client add one JSON array per complex channel id to every used frame — at 4501
 binary data's size in text; VNA sweeps run at the IF bandwidth's rate, not at a spectrum analyzer's. The [input warning](#input-warning) adds one pass over the frame's real channels per frame of a
 device that carries a maximum, computed once for all clients. At 10001 points, one processing trace, average, three markers and the trace math stay within the
 10 ms per frame the unit test `AProcessorKeepsUpWithALargeTraceAtFrameRate` allows; every further processing trace adds
-its own pass over its source channel. A client without settings costs nothing beyond the shared
+its own pass over its source channel. Measured in a Release build at 10001 points and four S-parameters, per sweep and
+client: the port extension 1.5 ms, two fixtures of 1024 points 5.0 ms, both 5.0 ms; the unit test
+`AFullCorrectionOfALargeTraceIsTimed` prints them. A client without settings costs nothing beyond the shared
 encoding.
