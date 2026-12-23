@@ -3610,9 +3610,12 @@ TEST_F(EvTest, AWatcherSeesTheOutputOnWhenItsSwitchOnLostItsReply) {
   auto const answer = wait_answer(*manager, controller, next_id);
   ASSERT_TRUE(answer.has_value());
   EXPECT_EQ((*answer)["error"]["code"], "timeout") << answer->dump();
-  auto const after = wait_values_of(*manager, watcher, "generator.output");
-  ASSERT_TRUE(after.has_value());
-  EXPECT_EQ((*after)["values"]["generator.output"], true);
+  // The open's own values may still come after the watch's; the last word is the re-read after the failed write.
+  auto after = wait_values_of(*manager, watcher, "generator.output");
+  while(after.has_value() && (*after)["values"]["generator.output"] == false) {
+    after = wait_values_of(*manager, watcher, "generator.output");
+  }
+  ASSERT_TRUE(after.has_value()) << "the watcher never saw the output on";
 }
 
 TEST_F(EvTest, AnOpenSanitisesTheSerialOfItsId) {

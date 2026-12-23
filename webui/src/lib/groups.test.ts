@@ -158,7 +158,14 @@ describe("the chips of the plugins' schemas", () => {
     expect(chip("sweep")?.actionIds).toEqual(["single_sweep"]);
     expect(chip("trigger")?.parameterIds).toEqual(["trigger.mode", "trigger.level"]);
     expect(chip("traces")).toBeUndefined(); // its calc mode carries no tag: it is not applied to the scanned levels
-    expect(chip("generator")?.parameterIds.slice(0, 4)).toEqual(["generator.frequency", "generator.level", "generator.output", "generator.modulation"]);
+    expect(chip("generator")?.parameterIds).toEqual(["calibration.output"]); // the generator's own settings belong to its mode
+    const generator = JSON.parse(readFileSync(new URL("./fixtures/tinysa_generator.json", import.meta.url), "utf8")) as SchemaJson;
+    expect(chips(generator).find((entry) => entry.id === "generator")?.parameterIds.slice(0, 4)).toEqual([
+      "generator.frequency",
+      "generator.level",
+      "generator.output",
+      "generator.modulation",
+    ]);
     expect(chip("amplitude")?.parameterIds).toEqual(["attenuation", "attenuation.auto", "preamp", "ref_level", "display.range", "ext_gain", "lna2", "agc"]);
     expect(chip("setup")?.parameterIds).toEqual([
       "mode",
