@@ -63,9 +63,7 @@ if (RFBENCH_TESTS)
             RFBENCH_PROJECT_DOC="${CMAKE_CURRENT_SOURCE_DIR}/../doc"
   )
   add_dependencies(rfbench_ut_server rfbench_plugin_sim rfbench_plugin_evtest rfb)
-  # The frame statistics are logged every 10 s, so their test watches a device for 11 s and carries the slow label.
-  gtest_discover_tests(rfbench_ut_server TEST_FILTER "-ServerLogging.FrameStatisticsAreLoggedForAWatchedDevice")
-  gtest_discover_tests(rfbench_ut_server TEST_FILTER "ServerLogging.FrameStatisticsAreLoggedForAWatchedDevice" PROPERTIES LABELS slow TIMEOUT 60)
+  gtest_discover_tests(rfbench_ut_server)
 
   add_executable(rfbench_ut_http tests/ut_http.cpp)
   # The tests speak civetweb's client API, so they include and link civetweb themselves.

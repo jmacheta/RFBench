@@ -31,7 +31,8 @@ struct LibreVnaLocator {
 
 // How an open behaves; the default is the production value.
 struct LibreVnaOptions {
-  std::chrono::milliseconds stall_limit{60000}; // how long a sweep may stay silent before it is abandoned
+  std::chrono::milliseconds stall_limit{60000};  // how long a sweep may stay silent before it is abandoned
+  std::chrono::milliseconds command_limit{5000}; // how long a command's Ack or answer may take
 };
 
 /**
@@ -42,7 +43,7 @@ struct LibreVnaOptions {
  * @param link the packet link, already recorded when the address asked for it
  * @param host where to log
  * @param progress reports the open to the caller and tells when to stop
- * @param options the stall limit
+ * @param options the stall and command limits
  *
  * @return the open device, or why the device is not one this plugin drives; a failed open closes the link
  */

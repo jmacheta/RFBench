@@ -126,7 +126,7 @@ void DeviceManager::Impl::push_to_watchers(DeviceEntry const &entry, nlohmann::j
   }
 }
 
-// The frame statistics thread: every 10 s one line per open device that has watchers and whose window holds a frame.
+// The frame statistics thread: every stats_period one line per open device that has watchers and whose window holds a frame.
 void DeviceManager::Impl::stats_loop() {
   for(;;) {
     {

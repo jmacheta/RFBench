@@ -128,9 +128,10 @@ public:
    * @param watchdog the watchdog spans of every device's runner; a test lowers them so that an unresponsive device
    * reports within milliseconds
    * @param hosting which plugins run in a host process of their own
+   * @param stats_period how often the frame statistics of every watched device are logged
    */
   DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog = {},
-                PluginHosting const &hosting = {});
+                PluginHosting const &hosting = {}, std::chrono::milliseconds stats_period = std::chrono::seconds{10});
 
   /** Stops the worker pool, then closes and drops every device. */
   ~DeviceManager();

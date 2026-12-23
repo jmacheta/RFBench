@@ -60,5 +60,7 @@ if (RFBENCH_TESTS AND RFBENCH_WEBUI AND npm AND webui_node_ok)
       rfbench_webui_e2e PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} LABELS "webui_e2e" ENVIRONMENT
                                    "RFBENCH_RFB=$<TARGET_FILE:rfb>;RFBENCH_WEBUI_DIR=${RFBENCH_WEBUI_OUT}"
     )
+    # every browser wait is 10 s at most, so it does not share the cores with the other tests
+    set_tests_properties(rfbench_webui_e2e PROPERTIES RUN_SERIAL TRUE)
   endif ()
 endif ()

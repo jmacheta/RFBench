@@ -223,13 +223,14 @@ void HttpServer::Impl::send_messages(WsClient &client) {
 }
 
 device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string const &bind, std::uint16_t port, std::filesystem::path const &webui,
-                                             std::chrono::milliseconds ping) {
+                                             std::chrono::milliseconds ping, std::chrono::milliseconds send_limit) {
   std::string const listening = bind + ":" + std::to_string(port);
   // Windows: civetweb answers 404 for every file below a short (8.3) path, so it gets the full one.
   std::error_code unresolved;
   auto const full = std::filesystem::weakly_canonical(webui, unresolved);
   std::string const root = (unresolved ? webui : full).string();
   std::string const ping_ms = std::to_string(ping.count());
+  std::string const send_limit_ms = std::to_string(send_limit.count());
   // tcp_nodelay: without it a small request or answer waits up to the peer's delayed ACK (~40 ms measured), which
   // would put every command behind frames on the wire.
   // The pings find a client whose network went silent; without them it would hold control for hours. The request
@@ -250,7 +251,7 @@ device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string
                            "enable_websocket_ping_pong",
                            "yes",
                            "request_timeout_ms",
-                           "10000",
+                           send_limit_ms.c_str(),
                            nullptr};
   mg_context *ctx = mg_start(nullptr, nullptr, options);
   if(ctx == nullptr) {

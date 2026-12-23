@@ -36,7 +36,6 @@ using WallTime = std::chrono::system_clock::time_point;
 constexpr std::chrono::milliseconds slice{10};               // the longest sleep without a stop check
 constexpr std::chrono::milliseconds link_slice{20};          // the longest a single read of the link waits
 constexpr std::chrono::milliseconds progress_interval{250};  // between two progress reports of a cycle
-constexpr std::chrono::milliseconds command_limit{5000};     // how long a command's Ack may take
 constexpr std::chrono::milliseconds read_pass_limit{50};     // the read pass of an acquire with nothing to do
 constexpr std::chrono::milliseconds observation_window{100}; // the passive look at open
 constexpr std::int64_t analyzer_points = 1001;               // the analyzer's default point count (GUI librevnadriver.cpp:556)
@@ -294,7 +293,7 @@ private:
   device::Schema current_schema;
   bool continuous = true;
   bool armed = false;
-  bool sweeping = false; // true from a settings packet until SetIdle
+  bool sweeping = false;           // true from a settings packet until SetIdle
   bool told_sweeping = false;      // `sweeping` as the owner last got it, by a write's report or a changed event
   bool schema_unannounced = false; // a failed write left a schema no write report carried
   bool pll_unlocked = false;
@@ -312,7 +311,7 @@ private:
   std::optional<device::Table> calibration_receiver; // calibration.receiver, monostate until a read fetches it
   std::uint64_t settings_sequence = 1;
   std::optional<Cycle> pending;
-  std::vector<float> trace_hold; // the analyzer's held linear levels, reset by a shapes_data write
+  std::vector<float> trace_hold;                                 // the analyzer's held linear levels, reset by a shapes_data write
   std::vector<std::vector<std::complex<float>>> sparameter_hold; // [channel][point], reset like trace_hold
 };
 

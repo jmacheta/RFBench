@@ -27,8 +27,9 @@ constexpr std::string_view module_suffix = ".so";
 } // namespace
 
 DeviceManager::Impl::Impl(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog,
-                          PluginHosting const &hosting)
-    : steady_base(clock.now()), system_base(std::chrono::system_clock::now()), watchdog(watchdog), configured(std::move(configured)) {
+                          PluginHosting const &hosting, std::chrono::milliseconds stats_period_)
+    : steady_base(clock.now()), system_base(std::chrono::system_clock::now()), watchdog(watchdog), configured(std::move(configured)),
+      stats_period(stats_period_) {
   std::vector<std::filesystem::path> dirs = std::move(plugin_dirs);
   std::ranges::sort(dirs);
   for(std::filesystem::path const &dir : dirs) {
@@ -344,8 +345,8 @@ void DeviceManager::Impl::disconnect(ClientId const &client) {
 }
 
 DeviceManager::DeviceManager(std::vector<std::filesystem::path> plugin_dirs, std::vector<std::string> configured, device::WatchdogTiming watchdog,
-                             PluginHosting const &hosting)
-    : impl(std::make_unique<Impl>(std::move(plugin_dirs), std::move(configured), watchdog, hosting)) {}
+                             PluginHosting const &hosting, std::chrono::milliseconds stats_period)
+    : impl(std::make_unique<Impl>(std::move(plugin_dirs), std::move(configured), watchdog, hosting, stats_period)) {}
 
 DeviceManager::~DeviceManager() = default;
 

@@ -62,6 +62,13 @@ namespace rfbench::plugins::rsa {
 [[nodiscard]] bool wait_until_released(std::chrono::milliseconds timeout);
 
 /**
+ * Tells whether a closed analyzer is still being disconnected: only then does a claim end by itself.
+ *
+ * @return true from the close of a device until its disconnect has finished
+ */
+[[nodiscard]] bool disconnect_pending();
+
+/**
  * Opens the analyzer with the given serial through an already loaded library.
  *
  * @param api the library; kept for the life of the claim, the disconnect thread uses it
