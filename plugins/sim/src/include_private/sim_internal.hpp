@@ -61,7 +61,7 @@ constexpr double max_input_level_dbm = 20.0;
 constexpr double overload_margin_db = 10.0;
 
 // The device mode; a change of it changes the schema.
-enum class Mode { analyzer, generator, iq };
+enum class Mode { analyzer, generator, iq, dpx };
 
 inline std::string mode_name(Mode mode) {
   switch(mode) {
@@ -71,6 +71,8 @@ inline std::string mode_name(Mode mode) {
     return "generator";
   case Mode::iq:
     return "iq";
+  case Mode::dpx:
+    return "dpx";
   }
   return "";
 }
@@ -81,6 +83,9 @@ inline Mode mode_from(std::string_view name) {
   }
   if(name == "iq") {
     return Mode::iq;
+  }
+  if(name == "dpx") {
+    return Mode::dpx;
   }
   return Mode::analyzer;
 }
@@ -97,6 +102,16 @@ inline std::vector<double> const &rbw_ladder() {
   }();
   return values;
 }
+
+// The simulated DPX: a small persistence bitmap over 0 to -100 dBm (row 0 the top), a spectrogram of the newest lines and
+// one set of frames per period.
+constexpr std::uint32_t dpx_columns = 101;
+constexpr std::uint32_t dpx_rows = 51;
+constexpr std::size_t dpx_lines = 20;
+constexpr double dpx_top_dbm = 0.0;
+constexpr double dpx_bottom_dbm = -100.0;
+constexpr double dpx_decay = 0.9; // what a hit keeps from one frame to the next
+constexpr auto dpx_period = std::chrono::milliseconds(100);
 
 // The sample-rate choices of iq mode.
 inline std::vector<double> const iq_sample_rates = {1e6, 2e6, 4e6};
@@ -301,6 +316,9 @@ private:
   /** Delivers IQ blocks at the real sample rate until a stop is requested; the analyzer loop's counterpart. */
   [[nodiscard]] device::Result<void> acquire_iq(device::Sink &sink);
 
+  /** Delivers the DPX mode's three frames every period until a stop is requested. */
+  [[nodiscard]] device::Result<void> acquire_dpx(device::Sink &sink);
+
   /**
    * The deaf wait of read, run and non-shaping writes: waits out a pending sweep and keeps its frame for the next acquire.
    *
@@ -388,6 +406,9 @@ private:
   std::uint64_t iq_blocks = 0;         // blocks of the current stream run
   double iq_time_s = 0;                // x position of the next IQ block, in s from the stream start
   bool first_read_done = false;
+  std::uint64_t dpx_sequence = 0; // the sequence the bitmap and the lines belong to
+  std::vector<float> dpx_hits;
+  std::deque<std::vector<float>> dpx_history;                 // the newest line first
   std::uint64_t held_sequence = 0;                            // the sequence the trace hold buffers belong to
   std::vector<std::deque<std::vector<double>>> power_history; // per channel: up to 10 sweeps in mW for trace_mode average
   std::vector<std::vector<double>> max_hold_dbm;              // per channel: the held trace of trace_mode max_hold

@@ -150,11 +150,12 @@ WriteResult SimDevice::apply_change(Id const &id, Value const &value, WindowPlan
 }
 
 WriteResult SimDevice::write_mode(Id const &id, Value const &value) {
-  if(auto const wanted = as_choice(value); wanted.has_value() && (*wanted == "analyzer" || *wanted == "generator" || *wanted == "iq")) {
+  if(auto const wanted = as_choice(value);
+     wanted.has_value() && (*wanted == "analyzer" || *wanted == "generator" || *wanted == "iq" || *wanted == "dpx")) {
     mode = mode_from(*wanted);
     return WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{*wanted}, .message = ""};
   }
-  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not one of analyzer, generator, iq"};
+  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not one of analyzer, generator, iq, dpx"};
 }
 
 WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan const &window) {

@@ -276,6 +276,7 @@ Result<void> LibreVnaDevice::open(Progress &progress) {
   if(auto const seen = observe(); !seen.has_value()) {
     return seen;
   }
+  couple_rbw(); // the device's RBW limits are known now
   current_schema = build_schema(mode);
   host.log(Level::info, "librevna: opened " + current_schema.device_label + " in the " + std::string{mode_id(mode)} + " mode");
   return {};

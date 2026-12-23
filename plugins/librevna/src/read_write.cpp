@@ -17,7 +17,7 @@ namespace {
 
 // The order the entries of a write are applied in, after the mode, the S-parameter set, trace[2] and the window.
 // `continuous` and `acquisition.limit` are copy only and follow the entries.
-constexpr std::array<std::string_view, 26> entry_order{"sweep.points",
+constexpr std::array<std::string_view, 27> entry_order{"sweep.points",
                                                        "dwell_time",
                                                        "sweep.spacing",
                                                        "sweep.type",
@@ -27,6 +27,7 @@ constexpr std::array<std::string_view, 26> entry_order{"sweep.points",
                                                        "sweep.fixed_power",
                                                        "sweep.suppress_peaks",
                                                        "rbw",
+                                                       "rbw.auto",
                                                        "if_bandwidth",
                                                        "detector",
                                                        "dft_window",
@@ -232,6 +233,11 @@ Result<void> LibreVnaDevice::drop_pending() {
   return set_idle();
 }
 
+void LibreVnaDevice::rebuild_schema() {
+  current_schema = build_schema(mode);
+  schema_unannounced = true;
+}
+
 Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
   auto const index = state.find("mode");
   if(!index.has_value()) {
@@ -261,6 +267,7 @@ Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
   frames_delivered = 0; // the acquisition limit's count starts over with the mode
   mode = target.value();
   active().output = false; // the tracking generator's enable and the generator output reset with the mode
+  rebuild_schema();        // at once: a later step of the write may fail, and the mode stays
   state.schema_changed = true;
   state.shaping_sent = true;
   return {};
@@ -275,6 +282,7 @@ Result<void> LibreVnaDevice::apply_sparameters(WriteState &state) {
     state.results.at(index.value()).outcome = Outcome::applied;
     if(active().sparameters != before) {
       state.schema_changed = true; // the stream's channels change
+      rebuild_schema();
     }
   }
   if(auto const index = state.find("trace[2].enabled"); index.has_value()) {
@@ -284,6 +292,7 @@ Result<void> LibreVnaDevice::apply_sparameters(WriteState &state) {
     state.results.at(index.value()).outcome = Outcome::applied;
     if(active().port2_trace != before) {
       state.schema_changed = true; // the stream's channels change, as the sim's trace[2].enabled does
+      rebuild_schema();
     }
   }
   return {};
@@ -302,6 +311,7 @@ Result<void> LibreVnaDevice::apply_window(WriteState &state) {
   // No command: the plugin computes the window and sends the edges in the next settings packet.
   active().start_hz = state.window.start_hz;
   active().stop_hz = state.window.stop_hz;
+  couple_rbw();
   return {};
 }
 
@@ -327,6 +337,10 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
   ModeSettings const held = active();
   std::string const held_clock = clock_source;
   std::string const held_output = reference_output;
+  auto const restore_reference = [&] {
+    clock_source = held_clock;
+    reference_output = held_output;
+  };
   for(std::string_view const id : entry_order) {
     auto const found = state.find(id);
     if(!found.has_value()) {
@@ -359,6 +373,7 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
         active() = held;
         active().output = !idle;
       }
+      restore_reference(); // its packet was not sent
       return done;
     }
     if(state.results.at(generator_indices.front()).outcome == Outcome::rejected) {
@@ -367,11 +382,11 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
   }
   if(!reference_indices.empty()) {
     if(auto const done = send_setting_packet(reference_packet(), state, reference_indices); !done.has_value()) {
+      restore_reference();
       return done;
     }
     if(state.results.at(reference_indices.front()).outcome == Outcome::rejected) {
-      clock_source = held_clock;
-      reference_output = held_output;
+      restore_reference();
     }
   }
   return {};
@@ -381,6 +396,11 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
 bool LibreVnaDevice::apply_choice(std::string_view id, Value const &value) {
   if(id == "detector") {
     active().detector = std::get<std::string>(value);
+    return true;
+  }
+  if(id == "rbw.auto") {
+    active().rbw_auto = std::get<bool>(value);
+    couple_rbw();
     return true;
   }
   if(id == "dft_window") {
@@ -457,6 +477,7 @@ void LibreVnaDevice::apply_number(std::string_view id, double number) {
     active().power_stop_dbm = clamped(number, info.cdbm_min / 100.0, info.cdbm_max / 100.0);
   } else if(id == "rbw") {
     active().rbw_hz = clamped(number, static_cast<double>(info.min_rbw_hz), static_cast<double>(info.max_rbw_hz));
+    active().rbw_auto = false; // a written RBW stays
   } else if(id == "if_bandwidth") {
     active().if_bandwidth_hz = clamped(number, static_cast<double>(info.min_ifbw_hz), static_cast<double>(info.max_ifbw_hz));
   } else if(id == "trace[1].average_count") {
@@ -578,6 +599,8 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
     if(auto const dropped = drop_pending(); !dropped.has_value()) {
       return std::unexpected{dropped.error()};
     }
+    trace_hold.clear(); // a shapes_data write resets the hold, as the GUI's ResetLiveTraces does
+    sparameter_hold.clear();
   }
   state.window = plan_window(changes, state.valid, HzRange{.low_hz = active().start_hz, .high_hz = active().stop_hz},
                              HzRange{.low_hz = static_cast<double>(info.min_freq_hz), .high_hz = static_cast<double>(info.max_freq_hz)});
@@ -600,14 +623,13 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
         clamped(number_of(changes.at(index.value()).second).value_or(0.0), 0.0, static_cast<double>(max_acquisition_limit)));
     frames_delivered = 0;
   }
-  if(shaping) {
-    trace_hold.clear(); // a shapes_data write resets the hold, as the GUI's ResetLiveTraces does
-  }
   conclude(state);
-  if(state.schema_changed) {
-    current_schema = build_schema(mode);
+  schema_unannounced = false; // the report carries it
+  auto report = report_of(state);
+  if(std::ranges::contains(report.changed, Id{"sweeping"}, &Values::value_type::first)) {
+    told_sweeping = sweeping;
   }
-  return report_of(state);
+  return report;
 }
 
 Result<Values> LibreVnaDevice::run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) {

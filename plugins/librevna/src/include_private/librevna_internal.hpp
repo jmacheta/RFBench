@@ -85,9 +85,10 @@ struct ModeSettings {
   double stimulus_dbm = 0;                // network analyzer: generator.level, the stimulus of the sweep
   std::string sparameters = "forward";    // network analyzer: s_parameters.select
   double rbw_hz = 0;                      // analyzer: rbw
+  bool rbw_auto = true;                   // analyzer: rbw.auto, the RBW follows the span
   std::string detector = "peak";          // analyzer: detector
   std::string dft_window = "kaiser";      // analyzer: dft_window
-  std::string trace_mode = "clear_write"; // analyzer: trace[1].mode
+  std::string trace_mode = "clear_write"; // trace[1].mode, both sweep modes
   double tracking_level_dbm = 0;          // analyzer: generator.level, the tracking generator's
   double tracking_offset_hz = 0;          // analyzer: generator.offset
   double frequency_hz = 0;                // generator mode: generator.frequency
@@ -220,6 +221,8 @@ private:
   device::Result<void> read_identity();
   device::Result<void> observe();
   void apply_defaults();
+  // The analyzer's RBW from its span while rbw.auto is on.
+  void couple_rbw();
 
   // The settings and the packets they build (settings.cpp).
   [[nodiscard]] ModeSettings &active();
@@ -247,6 +250,8 @@ private:
   // Write (read_write.cpp).
   struct WriteState;
   device::Result<void> drop_pending();
+  // The schema of the mode and channel set the copies hold now; the write's report or the next acquire announces it.
+  void rebuild_schema();
   device::Result<void> apply_mode(WriteState &state);
   device::Result<void> apply_sparameters(WriteState &state);
   device::Result<void> apply_window(WriteState &state);
@@ -266,12 +271,15 @@ private:
   // The cycle the loop needs: starts one, or does the read pass when none starts (no arm, or the limit reached);
   // false when acquire returns at once after it.
   device::Result<bool> begin_cycle(device::Sink &sink);
+  // Tells the owner `sweeping` when it differs from what it was last told.
+  void announce_sweeping(device::Sink &sink);
   device::Result<void> start_cycle(device::Sink &sink);
-  static void report_progress(Cycle const &cycle, device::Sink &sink);
+  void report_progress(Cycle const &cycle, device::Sink &sink); // and the partial frame of a growing sweep
   device::Result<void> finish_cycle(device::Sink &sink);
   device::Result<void> read_pass(device::Sink &sink);
   [[nodiscard]] device::Result<bool> wait_for_cycle(device::Sink &sink); // true: the cycle's passes are all in
-  [[nodiscard]] device::Frame build_frame(Cycle const &cycle, WallTime finished);
+  // `partial`: the sweep is still running; the points that have not arrived are NaN and the trace hold is left alone.
+  [[nodiscard]] device::Frame build_frame(Cycle const &cycle, WallTime finished, bool partial = false);
 
   std::unique_ptr<PacketLink> link;
   device::Host &host;
@@ -287,6 +295,8 @@ private:
   bool continuous = true;
   bool armed = false;
   bool sweeping = false; // true from a settings packet until SetIdle
+  bool told_sweeping = false;      // `sweeping` as the owner last got it, by a write's report or a changed event
+  bool schema_unannounced = false; // a failed write left a schema no write report carried
   bool pll_unlocked = false;
   bool level_error = false;
   bool adc_overload = false;
@@ -303,6 +313,7 @@ private:
   std::uint64_t settings_sequence = 1;
   std::optional<Cycle> pending;
   std::vector<float> trace_hold; // the analyzer's held linear levels, reset by a shapes_data write
+  std::vector<std::vector<std::complex<float>>> sparameter_hold; // [channel][point], reset like trace_hold
 };
 
 } // namespace rfbench::plugins::librevna

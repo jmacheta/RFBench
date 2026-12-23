@@ -458,4 +458,77 @@ TEST(LibreVna, AnAnalyzerFrameWithoutReceiverCorrectionIsUncalibrated) {
   EXPECT_FALSE(session.fake->sa_arc); // the settings packet carried the bit off
 }
 
+TEST(LibreVna, ALibreVnaFirstSweepOfNewSettingsGrowsInPartialFrames) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}, {"sweep.points", std::int64_t{11}}, {"trace[1].mode", text("min_hold")}}, "the sweep");
+  session.fake->point_delay = 60ms; // a sweep of 660 ms, past two progress intervals
+  auto const sweep_until_complete = [&session] {
+    TestSink sink;
+    std::thread acquiring{[&] { std::ignore = session.device->acquire(sink); }};
+    for(int attempt = 0; attempt < 800 && std::ranges::none_of(sink.received_frames(), &Frame::complete); ++attempt) {
+      std::this_thread::sleep_for(5ms);
+    }
+    sink.request(StopReason::idle);
+    acquiring.join();
+    return sink.received_frames();
+  };
+  auto const first = sweep_until_complete();
+  ASSERT_GE(first.size(), 2U);
+  Frame const &partial = first.front();
+  EXPECT_FALSE(partial.complete);
+  auto const *grid = std::get_if<Grid>(&partial.x.points);
+  ASSERT_TRUE(grid != nullptr);
+  EXPECT_DOUBLE_EQ(grid->start, 950e6); // the whole window from the first frame on
+  EXPECT_DOUBLE_EQ(grid->stop, 1050e6);
+  auto const *levels = std::get_if<std::vector<float>>(&partial.channels.front().data);
+  ASSERT_TRUE(levels != nullptr);
+  ASSERT_EQ(levels->size(), 11U);
+  EXPECT_FLOAT_EQ(levels->front(), 0.0F);
+  EXPECT_TRUE(std::isnan(levels->back())); // not swept yet
+  EXPECT_TRUE(first.back().complete);
+  // The next sweeps replace the trace when they are complete.
+  auto const second = sweep_until_complete();
+  ASSERT_FALSE(second.empty());
+  EXPECT_TRUE(second.front().complete);
+}
+
+TEST(LibreVna, ALibreVnaRunningSweepIsAnnouncedAsSweeping) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  auto const announced = [&session] {
+    std::vector<bool> values;
+    for(auto const &[changes, sequence] : session.sink.received_changes()) {
+      if(auto const *value = find_value(changes, "sweeping"); value != nullptr) {
+        values.push_back(std::get<bool>(*value));
+      }
+    }
+    return values;
+  };
+  session.sink.request_after_frames(2, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  ASSERT_EQ(announced(), std::vector<bool>{true}); // once, not per frame
+  write_ok(session, {{"continuous", false}}, "continuous off");
+  ASSERT_TRUE(session.run("single_sweep").has_value());
+  session.sink.request_after_frames(0, StopReason::none);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_EQ(announced().back(), false); // the last sweep has ended
+}
+
+TEST(LibreVna, ALibreVnaNetworkAnalyzerHoldsTheLargerMagnitude) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}, {"trace[1].mode", text("max_hold")}}, "the hold");
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  session.fake->p1 = {0.1, 0.0};
+  session.sink.request_after_frames(2, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 2U);
+  auto const *s11 = std::get_if<std::vector<std::complex<float>>>(&frames.back().channels.front().data);
+  ASSERT_TRUE(s11 != nullptr);
+  EXPECT_FLOAT_EQ(s11->front().real(), 0.5F); // the first sweep's, the larger one
+}
+
 } // namespace

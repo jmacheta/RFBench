@@ -230,6 +230,8 @@ protected:
   int next_id = 0;
 };
 
+std::vector<float> frame_levels(std::string const &frame); // defined with the spectrum tests
+
 // A manager over the plugin directory the build puts the modules in.
 class Server : public ManagerTest {
 protected:
@@ -556,6 +558,30 @@ TEST_F(Server, AWatcherGetsTheSpectrumWhenTheDeviceSwitchesToAnalyzerMode) {
     frame = message && message->frame != nullptr;
   }
   EXPECT_TRUE(frame);
+}
+
+TEST_F(Server, AWatcherGetsTheTwoDimensionalFramesOfDpxMode) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  take_control(client, device);
+  manager->request(client,
+                   request(6, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"mode", "dpx"})})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 6).has_value());
+  watch(client, device);
+  std::shared_ptr<std::string const> persistence;
+  auto const end = std::chrono::steady_clock::now() + limit;
+  while(persistence == nullptr && std::chrono::steady_clock::now() < end) {
+    auto message = next_message(*manager, client, std::chrono::milliseconds(100));
+    if(message && message->frame != nullptr && frame_header(message->frame)["stream"] == "persistence") {
+      persistence = message->frame;
+    }
+  }
+  ASSERT_NE(persistence, nullptr);
+  auto const header = frame_header(persistence);
+  EXPECT_EQ(header["y"]["unit"], "dBm") << header.dump();
+  EXPECT_EQ(header["y"]["count"], 51);
+  EXPECT_EQ(frame_levels(*persistence).size(), 101U * 51U);
 }
 
 TEST_F(Server, ARefreshUpdatesTheCacheAndOtherWatchers) {

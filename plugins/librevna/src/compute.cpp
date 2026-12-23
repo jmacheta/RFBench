@@ -91,7 +91,24 @@ void apply_trace_hold(std::string_view mode, std::span<double const> current, st
     if(std::isnan(value)) {
       continue; // a point no pass carried keeps what the hold has, as the GUI's comparison leaves it
     }
+    if(std::isnan(held.at(index))) {
+      held.at(index) = value; // a point the first cycle lost
+      continue;
+    }
     held.at(index) = mode == "max_hold" ? std::max(held.at(index), value) : std::min(held.at(index), value);
+  }
+}
+
+void apply_trace_hold(std::string_view mode, std::span<std::complex<double> const> current, std::vector<std::complex<float>> &held) {
+  bool const fresh = mode == "clear_write" || held.size() != current.size();
+  held.resize(current.size());
+  for(std::size_t index = 0; index < held.size(); ++index) {
+    std::complex<float> const value{static_cast<float>(current[index].real()), static_cast<float>(current[index].imag())};
+    // The larger or smaller magnitude wins, the value keeps its phase; a NaN compares false and leaves the hold.
+    bool const wins = mode == "max_hold" ? std::abs(value) > std::abs(held[index]) : std::abs(value) < std::abs(held[index]);
+    if(fresh || wins || std::isnan(std::abs(held[index]))) {
+      held[index] = value;
+    }
   }
 }
 
