@@ -186,6 +186,7 @@ std::string native_rfb() {
  * @return the exit code and the output, in `output`
  */
 int run_rfb(std::string const &arguments, std::string &output) {
+  // NOLINTNEXTLINE(misc-const-correctness): the Windows branch below changes it
   std::string command = "\"" + native_rfb() + "\" " + arguments + " 2>&1";
 #ifdef _WIN32
   command = "call " + command; // cmd.exe strips the outer quotes of a line that starts with one
@@ -242,6 +243,7 @@ std::uint16_t Rfb::spawn_serve(std::vector<std::string> const &extra) {
 
 TEST_F(Rfb, RfbDevicesListsTheSimDevice) {
   // Both paths are quoted so that a build tree with a space in it still runs.
+  // NOLINTNEXTLINE(misc-const-correctness): the Windows branch below changes it
   std::string command = "\"" + native_rfb() + "\" devices --plugins \"" + RFBENCH_UT_SERVER_PLUGINS + "\"";
 #ifdef _WIN32
   command = "call " + command; // cmd.exe strips the outer quotes of a line that starts with one

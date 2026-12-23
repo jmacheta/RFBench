@@ -3948,7 +3948,7 @@ TEST_F(IqServer, ANoiseMarkerReadsTheSpectrumsRbwFromItsProvenance) {
   // detector correction and no warning about a missing RBW or ENBW ratio.
   ASSERT_TRUE(marker.contains("noise")) << marker.dump();
   double const rbw = header["provenance"]["fft.rbw"];
-  EXPECT_NEAR(marker["noise"].get<double>(), marker["y"].get<double>() - 10 * std::log10(rbw), 0.001);
+  EXPECT_NEAR(marker["noise"].get<double>(), marker["y"].get<double>() - (10 * std::log10(rbw)), 0.001);
   EXPECT_TRUE(marker["warnings"].empty()) << marker.dump();
 }
 

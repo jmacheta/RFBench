@@ -180,7 +180,7 @@ class Sim : public ::testing::Test {
 protected:
   using Factory = std::unique_ptr<Device> (*)(Clock const &, SimOptions const &);
 
-  explicit Sim(SimOptions options = {}, Factory make = &make_sim_analyzer)
+  explicit Sim(SimOptions const &options = {}, Factory make = &make_sim_analyzer)
       : runner(std::make_unique<DeviceRunner>(nullptr, make(clock, options), std::make_unique<HostProxy>(recorder), recorder, clock)) {
     // An ASSERT here would return a value from the constructor; the first wait in the test body catches a missing schema.
     EXPECT_TRUE(recorder.wait_for([&] { return recorder.count("schema") >= 1; })); // the runner read the schema on start
@@ -1312,7 +1312,7 @@ TEST_F(Sim, ASimMaxInputLevelIsAReadOnlyConstant) {
 // The simulated network analyzer: the LibreVNA's schema and s_parameters stream, measuring a band-pass filter.
 class SimVna : public Sim {
 protected:
-  explicit SimVna(SimOptions options = {}) : Sim(options, &make_sim_vna) {}
+  explicit SimVna(SimOptions const &options = {}) : Sim(options, &make_sim_vna) {}
 
   // The first frame after the settings sequence reached `sequence`.
   std::optional<Frame> frame_of(std::uint64_t sequence) {

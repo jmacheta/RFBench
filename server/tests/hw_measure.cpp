@@ -466,8 +466,8 @@ TEST_F(HwCalibration, TheCorrectedStandardsAgreeWithTheFactoryCoefficients) {
   if(char const *fixture = std::getenv("RFBENCH_CAL_FIXTURE"); fixture != nullptr) { // NOLINT(concurrency-mt-unsafe): one thread reads it
     auto const file = call("calibration.save", {{"device", vna}})["file"];
     auto const bytes = std::get<device::Bytes>(*device::value_from_json(file, device::Type::bytes));
-    std::ofstream{fixture, std::ios::binary}.write(reinterpret_cast<char const *>(bytes.data()),
-                                                   static_cast<std::streamsize>(bytes.size())); // NOLINT
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the file holds the bytes as they are
+    std::ofstream{fixture, std::ios::binary}.write(reinterpret_cast<char const *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
   }
 
   // The limits are about three times what the bench measures: |ΔS| up to 0.008 and a median below 0.002 on the
