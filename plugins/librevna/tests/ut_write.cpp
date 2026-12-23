@@ -181,6 +181,26 @@ TEST(LibreVna, ALibreVnaGeneratorSwitchOnWithoutAnAckLeavesTheOutputOff) {
   EXPECT_FALSE(std::get<bool>(read_one(session, "generator.output")));
 }
 
+TEST(LibreVna, ALibreVnaAFailedOffKeepsTheOutputReadingOn) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("generator")}}, "the mode");
+  write_ok(session, {{"generator.output", true}}, "the generator on");
+  session.fake->lose_acks = PacketType::Generator;
+  EXPECT_FALSE(session.write({{"generator.output", false}}).has_value());
+  EXPECT_TRUE(std::get<bool>(read_one(session, "generator.output")));
+}
+
+TEST(LibreVna, ALibreVnaALostSwitchOnWhoseOffFailsReadsOn) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("generator")}}, "the mode");
+  session.fake->lose_acks = PacketType::Generator;
+  session.fake->refuse = PacketType::SetIdle;
+  EXPECT_FALSE(session.write({{"generator.output", true}}).has_value());
+  EXPECT_TRUE(std::get<bool>(read_one(session, "generator.output")));
+}
+
 TEST(LibreVna, ALibreVnaModeSwitchWithoutAnAckFailsTheWriteAndKeepsTheMode) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

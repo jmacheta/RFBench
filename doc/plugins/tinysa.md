@@ -313,6 +313,8 @@ order within a chip.
 | `modulation.*` | | | rw | | `modulation.*` | `modulation` | later (output never switched on at the bench) |
 | `line` (display line), `text`, `remark`, `color` | | | w | no | | | later |
 
+A switch-on of `generator.output` whose reply is lost is followed by `output off`; when that gets no reply either, the value reads on.
+
 Every later row stays in this table until implemented.
 
 ## 5. Tests

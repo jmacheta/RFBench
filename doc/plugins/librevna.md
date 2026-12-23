@@ -243,7 +243,8 @@ switches its outputs off in its teardown (§5), and the stimulus levels stay ins
 - **Generator mode.** `generator.frequency`, `generator.level`, `generator.port`, `generator.output` update the copy and then send **one**
   `Generator` packet with all four values (the packet is the setter: frequency, level in 1/100 dBm, port 0 when the output is off, amplitude
   correction bit 1 as the GUI sets it). The output stays on until the next `Generator` packet or `SetIdle` — close does not switch it off (§2b). A packet that switches the output on and gets no
-  `Ack` is followed by `SetIdle`, and the write fails.
+  `Ack` is followed by `SetIdle`, and the write fails. An off that is not confirmed is not off: after an unanswered switch-off, or when that `SetIdle`
+  fails too, `generator.output` reads on.
 - **Analyzer mode.** The tracking generator (`generator.output/level/offset/port`) lives inside `SpectrumAnalyzerSettings`: the write updates the
   copy, and the generator is on only while an analyzer sweep runs with the enable bit set. `generator.output` reads the copy; an idle stop (`SetIdle`,
   §2d) switches the emitted tone off while the copy's enable stays until the next sweep or a mode switch.

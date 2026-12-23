@@ -661,6 +661,22 @@ TEST(TinySa, ATinySaSwitchOnWhoseReplyIsLostSwitchesTheOutputOffAgain) {
   EXPECT_EQ(spy->writes.back(), "output off\r");
 }
 
+TEST(TinySa, ATinySaLostSwitchOnWhoseOffFailsReadsOn) {
+  auto stream = std::make_unique<ScriptedStream>();
+  stream->answers = open_answers();
+  stream->answers.insert({{"mode low output", "mode low output\r\n"}}); // no answer to output on, none to output off
+  QuietHost host;
+  TestProgress progress;
+  auto device = open_tinysa(std::move(stream), host, progress);
+  ASSERT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
+  ASSERT_TRUE((*device)->write({{Id{"mode"}, Value{std::string{"generator"}}}}, progress).has_value());
+  ASSERT_FALSE((*device)->write({{Id{"generator.output"}, Value{true}}}, progress).has_value());
+  auto const read = (*device)->read({Id{"generator.output"}}, progress);
+  ASSERT_TRUE(read.has_value());
+  ASSERT_EQ(read->size(), 1U);
+  EXPECT_TRUE(std::get<bool>(read->front().second));
+}
+
 // The generator mode is offered; its writes go to the device in the generator mode and are rejected outside it. The
 // scripted replies stand in for the device (no hardware test: its port carries an antenna).
 TEST(TinySa, ATinySaGeneratorModeWrites) {
