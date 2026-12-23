@@ -106,3 +106,27 @@ export function kindSignature(schema: SchemaJson): string {
   const sorted = (set: Set<string>): string => [...set].sort().join("+");
   return `${sorted(kinds) || "none"}:${sorted(spaces) || "none"}`;
 }
+
+/**
+ * Why a plot shows no current data: the run state, the sweep's progress or what the device waits for.
+ *
+ * @param shown whether an outdated frame stands in the plot; false when the plot is empty
+ * @param continuous whether the device sweeps on its own, null when it has no such switch
+ * @param progress the running sweep's progress, or null
+ * @param waiting the note of a wait with no end in sight (a trigger), or ""
+ *
+ * @return the text
+ */
+export function noDataText(shown: boolean, continuous: boolean | null, progress: { fraction: number | null; note: string } | null, waiting: string): string {
+  if (progress !== null) {
+    const percent = progress.fraction === null ? "" : ` ${Math.round(progress.fraction * 100)} %`;
+    return `Sweeping…${percent}${progress.note === "" ? "" : ` — ${progress.note}`}`;
+  }
+  if (waiting !== "") {
+    return waiting;
+  }
+  if (continuous === false) {
+    return shown ? "Stopped: the plot shows data from before the last change." : "Stopped: press Run or Single for a sweep.";
+  }
+  return shown ? "Waiting for a sweep with the new settings…" : "Waiting for the first sweep…";
+}

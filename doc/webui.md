@@ -58,7 +58,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     dialog below, or the transducer states), the run
     state (continuous or armed, streaming for a device with only iq streams) and the position chip when the schema
     carries a parameter tagged `device.position` (the label of the `position.fix` value with the satellite count —
-    `Low · 8`; no chip while no fix is valid) — and Run/Stop and Single; then the schema's chips as keys that open
+    `Low · 8`; no chip while no fix is valid) — and Run/Stop and Single; then the chips (for a VNA a **Calibration**
+    key first, which opens the calibration dialog) — the schema's chips as keys that open
     their fields inside the card, one chip at a time, the card scrolling when they need more room than the rail has.
     There is no Details key and no values list: every parameter of the schema sits in a chip;
   - Run/Stop writes the parameter tagged `spectrum.continuous` (the button reads Stop while it is true, Run while it is
@@ -94,8 +95,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     analyzer's knob does); two or more `allowed` values are the slider's only positions, a single one a select; an
     `integer` slider sends whole numbers; the field still takes any value, which the device may coerce — and a value
     entered into an `allowed` list snaps to its nearest entry first (a tie to the smaller one), the device's own rule
-    staying; `choice` select; `text` field; `table`, arrays and bytes
-    read-only views. An SI field — a `Hz` or `s` parameter — is a plain text box: no slider,
+    staying; `choice` select; `text` field; `table` a table of its
+    columns, its cells editable when the parameter is writable (a write sends the whole table), with a **Read** button
+    while it has no value; arrays and bytes read-only views. An SI field — a `Hz` or `s` parameter — is a plain text box: no slider,
     no allowed-list select, SI-prefixed text only. A parameter with `auto_of` draws its label on its own line with an
     indented "auto" caption above the switch, and its value box on the switch's line; the box is read-only — focusable
     and copyable, not disabled — while auto is on and then shows the device's value. `read` access: read-only display.
@@ -194,6 +196,33 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   cable) closes nothing: after 5 s without a message the page asks `devices.list`, and 15 s without any message later
   the connection counts as lost.
 
+## What each kind of data offers
+
+`lib/data_kind.ts` reads the kind of a stream's data from the stream, the newest frame's x unit and the schema's tags,
+never from a device name, and every chip offers only what that kind can answer:
+
+| Kind | Measurements | Markers | Traces | Other |
+| --- | --- | --- | --- | --- |
+| spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table | every kind, noise included, and the schema's marker actions | every mode and math | transducers, limit lines, ripple |
+| zero span (power against s) | burst, gate, AM depth | every kind, noise included | every mode and math | transducers, limit lines, ripple |
+| S-parameters (complex) | cable loss (against Hz only) | every kind but noise | Clear/write and View, no math | data math, smoothing, delay, time domain, limit format, ripple, de-embedding (against Hz) |
+| IQ, none | none | none | none | nothing is plotted |
+
+A measurement or a noise marker the data no longer answers (a change to a zero span) is dropped from the settings sent
+to the server: the measurement is cleared and the noise marker becomes a fixed one.
+
+A device with nothing to plot (a calibration module, a device in a generator mode) gets no view: its tile shows the
+device card with every group open, without the view select, the exports and the split buttons, the layout presets are
+disabled, the rail card shows no chips, and the tile device lists leave the device out.
+
+When the views a device offers change (a mode switch), its tiles in the tab become those of the new mode: the ones
+arranged there the last time, else the start layout of the new kind (one plot for a spectrum, four for S-parameters).
+They take the place of the device's first tile, and the tiles of other devices stay as they are; with the same other
+devices as before, the whole arrangement of the mode comes back.
+
+A plot without a sweep of the current settings says why after a second: `Sweeping… n %` with the progress bar of
+`device.progress`, what the device waits for, `Stopped`, or `Waiting`.
+
 ## Layer 2
 
 Layer 2 runs in the server (doc/measurement.md, doc/protocol.md#layer-2); the web UI sets it and shows its results.
@@ -224,7 +253,7 @@ Nothing is device-specific: it works on every trace stream.
   Max hold, Min hold, View), the source (the stream's channels; the stream's first channel while the setting names none) and the math — None, `Ta − Tb`, `Ta + Tb` (power) or
   `Ta − MEMn` with its slot — and a **→ MEM** button that stores the trace into the first memory slot that holds none.
   **+ Add trace** adds a server trace at the lowest free number, up to T6 in total; with none added the chip shows the
-  device's sections and the button only. The chip applies to every trace stream, S-parameter streams included: their
+  device's sections and the button only. The chip applies to every trace stream, S-parameter streams included (which offer Clear/write and View only): their
   channels pass through trace processing unchanged (doc/measurement.md#trace-processing) and a server trace sources them
   like any channel. A stream of complex channels (the VNA's) also gets a **Data** section above the traces: a **Math**
   select — None or `Data / MEMn`, the stream's `memory_math` — with the reason under it when the math did not apply,
@@ -273,10 +302,9 @@ Nothing is device-specific: it works on every trace stream.
   a delete keeps the others' names, drops the markers placed relative to it and clears the deltas to it. Layer 2 needs
   no control: a watcher sets its own, except the → Center and → Ref level writes, which need it.
 - **Measure chip** of the card (`src/MeasureControls.svelte`): only the measurements layer 2 computes — a select of
-  them (`lib/measure.ts`, `measurements`), listing the spectrum measurements (channel power, ACLR, OBW, CNR, harmonics,
-  TOI and the peak table) on a view whose x axis is in Hz and the zero-span measurements (burst, gate and AM depth) on
-  a view whose x axis is in s, the cable loss on an S-parameter stream only — it reads a complex reflection channel —
-  the chosen one's settings of the other axis never listed (doc/measurement.md#measurements)
+  them (`lib/measure.ts`, `measurements`), listing those of the stream's data kind: the spectrum measurements (channel power, ACLR, OBW, CNR, harmonics,
+  TOI and the peak table), the zero-span measurements (burst, gate and AM depth) or, for S-parameters, the cable loss
+  (doc/measurement.md#measurements)
   — the chosen one's settings in the chip grid (label | box | unit; SI text fields for
   the Hz and s fields, no overflowing box at 1366×768; the OBW adds a **Mode** select of x % power and x dB down, the ACLR
   one offset | width row per adjacent channel with its ✕ button and **+ Add adjacent channel** up to four pairs)
@@ -333,7 +361,8 @@ Nothing is device-specific: it works on every trace stream.
   places the active marker at the clicked x — an already-fixed marker (`x` or `noise`) keeps its kind and moves its x, a
   tracking marker (`peak`, `min`, `next_peak`, `peak_left`, `peak_right`) becomes a fixed `x` marker there (a placed
   marker stops tracking), or a new `x` marker is added when the stream has none; dragging a marker along the trace moves
-  it (its x follows the pointer, still fixed). A marker is easy to grab: the pointer within 8 px of it in x, at any
+  it (its x follows the pointer, still fixed). A click on a marker makes it the active one and leaves it where it is.
+  Only the primary button places and drags. A marker is easy to grab: the pointer within 8 px of it in x, at any
   height of the plot, drags it (of markers at one x the one nearest in y), the cursor shows `grab` over it and `grabbing`
   during the drag, and a drag that starts on a marker moves it instead of zooming. The click and drag work on every
   trace view, the VNA views included: a
@@ -341,6 +370,14 @@ Nothing is device-specific: it works on every trace stream.
   in the split layout, on the plot's own trace — while a click on a VNA tile places on the tile's channel — the stream's first when the tile shows none — and sets a
   new marker's channel to it; a VNA tile draws the markers of its channel while the readout corner lists all of the
   stream's.
+- **Context menu** (`src/PlotMenu.svelte`, entries in `lib/menu.ts`): a right click or the context-menu key
+  (`Shift+F10`) on a trace view, a VNA view or a waterfall opens a `role="menu"` at the pointer, kept inside the
+  window; the arrows, `Home` and `End` move, `Escape`, `Tab` or a press outside closes it, and the focus returns to the
+  plot. Entries: Add marker here, Add peak marker, Delta marker here from the active one, Next peak left/right of it,
+  Remove the marker under the pointer, Remove all markers; Centre here, Set start here, Set stop here and Centre on
+  the active marker (only with a writable window parameter and an x axis in Hz; disabled with the reason without
+  control); Autoscale on/off (trace view), Reset zoom, Export CSV and Save PNG. The waterfall and the time domain view
+  draw no markers and offer no marker entries.
 - **Keyboard** on a focused plot (`lib/keys.ts`, listed in the plot's tooltip): `←`/`→` move the active marker by one
   point and `Shift+←`/`Shift+→` by a tenth of the window, fixing it at the new x like a click; `↑`/`↓` add a marker at
   the next peak to the right / left of the active marker (Peak right / Peak left), which becomes active; `p` adds a peak
@@ -425,7 +462,8 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   streams through each view in turn; a tile's view select lists them. The device kind is a capability signature:
   the stream kinds and the tag namespaces of the schema (`trace:correction+spectrum`).
 - **Layout model** (`lib/layout.ts`): a tab is a split tree of tiles; a tile is `{device, stream, view, settings}`, a split is
-  `{dir: row | col, kids, sizes}` (sizes are weights). The workspace is `{version, tabs, active, defaults}` with a saved
+  `{dir: row | col, kids, sizes}` (sizes are weights). A tab also keeps what each of its devices offers (`shown`) and its
+  tree as arranged for other offers (`modes`). The workspace is `{version, tabs, active, defaults}` with a saved
   default tree per kind, kept as JSON under the `localStorage` key `rfb:workspace` and exported and imported as a file
   (`rfbench-layout.json`). Version is 2 (a tile's `device` is an address); a version 1 file is migrated by dropping its tabs, whose session
   ids mean nothing in another run, and keeping its saved defaults; a file with a newer or missing version, or that is not
@@ -561,7 +599,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `uncalibrated` chip.
 - Calibration dialog (`src/CalibrationDialog.svelte`, pure parts in `lib/calibration.ts`): the chip opens it for a
   VNA the server can calibrate (the tags of [protocol.md](protocol.md#calibration)). Module (the open devices whose
-  schema is a calibration module's; with none it says how to open one), coefficient set, one selector per VNA port
+  schema is a calibration module's; with none it lists the discovered, unopened modules, each with one button that opens
+  it and picks it, or says how to open one), coefficient set, one selector per VNA port
   (`Unused`, `Auto`, `Port n`), stimulus level (empty: the server's), the module's temperature with an override while it
   is not stable, the VNA's sweep (shown only), the control of both devices, Start or Abort with the progress, the
   detected ports, an alert when the server could not put the devices back (after a success, a failure or an abort; the
@@ -596,7 +635,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   split into mantissa and scaled unit) and `commaNumber` (the comma and the U+2212 minus), `formatReadonly` and
   `outcomeText` (a `coerced` outcome shows the applied value in the
   read-only form, a `rejected` one the plugin's message),
-  `layout.test.ts` the split tree (split, close, resize clamping, minimum sizes, presets, retargeting, tab titles) and the
+  `layout.test.ts` the split tree (split, close, resize clamping, minimum sizes, presets, retargeting, mode switches, tab titles) and the
   versioned JSON (round trip, refusal of a wrong or newer version, invalid tabs dropped), `views.test.ts` the registry's
   `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entries, `rail.test.ts` the rail's cards (one per device of the tab, the open ones in the server's order, the
   not-open addresses after them), the state chips and the position chip of the `device.position` tag (the label of
@@ -726,6 +765,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `control.spec.ts` — two tiles of one device: take control from the card, write RBW there, both tiles follow; a mixed
   tab: the ring follows the focused tile and control stays on its card; `obw-edges.spec.ts`, on its own server (port
   18559) — the OBW's edges reach the canvas as vertical lines;
+  `kinds.spec.ts`, on its own server (port 19200, `sim:ecal` configured) — the choices an S-parameter stream and a zero
+  span offer, the calibration module opened from the dialog, the control panel of a device with nothing to plot and the
+  tiles of each mode after a mode switch, the text of an empty plot and the context menu; `lib/data_kind.test.ts` and
+  `lib/menu.test.ts` cover the tables behind them;
   `zero_span.spec.ts`, on its own server (port
   18450) — the sim analyzer in zero span shows a time axis from 0 to the sweep time and a marker reads seconds;
   `zero_span_measurements.spec.ts`, on its own server (port 19110) — the Measure chip's select lists the zero-span

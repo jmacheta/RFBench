@@ -1,4 +1,5 @@
 import type { Direction, Tile } from "./lib/layout";
+import type { SchemaJson } from "./lib/panel";
 
 /** What the workspace lets a tile do and show; the tree hands it down to every tile. */
 export interface TileOps {
@@ -17,4 +18,11 @@ export interface TileOps {
   onDevices: () => void;
   /** Opens the device the tile names (`device.open`); rejects with the server's error. */
   onOpen: () => Promise<void>;
+  /** Tells the workspace what the tile's device offers; true when it laid the tab out anew. */
+  onSchema: (schema: SchemaJson) => boolean;
+}
+
+/** The export entries a tile offers its view's context menu. */
+export interface TileExports {
+  items: () => { label: string; reason?: string; run: () => void }[];
 }

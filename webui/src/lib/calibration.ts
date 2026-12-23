@@ -104,3 +104,16 @@ export function detectedPorts(result: Record<string, JsonValue> | undefined): st
   const ports = (result?.ports ?? []) as { port: number; ecal_port: number | null }[];
   return ports.map(({ port, ecal_port }) => `VNA port ${port}: ${ecal_port === null ? "unused" : `module port ${ecal_port}`}`);
 }
+
+/**
+ * Whether a discovered, unopened device is a calibration module.
+ * ponytail: discovery reports no device role, so the module plugins' addresses are listed here; a `role` field in
+ * `devices.discover` would replace this.
+ *
+ * @param address the discovered address
+ *
+ * @return true for a module's address
+ */
+export function isModuleAddress(address: string): boolean {
+  return address.startsWith("librecal:") || address.startsWith("sim:ecal");
+}

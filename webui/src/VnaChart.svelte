@@ -3,6 +3,7 @@
   import { axisValues, isStale, plotProvenance } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
+  import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { cornerRows, mayWrite, measureOfFrame, placeMarker, sameAxis, writableParameter } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
@@ -37,6 +38,7 @@
   const schema = $derived(session.schema as SchemaJson);
 
   let frame = $state<DecodedFrame | null>(null);
+  let menu = $state<PlotMenu | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
   let box = $state<HTMLDivElement | null>(null);
   let cursor = $state(-1); // the point under the cursor, −1 when none
@@ -316,7 +318,7 @@
   }
 
   /** The id of the tile's own marker whose dot lies within ten pixels of the pointer's, or "" for none. */
-  function markerAt(event: PointerEvent): string {
+  function markerAt(event: MouseEvent): string {
     const plane = planeOf(event);
     if (plane === null) {
       return "";
@@ -350,7 +352,17 @@
     void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, frequencies[index], channel) });
   }
 
+  /** A right click or the context-menu key: a new marker goes to the trace point nearest to the pointer. */
+  function onContextMenu(event: MouseEvent): void {
+    const plane = planeOf(event);
+    const index = plane === null || values === null || Math.hypot(plane.re, plane.im) > 1.1 ? -1 : nearestPoint(values, plane.re, plane.im);
+    void menu?.open(event, { x: frequencies[index] ?? null, hit: markerAt(event), frame, markable: true, channel });
+  }
+
   function onPointerDown(event: PointerEvent): void {
+    if (event.button !== 0) {
+      return;
+    }
     downX = event.clientX;
     downY = event.clientY;
     dragged = false;
@@ -371,8 +383,9 @@
   }
 
   function onPointerUp(event: PointerEvent): void {
-    if (!dragged) {
-      placeAt(event, dragId !== "" ? dragId : measure.active(streamId));
+    // A click on a marker only picks it (on the press).
+    if (event.button === 0 && !dragged && dragId === "") {
+      placeAt(event, measure.active(streamId));
     }
     dragId = "";
   }
@@ -473,11 +486,13 @@
         dragId = "";
       }}
       onkeydown={onKeyDown}
+      oncontextmenu={onContextMenu}
     ></canvas>
     <!-- The overload and input badges sit in the chart's top-left corner. -->
     <PlotBadges {session} streamId={stream.id} />
     <ReadoutCorner rows={corner} />
   </div>
+  <PlotMenu bind:this={menu} {session} streamId={stream.id} />
   <!-- The cursor readout of the point under the cursor. -->
   <p class="readout" data-readout>{readout}</p>
   {#if showProvenance}
