@@ -504,6 +504,17 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
 [[nodiscard]] std::optional<std::string> check_transducers(std::vector<TransducerSpec> const &chain);
 
 /**
+ * Checks the port extension and the fixtures against the layer-2 rules.
+ *
+ * @param extension the port extension
+ * @param fixtures the fixtures
+ *
+ * @return why they are refused, or nullopt when they are valid
+ */
+[[nodiscard]] std::optional<std::string> check_deembed(ExtensionSpec const &extension,
+                                                       std::vector<FixtureSpec> const &fixtures);
+
+/**
  * Checks the measurement against the measurement and layer-2 rules.
  *
  * @param spec the measurement
