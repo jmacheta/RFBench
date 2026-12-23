@@ -207,7 +207,7 @@ using SChannels = std::array<std::vector<std::complex<float>> *, 4>;
  */
 void s_channels(device::Frame &frame, SChannels &out) {
   for (auto &channel : frame.channels) {
-    auto const *const id = std::ranges::find(s_ids, std::string_view{channel.id});
+    auto const id = std::ranges::find(s_ids, std::string_view{channel.id}); // NOLINT(readability-qualified-auto): an iterator, a class with MSVC
     auto *const values = std::get_if<std::vector<std::complex<float>>>(&channel.data);
     if (id != s_ids.end() && values != nullptr && values->size() == axis_points(frame.x)) {
       out[static_cast<std::size_t>(id - s_ids.begin())] = values;
