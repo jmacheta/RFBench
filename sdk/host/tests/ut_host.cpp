@@ -154,7 +154,7 @@ bool gone(pid_t pid, std::chrono::milliseconds limit) {
 class Listener final : public device::Host, public device::Sink {
 public:
   void log(device::Level level, std::string message) override { logs.push_back(std::to_string(static_cast<int>(level)) + " " + message); }
-  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
+  [[nodiscard]] std::filesystem::path data_directory() const override { return directory; }
   void report(double fraction, std::string_view note) override { reports.push_back(std::format("{} {}", note, fraction)); }
   void busy_until(steady_clock::time_point end, std::string_view note) override {
     busy.emplace_back(note);
@@ -178,6 +178,7 @@ public:
   std::uint64_t change_sequence = 0;
   std::size_t stop_after = 3;
   device::StopReason stop = device::StopReason::none;
+  std::filesystem::path directory = std::filesystem::temp_directory_path();
 };
 
 host::HostedDriver hostile() { return {"hostile", hostile_module, program}; }
@@ -287,6 +288,22 @@ TEST(Host, ASlowCloseLeavesOtherDevicesUsableAndAReopenWaitsForIt) {
   EXPECT_TRUE(std::filesystem::exists(file)); // and the open ran after it
   server.manager.reset();
   std::filesystem::remove(file);
+}
+
+TEST(Host, APluginAndItsDataDirectoryMayLieBehindNamesOutsideAscii) {
+  auto const directory = fresh_file() += u8"_\u0141\u00f3d\u017a-\u03a9"; // Lodz with its Polish letters, and an omega
+  std::filesystem::create_directories(directory);
+  auto const module = directory / hostile_module.filename();
+  std::filesystem::copy_file(hostile_module, module);
+  Listener listener;
+  listener.directory = directory;
+  {
+    host::HostedDriver driver{"hostile", module, program};
+    auto const device = driver.open("hostile:x?mark=1", listener, listener);
+    ASSERT_TRUE(device.has_value()) << device.error().message;
+  }
+  EXPECT_TRUE(std::filesystem::exists(directory / "opened"));
+  std::filesystem::remove_all(directory);
 }
 
 TEST(Host, ACrashedHostClosesItsDeviceAndTheDeviceOpensAgain) {

@@ -11,6 +11,8 @@ add_custom_target(
 )
 
 add_executable(rfbench_ut_host ut_host.cpp)
+# Windows: the UTF-8 code page, as rfb and the host have
+target_sources(rfbench_ut_host PRIVATE "${RFBench_SOURCE_DIR}/cmake/utf8.manifest")
 target_link_libraries(rfbench_ut_host PRIVATE rfbench_host rfbench_transport rfbench_server GTest::gtest_main)
 target_compile_definitions(
   rfbench_ut_host

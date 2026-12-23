@@ -1,7 +1,7 @@
 // The test-only module of the process host: a device that hangs, aborts or lingers where its address says so.
 // hostile:x?hang=open|write|acquire|close, ?abort=acquire, ?linger=<file> (the session of a closed device ends 4 s later,
-// then the file is written), ?fail=open (after that session began), ?wait=cancel;
-// the configured address hostile:discover hangs the discovery.
+// then the file is written), ?fail=open (after that session began), ?wait=cancel, ?mark=1 (the open writes "opened"
+// into the data directory); the configured address hostile:discover hangs the discovery.
 
 #include <atomic>
 #include <chrono>
@@ -161,6 +161,9 @@ public:
     }
     progress.report(0.25, "opening");
     host.log(Level::warning, "opened");
+    if (parsed->options["mark"] == "1") {
+      std::ofstream{host.data_directory() / "opened"} << "done"; // NOLINT(cert-err33-c): the test looks for it
+    }
     bool const fails = parsed->options["fail"] == "open";
     auto device = std::make_unique<Hostile>(std::move(*parsed), host);
     if (fails) {

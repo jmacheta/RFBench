@@ -32,6 +32,8 @@ target_link_libraries(rfbench_server PUBLIC rfbench_device PRIVATE rfbench_host 
 target_compile_definitions(rfbench_server PRIVATE RFBENCH_VERSION="${RFBench_VERSION}")
 
 add_executable(rfb src/main.cpp)
+# Windows: the UTF-8 code page, so that paths and arguments keep their characters
+target_sources(rfb PRIVATE "${RFBench_SOURCE_DIR}/cmake/utf8.manifest")
 target_link_libraries(rfb PRIVATE rfbench_server argparse::argparse)
 target_compile_definitions(rfb PRIVATE RFBENCH_VERSION="${RFBench_VERSION}")
 add_dependencies(rfb rfb-plugin-host)
