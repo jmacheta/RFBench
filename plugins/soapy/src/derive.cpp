@@ -184,6 +184,18 @@ void SoapyDevice::derive_fft_size(Derivation &derived, double enbw, double rbw) 
   }
 }
 
+// Sets the receive filter; one the device cannot tune gets the next wider one. The LMS7002M fails now and then to lock the
+// clock it tunes the filter with between 30 and 34 MHz (doc/plugins/soapy.md, bench measurements).
+Result<void> SoapyDevice::set_receive_bandwidth(std::size_t channel_index, double wanted) {
+  constexpr double wider = 1.2; // from anywhere in that band to beyond it
+  auto const set = sdr->set_bandwidth(soapysdr_rx, channel_index, wanted);
+  auto const bounds = bounds_of(bandwidth_range);
+  if (set.has_value() || !bounds.has_value() || wanted * wider > bounds->max) {
+    return set;
+  }
+  return sdr->set_bandwidth(soapysdr_rx, channel_index, wanted * wider);
+}
+
 // Writes the derivation's LO, sample rate and bandwidth to every channel of the stream — the values are shared, one
 // derivation feeds them all — and reads them back from its first; the FFT size and the buffers are committed by the
 // caller. False with the device's message when a Set fails.
@@ -220,7 +232,7 @@ bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error
       return false;
     }
     if (!bandwidth_range.empty()) {
-      if (auto const set = sdr->set_bandwidth(soapysdr_rx, channel_index, derived.bandwidth); !set.has_value()) {
+      if (auto const set = set_receive_bandwidth(channel_index, derived.bandwidth); !set.has_value()) {
         error_message = set.error().message;
         (void)resume(error_message);
         return false;

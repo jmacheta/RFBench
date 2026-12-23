@@ -251,6 +251,7 @@ private:
   [[nodiscard]] std::size_t frame_bin_count() const;
   // The stream and its buffers.
   [[nodiscard]] device::Result<void> apply_stream_settings();
+  [[nodiscard]] device::Result<void> set_receive_bandwidth(std::size_t channel_index, double wanted);
   [[nodiscard]] device::Result<void> setup_and_activate(bool activate);
   [[nodiscard]] device::Result<void> teardown_stream();
   // The read's buffer list: one entry per stream channel, the unused second entry null.

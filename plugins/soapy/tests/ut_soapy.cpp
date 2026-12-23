@@ -1607,6 +1607,19 @@ TEST_F(Soapy, ASoapySampleRateOutsideTheRangeIsCoerced) {
   EXPECT_DOUBLE_EQ(std::get<double>(low.results[0].value), 1.0); // the device's lowest rate
 }
 
+// The LMS7002M now and then cannot tune its filter at one bandwidth: the next wider one serves; a device that takes
+// neither rejects the write.
+TEST_F(Soapy, AReceiveFilterThatDoesNotTuneGetsTheNextWiderOne) {
+  open();
+  (void)written({{Id{"rf.bandwidth.auto"}, Value{false}}});
+  fake::fake().untunable = {5e6};
+  auto const report = written({{Id{"rf.bandwidth"}, Value{5e6}}});
+  EXPECT_EQ(report.results.at(0).outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(real(values(), "rf.bandwidth"), 6e6);
+  fake::fake().untunable = {7e6, 7e6 * 1.2};
+  EXPECT_EQ(written({{Id{"rf.bandwidth"}, Value{7e6}}}).results.at(0).outcome, Outcome::rejected);
+}
+
 TEST_F(Soapy, ASoapyFixedBandwidthIsWrittenAndReadBack) {
   open();
   // With the bandwidth's auto off, the derivation writes the fixed bandwidth instead of the rate-following one

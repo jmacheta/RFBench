@@ -126,7 +126,7 @@ Result<void> SoapyDevice::apply_stream_settings() {
       return std::unexpected(set.error());
     }
     if (!bandwidth_range.empty()) {
-      if (auto const set = sdr->set_bandwidth(soapysdr_rx, channel_index, derived.bandwidth); !set.has_value()) {
+      if (auto const set = set_receive_bandwidth(channel_index, derived.bandwidth); !set.has_value()) {
         return std::unexpected(set.error());
       }
     }

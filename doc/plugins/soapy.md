@@ -329,7 +329,8 @@ open places the default window around the LO it reads and writes nothing):
    `max(range.min, f_target)` over the device's `getSampleRateRange` entries with `range.max ≥ f_target`, so a rate inside a range gap moves to the next range above it. The
    bandwidth follows the rate: the smallest achievable bandwidth at or above the rate — for a discrete `getBandwidthRange`
    list (the plutosdr module, §6b) the next list value above it, for a continuous range the rate clamped into it — and the
-   list's or range's highest value when the rate is above all of it. A device that reports no bandwidth range gets no
+   list's or range's highest value when the rate is above all of it. A filter the device cannot tune is tried once more
+   1.2 times as wide. A device that reports no bandwidth range gets no
    `setBandwidth` and the plugin's copy carries the rate.
 
    **A fixed rate or bandwidth.** With `rf.sample_rate.auto` off, the rate is the fixed `rf.sample_rate` — the
@@ -835,6 +836,12 @@ with the window table, the in-place shift and the trace bound (§3) the host kee
   25 → 25.00/25.00 (200), 0 gaps; 30 → 30.00/30.00 (240), 0 gaps; 40 → 40.00/39.99 (320), 0 gaps; 50 → 50.00/49.99 (399.9),
   0 gaps; 61.44 → 61.44/61.43 (491.4), **1 gap**, not sustained. **The highest sustained rate is 50 MS/s = 400 MB/s of CF32**,
   and the run stops there.
+- **Repeated on 2026-12-23** (Release, idle machine, the radio behind four USB hubs): 10 to 50 MS/s sustained with 0 gaps; 61.44 →
+  60.45 with 4738 gaps. The process used 43 % of one core there, and `SoapySDRUtil --rate=61.44e6` without RFBench gets
+  56.8 MS/s on the same port: the limit is the link and its driver, not the host.
+- **A receive filter of 30–34 MHz** fails to tune now and then ("MCU error 2 (CGEN tune failed)", 16 of 40 rate writes at
+  30 and 32 MS/s; none of the other widths from 16 to 62 MHz in 12 tries each). The plugin then sets a filter 1.2 times
+  as wide, which reads back: with that, 0 of 40 writes failed. The sample rate is right either way.
 - **The same test with `CS16` on the wire, converted in the plugin:** 10, 15, 20, 25 MS/s sustained (25 → 25.00 measured,
   200 MB/s), 30 MS/s → 29.99 measured with **1 gap**, not sustained. **CS16 is slower than CF32 here** (25 against 50 MS/s):
   the halved USB traffic buys nothing on a link that already carries 400 MB/s, while the int16 → complex float32 conversion

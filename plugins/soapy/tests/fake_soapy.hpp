@@ -149,6 +149,7 @@ struct Fake {
   int read_count = 0;             // read_stream calls so far
   int setup_count = 0;            // setup_stream calls so far
   int fail_setups = 0;            // the next n setup_stream calls fail
+  std::set<double> untunable;     // RX bandwidths set_bandwidth fails at
   std::string refused_setting;    // a device setting value the write stores and then fails on, as the Lime module does
   int activate_count = 0;         // activate_stream calls so far
   std::string last_setup_format;  // the format of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16
@@ -249,6 +250,7 @@ struct Fake {
     read_count = 0;
     setup_count = 0;
     fail_setups = 0;
+    untunable.clear();
     refused_setting.clear();
     activate_count = 0;
     last_setup_format.clear();
@@ -615,6 +617,9 @@ public:
       return done;
     }
     fake().log("set_bandwidth", direction, channel);
+    if (fake().untunable.contains(bandwidth_hz)) {
+      return std::unexpected(device::Error{.code = device::Code::device_error, .message = "soapy: setBandwidth failed", .id = ""});
+    }
     fake().bandwidth = bandwidth_hz;
     return {};
   }
