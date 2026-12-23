@@ -30,19 +30,6 @@ using device::Value;
 using device::Values;
 
 /**
- * The entry of an id in a list of values.
- *
- * @param values the values read
- * @param id the id to find
- *
- * @return the value of the entry, or nullptr when the list has no entry for the id
- */
-Value const *find_value(Values const &values, device::Id const &id) {
-  auto const entry = std::ranges::find(values, id, &std::pair<device::Id, Value>::first);
-  return entry == values.end() ? nullptr : &entry->second;
-}
-
-/**
  * Whether a number lies in one of the parameter's ranges and, when it has allowed values, is one of them.
  *
  * @param parameter the parameter with its ranges and allowed values
@@ -234,14 +221,12 @@ bool value_equal(Value const &left, Value const &right, Tolerance const &toleran
   return std::visit(
       [&](auto const &held) -> bool {
         using T = std::remove_cvref_t<decltype(held)>;
-        auto const &other = std::get<T>(right);
         if constexpr(std::is_same_v<T, std::vector<double>>) {
+          auto const &other = std::get<T>(right);
           return held.size() == other.size() &&
                  std::ranges::equal(held, other, [&](double lhs, double rhs) { return close_enough(lhs, rhs, tolerance); });
-        } else if constexpr(std::is_same_v<T, device::Table>) {
-          return held.columns == other.columns && held.rows == other.rows;
         } else {
-          return held == other;
+          return device::same_value(left, right);
         }
       },
       left);
@@ -301,7 +286,7 @@ void check_read(Fixture const &fixture) {
     if(!first_readable.has_value()) {
       first_readable = parameter.id;
     }
-    Value const *value = find_value(*all, parameter.id);
+    Value const *value = device::find_value(*all, parameter.id);
     if(value == nullptr) {
       ADD_FAILURE() << parameter.id << " is readable, but read of every value returns no entry for it";
       continue;
@@ -330,8 +315,8 @@ void check_write(Fixture const &fixture) {
   }
   Schema const schema = session.schema();
   for(auto const &safe : fixture.safe_writes) {
-    auto const parameter = std::ranges::find(schema.parameters, safe.id, &Parameter::id);
-    if(parameter == schema.parameters.end()) {
+    Parameter const *const parameter = device::find_parameter(schema.parameters, safe.id);
+    if(parameter == nullptr) {
       ADD_FAILURE() << "the safe write names " << safe.id << ", which the schema does not have";
       continue;
     }
@@ -340,7 +325,7 @@ void check_write(Fixture const &fixture) {
       ADD_FAILURE() << "read of " << safe.id << " before its write failed";
       continue;
     }
-    Value const *held = find_value(*before_value, safe.id);
+    Value const *held = device::find_value(*before_value, safe.id);
     if(held != nullptr && value_equal(*held, safe.value, fixture.tolerance)) {
       ADD_FAILURE() << safe.id << ": the safe value is the one the device holds, so the write changes nothing";
       continue;
@@ -357,16 +342,16 @@ void check_write(Fixture const &fixture) {
     }
     auto const &result = report->results.front();
     EXPECT_NE(result.outcome, Outcome::rejected) << safe.id << " is rejected: " << result.message;
-    auto const changed = std::ranges::find(report->changed, safe.id, &std::pair<device::Id, Value>::first);
-    if(changed == report->changed.end()) {
+    Value const *const changed = device::find_value(report->changed, safe.id);
+    if(changed == nullptr) {
       ADD_FAILURE() << safe.id << " is not in changed";
     } else {
-      EXPECT_TRUE(value_equal(changed->second, result.value, fixture.tolerance)) << safe.id << ": changed differs from the read-back";
+      EXPECT_TRUE(value_equal(*changed, result.value, fixture.tolerance)) << safe.id << ": changed differs from the read-back";
     }
     bool shapes_changed = false;
     for(auto const &entry : report->changed) {
-      auto const owner = std::ranges::find(schema.parameters, entry.first, &Parameter::id);
-      shapes_changed = shapes_changed || (owner != schema.parameters.end() && owner->shapes_data);
+      Parameter const *const owner = device::find_parameter(schema.parameters, entry.first);
+      shapes_changed = shapes_changed || (owner != nullptr && owner->shapes_data);
     }
     if(shapes_changed) {
       EXPECT_GT(report->settings_sequence, sequence_before) << safe.id << " changed a shapes_data value, the settings sequence did not rise";

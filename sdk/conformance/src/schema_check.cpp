@@ -81,6 +81,7 @@ std::vector<TagRow> const &tag_table() {
       {"vna.if_bandwidth", {{"if_bandwidth", "Hz"}}, 1},
       {"vna.parameters", {{"s_parameters.select", ""}}, 1},
       {"vna.calibration", {{"calibration.active", ""}}, 1},
+      {"vna.impedance", {}, 1},
       {"ecal.port_standard", {{"port[n].standard", ""}}, 0},
       {"ecal.stable", {{"temperature.stable", ""}}, 0},
       {"ecal.coefficient_set", {{"coefficients.set", ""}}, 0},
@@ -176,8 +177,8 @@ void check_fields_fit_type(Parameter const &parameter) {
  * @return the unit, or nothing when neither the schema nor the fixture gives one
  */
 std::optional<std::string> level_unit(Session &session, Schema const &schema) {
-  bool const has_unit_power = std::ranges::any_of(schema.parameters, [](Parameter const &entry) { return entry.id == "unit.power"; });
-  if(!has_unit_power) {
+  Parameter const *const parameter = device::find_parameter(schema.parameters, "unit.power");
+  if(parameter == nullptr) {
     if(session.fixture().level_unit.has_value()) {
       return session.fixture().level_unit->unit;
     }
@@ -189,7 +190,6 @@ std::optional<std::string> level_unit(Session &session, Schema const &schema) {
     return session.fixture().level_unit.has_value() ? std::optional<std::string>{session.fixture().level_unit->unit} : std::nullopt;
   }
   auto const &current = std::get<std::string>(values->front().second);
-  auto const parameter = std::ranges::find(schema.parameters, std::string{"unit.power"}, &Parameter::id);
   auto const choice = std::ranges::find(parameter->choices, current, &device::Choice::id);
   if(choice == parameter->choices.end()) {
     return std::nullopt;
@@ -235,8 +235,7 @@ void check_schema(Fixture const &fixture) {
 
   if(std::ranges::any_of(schema.streams, [](auto const &stream) { return stream.kind == device::StreamKind::iq; })) {
     for(auto const *tag : {"iq.center", "iq.sample_rate"}) {
-      EXPECT_TRUE(std::ranges::find(schema.parameters, tag, &Parameter::tag) != schema.parameters.end())
-          << "a schema with an iq stream has no parameter tagged " << tag;
+      EXPECT_TRUE(device::find_tagged(schema.parameters, tag) != nullptr) << "a schema with an iq stream has no parameter tagged " << tag;
     }
   }
 

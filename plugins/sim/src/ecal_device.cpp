@@ -3,6 +3,8 @@
 
 #include "sim_internal.hpp"
 
+#include "rfbench/device/helpers.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -120,25 +122,24 @@ public:
       return std::unexpected(Error{.code = Code::io_error, .message = "sim: the module did not answer", .id = ""});
     }
     auto switches = ecal_switches();
+    Schema const known = schema();
     WriteReport report;
     report.settings_sequence = 1;
     for(auto const &[id, value] : changes) {
-      auto const *const text = std::get_if<std::string>(&value);
-      std::size_t const port = port_of(id);
-      WriteResult result{.id = id, .outcome = Outcome::rejected, .value = value_of(id), .message = "sim: not a switch"};
-      if(port != 0 && text != nullptr) {
-        // A through sets both ends; either end leaving it frees the other.
+      WriteResult result{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
+      if(auto const reason = check_change(known.parameters, id, value); reason.has_value()) {
+        result = WriteResult{.id = id, .outcome = Outcome::rejected, .value = value_of(id), .message = *reason};
+      } else if(std::size_t const port = port_of(id); port != 0) {
+        // A through sets both ends; either end leaving it frees the other. coefficients.set has the one value it holds.
+        std::string const &wanted = std::get<std::string>(value);
         std::string &held = switches.at(port - 1);
         if(held.starts_with("through")) {
           switches.at(static_cast<std::size_t>(held.back() - '1')) = "none";
         }
-        held = *text;
-        if(text->starts_with("through")) {
-          switches.at(static_cast<std::size_t>(text->back() - '1')) = "through" + std::to_string(port);
+        held = wanted;
+        if(wanted.starts_with("through")) {
+          switches.at(static_cast<std::size_t>(wanted.back() - '1')) = "through" + std::to_string(port);
         }
-        result = WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
-      } else if(id == "coefficients.set" && text != nullptr && *text == "FACTORY") {
-        result = WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
       }
       report.results.push_back(std::move(result));
     }

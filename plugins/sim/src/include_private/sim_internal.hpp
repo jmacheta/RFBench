@@ -168,23 +168,8 @@ struct WindowPlan {
   bool rejected = false;
 };
 
-// What a read or a write must know about an id in the current mode (the parameter table, values.cpp).
-struct IdInfo {
-  device::Type type = device::Type::real;
-  bool exists = false;
-  bool shapes = false;
-  bool read_only = false;
-};
-
-// The Value conversions, the parameter table and the window plan the read and the write share (values.cpp).
-[[nodiscard]] std::optional<double> as_real(device::Value const &value);
-[[nodiscard]] std::optional<std::int64_t> as_integer(device::Value const &value);
-[[nodiscard]] std::optional<bool> as_bool(device::Value const &value);
-[[nodiscard]] std::optional<std::string> as_choice(device::Value const &value);
-bool value_equals(device::Value const &first, device::Value const &second);
-[[nodiscard]] bool is_window_id(std::string_view id);
+// The log-scale coercion and the window plan of a write (values.cpp).
 double nearest_on_log_scale(double wanted, std::vector<double> const &allowed);
-[[nodiscard]] IdInfo inspect(std::string_view id, Mode mode);
 [[nodiscard]] WindowPlan plan_window(device::Values const &changes, double current_start, double current_stop);
 
 /**
@@ -276,6 +261,8 @@ private:
    * @return the schema describing the device in that mode
    */
   [[nodiscard]] device::Schema schema_for(Mode mode) const;
+  /** Whether any mode's schema has the parameter. */
+  [[nodiscard]] bool known_in_any_mode(device::Id const &id) const;
   [[nodiscard]] device::Value value_of(device::Id const &id) const; // the value as the settings have it now
   void recompute_derived();                                         // auto RBW and auto sweep time from span and RBW
 
@@ -345,8 +332,8 @@ private:
   static bool sleep_real(std::chrono::nanoseconds span, device::Progress &progress);
 
   /**
-   * Applies one change entry with the dispatch write runs: the mode switch, a real with its coercion and clamping, a
-   * window entry, an integer, a boolean, a choice.
+   * Applies one change entry: the check against the current mode's schema, then the mode switch, a real with its
+   * coercion and clamping, a window entry, an integer, a boolean, a choice.
    *
    * @param id the parameter the entry names
    * @param value the value the entry requests

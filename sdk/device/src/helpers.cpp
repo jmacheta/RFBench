@@ -1,0 +1,143 @@
+// The lookups, value conversions, parameter builders and the write check that plugins and the core share.
+
+#include "rfbench/device/helpers.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <type_traits>
+#include <utility>
+#include <variant>
+
+namespace rfbench::device {
+
+namespace {
+
+bool same_real(double left, double right) { return left == right || (std::isnan(left) && std::isnan(right)); }
+
+bool same_scalar(Scalar const &left, Scalar const &right) {
+  auto const *first = std::get_if<double>(&left);
+  auto const *second = std::get_if<double>(&right);
+  return first != nullptr && second != nullptr ? same_real(*first, *second) : left == right;
+}
+
+// What a value of the type must be, or nothing when it is.
+std::optional<std::string> wrong_type(Parameter const &parameter, Value const &value) {
+  auto const require = [](bool ok, char const *reason) { return ok ? std::nullopt : std::optional<std::string>{reason}; };
+  switch(parameter.type) {
+  case Type::boolean:
+    return require(std::holds_alternative<bool>(value), "a boolean is required");
+  case Type::integer:
+    return require(std::holds_alternative<std::int64_t>(value), "an integer is required");
+  case Type::real: {
+    auto const number = as_number(value);
+    return require(number.has_value() && std::isfinite(number.value()), "a finite number is required");
+  }
+  case Type::text:
+    return require(std::holds_alternative<std::string>(value), "a text is required");
+  case Type::choice: {
+    auto const *text = std::get_if<std::string>(&value);
+    return require(text != nullptr && std::ranges::contains(parameter.choices, *text, &Choice::id), "not one of the choices");
+  }
+  case Type::real_array:
+    return require(std::holds_alternative<std::vector<double>>(value), "a list of numbers is required");
+  case Type::integer_array:
+    return require(std::holds_alternative<std::vector<std::int64_t>>(value), "a list of integers is required");
+  case Type::bytes:
+    return require(std::holds_alternative<Bytes>(value), "bytes are required");
+  case Type::table:
+    return require(std::holds_alternative<Table>(value), "a table is required");
+  }
+  return "cannot be written";
+}
+
+} // namespace
+
+Parameter const *find_parameter(std::span<Parameter const> parameters, std::string_view id) {
+  auto const found = std::ranges::find(parameters, id, &Parameter::id);
+  return found == parameters.end() ? nullptr : &*found;
+}
+
+Parameter const *find_tagged(std::span<Parameter const> parameters, std::string_view tag) {
+  if(tag.empty()) {
+    return nullptr;
+  }
+  auto const found = std::ranges::find(parameters, tag, &Parameter::tag);
+  return found == parameters.end() ? nullptr : &*found;
+}
+
+Value const *find_value(Values const &values, std::string_view id) {
+  auto const found = std::ranges::find(values, id, &Values::value_type::first);
+  return found == values.end() ? nullptr : &found->second;
+}
+
+std::optional<double> as_number(Value const &value) {
+  if(auto const *number = std::get_if<double>(&value); number != nullptr) {
+    return *number;
+  }
+  if(auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
+    return static_cast<double>(*integer);
+  }
+  return std::nullopt;
+}
+
+bool same_value(Value const &left, Value const &right) {
+  if(left.index() != right.index()) {
+    return false;
+  }
+  return std::visit(
+      [&](auto const &held) -> bool {
+        using Alternative = std::remove_cvref_t<decltype(held)>;
+        auto const &other = std::get<Alternative>(right);
+        if constexpr(std::is_same_v<Alternative, double>) {
+          return same_real(held, other);
+        } else if constexpr(std::is_same_v<Alternative, std::vector<double>>) {
+          return std::ranges::equal(held, other, same_real);
+        } else if constexpr(std::is_same_v<Alternative, Table>) {
+          return held.columns == other.columns && std::ranges::equal(held.rows, other.rows, [](auto const &first, auto const &second) {
+                   return std::ranges::equal(first, second, same_scalar);
+                 });
+        } else {
+          return held == other;
+        }
+      },
+      left);
+}
+
+bool is_window_id(std::string_view id) { return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span"; }
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id/label and unit/tag are literals at every call
+Parameter param(std::string_view id, std::string_view label, Type type, std::string unit, std::string tag, bool shapes_data) {
+  Parameter parameter;
+  parameter.id = std::string{id};
+  parameter.label = std::string{label};
+  parameter.type = type;
+  parameter.unit = std::move(unit);
+  parameter.tag = std::move(tag);
+  parameter.shapes_data = shapes_data;
+  return parameter;
+}
+
+Parameter read_only(Parameter parameter, std::string description) {
+  parameter.access = Access::read;
+  parameter.description = std::move(description);
+  return parameter;
+}
+
+Parameter described(Parameter parameter, std::string description) {
+  parameter.description = std::move(description);
+  return parameter;
+}
+
+std::optional<std::string> check_change(std::span<Parameter const> parameters, std::string_view id, Value const &value) {
+  Parameter const *const parameter = find_parameter(parameters, id);
+  if(parameter == nullptr) {
+    return "unknown parameter";
+  }
+  if(parameter->access == Access::read) {
+    return "read-only";
+  }
+  return wrong_type(*parameter, value);
+}
+
+} // namespace rfbench::device

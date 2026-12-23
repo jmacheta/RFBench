@@ -1,6 +1,6 @@
 # The device SDK: types, interfaces, addresses, the plugin module loader and the DeviceRunner. The server and every
 # plugin link it. The sources are split by concern: the device types and the address parser, the clock, the runner, the
-# module loader, and the protocol codec in its three parts (values, schema, frames).
+# module loader, the helpers plugins share, and the protocol codec in its three parts (values, schema, frames).
 project(rfbench_device LANGUAGES CXX)
 
 add_library(
@@ -10,6 +10,7 @@ add_library(
   src/codec_schema.cpp
   src/codec_value.cpp
   src/device.cpp
+  src/helpers.cpp
   src/plugin.cpp
   src/runner.cpp
 )
@@ -26,6 +27,7 @@ target_sources(
          FILES
          src/include/rfbench/device/clock.hpp
          src/include/rfbench/device/device.hpp
+         src/include/rfbench/device/helpers.hpp
          src/include/rfbench/device/json.hpp
          src/include/rfbench/device/plugin.hpp
          src/include/rfbench/device/runner.hpp

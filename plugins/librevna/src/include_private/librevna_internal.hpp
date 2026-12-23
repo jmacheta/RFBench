@@ -75,7 +75,7 @@ inline constexpr std::array<Option, 3> trace_modes{
 
 // What the device holds in one mode: the plugin's copy of what it sent last and the answer of every read but the
 // status. The three modes keep their copies apart, as the GUI's settings do; a fresh open fills them with what a fresh
-// GUI held (recorded 2026-12-12).
+// GUI held.
 struct ModeSettings {
   double start_hz = 0;
   double stop_hz = 0;
@@ -164,9 +164,6 @@ inline device::Error invalid_error(std::string message, device::Id id = {}) {
 inline device::Error unsupported_error(std::string message, device::Id id = {}) {
   return device::Error{.code = device::Code::unsupported, .message = "librevna: " + std::move(message), .id = std::move(id)};
 }
-
-// The value as a number: an integer counts for a real parameter.
-[[nodiscard]] std::optional<double> number_of(device::Value const &value);
 
 // One open LibreVNA. Every method runs on the caller's one thread; no locks inside.
 class LibreVnaDevice final : public device::Device {

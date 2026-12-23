@@ -3,7 +3,10 @@
 
 #include "sim_internal.hpp"
 
+#include "rfbench/device/helpers.hpp"
+
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
@@ -19,6 +22,11 @@ namespace {
 
 // The auto RBW: the span divided by this, coerced to the ladder.
 constexpr double auto_rbw_divisor = 500.0;
+
+// A rejected entry; write fills in the value the device holds.
+WriteResult rejected(Id const &id, std::string message) {
+  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = std::move(message)};
+}
 
 } // namespace
 
@@ -43,7 +51,7 @@ Result<Values> SimDevice::read(std::span<Id const> ids, Progress &progress) {
     return values;
   }
   for(Id const &id : ids) {
-    if(!inspect(id, mode).exists) {
+    if(find_parameter(schema_for(mode).parameters, id) == nullptr) {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: not a parameter of this mode", .id = id});
     }
     values.emplace_back(id, value_of(id));
@@ -55,7 +63,8 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   WriteReport report{};
   std::vector<std::pair<Id, Value>> touched{}; // each id at most once, with the value it had before this write
   auto touch = [&](Id const &id) {
-    if(inspect(id, mode).exists && std::ranges::none_of(touched, [&](auto const &entry) { return entry.first == id; })) {
+    if(find_parameter(schema_for(mode).parameters, id) != nullptr &&
+       std::ranges::none_of(touched, [&](auto const &entry) { return entry.first == id; })) {
       touched.emplace_back(id, value_of(id));
     }
   };
@@ -69,7 +78,11 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
 
   for(auto const &[id, value] : changes) {
     touch(id);
-    report.results.push_back(apply_change(id, value, window));
+    WriteResult result = apply_change(id, value, window);
+    if(result.outcome == Outcome::rejected) {
+      result.value = value_of(id);
+    }
+    report.results.push_back(std::move(result));
   }
 
   if(window.coerced && !window.rejected) {
@@ -80,11 +93,12 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   bool shapes_changed = false;
   bool schema_changed = false;
   bool mode_changed = false;
+  Schema const now = schema_for(mode);
   for(auto const &[id, old_value] : touched) {
     Value new_value = value_of(id);
-    if(!value_equals(new_value, old_value)) {
-      IdInfo const info = inspect(id, mode);
-      shapes_changed = shapes_changed || info.shapes;
+    if(!same_value(new_value, old_value)) {
+      auto const *const parameter = find_parameter(now.parameters, id);
+      shapes_changed = shapes_changed || parameter == nullptr || parameter->shapes_data;
       schema_changed = schema_changed || id == "mode" || id == "trace[2].enabled" || id == "unit.power";
       mode_changed = mode_changed || id == "mode";
       report.changed.emplace_back(id, std::move(new_value));
@@ -117,56 +131,48 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   return report;
 }
 
+bool SimDevice::known_in_any_mode(Id const &id) const {
+  return std::ranges::any_of(std::array{Mode::analyzer, Mode::generator, Mode::iq, Mode::dpx},
+                             [&](Mode candidate) { return find_parameter(schema_for(candidate).parameters, id) != nullptr; });
+}
+
 WriteResult SimDevice::apply_change(Id const &id, Value const &value, WindowPlan const &window) {
-  IdInfo const info = inspect(id, mode);
-  if(!info.exists) {
-    return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not a parameter in this mode"};
+  Schema const schema = schema_for(mode);
+  Parameter const *const parameter = find_parameter(schema.parameters, id);
+  if(parameter == nullptr && known_in_any_mode(id)) {
+    return rejected(id, "not a parameter in this mode");
   }
-  if(info.read_only) {
-    return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "read-only"};
+  if(auto reason = check_change(schema.parameters, id, value); reason.has_value()) {
+    return rejected(id, *reason);
   }
   if(id == "mode") {
     return write_mode(id, value);
   }
-  if(info.type == Type::real) {
+  switch(parameter->type) {
+  case Type::real:
     return write_real(id, value, window);
+  case Type::integer:
+    return write_integer(id, std::get<std::int64_t>(value));
+  case Type::boolean:
+    return write_boolean(id, std::get<bool>(value));
+  case Type::choice:
+    return write_choice(id, std::get<std::string>(value));
+  default:
+    return rejected(id, "not writable");
   }
-  if(info.type == Type::integer) {
-    auto const wanted = as_integer(value);
-    return wanted.has_value() ? write_integer(id, *wanted)
-                              : WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not an integer"};
-  }
-  if(info.type == Type::boolean) {
-    auto const wanted = as_bool(value);
-    return wanted.has_value() ? write_boolean(id, *wanted)
-                              : WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not a boolean"};
-  }
-  if(info.type == Type::choice && (id == "detector" || id == "trace[1].mode" || id == "unit.power")) {
-    auto const wanted = as_choice(value); // mode is the other choice, handled by write_mode
-    return wanted.has_value() ? write_choice(id, *wanted)
-                              : WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not one of the choices"};
-  }
-  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not writable"};
 }
 
 WriteResult SimDevice::write_mode(Id const &id, Value const &value) {
-  if(auto const wanted = as_choice(value);
-     wanted.has_value() && (*wanted == "analyzer" || *wanted == "generator" || *wanted == "iq" || *wanted == "dpx")) {
-    mode = mode_from(*wanted);
-    return WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{*wanted}, .message = ""};
-  }
-  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not one of analyzer, generator, iq, dpx"};
+  mode = mode_from(std::get<std::string>(value));
+  return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
 }
 
 WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan const &window) {
-  auto const wanted = as_real(value);
   if(is_window_id(id) && window.rejected) {
     // The negative span rejects every window entry of the write.
-    return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "the window must end above its start"};
+    return rejected(id, "the window must end above its start");
   }
-  if(!wanted.has_value()) {
-    return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not a number"};
-  }
+  auto const wanted = as_number(value);
   if(id == "rbw") {
     double const coerced = nearest_on_log_scale(*wanted, rbw_ladder());
     rbw_hz = coerced;
@@ -209,7 +215,7 @@ WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan c
     }
     return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
   }
-  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not writable"};
+  return rejected(id, "not writable");
 }
 
 WriteResult SimDevice::write_frequency(Id const &id, Value const &value, double wanted) {
@@ -298,7 +304,7 @@ WriteResult SimDevice::write_integer(Id const &id, std::int64_t wanted) {
     return clamped == wanted ? WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{clamped}, .message = ""}
                              : WriteResult{.id = id, .outcome = Outcome::coerced, .value = Value{clamped}, .message = "outside 0-1000, clamped"};
   }
-  return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not writable"};
+  return rejected(id, "not writable");
 }
 
 WriteResult SimDevice::write_boolean(Id const &id, bool wanted) {
@@ -314,23 +320,12 @@ WriteResult SimDevice::write_boolean(Id const &id, bool wanted) {
     generator_output = wanted;
   } else {
     // a boolean the write does not handle is never reported applied
-    return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not writable"};
+    return rejected(id, "not writable");
   }
   return WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{wanted}, .message = ""};
 }
 
 WriteResult SimDevice::write_choice(Id const &id, std::string const &wanted) {
-  std::vector<std::string> allowed;
-  if(id == "detector") {
-    allowed = {"peak", "sample", "rms"};
-  } else if(id == "trace[1].mode") {
-    allowed = {"clear_write", "max_hold", "average"};
-  } else {
-    allowed = {"dBm", "dBµV", "dBmV", "V", "W"};
-  }
-  if(std::ranges::find(allowed, wanted) == allowed.end()) {
-    return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = "not one of the choices"};
-  }
   if(id == "detector") {
     detector = wanted;
   } else if(id == "trace[1].mode") {

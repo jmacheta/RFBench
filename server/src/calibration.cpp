@@ -29,6 +29,8 @@
 
 #include "server_internal.hpp"
 
+#include "rfbench/device/helpers.hpp"
+
 namespace rfbench::server {
 namespace {
 
@@ -55,28 +57,9 @@ std::unexpected<Error> failed(Code code, std::string message) {
 
 // --- schema and values ---------------------------------------------------------------------------------------------
 
-device::Parameter const *tagged(device::Schema const &schema, std::string_view tag) {
-  auto const found = std::ranges::find(schema.parameters, tag, &device::Parameter::tag);
-  return found == schema.parameters.end() ? nullptr : &*found;
-}
-
-Value const *value_in(Values const &values, std::string_view id) {
-  auto const found = std::ranges::find(values, id, &std::pair<device::Id, Value>::first);
-  return found == values.end() ? nullptr : &found->second;
-}
-
 std::optional<double> number_in(Values const &values, std::string_view id) {
-  Value const *const value = value_in(values, id);
-  if(value == nullptr) {
-    return std::nullopt;
-  }
-  if(auto const *real = std::get_if<double>(value); real != nullptr) {
-    return *real;
-  }
-  if(auto const *integer = std::get_if<std::int64_t>(value); integer != nullptr) {
-    return static_cast<double>(*integer);
-  }
-  return std::nullopt;
+  Value const *const value = device::find_value(values, id);
+  return value == nullptr ? std::nullopt : device::as_number(*value);
 }
 
 // The `vna.parameters` choice that measures every S_ji of the given ports, or null.
@@ -112,13 +95,13 @@ struct Vna {
         {std::pair{&out.select, "vna.parameters"}, std::pair{&out.start, "spectrum.start"}, std::pair{&out.stop, "spectrum.stop"},
          std::pair{&out.points, "spectrum.points"}, std::pair{&out.bandwidth, "vna.if_bandwidth"}, std::pair{&out.level, "generator.level"},
          std::pair{&out.continuous, "spectrum.continuous"}}) {
-      auto const *const found = tagged(schema, tag);
+      auto const *const found = device::find_tagged(schema.parameters, tag);
       if(found == nullptr) {
         return std::nullopt;
       }
       *slot = *found;
     }
-    if(auto const *found = tagged(schema, "spectrum.average_count"); found != nullptr) {
+    if(auto const *found = device::find_tagged(schema.parameters, "spectrum.average_count"); found != nullptr) {
       out.average = *found;
     }
     auto const action = std::ranges::find(schema.actions, std::string_view{"spectrum.single_sweep"}, &device::Action::tag);
@@ -147,12 +130,12 @@ struct Ecal {
         out.tables.push_back(parameter.id);
       }
     }
-    auto const *const set = tagged(schema, "ecal.coefficient_set");
+    auto const *const set = device::find_tagged(schema.parameters, "ecal.coefficient_set");
     if(out.ports.empty() || out.tables.empty() || set == nullptr) {
       return std::nullopt;
     }
     out.set = set->id;
-    if(auto const *stable = tagged(schema, "ecal.stable"); stable != nullptr) {
+    if(auto const *stable = device::find_tagged(schema.parameters, "ecal.stable"); stable != nullptr) {
       out.stable = stable->id;
     }
     return out;
@@ -448,7 +431,7 @@ private:
       if(!values) {
         return std::unexpected(values.error());
       }
-      Value const *const stable = value_in(*values, *ecal.stable);
+      Value const *const stable = device::find_value(*values, *ecal.stable);
       auto const *const held = stable == nullptr ? nullptr : std::get_if<bool>(stable);
       if(held == nullptr || !*held) {
         return failed(Code::busy, "the calibration module's temperature is not stable");
@@ -639,7 +622,7 @@ Result<measure::CalibrationInput> DeviceManager::Impl::Sequence::measure_standar
     if(!values) {
       return std::unexpected(values.error());
     }
-    Value const *const value = value_in(*values, *id);
+    Value const *const value = device::find_value(*values, *id);
     auto const *const rows = value == nullptr ? nullptr : std::get_if<device::Table>(value);
     if(rows == nullptr || rows->rows.empty()) {
       return failed(Code::device_error, "the coefficient set has no " + name);
@@ -978,18 +961,18 @@ std::optional<Request> parse_request(nlohmann::json const &params, unsigned vna_
 
 std::optional<double> fixed_frequency(device::Frame const &raw, device::Schema const &schema) {
   // By the sweep type, not by the axis: a power sweep with equal end levels is zero span, its axis in seconds.
-  auto const *const type = value_in(raw.provenance, "sweep.type");
+  auto const *const type = device::find_value(raw.provenance, "sweep.type");
   if(auto const *const name = type == nullptr ? nullptr : std::get_if<std::string>(type); name != nullptr && *name == "power") {
     return number_in(raw.provenance, "sweep.stimulus_frequency");
   }
-  auto const *const start = tagged(schema, "spectrum.start");
+  auto const *const start = device::find_tagged(schema.parameters, "spectrum.start");
   return start == nullptr ? std::nullopt : number_in(raw.provenance, start->id);
 }
 
 // The `calibration.active` value of a device: the active calibration's label, or what the plugin last reported. The
 // cache takes it, and `values`, the values about to go out, get it when they hold the parameter or `announce` asks.
 void DeviceManager::Impl::label_calibration(DeviceEntry &entry, device::Values &values, bool announce) {
-  auto const *const parameter = tagged(entry.cache.schema, "vna.calibration");
+  auto const *const parameter = device::find_tagged(entry.cache.schema.parameters, "vna.calibration");
   if(parameter == nullptr) {
     return;
   }
@@ -1002,7 +985,7 @@ void DeviceManager::Impl::label_calibration(DeviceEntry &entry, device::Values &
   }
   device::Value value = entry.cache.plugin_calibration;
   if(entry.calibration != nullptr) {
-    auto const *const level = tagged(entry.cache.schema, "generator.level");
+    auto const *const level = device::find_tagged(entry.cache.schema.parameters, "generator.level");
     value = label_of(*entry.calibration, level == nullptr ? std::nullopt : number_in(entry.cache.values, level->id));
   }
   auto const cached = std::ranges::find(entry.cache.values, parameter->id, &std::pair<device::Id, device::Value>::first);
@@ -1036,13 +1019,13 @@ std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(Device
     return raw;
   }
   auto const provenance = [&](std::string_view tag) -> std::optional<double> {
-    auto const *const parameter = tagged(entry.cache.schema, tag);
+    auto const *const parameter = device::find_tagged(entry.cache.schema.parameters, tag);
     return parameter == nullptr ? std::nullopt : number_in(raw->provenance, parameter->id);
   };
   std::optional<double> const fixed = fixed_frequency(*raw, entry.cache.schema);
   auto corrected = std::make_shared<device::Frame>(*raw);
   auto const what = entry.calibration->correction.apply(*corrected, fixed);
-  if(auto const *const parameter = tagged(entry.cache.schema, "vna.calibration"); parameter != nullptr) {
+  if(auto const *const parameter = device::find_tagged(entry.cache.schema.parameters, "vna.calibration"); parameter != nullptr) {
     std::string label = label_of(*entry.calibration, provenance("generator.level"));
     if(what == measure::Corrected::missing_parameter || what == measure::Corrected::no_frequency) {
       label += " · not applied";

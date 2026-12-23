@@ -72,6 +72,23 @@ pass `transport::replay(file)`.
 | recording (in `stream.hpp`) | `record(stream, file)` wraps a stream and writes every exchange to JSONL; `replay(file)` returns a stream that plays it back |
 | tracing (in `stream.hpp`) | `traced(stream, sink)` wraps a stream and reports every write and every successful read to `sink`, one line each, for the log at `Level::trace` |
 
+## Shared helpers
+
+`rfbench/device/helpers.hpp` (library `rfbench_device`) holds what every plugin needs; a plugin uses these and writes no
+copy of them.
+
+| Helper | Use |
+| --- | --- |
+| `find_parameter`, `find_tagged` | a parameter of a list (a schema's parameters, an action's arguments) by id or by tag |
+| `find_value` | the value of an id in `Values` |
+| `as_number` | the number of an int64 or double value |
+| `same_value` | whether a value is unchanged (NaN equals NaN), for `changed` |
+| `is_window_id` | `sweep.start`, `.stop`, `.center`, `.span` |
+| `param`, `read_only`, `described` | build a `Parameter` |
+| `check_change` | why a written entry is rejected against the current schema ([device model §4.2](device_model.md#42-read-and-write)); the plugin keeps only the checks of its own device |
+
+`code_from_name` and `outcome_name` in `rfbench/device/json.hpp` belong to the protocol codec, which a plugin does not include.
+
 ## Running in a process of its own
 
 A plugin whose vendor library may hang, crash or allow one connection per process is built with

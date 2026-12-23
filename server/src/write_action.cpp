@@ -14,27 +14,10 @@
 
 #include "server_internal.hpp"
 
+#include "rfbench/device/helpers.hpp"
+
 namespace rfbench::server {
 namespace {
-
-// The name of an Outcome as the protocol spells it.
-std::string outcome_name(device::Outcome outcome) {
-  switch(outcome) {
-  case device::Outcome::applied:
-    return "applied";
-  case device::Outcome::coerced:
-    return "coerced";
-  case device::Outcome::rejected:
-    return "rejected";
-  }
-  return "rejected";
-}
-
-// A parameter of a schema, or null when the device does not have it.
-device::Parameter const *find_parameter(device::Schema const &schema, std::string const &id) {
-  auto const found = std::ranges::find_if(schema.parameters, [&](device::Parameter const &parameter) { return parameter.id == id; });
-  return found == schema.parameters.end() ? nullptr : &*found;
-}
 
 // One argument of one action of a schema, or null.
 device::Parameter const *find_argument(device::Schema const &schema, std::string const &action, std::string const &id) {
@@ -42,8 +25,7 @@ device::Parameter const *find_argument(device::Schema const &schema, std::string
   if(held == schema.actions.end()) {
     return nullptr;
   }
-  auto const argument = std::ranges::find_if(held->arguments, [&](device::Parameter const &one) { return one.id == id; });
-  return argument == held->arguments.end() ? nullptr : &*argument;
+  return device::find_parameter(held->arguments, id);
 }
 
 } // namespace
@@ -168,7 +150,7 @@ void DeviceManager::Impl::do_write(std::weak_ptr<Client> const &who, nlohmann::j
               nlohmann::json body{{"id", parameter_id}, {"outcome", "rejected"}, {"value", nullptr}, {"message", std::move(message)}};
               return std::optional<nlohmann::json>{std::move(body)};
             };
-            device::Parameter const *const parameter = find_parameter(entry->cache.schema, vid);
+            device::Parameter const *const parameter = device::find_parameter(entry->cache.schema.parameters, vid);
             if(parameter == nullptr) {
               slots.push_back(WriteSlot{.id = vid, .rejected = rejected(vid, "not a parameter of this device")});
               continue;
@@ -223,7 +205,7 @@ void DeviceManager::Impl::do_write(std::weak_ptr<Client> const &who, nlohmann::j
                   }
                   device::WriteResult const &applied = result->results[next++];
                   results.push_back(nlohmann::json{{"id", applied.id},
-                                                   {"outcome", outcome_name(applied.outcome)},
+                                                   {"outcome", device::outcome_name(applied.outcome)},
                                                    {"value", device::to_json(applied.value)},
                                                    {"message", applied.message}});
                 }

@@ -414,7 +414,7 @@ public:
   [[nodiscard]] virtual std::vector<Found> discover(DiscoveryContext const &context) = 0;
 
   /**
-   * Opens the device the address names and brings it into a known state, reading all values.
+   * Opens the device the address names and reads all values; it changes nothing on the device.
    *
    * @param address the whole address, plugin prefix included
    * @param host where to log and to keep recordings

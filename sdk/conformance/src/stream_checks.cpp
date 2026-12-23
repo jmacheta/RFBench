@@ -104,9 +104,8 @@ std::optional<Clock::duration> acquire_until_stop(Session &session, Fixture cons
 // An iq frame's provenance holds the values of the parameters tagged iq.center and iq.sample_rate.
 void check_iq_provenance(Frame const &frame, Schema const &schema) {
   for(auto const *tag : {"iq.center", "iq.sample_rate"}) {
-    auto const parameter = std::ranges::find(schema.parameters, tag, &device::Parameter::tag);
-    EXPECT_TRUE(parameter != schema.parameters.end() &&
-                std::ranges::find(frame.provenance, parameter->id, &std::pair<device::Id, device::Value>::first) != frame.provenance.end())
+    auto const *const parameter = device::find_tagged(schema.parameters, tag);
+    EXPECT_TRUE(parameter != nullptr && device::find_value(frame.provenance, parameter->id) != nullptr)
         << frame.stream << ": an iq frame's provenance has no value of " << tag;
   }
 }

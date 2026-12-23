@@ -1,0 +1,114 @@
+// The shared device helpers: their edge cases.
+
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "rfbench/device/helpers.hpp"
+#include "rfbench/device/json.hpp"
+
+namespace {
+
+using namespace rfbench::device;
+
+constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+
+std::vector<Parameter> parameters() {
+  Parameter choice = param("detector", "Detector", Type::choice, "", "spectrum.detector", true);
+  choice.choices = {Choice{.id = "peak", .label = "Peak", .tag_value = "peak"}};
+  return {param("rbw", "RBW", Type::real, "Hz"),
+          param("sweep.points", "Points", Type::integer),
+          param("continuous", "Continuous", Type::boolean),
+          param("name", "Name", Type::text),
+          choice,
+          read_only(param("firmware", "Firmware", Type::text), "The firmware.")};
+}
+
+TEST(Helpers, LookupsFindByIdAndTagAndAnswerNullWhenAbsent) {
+  auto const list = parameters();
+  ASSERT_NE(find_parameter(list, "rbw"), nullptr);
+  EXPECT_EQ(find_parameter(list, "rbw")->unit, "Hz");
+  EXPECT_EQ(find_parameter(list, "rb"), nullptr);
+  ASSERT_NE(find_tagged(list, "spectrum.detector"), nullptr);
+  EXPECT_EQ(find_tagged(list, "spectrum.detector")->id, "detector");
+  EXPECT_EQ(find_tagged(list, ""), nullptr) << "an untagged parameter is not found by the empty tag";
+  Values const values{{"rbw", Value{1.0}}};
+  ASSERT_NE(find_value(values, "rbw"), nullptr);
+  EXPECT_EQ(find_value(values, "rbw"), &values.front().second);
+  EXPECT_EQ(find_value(values, "vbw"), nullptr);
+}
+
+TEST(Helpers, AsNumberTakesBothNumberTypesAndNothingElse) {
+  EXPECT_EQ(as_number(Value{std::int64_t{3}}), 3.0);
+  EXPECT_EQ(as_number(Value{2.5}), 2.5);
+  EXPECT_TRUE(as_number(Value{nan}).has_value());
+  EXPECT_FALSE(as_number(Value{true}).has_value());
+  EXPECT_FALSE(as_number(Value{std::string{"3"}}).has_value());
+  EXPECT_FALSE(as_number(Value{}).has_value());
+}
+
+TEST(Helpers, SameValueComparesContentAndTakesNaNForUnchanged) {
+  EXPECT_TRUE(same_value(Value{nan}, Value{nan}));
+  EXPECT_TRUE(same_value(Value{std::vector<double>{1.0, nan}}, Value{std::vector<double>{1.0, nan}}));
+  EXPECT_FALSE(same_value(Value{std::vector<double>{1.0}}, Value{std::vector<double>{2.0}}));
+  EXPECT_FALSE(same_value(Value{std::int64_t{1}}, Value{1.0}));
+  EXPECT_TRUE(same_value(Value{}, Value{}));
+  Table const table{.columns = {"a"}, .rows = {{Scalar{nan}}}};
+  Table other = table;
+  EXPECT_TRUE(same_value(Value{table}, Value{other}));
+  other.rows[0][0] = Scalar{1.0};
+  EXPECT_FALSE(same_value(Value{table}, Value{other}));
+}
+
+TEST(Helpers, TheWindowIsItsFourIds) {
+  for(auto const *id : {"sweep.start", "sweep.stop", "sweep.center", "sweep.span"}) {
+    EXPECT_TRUE(is_window_id(id)) << id;
+  }
+  EXPECT_FALSE(is_window_id("sweep.points"));
+}
+
+TEST(Helpers, TheBuildersSetAccessAndDescription) {
+  Parameter const fixed = read_only(param("firmware", "Firmware", Type::text), "The firmware.");
+  EXPECT_EQ(fixed.access, Access::read);
+  EXPECT_EQ(fixed.description, "The firmware.");
+  Parameter const open = described(param("rbw", "RBW", Type::real, "Hz", "spectrum.rbw", true), "The RBW.");
+  EXPECT_EQ(open.access, Access::read_write);
+  EXPECT_EQ(open.description, "The RBW.");
+  EXPECT_TRUE(open.shapes_data);
+  EXPECT_EQ(open.tag, "spectrum.rbw");
+}
+
+TEST(Helpers, CheckChangeRefusesWhatTheSchemaDoesNotTake) {
+  auto const list = parameters();
+  auto const why = [&list](char const *id, Value const &value) { return check_change(list, id, value).value_or(""); };
+  EXPECT_EQ(why("no.such", Value{true}), "unknown parameter");
+  EXPECT_EQ(why("firmware", Value{std::string{"x"}}), "read-only");
+  EXPECT_EQ(why("rbw", Value{std::int64_t{5}}), "") << "an integer counts for a real";
+  EXPECT_EQ(why("rbw", Value{1e30}), "") << "a range is coerced, not refused";
+  EXPECT_EQ(why("rbw", Value{nan}), "a finite number is required");
+  EXPECT_EQ(why("rbw", Value{std::numeric_limits<double>::infinity()}), "a finite number is required");
+  EXPECT_EQ(why("sweep.points", Value{std::int64_t{5}}), "");
+  EXPECT_EQ(why("sweep.points", Value{5.0}), "an integer is required");
+  EXPECT_EQ(why("continuous", Value{std::int64_t{1}}), "a boolean is required");
+  EXPECT_EQ(why("name", Value{std::string{"a"}}), "");
+  EXPECT_EQ(why("name", Value{true}), "a text is required");
+  EXPECT_EQ(why("detector", Value{std::string{"peak"}}), "");
+  EXPECT_EQ(why("detector", Value{std::string{"rms"}}), "not one of the choices");
+}
+
+TEST(Helpers, CodeAndOutcomeNamesAreTheProtocolSpelling) {
+  for(Code const code : {Code::invalid_argument, Code::unsupported, Code::busy, Code::timeout, Code::cancelled, Code::device_error,
+                         Code::disconnected, Code::io_error}) {
+    EXPECT_EQ(code_from_name(enum_name(code)), code);
+  }
+  EXPECT_FALSE(code_from_name("not_controller").has_value());
+  EXPECT_FALSE(code_from_name("").has_value());
+  EXPECT_EQ(outcome_name(Outcome::applied), "applied");
+  EXPECT_EQ(outcome_name(Outcome::coerced), "coerced");
+  EXPECT_EQ(outcome_name(Outcome::rejected), "rejected");
+}
+
+} // namespace

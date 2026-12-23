@@ -3,6 +3,8 @@
 
 #include "librevna_internal.hpp"
 
+#include "rfbench/device/helpers.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -45,30 +47,7 @@ constexpr std::array<std::string_view, 27> entry_order{"sweep.points",
                                                        "clock.source",
                                                        "reference.output"};
 
-bool is_window_id(Id const &id) { return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span"; }
-
-bool is_integer_valued(double value) { return std::isfinite(value) && std::floor(value) == value; }
-
 constexpr double minimum_sweep_points = 2.0; // the schema gives sweep.points at least two points
-
-bool same_value(Value const &left, Value const &right) {
-  if(left.index() != right.index()) {
-    return false;
-  }
-  if(auto const *text = std::get_if<std::string>(&left); text != nullptr) {
-    return *text == std::get<std::string>(right);
-  }
-  if(auto const *flag = std::get_if<bool>(&left); flag != nullptr) {
-    return *flag == std::get<bool>(right);
-  }
-  if(auto const *integer = std::get_if<std::int64_t>(&left); integer != nullptr) {
-    return *integer == std::get<std::int64_t>(right);
-  }
-  if(auto const *number = std::get_if<double>(&left); number != nullptr) {
-    return *number == std::get<double>(right);
-  }
-  return true;
-}
 
 // The tolerance of a read-back comparison.
 constexpr double absolute_tolerance = 1e-6;
@@ -127,36 +106,10 @@ struct LibreVnaDevice::WriteState {
 };
 
 std::optional<std::string> LibreVnaDevice::reject_reason(Id const &id, Value const &value, Mode target, Schema const &target_schema) const {
-  auto const found = std::ranges::find(target_schema.parameters, id, &Parameter::id);
-  if(found == target_schema.parameters.end()) {
-    if(known_in_any_mode(id)) {
-      return "the LibreVNA is in the " + describe_mode(target) + " mode";
-    }
-    return "unknown parameter";
+  if(find_parameter(target_schema.parameters, id) == nullptr && known_in_any_mode(id)) {
+    return "the LibreVNA is in the " + describe_mode(target) + " mode";
   }
-  if(found->access == Access::read) {
-    return "read-only";
-  }
-  switch(found->type) {
-  case Type::boolean:
-    return std::holds_alternative<bool>(value) ? std::nullopt : std::optional<std::string>{"a boolean is required"};
-  case Type::integer: {
-    auto const number = number_of(value);
-    bool const ok = number.has_value() && is_integer_valued(number.value()) && !std::holds_alternative<double>(value);
-    return ok ? std::nullopt : std::optional<std::string>{"an integer is required"};
-  }
-  case Type::real: {
-    auto const number = number_of(value);
-    return number.has_value() && std::isfinite(number.value()) ? std::nullopt : std::optional<std::string>{"a finite number is required"};
-  }
-  case Type::choice: {
-    auto const *text = std::get_if<std::string>(&value);
-    bool const known = text != nullptr && std::ranges::contains(found->choices, *text, &Choice::id);
-    return known ? std::nullopt : std::optional<std::string>{"not one of the choices"};
-  }
-  default:
-    return "cannot be written";
-  }
+  return check_change(target_schema.parameters, id, value);
 }
 
 Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress) {
@@ -171,7 +124,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
     }
   }
   for(Id const &id : wanted) {
-    if(!std::ranges::contains(current_schema.parameters, id, &Parameter::id)) {
+    if(find_parameter(current_schema.parameters, id) == nullptr) {
       return std::unexpected{Error{.code = Code::invalid_argument, .message = "librevna: unknown parameter " + id, .id = id}};
     }
   }
@@ -348,7 +301,7 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
     }
     Value const &value = state.changes.at(found.value()).second;
     if(!apply_choice(id, value)) {
-      auto const number = number_of(value);
+      auto const number = as_number(value);
       if(number.has_value()) {
         apply_number(id, number.value()); // validate_entries refused a non-number on these ids already
       }
@@ -514,8 +467,8 @@ void LibreVnaDevice::conclude(WriteState &state) {
       continue;
     }
     bool matches = same_value(wanted, result.value);
-    auto const asked = number_of(wanted);
-    auto const held = number_of(result.value);
+    auto const asked = as_number(wanted);
+    auto const held = as_number(result.value);
     if(asked.has_value() && held.has_value()) {
       matches = close_enough(asked.value(), held.value());
     }
@@ -548,8 +501,8 @@ bool LibreVnaDevice::validate_entries(WriteState &state) {
     }
     state.valid.at(index) = true;
     // A shapes_data entry drops a pending cycle; `continuous` and `acquisition.limit` are copy only.
-    auto const known = std::ranges::find(target_schema.parameters, id, &Parameter::id);
-    shaping = shaping || (known != target_schema.parameters.end() && known->shapes_data);
+    auto const *const known = find_parameter(target_schema.parameters, id);
+    shaping = shaping || (known != nullptr && known->shapes_data);
   }
   return shaping;
 }
@@ -560,8 +513,8 @@ WriteReport LibreVnaDevice::report_of(WriteState &state) {
   WriteReport report;
   report.results = std::move(state.results);
   for(auto const &[id, value] : snapshot()) {
-    auto const held = std::ranges::find(before, id, &Values::value_type::first);
-    if(held == before.end() || !same_value(held->second, value)) {
+    auto const *const held = find_value(before, id);
+    if(held == nullptr || !same_value(*held, value)) {
       report.changed.emplace_back(id, value);
     }
   }
@@ -620,7 +573,7 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
   }
   if(auto const index = state.find("acquisition.limit"); index.has_value()) {
     acquisition_limit = static_cast<std::int64_t>(
-        clamped(number_of(changes.at(index.value()).second).value_or(0.0), 0.0, static_cast<double>(max_acquisition_limit)));
+        clamped(as_number(changes.at(index.value()).second).value_or(0.0), 0.0, static_cast<double>(max_acquisition_limit)));
     frames_delivered = 0;
   }
   conclude(state);

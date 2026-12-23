@@ -19,7 +19,7 @@ constexpr unsigned port2_stage_shift = 6;
 constexpr unsigned port3_stage_shift = 9;
 constexpr unsigned port4_stage_shift = 12;
 
-// What a fresh GUI held (recorded 2026-12-12); the copies start at these.
+// What a fresh GUI held; the copies start at these.
 constexpr double vna_stop_hz = 6e9;
 constexpr std::int64_t vna_points = 501;
 constexpr double vna_stimulus_dbm = -40;

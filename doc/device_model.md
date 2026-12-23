@@ -7,7 +7,7 @@ parameters it needs ([architecture](architecture.md)).
 
 All types live in namespace `rfbench::device`, in the library `rfbench_device` (`sdk/device/`, headers in
 `sdk/device/src/include/rfbench/device/`: `device.hpp` for §1–§7 and §10, `plugin.hpp` for §9, `clock.hpp` and `runner.hpp` for
-§8, `json.hpp` for §11). `rfbench_device` is a static library built position independent with hidden
+§8, `json.hpp` for §11, `helpers.hpp` for the helpers of [the plugin guide](plugin_guide.md#shared-helpers)). `rfbench_device` is a static library built position independent with hidden
 visibility, linked into the server and into every plugin module. It depends on `rfbench_transport` (USB enumeration for
 discovery).
 
@@ -185,8 +185,7 @@ it when a session still ends after the `Device` is destroyed or after `open` fai
 a [plugin host](server.md#process-host) calls it before it answers or ends.
 
 **Open reads, close ends the session.** Opening a device reads its current configuration and changes nothing, so that
-someone using the device (its front panel, another program before) is not disturbed; a device the plugin cannot work in
-is the exception — the open switches it into the mode it works in (the FSH's `INST SAN`, fsh.md §2b). Closing ends the
+someone using the device (its front panel, another program before) is not disturbed. Closing ends the
 session — the connection, the stream, the library handle — and changes nothing either; each plugin's document says what
 close leaves behind. An operation sends what it needs when it runs (a sweep mode for acquisition, a data format for a
 trace read), not open; where an operation changed a state the device cannot report back (an FSH `INIT:CONT`), the end
@@ -222,8 +221,12 @@ in the state its measurement needed).
 - `write` applies `changes` **in order**. The plugin may reorder entries when the order given cannot be applied (moving the
   window 1–2 GHz to 3–4 GHz by start first) and reports results in request order anyway.
 - A write is not atomic: a rejected entry does not undo the applied ones.
-- An entry the device or plugin refuses is `rejected` with a message; the call returns `Error` only when it could not be
-  carried out at all (device gone, timeout, I/O error).
+- An entry the device or plugin refuses is `rejected` with a message and carries the value the device holds
+  (`std::monostate` when it holds none); the call returns `Error` only when it could not be carried out at all (device gone,
+  timeout, I/O error).
+- `check_change` (`helpers.hpp`) rejects, against the current schema: `unknown parameter`, `read-only`, a wrong type
+  (`a boolean is required`, `an integer is required`, …), `a finite number is required` and `not one of the choices`. An
+  `integer` takes an int64 only; a `real` takes an int64 or a finite double.
 - After applying, the plugin reads back what the changes can affect and reports it in `changed` with the device's actual
   values; an entry the device rounded is `coerced` (RBW 4 kHz → 3 kHz).
 - A write reports in `changed` every value it changed, including the values the device recomputed from the written ones
@@ -330,6 +333,7 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz, real dBm, boolean | signal generator; in a network analyzer mode `generator.level` is the stimulus level of the sweep (no `generator.output`: the stimulus is on while the sweep runs) |
 | `iq.center`, `iq.sample_rate` | real, Hz | the center frequency and the sample rate of the `iq` streams; a device with an `iq` stream carries both and every block has their values in its provenance; layer 2 computes the [spectrum](measurement.md#spectrum-from-iq) from them |
 | `vna.if_bandwidth` | real, Hz | IF bandwidth of a network analyzer sweep |
+| `vna.impedance` | real, Ω | the reference impedance the S-parameters are normalised to; layer 2 takes 50 Ω without it |
 | `vna.parameters` | choice | the S-parameters a sweep measures, which also decide which ports transmit; `tag_value` the channel ids joined by `,` (`s11,s21`, `s11,s21,s12,s22`) |
 | `vna.calibration` | text | the active error correction of a network analyzer (the type the device or its software names), `None` without |
 | `ecal.port_standard` | choice | the standard an electronic calibration module switches to port `n`: ids `none`, `open`, `short`, `load`, `through<m>` (to its port `m`, which switches too) |
@@ -391,6 +395,7 @@ plugin carries yet keeps its definition above only.
 | `iq.center` | `iq.center`, `rf.frequency` (the SDRs: the derived LO) | Center, Center frequency | Hz | yes |
 | `iq.sample_rate` | `iq.sample_rate`, `rf.sample_rate` (the SDRs) | Sample rate | Hz | yes |
 | `vna.if_bandwidth` | `if_bandwidth` | IF bandwidth | Hz | yes |
+| `vna.impedance` | — (no plugin carries it yet) | — | — | — |
 | `vna.parameters` | `s_parameters.select` | S-parameters | — | yes |
 | `vna.calibration` | `calibration.active` | Calibration | — | yes |
 | `ecal.port_standard` | `port[n].standard` | Port n | — | no |
@@ -504,7 +509,7 @@ parameter on that device; the per-device rows, ranges and the device calls behin
 | `rf.sample_rate.auto` | boolean | Sample rate auto | no | both — `auto_of` `rf.sample_rate`; on (the default): the derivation picks the rate (§3b of soapy.md) |
 | `rf.bandwidth` | real, Hz | Bandwidth | yes | both — the analogue RX bandwidth: it follows the rate while `rf.bandwidth.auto` is on, the fixed value when it is off |
 | `rf.bandwidth.auto` | boolean | Bandwidth auto | no | both — `auto_of` `rf.bandwidth` |
-| `rf.dc_offset_mode` | boolean | DC offset mode | yes | both — automatic DC offset correction of the RX path (Lime: `setDCOffsetMode`; the LibreSDR would use its libiio DC tracking attributes, one switch for both, but the bench of 2026-12-14 found the firmware does not carry them, so the row is absent on it — soapy.md §7) |
+| `rf.dc_offset_mode` | boolean | DC offset mode | yes | both — automatic DC offset correction of the RX path (Lime: `setDCOffsetMode`; the LibreSDR would use its libiio DC tracking attributes, one switch for both, but the firmware does not carry them, so the row is absent on it — soapy.md §7) |
 | `status.temperature` | real, °C | Temperature | no | both — the RF chip's temperature (the LMS7002M / the AD9361), a status value §4.3 polls |
 
 The rules of the two pairs: a write of `rf.sample_rate` or `rf.bandwidth` while its auto is on turns the auto off and

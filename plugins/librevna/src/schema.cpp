@@ -4,6 +4,8 @@
 #include "compute.hpp"
 #include "librevna_internal.hpp"
 
+#include "rfbench/device/helpers.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -16,29 +18,6 @@ namespace rfbench::plugins::librevna {
 using namespace rfbench::device;
 
 namespace {
-
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id/label and unit/tag are literals at every call; a wrapper type would add noise there
-Parameter param(std::string_view id, std::string_view label, Type type, std::string unit, std::string tag, bool shapes_data) {
-  Parameter parameter;
-  parameter.id = std::string{id};
-  parameter.label = std::string{label};
-  parameter.type = type;
-  parameter.unit = std::move(unit);
-  parameter.tag = std::move(tag);
-  parameter.shapes_data = shapes_data;
-  return parameter;
-}
-
-Parameter read_only(Parameter parameter, std::string description) {
-  parameter.access = Access::read;
-  parameter.description = std::move(description);
-  return parameter;
-}
-
-Parameter described(Parameter parameter, std::string description) {
-  parameter.description = std::move(description);
-  return parameter;
-}
 
 std::vector<Choice> choices_of(std::span<Option const> options) {
   std::vector<Choice> choices;
@@ -74,16 +53,6 @@ std::optional<Mode> mode_from_id(std::string_view id) {
 Option const *option_by_id(std::span<Option const> options, std::string_view id) {
   auto const found = std::ranges::find(options, id, &Option::id);
   return found == options.end() ? nullptr : &*found;
-}
-
-std::optional<double> number_of(device::Value const &value) {
-  if(auto const *number = std::get_if<double>(&value); number != nullptr) {
-    return *number;
-  }
-  if(auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
-    return static_cast<double>(*integer);
-  }
-  return std::nullopt;
 }
 
 std::vector<std::string> LibreVnaDevice::channels() const {
@@ -300,7 +269,7 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
 bool LibreVnaDevice::known_in_any_mode(Id const &id) const {
   return std::ranges::any_of(std::array{Mode::vna, Mode::sa, Mode::gen}, [&](Mode candidate) {
     auto const schema = build_schema(candidate);
-    return std::ranges::any_of(schema.parameters, [&](Parameter const &parameter) { return parameter.id == id; });
+    return find_parameter(schema.parameters, id) != nullptr;
   });
 }
 

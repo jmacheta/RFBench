@@ -764,6 +764,20 @@ TEST_F(Sim, ASimWriteThatClampsTheWindowReportsTheReadBackValue) {
   EXPECT_EQ((*applied)->results[0].outcome, Outcome::applied);
 }
 
+TEST_F(Sim, ARejectedEntryCarriesTheHeldValueAndTheSharedReason) {
+  auto write = post_write(*runner, {{Id{"noise_floor"}, Value{0.0}}, {Id{"no.such"}, Value{true}}, {Id{"sweep.points"}, Value{201.0}}});
+  auto const result = write.finish();
+  ASSERT_TRUE(post_ok(result, "three refused entries"));
+  auto const &results = result.value().value().results;
+  ASSERT_EQ(results.size(), 3U);
+  EXPECT_EQ(results[0].message, "read-only");
+  EXPECT_LT(real_value(results[0].value), 0) << "the noise floor the device holds";
+  EXPECT_EQ(results[1].message, "unknown parameter");
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(results[1].value));
+  EXPECT_EQ(results[2].message, "an integer is required");
+  EXPECT_EQ(std::get<std::int64_t>(results[2].value), 1001) << "the points the device holds";
+}
+
 TEST_F(Sim, ASimWindowWithStartAboveStopIsCoerced) {
   // A window ending with start equal to stop is a zero-span window and applies.
   auto zero = post_write(*runner, {{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.stop"}, Value{100e6}}});

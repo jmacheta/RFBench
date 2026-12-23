@@ -2,6 +2,8 @@
 
 #include "librevna_internal.hpp"
 
+#include "rfbench/device/helpers.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -11,8 +13,6 @@ namespace rfbench::plugins::librevna {
 using namespace rfbench::device;
 
 namespace {
-
-bool is_window_id(Id const &id) { return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span"; }
 
 struct Edges {
   double start_hz;
@@ -43,7 +43,7 @@ WindowPlan plan_window(Values const &changes, std::vector<bool> const &valid, Hz
   WindowPlan plan{.indices = {}, .start_hz = held.low_hz, .stop_hz = held.high_hz, .collapsed = false, .rejected = false};
   for(auto const &[index, change] : enumerate(changes)) {
     auto const &[id, value] = change;
-    auto const wanted = number_of(value);
+    auto const wanted = as_number(value);
     if(!is_window_id(id) || !wanted.has_value() || (!valid.empty() && !valid.at(static_cast<std::size_t>(index)))) {
       continue;
     }

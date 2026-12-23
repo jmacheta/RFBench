@@ -458,6 +458,28 @@ std::string_view enum_name(Code code) {
   return "invalid_argument"; // unreachable: every Code is listed
 }
 
+std::optional<Code> code_from_name(std::string_view name) {
+  for(Code const code : {Code::invalid_argument, Code::unsupported, Code::busy, Code::timeout, Code::cancelled, Code::device_error,
+                         Code::disconnected, Code::io_error}) {
+    if(enum_name(code) == name) {
+      return code;
+    }
+  }
+  return std::nullopt;
+}
+
+std::string_view outcome_name(Outcome outcome) {
+  switch(outcome) {
+  case Outcome::applied:
+    return "applied";
+  case Outcome::coerced:
+    return "coerced";
+  case Outcome::rejected:
+    return "rejected";
+  }
+  return "rejected"; // unreachable: every Outcome is listed
+}
+
 // Frame times: ISO 8601 UTC with microseconds, "2026-12-10T10:42:54.123456Z"; the civil-date arithmetic is Hinnant's.
 std::string format_iso_utc(std::chrono::system_clock::time_point const &time) {
   auto const total_micros = std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count();

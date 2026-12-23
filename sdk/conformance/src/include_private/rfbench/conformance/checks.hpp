@@ -11,6 +11,7 @@
 
 #include "rfbench/conformance/suite.hpp"
 #include "rfbench/device/device.hpp"
+#include "rfbench/device/helpers.hpp"
 
 namespace rfbench::conformance {
 
@@ -74,23 +75,6 @@ void check_module_abi(Fixture const &fixture);
  */
 inline bool close_enough(double a, double b, Tolerance const &tolerance) {
   return std::abs(a - b) <= tolerance.absolute + tolerance.relative * std::abs(a);
-}
-
-/**
- * The number a value holds, for the integer and real types.
- *
- * @param value the value
- *
- * @return the number, or nothing when the value is not a number
- */
-inline std::optional<double> as_number(device::Value const &value) {
-  if(std::holds_alternative<double>(value)) {
-    return std::get<double>(value);
-  }
-  if(std::holds_alternative<std::int64_t>(value)) {
-    return static_cast<double>(std::get<std::int64_t>(value));
-  }
-  return std::nullopt;
 }
 
 /**

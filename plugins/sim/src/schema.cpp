@@ -2,6 +2,8 @@
 
 #include "sim_internal.hpp"
 
+#include "rfbench/device/helpers.hpp"
+
 #include <string>
 #include <tuple>
 #include <utility>
@@ -21,13 +23,10 @@ Choice option(std::string_view id, std::string_view label = {}) {
   return Choice{.id = std::string{id}, .label = std::string{label.empty() ? id : label}, .tag_value = std::string{id}};
 }
 
+// The shared builder with the group instead of a tag.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) id/label and unit/group are literals at every call; a wrapper type would add noise there
-Parameter param(std::string_view id, std::string_view label, Type type, std::string unit, std::string group) {
-  Parameter parameter;
-  parameter.id = std::string{id};
-  parameter.label = std::string{label};
-  parameter.type = type;
-  parameter.unit = std::move(unit);
+Parameter grouped(std::string_view id, std::string_view label, Type type, std::string unit, std::string group) {
+  Parameter parameter = param(id, label, type, std::move(unit));
   parameter.group = std::move(group);
   return parameter;
 }
@@ -47,7 +46,7 @@ Schema SimDevice::schema_for(Mode mode) const {
   }
   schema.groups.push_back(Group{.id = "tone", .label = "Tone", .parent = ""});
   {
-    Parameter parameter = param("mode", "Mode", Type::choice, "", "");
+    Parameter parameter = grouped("mode", "Mode", Type::choice, "", "");
     parameter.description = "What the device does; changing it changes the schema.";
     parameter.tag = "device.mode";
     parameter.shapes_data = true;
@@ -59,79 +58,79 @@ Schema SimDevice::schema_for(Mode mode) const {
   if(mode == Mode::analyzer) {
     for(auto const &[id, label, tag] : {std::tuple{"sweep.start", "Start", "spectrum.start"}, std::tuple{"sweep.stop", "Stop", "spectrum.stop"},
                                         std::tuple{"sweep.center", "Center", "spectrum.center"}, std::tuple{"sweep.span", "Span", "spectrum.span"}}) {
-      Parameter parameter = param(id, label, Type::real, "Hz", "spectrum");
+      Parameter parameter = grouped(id, label, Type::real, "Hz", "spectrum");
       parameter.description = "Part of the sweep window, in Hz.";
       parameter.ranges = {{0, max_frequency_hz, 0}};
       parameter.tag = tag;
       parameter.shapes_data = true;
       add(parameter);
     }
-    Parameter points = param("sweep.points", "Points", Type::integer, "", "spectrum");
+    Parameter points = grouped("sweep.points", "Points", Type::integer, "", "spectrum");
     points.description = "Points per trace.";
     points.ranges = {{static_cast<double>(min_sweep_points), static_cast<double>(max_sweep_points), 0}};
     points.tag = "spectrum.points";
     points.shapes_data = true;
     add(points);
-    Parameter rbw = param("rbw", "RBW", Type::real, "Hz", "spectrum");
+    Parameter rbw = grouped("rbw", "RBW", Type::real, "Hz", "spectrum");
     rbw.description = "Resolution bandwidth; requests are coerced to the 1-3-10 ladder.";
     rbw.allowed = rbw_ladder();
     rbw.tag = "spectrum.rbw";
     rbw.shapes_data = true;
     add(rbw);
-    Parameter rbw_auto = param("rbw.auto", "RBW auto", Type::boolean, "", "spectrum");
+    Parameter rbw_auto = grouped("rbw.auto", "RBW auto", Type::boolean, "", "spectrum");
     rbw_auto.description = "RBW = span / 500, coerced to the ladder.";
     rbw_auto.auto_of = "rbw";
     rbw_auto.shapes_data = true;
     add(rbw_auto);
-    Parameter detector = param("detector", "Detector", Type::choice, "", "spectrum");
+    Parameter detector = grouped("detector", "Detector", Type::choice, "", "spectrum");
     detector.description = "What each point of the trace holds.";
     detector.tag = "spectrum.detector";
     detector.shapes_data = true;
     detector.choices = {option("peak", "Peak"), option("sample", "Sample"), option("rms", "RMS")};
     add(detector);
-    Parameter trace_mode = param("trace[1].mode", "Trace mode", Type::choice, "", "spectrum");
+    Parameter trace_mode = grouped("trace[1].mode", "Trace mode", Type::choice, "", "spectrum");
     trace_mode.description = "Device-side trace processing; frames arrive already held.";
     trace_mode.tag = "spectrum.trace_mode";
     trace_mode.shapes_data = true;
     trace_mode.choices = {option("clear_write", "Clear/write"), option("max_hold", "Max hold"), option("average", "Average")};
     add(trace_mode);
-    Parameter sweep_time = param("sweep_time", "Sweep time", Type::real, "s", "spectrum");
+    Parameter sweep_time = grouped("sweep_time", "Sweep time", Type::real, "s", "spectrum");
     sweep_time.description = "Duration of one sweep.";
     sweep_time.ranges = {{min_sweep_time_s, max_sweep_time_s, 0}};
     sweep_time.tag = "spectrum.sweep_time";
     sweep_time.shapes_data = true;
     add(sweep_time);
-    Parameter sweep_time_auto = param("sweep_time.auto", "Sweep time auto", Type::boolean, "", "spectrum");
+    Parameter sweep_time_auto = grouped("sweep_time.auto", "Sweep time auto", Type::boolean, "", "spectrum");
     sweep_time_auto.description = "Sweep time = 2 * span / RBW squared, clamped to 0.01-600 s.";
     sweep_time_auto.auto_of = "sweep_time";
     sweep_time_auto.shapes_data = true;
     add(sweep_time_auto);
-    Parameter unit_power = param("unit.power", "Unit", Type::choice, "", "spectrum");
+    Parameter unit_power = grouped("unit.power", "Unit", Type::choice, "", "spectrum");
     unit_power.description = "The unit of the level axis; the reference level and the frames follow it.";
     unit_power.tag = "spectrum.level_unit";
     unit_power.shapes_data = true; // a write of it moves the settings sequence and drops a pending sweep
     unit_power.choices = {option("dBm"), option("dBµV"), option("dBmV"), option("V"), option("W")};
     add(unit_power);
-    Parameter ref_level = param("ref_level", "Reference level", Type::real, unit, "spectrum");
+    Parameter ref_level = grouped("ref_level", "Reference level", Type::real, unit, "spectrum");
     ref_level.description = "Top of the display's level axis; the plugin holds it, it shapes no data.";
     ref_level.tag = "spectrum.ref_level";
     add(ref_level);
-    Parameter display_range = param("display.range", "Display range", Type::real, "dB", "spectrum");
+    Parameter display_range = grouped("display.range", "Display range", Type::real, "dB", "spectrum");
     display_range.description = "Level span from the reference level down; the plot's y axis follows it.";
     display_range.ranges = {{min_display_range_db, max_display_range_db, 0}};
     display_range.tag = "spectrum.display_range";
     add(display_range);
-    Parameter max_input = param("max_input_level", "Max input level", Type::real, "dBm", "");
+    Parameter max_input = grouped("max_input_level", "Max input level", Type::real, "dBm", "");
     max_input.description = "The maximum safe input level of the device, a plugin-side constant.";
     max_input.access = Access::read;
     max_input.tag = "device.max_input_level";
     add(max_input);
-    Parameter trace2 = param("trace[2].enabled", "Trace 2", Type::boolean, "", "spectrum");
+    Parameter trace2 = grouped("trace[2].enabled", "Trace 2", Type::boolean, "", "spectrum");
     trace2.description = "Adds a second channel with the sample detector to every frame.";
     trace2.shapes_data = true;
     trace2.tag = "spectrum.trace_enabled";
     add(trace2);
-    Parameter continuous = param("continuous", "Continuous", Type::boolean, "", "spectrum");
+    Parameter continuous = grouped("continuous", "Continuous", Type::boolean, "", "spectrum");
     continuous.description = "The device sweeps on its own; when off it sweeps only when armed.";
     continuous.tag = "spectrum.continuous";
     add(continuous);
@@ -152,7 +151,7 @@ Schema SimDevice::schema_for(Mode mode) const {
   } else if(mode == Mode::generator) {
     for(auto const &[id, label, parameter_unit, tag] : {std::tuple{"generator.frequency", "Frequency", "Hz", "generator.frequency"},
                                                         std::tuple{"generator.level", "Level", "dBm", "generator.level"}}) {
-      Parameter parameter = param(id, label, Type::real, parameter_unit, "generator");
+      Parameter parameter = grouped(id, label, Type::real, parameter_unit, "generator");
       parameter.description = "The generated signal.";
       if(parameter_unit == std::string_view{"Hz"}) {
         parameter.ranges = {{0, max_frequency_hz, 0}};
@@ -161,14 +160,14 @@ Schema SimDevice::schema_for(Mode mode) const {
       parameter.shapes_data = true; // the generated signal shapes what a measurement sees
       add(parameter);
     }
-    Parameter output = param("generator.output", "Output", Type::boolean, "", "generator");
+    Parameter output = grouped("generator.output", "Output", Type::boolean, "", "generator");
     output.description = "Switches the generator output on.";
     output.tag = "generator.output";
     output.shapes_data = true;
     add(output);
   } else if(mode == Mode::dpx) {
     for(auto const &[id, label, tag] : {std::tuple{"sweep.center", "Center", "spectrum.center"}, std::tuple{"sweep.span", "Span", "spectrum.span"}}) {
-      Parameter parameter = param(id, label, Type::real, "Hz", "spectrum");
+      Parameter parameter = grouped(id, label, Type::real, "Hz", "spectrum");
       parameter.description = "Part of the DPX window, in Hz.";
       parameter.ranges = {{0, max_frequency_hz, 0}};
       parameter.tag = tag;
@@ -187,19 +186,19 @@ Schema SimDevice::schema_for(Mode mode) const {
       schema.streams.push_back(stream);
     }
   } else {
-    Parameter center = param("iq.center", "Center", Type::real, "Hz", "iq");
+    Parameter center = grouped("iq.center", "Center", Type::real, "Hz", "iq");
     center.description = "Center frequency of the received block.";
     center.ranges = {{0, max_frequency_hz, 0}};
     center.tag = "iq.center";
     center.shapes_data = true;
     add(center);
-    Parameter rate = param("iq.sample_rate", "Sample rate", Type::real, "Hz", "iq");
+    Parameter rate = grouped("iq.sample_rate", "Sample rate", Type::real, "Hz", "iq");
     rate.description = "Samples per second; requests are coerced to one of the allowed rates.";
     rate.allowed = iq_sample_rates;
     rate.tag = "iq.sample_rate";
     rate.shapes_data = true;
     add(rate);
-    Parameter overflow = param("iq.overflow_every", "Overflow every", Type::integer, "", "iq");
+    Parameter overflow = grouped("iq.overflow_every", "Overflow every", Type::integer, "", "iq");
     overflow.description = "Every n-th block skips one block of time and sets gap; 0 never.";
     overflow.ranges = {{0, 1000, 0}};
     add(overflow);
@@ -212,18 +211,18 @@ Schema SimDevice::schema_for(Mode mode) const {
     schema.streams.push_back(rx_stream);
   }
   {
-    Parameter frequency = param("tone.frequency", "Tone frequency", Type::real, "Hz", "tone");
+    Parameter frequency = grouped("tone.frequency", "Tone frequency", Type::real, "Hz", "tone");
     frequency.description = "Frequency of the simulated tone.";
     frequency.ranges = {{0, max_frequency_hz, 0}};
     add(frequency);
-    Parameter level = param("tone.level", "Tone level", Type::real, "dBm", "tone");
+    Parameter level = grouped("tone.level", "Tone level", Type::real, "dBm", "tone");
     level.description = "Level of the simulated tone.";
     add(level);
-    Parameter noise = param("noise_floor", "Noise floor", Type::real, "dBm", "");
+    Parameter noise = grouped("noise_floor", "Noise floor", Type::real, "dBm", "");
     noise.description = "Noise floor: -174 dBm/Hz + 10 log10(RBW * ENBW) + a 10 dB noise figure.";
     noise.access = Access::read;
     add(noise);
-    Parameter enbw = param("enbw_ratio", "ENBW ratio", Type::real, "", "");
+    Parameter enbw = grouped("enbw_ratio", "ENBW ratio", Type::real, "", "");
     enbw.description = "Equivalent noise bandwidth divided by RBW.";
     enbw.access = Access::read;
     enbw.tag = "spectrum.enbw_ratio";
@@ -235,7 +234,7 @@ Schema SimDevice::schema_for(Mode mode) const {
   self_test.description = "Runs for five seconds and reports pass.";
   self_test.long_running = true;
   self_test.cancellable = true;
-  self_test.results.push_back(param("result", "Result", Type::text, "", ""));
+  self_test.results.push_back(grouped("result", "Result", Type::text, "", ""));
   schema.actions.push_back(self_test);
   return schema;
 }

@@ -3,6 +3,8 @@
 
 #include "sim_internal.hpp"
 
+#include "rfbench/device/helpers.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -43,23 +45,6 @@ struct VnaSettings {
   double level_dbm = -40;
   bool full = false; // s_parameters.select: full measures S12 and S22 too
 };
-
-/**
- * One parameter of the schema.
- *
- * @return the parameter, read-write and tagged
- */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters) id/label and unit/tag are literals at every call
-Parameter param(std::string id, std::string label, Type type, std::string unit, std::string tag, bool shapes_data) {
-  Parameter parameter;
-  parameter.id = std::move(id);
-  parameter.label = std::move(label);
-  parameter.type = type;
-  parameter.unit = std::move(unit);
-  parameter.tag = std::move(tag);
-  parameter.shapes_data = shapes_data;
-  return parameter;
-}
 
 // The simulated network analyzer. Every method runs on the runner's one thread; it answers during a sweep, as the
 // LibreVNA-GUI does, so it never reports busy.
@@ -132,7 +117,7 @@ public:
     bool shapes_changed = false;
     for(auto const &[id, old_value] : before) {
       Value now = value_of(id);
-      if(!value_equals(now, old_value)) {
+      if(!same_value(now, old_value)) {
         shapes_changed = shapes_changed || id != "continuous";
         report.schema_changed = report.schema_changed || id == "s_parameters.select"; // the stream's channels follow it
         report.changed.emplace_back(id, std::move(now));
@@ -282,35 +267,23 @@ private:
       target = std::clamp(wanted, low, high);
       return result(target == wanted ? Outcome::applied : Outcome::coerced);
     };
-    if(id == "continuous" || id == "s_parameters.select") {
-      auto const flag = as_bool(value);
-      if(id == "continuous" && flag.has_value()) {
-        continuous = flag.value();
-        return result(Outcome::applied);
-      }
-      auto const choice = as_choice(value);
-      if(id == "s_parameters.select" && choice.has_value() && (choice.value() == "forward" || choice.value() == "full")) {
-        settings.full = choice.value() == "full";
-        return result(Outcome::applied);
-      }
-      return result(Outcome::rejected, "sim: not a value of this parameter");
+    if(auto const reason = check_change(schema().parameters, id, value); reason.has_value()) {
+      return result(Outcome::rejected, *reason);
+    }
+    if(id == "continuous") {
+      continuous = std::get<bool>(value);
+      return result(Outcome::applied);
+    }
+    if(id == "s_parameters.select") {
+      settings.full = std::get<std::string>(value) == "full";
+      return result(Outcome::applied);
     }
     if(id == "sweep.points") {
-      auto const wanted = as_integer(value);
-      if(!wanted.has_value()) {
-        return result(Outcome::rejected, "sim: not an integer");
-      }
-      settings.points = std::clamp(wanted.value(), vna_min_points, vna_max_points);
-      return result(settings.points == wanted.value() ? Outcome::applied : Outcome::coerced);
+      auto const wanted = std::get<std::int64_t>(value);
+      settings.points = std::clamp(wanted, vna_min_points, vna_max_points);
+      return result(settings.points == wanted ? Outcome::applied : Outcome::coerced);
     }
-    auto const number = as_real(value);
-    if(std::holds_alternative<std::monostate>(value_of(id)) || id == "calibration.active") {
-      return result(Outcome::rejected, "sim: not a writable parameter of the VNA");
-    }
-    if(!number.has_value()) {
-      return result(Outcome::rejected, "sim: not a finite number");
-    }
-    double const wanted = number.value();
+    double const wanted = as_number(value).value_or(0);
     if(id == "if_bandwidth") {
       return clamped(wanted, min_if_bandwidth_hz, max_if_bandwidth_hz, settings.if_bandwidth_hz);
     }
@@ -333,12 +306,9 @@ private:
     settings.start_hz = std::clamp(center - (span / 2), 0.0, max_frequency_hz);
     settings.stop_hz = std::clamp(center + (span / 2), 0.0, max_frequency_hz);
     WriteResult written = result(Outcome::applied);
-    written.outcome = std::abs(real_of(written.value) - wanted) < frequency_tolerance_hz ? Outcome::applied : Outcome::coerced;
+    written.outcome = std::abs(as_number(written.value).value_or(0) - wanted) < frequency_tolerance_hz ? Outcome::applied : Outcome::coerced;
     return written;
   }
-
-  /** The number a real value holds; 0 for anything else. */
-  static double real_of(Value const &value) { return as_real(value).value_or(0); }
 
   /**
    * Builds the frame of a finished sweep: the filter's S-parameters plus complex Gaussian noise whose level follows the

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "json_internal.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 
 namespace rfbench::device {
@@ -416,8 +417,8 @@ Result<Values> values_from_json(nlohmann::json const &json, std::vector<Paramete
   }
   Values values;
   for(auto const &[id, value] : json.items()) {
-    auto const parameter = std::ranges::find(parameters, id, &Parameter::id);
-    auto decoded = parameter != parameters.end() ? value_from_json(value, parameter->type) : value_from_json(value);
+    Parameter const *const parameter = find_parameter(parameters, id);
+    auto decoded = parameter != nullptr ? value_from_json(value, parameter->type) : value_from_json(value);
     if(!decoded.has_value()) {
       return std::unexpected(invalid("a value of " + id + " that does not decode: " + decoded.error().message));
     }

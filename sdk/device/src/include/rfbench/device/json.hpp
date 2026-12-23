@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -121,6 +122,24 @@ nlohmann::json to_json(Error const &error);
  * @return its name
  */
 std::string_view enum_name(Code code);
+
+/**
+ * The Code a protocol name spells.
+ *
+ * @param name the name, as enum_name gives it
+ *
+ * @return the code, or nothing for another text
+ */
+std::optional<Code> code_from_name(std::string_view name);
+
+/**
+ * The name of an Outcome as the protocol spells it.
+ *
+ * @param outcome the outcome
+ *
+ * @return "applied", "coerced" or "rejected"
+ */
+std::string_view outcome_name(Outcome outcome);
 
 /**
  * Formats a time the way the protocol does: ISO 8601 UTC with microseconds.
