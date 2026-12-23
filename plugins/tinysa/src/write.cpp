@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -301,8 +302,9 @@ Result<WriteResult> TinySaDevice::apply_number(Parameter const &parameter, doubl
           .id = "generator.modulation.deviation", .command = "modulation deviation ", .copy = &TinySaDevice::modulation_deviation_hz, .whole = true},
       Setting{.id = "generator.level_change", .command = "levelchange ", .copy = &TinySaDevice::level_change_db, .whole = false},
   };
-  auto const *const setting = std::ranges::find(settings, id, &Setting::id);
-  if(setting == settings.end()) {
+  std::span<Setting const> const known{settings};
+  auto const setting = std::ranges::find(known, id, &Setting::id);
+  if(setting == known.end()) {
     return rejected(id, "read-only");
   }
   double const sent = setting->whole ? std::round(chosen) : chosen;
@@ -341,8 +343,9 @@ Result<WriteResult> TinySaDevice::apply_choice(Id const &id, std::string const &
       Setting{.id = "trace[1].mode", .command = "calc 1 ", .copy = &TinySaDevice::calc_mode},
       Setting{.id = "generator.modulation", .command = "modulation ", .copy = &TinySaDevice::modulation},
   };
-  auto const *const setting = std::ranges::find(settings, id, &Setting::id);
-  if(setting == settings.end()) {
+  std::span<Setting const> const known{settings};
+  auto const setting = std::ranges::find(known, id, &Setting::id);
+  if(setting == known.end()) {
     return rejected(id, "read-only");
   }
   auto result = send_and_keep(id, std::string{setting->command} + wanted, false, this->*(setting->copy), wanted, state);
