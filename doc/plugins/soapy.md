@@ -253,7 +253,7 @@ detector → trace mode — and never touches the `iq` stream. All four settings
 oversampling and GFIR rows), and after each step's `setFrequency`, the plugin reads the stream time and drops every block
 that starts before it plus `settle_ns` = 1 ms (§3b step 8). A driver that reports no stream time drops nothing.
 
-**Gaps.** Two signs, both setting `gap` on the **next** frame and moving the `iq` stream's `x` by the time actually lost:
+**Gaps.** Three signs, each setting `gap` on the **next** frame and moving the `iq` stream's `x` by the time actually lost:
 
 - `read_stream` returning `SOAPY_SDR_OVERFLOW` (−4), a driver that reports it (`readStreamStatus` does; SoapyLMS7's
   `readStream` never does).
@@ -261,6 +261,9 @@ that starts before it plus `settle_ns` = 1 ms (§3b step 8). A driver that repor
   sample. SoapyLMS7's RX FIFO drops its oldest packets silently when the reader is slow (`fifo.h push_packet`), and the
   timestamp is the only sign of it (Settings.cpp `getSampleRate` returns the chip's real rate, so the loss is invisible in
   the rate alone).
+- for a driver that returns no `time_ns` (the plutosdr): the delivered stream time falls more than 0.25 s further behind the
+  host's clock than it was (its buffers hold back 4 × 1/60 s). The account starts afresh every 60 s, for the clocks drift, so
+  a loss below about 0.4 % is not seen; the `gap` says that samples were lost since the last one, not where.
 
 Other negative codes: `SOAPY_SDR_TIMEOUT` (−1) is not an error (retry); `SOAPY_SDR_STREAM_ERROR`, `CORRUPTION`,
 `NOT_SUPPORTED` map to `device::Error` (`io_error`/`device_error`/`unsupported`).
@@ -340,7 +343,7 @@ open places the default window around the LO it reads and writes nothing):
    entry of that write reads back `coerced` with the window the plugin holds. A fixed rate also ends the stepped sweep of step 8 — the window is one capture, never
    stepped — because the step rate is the device's throughput limit, not a measurement the fixed rate describes. A rate
    write outside the device's `getSampleRateRange` is coerced to the nearest limit (device model §4.2); the plutosdr's
-   sustained rate stays 8 MS/s whatever the rate (§6 "Bench measurements"), so a fixed rate above it corrupts the stream
+   sustained rate stays below 8 MS/s whatever the rate (§6 "Bench measurements"), so a fixed rate above it corrupts the stream
    like a derived one does — the user's choice, stated here. With `rf.bandwidth.auto` off, the derivation writes the
    fixed `rf.bandwidth` instead of the rate-following one; the fixed bandwidth does not constrain the window or the
    rate — it is the receive filter the user picks (alias suppression against span), and a write outside the device's
@@ -608,6 +611,8 @@ the plutosdr's lowest rate.
   receive-control tests).
 - `ASoapyIqBlocksHaveTheSizeAndTimestamps` (the `iq` frame's block size — the derived FFT size — and its `x` grid in seconds
   from the stream start; the grid restarts at 0 on a settings-sequence change).
+- `AStreamWithoutTimesThatFallsBehindTheClockSetsGap` (no stream time; the host's clock runs 0.2 s ahead without a `gap`, 0.5 s more
+  with one, and `x` moves by the loss).
 - `ASoapyOverflowSetsGapOnTheNextFrame` (a `read_stream` returning `SOAPY_SDR_OVERFLOW` marks the next frame `gap`).
 - `ASoapyFramesOfAClipBlockCarryOverload` (§3: the fake's default tone at amplitude 1.0 reaches full scale, so the
   `iq` and `trace` frames made from those blocks carry `overload`).
@@ -839,7 +844,7 @@ with the window table, the in-place shift and the trace bound (§3) the host kee
 - **Repeated on 2026-12-23** (Release, idle machine, the radio behind four USB hubs): 10 to 50 MS/s sustained with 0 gaps; 61.44 →
   60.45 with 4738 gaps. The process used 43 % of one core there, and `SoapySDRUtil --rate=61.44e6` without RFBench gets
   56.8 MS/s on the same port: the limit is the link and its driver, not the host.
-- **A receive filter of 30–34 MHz** fails to tune now and then ("MCU error 2 (CGEN tune failed)", 16 of 40 rate writes at
+- **A receive filter of 30–34 MHz** fails to tune now and then ("MCU error 2 (CGEN tune failed)", 19 of 40 rate writes at
   30 and 32 MS/s; none of the other widths from 16 to 62 MHz in 12 tries each). The plugin then sets a filter 1.2 times
   as wide, which reads back: with that, 0 of 40 writes failed. The sample rate is right either way.
 - **The same test with `CS16` on the wire, converted in the plugin:** 10, 15, 20, 25 MS/s sustained (25 → 25.00 measured,
@@ -963,9 +968,8 @@ plutosdr device writes the lowest TX gain and sets up and closes a TX stream, wh
   (8 MS/s = 64 MB/s, §6 "Bench measurements"), so it keeps `CF32` too. CS8/CS12 are not measured and not kept.
 - Gaps: the module's `readStream` never reports `SOAPY_SDR_OVERFLOW` — any refill failure becomes `SOAPY_SDR_TIMEOUT`
   (PlutoSDR_Streaming.cpp:377-382) — and it sets no stream time (`readStreamStatus` returns `SOAPY_SDR_NOT_SUPPORTED`,
-  PlutoSDR_Streaming.cpp:263-271, and `recv` never writes `timeNs`). The plugin's gap detection (§3) therefore has nothing
-  to see on this driver: a stall shows up as the measured rate falling below the device's read-back rate, not as a `gap`,
-  and a short block is delivered as it comes. The rate test's measured-rate criterion is the real one here.
+  PlutoSDR_Streaming.cpp:263-271, and `recv` never writes `timeNs`). The plugin therefore sees a loss only by the host's
+  clock (§3), late and without its place. A short block is delivered as it comes.
 - Close: `readStream` blocks in `iio_buffer_refill` for at most one buffer fill (the module targets ~60 fills/s,
   PlutoSDR_Streaming.cpp:273-295), so `close` during a read returns within 200 ms like on the LimeSDR (§2c).
 
@@ -1094,6 +1098,10 @@ Measured on the bench unit (LibreSDR, SoapyPlutoSDR 0.2.2, libiio 0.26, SoapySDR
   - USB, CS16: the same ladder, 8→7.87 (63.0) sustained; 10→7.91 (63.2) not sustained. Highest **8 MS/s = 64 MB/s**.
   - Ethernet, CF32: 8→7.88 (63.0) sustained; 10→7.89 (63.1) not sustained. Highest **8 MS/s = 64 MB/s**.
   - Ethernet, CS16: 8→7.85 (62.8) sustained; 10→7.89 (63.1) not sustained. Highest **8 MS/s = 64 MB/s**.
+  - **Repeated on 2026-12-23** (Release, idle machine, both transports and formats alike): 6→6.00 sustained; 8→7.39–7.45, not
+    sustained, 2 gaps in 10 s by the host's clock. `SoapySDRUtil --rate=8e6` gets 7.8. So the device delivers 7.4–7.9 MS/s,
+    and a stream asked for 8 MS/s always loses a few percent; the 2026-12-11 test let 2 % pass. The stepped sweeps keep
+    8 MS/s: each step reads a single block, which the buffers hold.
   - **CF32 and CS16 are identical on both transports** — the wire is always CS16 on this module and the format only moves
     the int16 → float conversion, which at 8 MS/s is not the host's limit — so the driver keeps `CF32` (§6d). The ~8 MS/s
     cap is the device's own (the same over USB 2.0 and over Ethernet), not the host link's.

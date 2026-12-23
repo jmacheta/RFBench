@@ -579,6 +579,31 @@ TEST_F(Soapy, ASoapyOverflowSetsGapOnTheNextFrame) {
   EXPECT_TRUE(frames[2].gap); // the frame after the overflow carries the gap
 }
 
+// SoapyPlutoSDR drops samples without a word: the stream falling behind the host's clock gives it away.
+TEST_F(Soapy, AStreamWithoutTimesThatFallsBehindTheClockSetsGap) {
+  fake::fake().no_stream_time = true;
+  device.reset();
+  auto opened = open_soapy(fake::make(), host, probe, poll_clock);
+  ASSERT_TRUE(opened.has_value()) << opened.error().message;
+  device = std::move(*opened);
+  auto const last_iq = [this] {
+    auto const frames = probe.frames();
+    return *std::ranges::find(frames.rbegin(), frames.rend(), Id{"iq"}, &Frame::stream);
+  };
+  auto const start_of = [](Frame const &frame) { return std::get<Grid>(frame.x.points).start; };
+  acquire_until(4);
+  poll_clock.advance(200ms); // the buffers of the driver hold this much back
+  acquire_until(probe.frames().size() + 1);
+  EXPECT_FALSE(last_iq().gap);
+  double const before = start_of(last_iq());
+  poll_clock.advance(500ms);
+  acquire_until(probe.frames().size() + 1);
+  EXPECT_TRUE(last_iq().gap);
+  EXPECT_NEAR(start_of(last_iq()) - before, 0.7, 0.02);
+  acquire_until(probe.frames().size() + 1);
+  EXPECT_FALSE(last_iq().gap); // told once
+}
+
 TEST_F(Soapy, ASoapyFramesOfAClipBlockCarryOverload) {
   // The fake's default tone (amplitude 1.0 at tone_bin 0) sits at full scale in the CF32 buffer, so every frame made
   // from those blocks carries `overload`.

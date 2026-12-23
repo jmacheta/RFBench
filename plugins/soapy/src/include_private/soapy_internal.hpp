@@ -261,6 +261,9 @@ private:
   // Converts the first `count` samples of the CS16 read buffers into the float buffers.
   void convert_cs16(std::size_t count);
   void prepare_trace();
+  // For a driver that reports neither a stream time nor an overflow: samples were lost when the delivered stream time
+  // falls behind the host's clock for good; sets the gap and moves the iq time by the loss.
+  void count_by_host_clock(double block_s);
   // One block's delivery of the iq run: the cs16 conversion, the driver clock's jump, the stale drop, the frames.
   void deliver_block(device::Sink &sink, StreamRead const &read);
   // The device state read back from the device (soapy_device.cpp).
@@ -503,6 +506,10 @@ private:
   double last_trace_s = -trace_min_interval_s; // stream time of the last trace frame
   long long expected_time_ns = 0;              // the stream time the next block should start at
   bool have_stream_time = false;               // the driver reports a stream time
+  // The host clock's account of a driver without a stream time (the plutosdr); see count_by_host_clock.
+  std::optional<std::chrono::steady_clock::time_point> host_origin;
+  double host_stream_s = 0; // stream time delivered since the origin
+  double host_least_lag_s = 0;
   long long stale_before_ns = 0;               // drop the blocks before this stream time (after a settings write)
   device::Values provenance;                   // the shapes_data values of the current settings sequence, built once
   bool provenance_valid = false;

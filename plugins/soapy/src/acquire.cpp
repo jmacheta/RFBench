@@ -154,6 +154,7 @@ Result<void> SoapyDevice::setup_and_activate(bool activate) {
     return std::unexpected(activated.error());
   }
   stream_active = true;
+  host_origin.reset();
   return {};
 }
 
@@ -595,6 +596,27 @@ Frame SoapyDevice::make_stepped_trace_frame(double start, double stop, std::vect
   return frame;
 }
 
+void SoapyDevice::count_by_host_clock(double block_s) {
+  constexpr double loss_s = 0.25;    // above what the driver's and the link's buffers hold back (4 buffers of 1/60 s)
+  constexpr double account_s = 60.0; // a fresh origin after this: the two clocks drift apart
+  auto const now = clock != nullptr ? clock->now() : std::chrono::steady_clock::now();
+  double const elapsed = host_origin.has_value() ? std::chrono::duration<double>(now - *host_origin).count() : account_s;
+  if (elapsed >= account_s) {
+    host_origin = now;
+    host_stream_s = 0;
+    host_least_lag_s = 0;
+    return;
+  }
+  host_stream_s += block_s;
+  double const lag = elapsed - host_stream_s;
+  host_least_lag_s = std::min(host_least_lag_s, lag);
+  if (lag - host_least_lag_s > loss_s) {
+    gap_pending = true;
+    iq_time_s += lag - host_least_lag_s;
+    host_origin.reset();
+  }
+}
+
 // One block's delivery of the iq run: the cs16 conversion, the driver clock's jump check, the stale drop, the iq frame
 // and, at the trace rate, the trace frame. The caller has seen the stop and checked the read's result.
 void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
@@ -621,6 +643,8 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
   if (read.time_ns > 0) {
     expected_time_ns = read.time_ns + static_cast<long long>(block_s * 1e9);
     have_stream_time = true;
+  } else {
+    count_by_host_clock(block_s);
   }
   if (stale) {
     return; // this block still carries the settings before the write
@@ -672,6 +696,7 @@ Result<void> SoapyDevice::acquire_run(Sink &sink) {
       return std::unexpected(activated.error());
     }
     stream_active = true;
+    host_origin.reset();
   }
   if (stepped) {
     return acquire_stepped(sink); // the window is wider than one capture: swept in LO steps into one frame
@@ -688,6 +713,7 @@ Result<void> SoapyDevice::acquire_run(Sink &sink) {
       gap_pending = false;
       last_trace_s = -trace_min_interval_s;
       have_stream_time = false; // the restarted run has a clock of its own
+      host_origin.reset();
       provenance_valid = false;
       for (std::vector<float> &levels : zero_span_levels) {
         levels.clear(); // the zero-span sweep restarts with the run

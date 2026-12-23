@@ -149,6 +149,7 @@ struct Fake {
   int read_count = 0;             // read_stream calls so far
   int setup_count = 0;            // setup_stream calls so far
   int fail_setups = 0;            // the next n setup_stream calls fail
+  bool no_stream_time = false;    // the driver reports no stream time, as SoapyPlutoSDR
   std::set<double> untunable;     // RX bandwidths set_bandwidth fails at
   std::string refused_setting;    // a device setting value the write stores and then fails on, as the Lime module does
   int activate_count = 0;         // activate_stream calls so far
@@ -251,6 +252,7 @@ struct Fake {
     setup_count = 0;
     fail_setups = 0;
     untunable.clear();
+    no_stream_time = false;
     refused_setting.clear();
     activate_count = 0;
     last_setup_format.clear();
@@ -488,7 +490,7 @@ struct Fake {
     long long const block_ns = sample_rate > 0 ? static_cast<long long>(static_cast<double>(num_elems) * 1e9 / sample_rate) : 0;
     long long const reported = stream_time_ns - time_lag_ns;
     stream_time_ns += block_ns + time_jump_ns;
-    return s::StreamRead{.result = static_cast<long>(num_elems), .flags = 0, .time_ns = reported};
+    return s::StreamRead{.result = static_cast<long>(num_elems), .flags = 0, .time_ns = no_stream_time ? 0 : reported};
   }
   void release_reads() {
     {
