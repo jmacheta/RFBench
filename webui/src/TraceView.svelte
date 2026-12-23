@@ -6,6 +6,7 @@
   import { mayWrite, measureOfFrame, measurementArt, measurementHeadline, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
+  import PlotMenu from "./PlotMenu.svelte";
   import TracePlot from "./TracePlot.svelte";
   import TraceReadout from "./TraceReadout.svelte";
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
@@ -57,6 +58,7 @@
   const firstChannel = $derived((stream.channels ?? [])[0] ?? "");
 
   let units = $state.raw<PlotUnit[]>([]);
+  let menu = $state<PlotMenu | null>(null);
   // The uPlot instances of the split plots for the x-scale sync and the fallback axes; plain state the template never reads.
   let plots: Record<string, uPlot | null> = {};
   let fallbacks: Record<string, { windowKey: string; axis: { min: number; max: number } | null }> = {};
@@ -345,10 +347,10 @@
    */
   function placeAt(traceNo: number | undefined): (id: string, x: number | null, dragged: boolean) => void {
     return (id, x, dragged) => {
-      if (dragged || x === null) {
-        return;
+      if (dragged || x === null || id !== "") {
+        return; // a click on a marker only picks it (on the press)
       }
-      const markerId = id !== "" ? id : measure.active(streamId);
+      const markerId = measure.active(streamId);
       void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, markerId, x, undefined, traceNo) });
     };
   }
@@ -409,11 +411,22 @@
         onMove={(id, x) => void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x) })}
         onUp={placeAt(unit.trace)}
         onKey={applyAction}
+        onMenu={(event, x, hit, resetZoom) =>
+          void menu?.open(event, {
+            x,
+            hit,
+            frame,
+            markable: true,
+            traceNo: unit.trace,
+            autoscale: { on: autoscale, toggle: () => onSettings({ autoscale: !autoscale }) },
+            resetZoom,
+          })}
         onScale={onScale}
         register={(plot) => (plots[unit.key] = plot)}
       />
     {/each}
   </div>
+  <PlotMenu bind:this={menu} {session} streamId={stream.id} />
   <TraceReadout {frame} {schema} deviceName={session.deviceName} memories={memoryNotes} />
   <!-- The full provenance line lives behind the caption's toggle, closed by default. -->
   {#if showProvenance}

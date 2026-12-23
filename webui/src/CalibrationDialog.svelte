@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getContext, onDestroy } from "svelte";
-  import { assignmentProblem, detectedPorts, moduleOf, requestPorts, temperatureText, vnaPorts } from "./lib/calibration";
+  import { assignmentProblem, detectedPorts, isModuleAddress, moduleOf, requestPorts, temperatureText, vnaPorts } from "./lib/calibration";
   import { downloadBlob } from "./lib/download";
   import { errorMessage, formatQuantity } from "./lib/format";
   import { decodeBytes, encodeFile } from "./lib/measure";
@@ -19,6 +19,10 @@
   // The sessions of the other open devices while the dialog is open: the modules are those whose schema says so.
   let others = $state<DeviceSession[]>([]);
   let listed = $state(false);
+  // Discovered calibration modules that are not open yet.
+  let unopened = $state<{ address: string; label: string }[]>([]);
+  let opening = $state(false);
+  let discovered = $state(false);
   let picked = $state<string | null>(null);
   let setChoice = $state<string | null>(null);
   let portChoices = $state<string[]>([]);
@@ -30,7 +34,7 @@
   let fileInput = $state<HTMLInputElement | null>(null);
 
   const modules = $derived(others.filter((other) => moduleOf(other.schema) !== null));
-  const searching = $derived(!listed || others.some((other) => other.schema === null));
+  const searching = $derived(!listed || !discovered || others.some((other) => other.schema === null));
   const module = $derived(modules.find((entry) => entry.deviceId === (picked ?? session.calibration?.ecal)) ?? modules[0] ?? null);
   const ecal = $derived(module === null ? null : moduleOf(module.schema));
   const choices = $derived(Array.from({ length: vnaPorts(session.schema) }, (_, index) => portChoices[index] ?? "auto"));
@@ -65,20 +69,43 @@
     mismatch = null;
     dialog?.showModal();
     try {
-      const { devices } = await session.client.request<{ devices: { device: string }[] }>("devices.list");
-      if (!shown || others.length > 0) {
-        return;
-      }
-      others = devices.filter((entry) => entry.device !== session.deviceId).map((entry) => pool.acquire(entry.device));
-      listed = true;
+      await listOpen();
+      const { devices } = await session.client.request<{ devices: { address: string; label: string; open: boolean }[] }>("devices.discover");
+      unopened = devices.filter((entry) => !entry.open && isModuleAddress(entry.address));
     } catch (reason) {
       error = errorMessage(reason);
     }
+    discovered = true;
+  }
+
+  /** Holds a session of every other open device, so the modules among them are known by their schema. */
+  async function listOpen(): Promise<void> {
+    const { devices } = await session.client.request<{ devices: { device: string }[] }>("devices.list");
+    if (!shown) {
+      return;
+    }
+    const held = new Set(others.map((other) => other.deviceId));
+    others = [...others, ...devices.filter((entry) => entry.device !== session.deviceId && !held.has(entry.device)).map((entry) => pool.acquire(entry.device))];
+    listed = true;
+  }
+
+  /** Opens a discovered module and picks it. */
+  async function openModule(address: string): Promise<void> {
+    opening = true;
+    await attempt(async () => {
+      const { device } = await session.client.request<{ device: string }>("device.open", { address });
+      unopened = unopened.filter((entry) => entry.address !== address);
+      await listOpen();
+      picked = device;
+    });
+    opening = false;
   }
 
   function release(): void {
     shown = false;
     listed = false;
+    discovered = false;
+    unopened = [];
     for (const other of others) {
       pool.release(other.deviceId);
     }
@@ -152,10 +179,15 @@
       <p>
         {#if searching}
           Looking for calibration modules…
+        {:else if unopened.length > 0}
+          No calibration module is open yet. Connect one to the VNA's ports and open it here.
         {:else}
-          No calibration module is open. Open one on the <a href="#/">All devices</a> screen, then open this dialog again.
+          No calibration module is open or found. Connect one, or open it on the <a href="#/">All devices</a> screen.
         {/if}
       </p>
+      {#each unopened as entry (entry.address)}
+        <button class="primary open-module" disabled={opening} onclick={() => void openModule(entry.address)}>Open {entry.label || entry.address} and use it</button>
+      {/each}
     {:else if ecal !== null}
       <div class="grid">
         <label for="cal-module">Module</label>

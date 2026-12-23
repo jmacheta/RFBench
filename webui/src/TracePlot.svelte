@@ -29,6 +29,7 @@
     onMove,
     onUp,
     onKey,
+    onMenu,
     onScale,
     register,
   }: {
@@ -47,6 +48,7 @@
     onMove: (id: string, x: number) => void;
     onUp: (id: string, x: number | null, dragged: boolean) => void;
     onKey: (action: NonNullable<KeyAction>) => void;
+    onMenu: (event: MouseEvent, x: number | null, hit: string, resetZoom: () => void) => void;
     onScale?: (plot: uPlot) => void;
     register?: (plot: uPlot | null) => void;
   } = $props();
@@ -358,7 +360,7 @@
   }
 
   /** The frame's x value under a pointer event, in the frame's x unit, or null outside the plot area. */
-  function frameXAt(event: PointerEvent): number | null {
+  function frameXAt(event: MouseEvent): number | null {
     if (plot === null) {
       return null;
     }
@@ -375,7 +377,7 @@
    *
    * @return the marker's id, or "" for none
    */
-  function markerAt(event: PointerEvent): string {
+  function markerAt(event: MouseEvent): string {
     if (plot === null || unit.markers.length === 0) {
       return "";
     }
@@ -404,7 +406,18 @@
     return best;
   }
 
+  /** A right click or the context-menu key. */
+  function onContextMenu(event: MouseEvent): void {
+    onMenu(event, frameXAt(event), markerAt(event), () => {
+      const xs = unit.data.x;
+      plot?.setScale("x", { min: xs[0], max: xs[xs.length - 1] });
+    });
+  }
+
   function onPointerDown(event: PointerEvent): void {
+    if (event.button !== 0) {
+      return;
+    }
     downClientX = event.clientX;
     dragged = false;
     dragId = markerAt(event);
@@ -441,7 +454,7 @@
   }
 
   function onPointerUp(event: PointerEvent): void {
-    if (!dragged) {
+    if (event.button === 0 && !dragged) {
       onUp(dragId, frameXAt(event), false);
     }
     dragId = "";
@@ -488,6 +501,7 @@
     onpointerup={onPointerUp}
     onpointerleave={() => (dragId = "")}
     onkeydown={onKeyDown}
+    oncontextmenu={onContextMenu}
   ></div>
   <!-- The overload and input badges sit past the y axis, in the plot's top-left corner. -->
   <PlotBadges {session} streamId={streamId} left="84px" />

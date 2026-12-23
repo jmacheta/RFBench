@@ -111,6 +111,8 @@ export class DeviceSession {
   readonly measureOpen = $derived(this.openKey === "measure");
   readonly tracesOpen = $derived(this.openKey === "traces");
   readonly markersOpen = $derived(this.openKey === "markers");
+  // The running sweep's progress (`device.progress`); a frame ends it.
+  progress = $state<{ fraction: number | null; note: string } | null>(null);
   running = $state<Record<string, Running>>({});
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
   // The calibration this window started on this VNA: the module it uses, and its `operation.done` once it ended. It
@@ -307,11 +309,18 @@ export class DeviceSession {
           held.note = event.note ?? "";
         }
       }),
+      client.on("device.progress", (params) => {
+        const event = params as { device: string; fraction: number | null; note?: string };
+        if (event.device === deviceId) {
+          this.progress = { fraction: event.fraction ?? null, note: event.note ?? "" };
+        }
+      }),
       client.on("operation.done", (params) => this.onDone(params as DoneEvent)),
       // Without a connection nothing is held, busy or running; the values and frames stay as last received.
       client.on("connection.lost", () => {
         this.controller = null;
         this.setBusy(null);
+        this.progress = null;
         this.running = {};
         if (this.calibrating) {
           this.calibration = null;
@@ -320,6 +329,7 @@ export class DeviceSession {
       client.on("frame", (params) => {
         const event = params as DecodedFrame;
         if (event.header.device === deviceId) {
+          this.progress = null;
           for (const listener of this.frameListeners.get(event.header.stream) ?? []) {
             listener(event);
           }
@@ -381,6 +391,7 @@ export class DeviceSession {
     this.controller = undefined;
     // The device opened anew: its settings sequence starts over, and the server holds nothing of the old one.
     this.lastWriteSequence = 0;
+    this.progress = null;
     this.setBusy(null);
     for (const listener of this.reviveListeners) {
       listener();

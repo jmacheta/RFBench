@@ -5,6 +5,7 @@
   import { axisScale, axisValues, isStale, plotProvenance, scaleFrequency } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
+  import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { cornerRows, frameX, mayWrite, measureOfFrame, placeMarker, plotX, sampleLimitLine, sameAxis, speed_of_light, timeDomainNotice, worstLimit, writableParameter, type MeasureHeader, type TimeDomainReadout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
@@ -54,6 +55,7 @@
   const schema = $derived(session.schema as SchemaJson);
 
   let frame = $state<DecodedFrame | null>(null);
+  let menu = $state<PlotMenu | null>(null);
   let container = $state<HTMLDivElement | null>(null);
   let plot: uPlot | null = null;
   let plotKey = "";
@@ -117,7 +119,7 @@
   let dragged = false;
 
   /** The frame's x value under a pointer event, in the frame's x unit, or null outside the plot area. */
-  function frameXAt(event: PointerEvent): number | null {
+  function frameXAt(event: MouseEvent): number | null {
     if (plot === null) {
       return null;
     }
@@ -130,7 +132,7 @@
     return frame === null ? [] : axisValues(frame.header.x);
   }
 
-  function markerAt(event: PointerEvent): string {
+  function markerAt(event: MouseEvent): string {
     // The time domain view draws no marker: its x is a time or a distance, not the marker's frequency.
     if (format === "time") {
       return "";
@@ -160,7 +162,23 @@
     return best;
   }
 
+  /** A right click or the context-menu key; the time domain view draws no marker and its x is no frequency. */
+  function onContextMenu(event: MouseEvent): void {
+    const markable = format !== "time";
+    void menu?.open(event, {
+      x: markable ? frameXAt(event) : null,
+      hit: markerAt(event),
+      frame,
+      markable,
+      channel: shown[0],
+      resetZoom: () => plot?.setScale("x", { min: xValues[0], max: xValues[xValues.length - 1] }),
+    });
+  }
+
   function onPointerDown(event: PointerEvent): void {
+    if (event.button !== 0) {
+      return;
+    }
     downClientX = event.clientX;
     dragged = false;
     dragId = markerAt(event);
@@ -197,10 +215,11 @@
   }
 
   function onPointerUp(event: PointerEvent): void {
-    if (!dragged && format !== "time") {
+    // A click on a marker only picks it (on the press); a click beside the markers moves the active one there.
+    if (event.button === 0 && !dragged && dragId === "" && format !== "time") {
       const x = frameXAt(event);
       if (x !== null) {
-        const id = dragId !== "" ? dragId : measure.active(streamId);
+        const id = measure.active(streamId);
         void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x, shown[0]) });
       }
     }
@@ -948,6 +967,7 @@
       onpointerup={onPointerUp}
       onpointerleave={() => (dragId = "")}
       onkeydown={onKeyDown}
+      oncontextmenu={onContextMenu}
     ></div>
     <!-- The overload and input badges sit past the y axis, in the plot's top-left corner. -->
     <PlotBadges {session} streamId={stream.id} left="84px" onVisible={onBadgesVisible} />
@@ -962,6 +982,7 @@
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>
   {/if}
+  <PlotMenu bind:this={menu} {session} streamId={stream.id} />
 </figure>
 
 <style>

@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { measureOfFrame } from "./lib/measure";
-  import { frameToPlotData, isStale, levelAxis, stableLevelAxis, type PlotSeries } from "./lib/plot";
+  import { axisValues, frameToPlotData, isStale, levelAxis, stableLevelAxis, type PlotSeries } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
+  import PlotMenu from "./PlotMenu.svelte";
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -59,6 +60,7 @@
   const schema = $derived(session.schema as SchemaJson);
 
   let frame = $state<DecodedFrame | null>(null);
+  let menu = $state<PlotMenu | null>(null);
   let stack = $state<HTMLDivElement | null>(null);
   let states: CanvasState[] = [];
   let channelIdKey = "";
@@ -237,6 +239,15 @@
     perfDone(counter, begin);
   }
 
+  /** A right click on a waterfall: the frequency under the pointer for the window writes, and the exports. */
+  function onContextMenu(event: MouseEvent): void {
+    const box = event.target instanceof Element ? event.target.closest<HTMLElement>(".canvas-box") : null;
+    const rect = box?.getBoundingClientRect();
+    const xs = frame === null ? [] : axisValues(frame.header.x);
+    const x = rect === undefined || rect.width === 0 || xs.length < 2 ? null : xs[0] + ((event.clientX - rect.left) / rect.width) * (xs[xs.length - 1] - xs[0]);
+    void menu?.open(event, { x, hit: "", frame, markable: false });
+  }
+
   /**
    * The pointer's move over the stack: the pointer's last position is kept, so the readout follows the rows that
    * scroll under it.
@@ -352,12 +363,15 @@
       </label>
     </div>
   {/if}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     class="stack"
     class:multi
     role="group"
     bind:this={stack}
     style:--wf-min="{waterfall_min_height}px"
+    oncontextmenu={onContextMenu}
+    tabindex="0"
     onpointermove={onCursorMove}
     onpointerleave={() => {
       lastPointer = null;
@@ -391,6 +405,7 @@
       </div>
     {/each}
   </div>
+  <PlotMenu bind:this={menu} {session} streamId={stream.id} />
   <div class="axis"><span>{xLeft}</span><span>{xRight}</span></div>
   <div class="bar">
     <span>{+barMin.toFixed(1)}</span>

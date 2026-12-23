@@ -336,6 +336,7 @@ words:
 - obuff
 - obuffovflow
 - onkeydowncapture
+- onpointerdowncapture
 - ontime
 - outx
 - overrange
@@ -423,6 +424,7 @@ words:
 - soname
 - soversion
 - spac
+- sparam
 - spectrumanalyzer
 - ssdp
 - startf
@@ -440,6 +442,7 @@ words:
 - susceptance
 - sweeptime
 - sysfs
+- tablebox
 - tcxo
 - tektronix
 - tera
@@ -468,6 +471,7 @@ words:
 - unprobed
 - unsmoothed
 - unstarted
+- unstub
 - untunable
 - unwindowed
 - uplot

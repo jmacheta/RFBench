@@ -614,7 +614,12 @@ describe("buildPanel", () => {
     expect(findParameter(model, "enbw_ratio")?.readOnly).toBe(true);
   });
 
-  it.each(["a_table", "a_bytes", "an_array", "an_int_array"])("shows the %s type as read-only", (id) => {
+  it("shows a table as a table with its columns", () => {
+    const table = findParameter(buildPanel(otherKinds), "a_table");
+    expect([table?.kind, table?.columns]).toEqual(["table", ["frequency", "level"]]);
+  });
+
+  it.each(["a_bytes", "an_array", "an_int_array"])("shows the %s type as read-only", (id) => {
     expect(findParameter(buildPanel(otherKinds), id)?.kind).toBe("readonly");
   });
 
