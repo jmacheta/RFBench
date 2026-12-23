@@ -2265,12 +2265,12 @@ TEST_F(Soapy, ASoapyARefusedOversamplingRatioLeavesThePreviousOneSet) {
 TEST_F(Soapy, ASoapyMimoSteppedSweepDeliversBothChannels) {
   fake::fake().tone_bin = 1000;
   fake::fake().tone_amplitude = 1.0;
-  fake::fake().second_tone_bin = 3000;
+  fake::fake().second_tone_bin = 1400;
   fake::fake().second_tone_amplitude = 0.5;
   open("lime");
   (void)written({{Id{"rf.mimo"}, Value{true}}});
-  double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
-  double const span = 3.5 * capture_hz;
+  double const step_hz = (0.8 * 30.72e6 / 2) - 6e6; // the link carries two channels at half the highest rate
+  double const span = 4.5 * step_hz;
   double const start = 200e6;
   (void)written({{Id{"sweep.start"}, Value{start}}, {Id{"sweep.stop"}, Value{start + span}}});
   // One bin per point: the test locates the tones' bins in the stitched frame, so the detector must not combine.
@@ -2284,6 +2284,7 @@ TEST_F(Soapy, ASoapyMimoSteppedSweepDeliversBothChannels) {
   EXPECT_EQ(trace->channels[1].id, "trace[2]");
   auto const back = values();
   double const rate = real(back, "rf.sample_rate");
+  EXPECT_DOUBLE_EQ(rate, 30.72e6);
   std::int64_t const fft_size = std::get<std::int64_t>(*find(back, "trace.fft_size"));
   // The sub-windows tile the window: each channel's bins are the per-step crop summed over the 5 steps
   std::size_t const expected = expected_stepped_points(start, span, 5, rate, fft_size, 6e6);
@@ -2299,7 +2300,7 @@ TEST_F(Soapy, ASoapyMimoSteppedSweepDeliversBothChannels) {
   auto const [k_first, k_last] = crop_bins(sub_start_2 - 6e6, rate, fft_size, sub_start_2, sub_start_2 + sub_width);
   auto const per_step = static_cast<std::size_t>(k_last - k_first + 1);
   auto const post0 = static_cast<std::size_t>((1000 + fft_size / 2) % fft_size);
-  auto const post1 = static_cast<std::size_t>((3000 + fft_size / 2) % fft_size);
+  auto const post1 = static_cast<std::size_t>((1400 + fft_size / 2) % fft_size);
   std::size_t const index0 = (2 * per_step) + (post0 - static_cast<std::size_t>(k_first));
   std::size_t const index1 = (2 * per_step) + (post1 - static_cast<std::size_t>(k_first));
   ASSERT_LT(index0, magnitude->size());

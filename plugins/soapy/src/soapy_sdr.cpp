@@ -65,7 +65,8 @@ template <class Value, class Call> Value guarded(Call &&action, Value fallback) 
 // One SoapySDR::Device wrapped as the Soapy interface; unmake'd in the destructor, after the stream is closed.
 class SoapySdr final : public Soapy {
 public:
-  SoapySdr(SoapySDR::Device *device, bool plutosdr, std::optional<std::string> const &uri) : device(device), plutosdr(plutosdr) {
+  SoapySdr(SoapySDR::Device *device, std::string const &driver, std::optional<std::string> const &uri)
+      : device(device), plutosdr(driver == "plutosdr"), lime(driver == "lime") {
     // The libiio rows exist over the Ethernet transport only: a second context on a USB device resets the module's
     // pipes when it is created, so the plugin's own context is opened for `ip:` uris only. A failed open leaves the
     // libiio attributes absent, not the device unusable.
@@ -119,7 +120,29 @@ public:
 
   double get_frequency(int direction, std::size_t channel) override { return device->getFrequency(direction, channel); }
   device::Result<void> set_frequency(int direction, std::size_t channel, double frequency_hz) override {
-    return call([&] { device->setFrequency(direction, channel, frequency_hz); }, "setFrequency");
+    // The LimeSDR's receivers share one LO, but LimeSuite tunes each channel by itself: while the two differ it parks the
+    // LO between them and sets the sample rate anew, which stalls a running stream for 0.3 s. The second channel is
+    // therefore given the frequency first, by the LO's own call, and its turn has nothing left to do.
+    constexpr double lime_lo_min_hz = 30e6; // below it LimeSuite mixes digitally
+    bool const pair = rx_pair && direction == SOAPY_SDR_RX && frequency_hz >= lime_lo_min_hz;
+    if (pair && channel == 1 && pair_hz == frequency_hz) {
+      return {};
+    }
+    return call(
+        [&] {
+          if (pair && channel == 0) {
+            pair_hz = 0;
+            device->setFrequency(direction, 1, "RF", frequency_hz);
+            if (device->getFrequency(direction, 1, "BB") != 0) {
+              device->setFrequency(direction, 1, "BB", 0);
+            }
+          }
+          device->setFrequency(direction, channel, frequency_hz);
+          if (pair && channel == 0) {
+            pair_hz = frequency_hz;
+          }
+        },
+        "setFrequency");
   }
   double get_sample_rate(int direction, std::size_t channel) override { return device->getSampleRate(direction, channel); }
   device::Result<void> set_sample_rate(int direction, std::size_t channel, double rate_hz) override {
@@ -304,6 +327,10 @@ public:
         args[key] = value;
       }
       SoapySDR::Stream *const stream = device->setupStream(direction, format, channels, args); // NOLINT(misc-const-correctness): the stream is activated and read through the opaque void* handle, its pointee stays non-const
+      if (direction == SOAPY_SDR_RX) {
+        rx_pair = lime && channels.size() == 2;
+        pair_hz = 0;
+      }
       return static_cast<void *>(stream);
     } catch (std::exception const &failure) {
       return std::unexpected{Error{.code = Code::device_error, .message = std::string{"soapy: setupStream failed: "} + failure.what(), .id = ""}};
@@ -367,6 +394,9 @@ public:
 private:
   SoapySDR::Device *device;
   bool plutosdr;
+  bool lime;
+  bool rx_pair = false; // the receive stream runs on both of the LimeSDR's channels
+  double pair_hz = 0;   // the frequency channel 1 was given with channel 0
   std::optional<IioAccess> iio; // the plugin's libiio context; empty over USB and for the LimeSDR
 };
 
@@ -406,7 +436,7 @@ device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver,
     }
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "soapy: no device for driver " + driver, .id = ""}};
   }
-  return std::make_unique<SoapySdr>(device, pluto, uri);
+  return std::make_unique<SoapySdr>(device, driver, uri);
 }
 
 std::vector<std::map<std::string, std::string>> enumerate_soapy(std::string const &driver) {

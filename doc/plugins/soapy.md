@@ -378,7 +378,8 @@ open places the default window around the LO it reads and writes nothing):
 8. **Wide windows are swept in steps.** A window wider than one capture at the device's highest rate —
    `span > rate_max · 0.8 / 2 − guard` — is swept in LO steps and stitched into one trace frame (§3); with a fixed
    sample rate (step 4) the window is one capture and is never stepped. The **step rate** is
-   the device's highest sample rate; the `plutosdr` driver steps at `plutosdr_step_rate_hz` = 8 MS/s instead. The choice
+   the device's highest sample rate; the `plutosdr` driver steps at `plutosdr_step_rate_hz` = 8 MS/s instead, and the LimeSDR's
+   two channels (`rf.mimo`) take 30.72 MS/s as their highest derived rate, stepped or not (§5). The choice
    comes from the retune-settling measurement of 2026-12-12 (the first block after a `setFrequency` against the steady one,
    their mean absolute difference, plus a 0–20 ms delay sweep): the LimeSDR's difference at its highest rate
    61.44 MS/s is 0.003–0.014, flat across the delays, so it steps there; the samples captured up to 0.3 ms after the stream
@@ -829,7 +830,7 @@ assertions still hold but the measured throughput says nothing about the device.
 | `ALimeSdrReadsBackEveryReceiveControl` | basic | writes each writable receive-control setting — `rf.sample_rate.auto` off and a fixed `rf.sample_rate`, then a window wider than the fixed rate holds (the span coercion of §3b step 4, read back `coerced`), a fixed `rf.bandwidth`, the `rf.oversampling` ratios the chip accepts at the fixed rate (0–16; ratio 32 needs a 640 MHz master clock and is `rejected`; ratio 16 stays and a rate write still applies — §7), `rf.gfir` on and off, `rf.dc_offset_mode`, `rf.dc_offset.re/.im`, `rf.iq_balance.re/.im`, `clock.source`, `clock.reference_rate` — reads each back `applied` or `coerced`, never `rejected`, and restores the start state at the end and on failure (the fixture); after each change one `trace` frame arrives with the right shape (its x axis exactly the window, its levels finite dBFS); prints the coercions and the read-only `clock.master_rate` |
 | `ALimeSdrStatusSensorsAreRead` | basic | reads `status.clock_locked`, `status.temperature` (the `lms7_temp` sensor) and `status.lo_locked` and prints the values and their units; read-only, nothing to restore |
 | `ALimeSdrDcOffsetModeChangesTheCentreBin` | basic | the DC component of the `iq` stream — the mean of the samples of LO-centred blocks, the centre bin of the LO — measured with `rf.dc_offset_mode` on and off over ~1 s each on `LNAW`: the mode-off bin is at least 5× the mode-on one (the bench measures about 57×, §7) |
-| `ALimeSdrMimoDeliversBothChannels` | basic | `rf.mimo` on, the same gain and `LNAW` on both channels: every `iq` frame carries both channels, the stream delivers at the configured rate (≥ 0.9× the read-back one over 5 s) and the two noise floors agree within 6 dB; with the test signal on the second channel only, `trace[2]` peaks above −3 dBFS and `trace[1]` stays below −40 dBFS |
+| `ALimeSdrMimoDeliversBothChannels` | basic | `rf.mimo` on, the same gain and `LNAW` on both channels: every `iq` frame carries both channels, the stream delivers at the configured rate (≥ 0.9× the read-back one over 5 s) and the two noise floors agree within 6 dB; with the test signal on the second channel only, `trace[2]` peaks above −3 dBFS and `trace[1]` stays below −40 dBFS; five 100 MHz stepped sweeps come within 10 s with the tone clean (under a tenth of the points above −40 dBFS) |
 
 ### Bench measurements
 
@@ -847,6 +848,13 @@ with the window table, the in-place shift and the trace bound (§3) the host kee
 - **A receive filter of 30–34 MHz** fails to tune now and then ("MCU error 2 (CGEN tune failed)", 19 of 40 rate writes at
   30 and 32 MS/s; none of the other widths from 16 to 62 MHz in 12 tries each). The plugin then sets a filter 1.2 times
   as wide, which reads back: with that, 0 of 40 writes failed. The sample rate is right either way.
+- **Two channels (2026-12-23):** the link carries 2 × 30.72 MS/s with 0 gaps. At 2 × 61.44 it drops samples inside the blocks: the
+  chip's test tone, clean in 16 of 848 points of a 100 MHz sweep at 30.72 MS/s, smears over 384–460 of 834. The sweep takes
+  1.2 s for 17 steps, 70 ms a retune; one channel at 61.44 MS/s takes 0.22 s for 6 steps, its tone clean.
+- **Retuning two channels.** The receivers share one LO. LimeSuite 23.11 tunes them one by one, and while they differ it puts the
+  LO between them and sets the sample rate anew (`LMS7_Device::SetFrequency`), which stalls the stream for 0.3 s a step. The
+  `Soapy` wrapper gives the second channel its frequency first, by the `RF` component; below 30 MHz, where LimeSuite mixes
+  digitally, it does not.
 - **The same test with `CS16` on the wire, converted in the plugin:** 10, 15, 20, 25 MS/s sustained (25 → 25.00 measured,
   200 MB/s), 30 MS/s → 29.99 measured with **1 gap**, not sustained. **CS16 is slower than CF32 here** (25 against 50 MS/s):
   the halved USB traffic buys nothing on a link that already carries 400 MB/s, while the int16 → complex float32 conversion

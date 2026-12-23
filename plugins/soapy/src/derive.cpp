@@ -23,6 +23,9 @@ constexpr int fft_size_max_exp = 14; // 16384
 // the driver buffer overflows between steps and corrupts the blocks (measured 2026-12-12), so it steps at the sustained
 // rate; every other driver steps at its highest sample rate.
 constexpr double plutosdr_step_rate_hz = 8e6;
+// The highest rate of the LimeSDR's two channels together. Above it the link drops samples inside the blocks, and a tone
+// smears over the trace (measured 2026-12-23).
+constexpr double lime_mimo_rate_hz = 30.72e6;
 
 } // namespace
 
@@ -69,7 +72,7 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
 // rate is written whatever the span and the window never steps: a span wider than the usable band holds is coerced to
 // one capture around the same center. False with the rejection when no range holds the window.
 bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate) const { // NOLINT(bugprone-easily-swappable-parameters): the guard and the RBW rate are named at the one call
-  auto const rate_bounds = bounds_of(sample_rate_range);
+  auto rate_bounds = bounds_of(sample_rate_range);
   if (!sample_rate_auto) {
     derived.rate = rate_bounds.has_value() ? std::clamp(fixed_sample_rate, rate_bounds->min, rate_bounds->max) : fixed_sample_rate;
     if (derived.rate <= 0) {
@@ -82,6 +85,9 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
       derived.span_coerced = true;
     }
     return true;
+  }
+  if (mimo && rate_bounds.has_value() && driver == "lime") {
+    rate_bounds->max = std::min(rate_bounds->max, lime_mimo_rate_hz);
   }
   if (rate_bounds.has_value() && derived.span > std::max(0.0, (rate_bounds->max * usable_band_fraction / 2) - guard)) {
     derived.stepped = true;

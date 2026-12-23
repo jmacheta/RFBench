@@ -466,7 +466,7 @@ protected:
 // rate above the LO, near full scale. It tests the path from the chip's digital part to the frame without an RF signal.
 class TestTone {
 public:
-  explicit TestTone(Soapy &sdr, std::size_t channel = 0) : sdr_(&sdr), channel_(channel) { set("8"); }
+  explicit TestTone(Soapy &sdr, std::size_t channel = 0, char const *divider = "8") : sdr_(&sdr), channel_(channel) { set(divider); }
   ~TestTone() { set("-1"); }
   TestTone(TestTone const &) = delete;
   TestTone &operator=(TestTone const &) = delete;
@@ -1230,6 +1230,26 @@ TEST_F(SoapyHardware, ALimeSdrMimoDeliversBothChannels) {
   std::println("[mimo tone] trace[1] max {:.1f} dBFS, trace[2] max {:.1f} dBFS", peak_of(*toned, 0).level, peak_of(*toned, 1).level);
   EXPECT_GT(peak_of(*toned, 1).level, -3.0);
   EXPECT_LT(peak_of(*toned, 0).level, -40.0) << "the second channel's tone shows in the first channel";
+
+  // Swept in steps on both channels, the tone in every step: a retune that stalls the stream takes seconds, and a block
+  // with samples missing smears the tone.
+  (void)written({{Id{"sweep.start"}, Value{400e6}}, {Id{"sweep.stop"}, Value{500e6}}, {Id{"rbw"}, Value{100e3}}});
+  auto const begin = std::chrono::steady_clock::now();
+  TestTone const stepped_tone{*chip, 1, "4"}; // a quarter of the rate above the LO: inside every step's sub-window
+  CountingSink swept;
+  swept.stop_after_trace_frames(5);
+  swept.deadline(begin + 15s);
+  auto const run = dev().acquire(swept);
+  EXPECT_TRUE(run.has_value()) << (run.has_value() ? "" : run.error().message);
+  std::println("[mimo sweep] 5 sweeps of 100 MHz in {:.2f} s", std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count());
+  ASSERT_TRUE(swept.last_trace().has_value()) << "no stepped sweep on both channels";
+  EXPECT_LT(std::chrono::steady_clock::now() - begin, 10s);
+  auto const *const levels = std::get_if<std::vector<float>>(&swept.last_trace()->channels.at(1).data);
+  ASSERT_NE(levels, nullptr);
+  auto const smeared = std::ranges::count_if(*levels, [](float level) { return level > -40; });
+  std::println("[mimo sweep] trace[2] max {:.1f} dBFS, {} of {} points above -40 dBFS", peak_of(*swept.last_trace(), 1).level, smeared, levels->size());
+  EXPECT_GT(peak_of(*swept.last_trace(), 1).level, -3.0);
+  EXPECT_LT(smeared, static_cast<std::ptrdiff_t>(levels->size() / 10));
 }
 
 TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {
