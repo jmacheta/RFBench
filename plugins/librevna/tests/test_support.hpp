@@ -102,6 +102,7 @@ private:
 inline LibreVnaOptions test_options(std::chrono::milliseconds stall_limit = 60s) {
   LibreVnaOptions options;
   options.stall_limit = stall_limit;
+  options.command_limit = 500ms; // the fake answers at once; a lost Ack need not cost the product's 5 s
   return options;
 }
 

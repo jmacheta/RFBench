@@ -366,7 +366,7 @@ TEST_F(CalibrationTest, ASweepThatStartedBeforeItsStandardIsNotTakenWhateverTheV
     configure("sim:vna");
     bench("speed=1&ecal=12&clock_offset=" + std::to_string(offset));
     write(vna, "s_parameters.select", "full");
-    write(vna, "sweep.points", 401); // 0.4 s: a sweep is under way when the run begins, and no write below drops it
+    write(vna, "sweep.points", 201); // 0.2 s: a sweep is under way when the run begins, and no write below drops it
     frame.reset();
     ASSERT_TRUE(fresh_frame().has_value());
     json const done = operate("calibration.run", request({{"ports", {{"1", 1}, {"2", 2}}}}));

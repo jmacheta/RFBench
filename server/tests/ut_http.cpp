@@ -153,8 +153,13 @@ TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
   EXPECT_TRUE(free);
 }
 
-// The same during a stream: the sender blocks on the full socket, and the pings wait behind it. Takes about 27 s.
-TEST_F(Http, AClientThatStopsReadingAStreamLosesItsControlWithinTheDocumentedTime) {
+// The same during a stream: the sender blocks on the full socket, and the pings wait behind it. The control is free
+// after the send limit and six pings.
+TEST_F(Http, AClientThatStopsReadingAStreamLosesItsControl) {
+  server.reset();
+  auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui, std::chrono::milliseconds(500), std::chrono::seconds(1));
+  ASSERT_TRUE(started.has_value()) << started.error().message;
+  server = std::make_unique<HttpServer>(std::move(*started));
   WsClient silent;
   WsClient alive;
   for(WsClient *const client : {&silent, &alive}) {
@@ -162,13 +167,15 @@ TEST_F(Http, AClientThatStopsReadingAStreamLosesItsControlWithinTheDocumentedTim
     client->send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
     ASSERT_TRUE(client->wait_answer(1).has_value());
   }
-  // IQ at the sim's rate fills the socket's buffers at once.
   silent.send(request(2, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
   auto const opened = silent.wait_answer(2);
   ASSERT_TRUE(opened.has_value() && opened->contains("result"));
   auto const device = (*opened)["result"]["device"];
   silent.send(request(3, "device.take_control", {{"device", device}}));
   ASSERT_TRUE(silent.wait_answer(3).has_value());
+  // Long sweeps: their frames fill the socket within seconds, so the sender blocks.
+  silent.send(request(9, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"sweep.points", 10001})})}}));
+  ASSERT_TRUE(silent.wait_answer(9).has_value());
   silent.send(request(4, "device.watch", {{"device", device}}));
   ASSERT_TRUE(silent.wait_answer(4).has_value());
   ASSERT_TRUE(silent.wait_binary().has_value()); // the stream runs
@@ -176,7 +183,7 @@ TEST_F(Http, AClientThatStopsReadingAStreamLosesItsControlWithinTheDocumentedTim
   silent.reads = false;
   silent.answers_pings = false;
   auto const stopped = std::chrono::steady_clock::now();
-  auto const end = stopped + std::chrono::seconds(35);
+  auto const end = stopped + std::chrono::seconds(8); // about 3 s; a send without its limit waits 30 s
   bool free = false;
   for(int id = 2; !free && std::chrono::steady_clock::now() < end; ++id) {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -192,8 +199,12 @@ TEST_F(Http, AClientThatStopsReadingAStreamLosesItsControlWithinTheDocumentedTim
   EXPECT_TRUE(free);
 }
 
-// A send waits 10 s for a client to take something: a shorter stall costs it nothing.
+// A send waits its limit for a client to take something: a shorter stall costs it nothing.
 TEST_F(Http, AClientThatReadsAgainAfterAShortStallKeepsItsConnectionAndControl) {
+  server.reset();
+  auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui, std::chrono::seconds(5), std::chrono::seconds(4));
+  ASSERT_TRUE(started.has_value()) << started.error().message;
+  server = std::make_unique<HttpServer>(std::move(*started));
   WsClient slow;
   ASSERT_TRUE(slow.connect(server->port(), std::chrono::steady_clock::now() + limit));
   slow.send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
@@ -204,14 +215,17 @@ TEST_F(Http, AClientThatReadsAgainAfterAShortStallKeepsItsConnectionAndControl) 
   auto const device = (*opened)["result"]["device"];
   slow.send(request(3, "device.take_control", {{"device", device}}));
   ASSERT_TRUE(slow.wait_answer(3).has_value());
+  // Long sweeps: their frames fill the socket within seconds, so the sender blocks.
+  slow.send(request(9, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"sweep.points", 10001})})}}));
+  ASSERT_TRUE(slow.wait_answer(9).has_value());
   slow.send(request(4, "device.watch", {{"device", device}}));
   ASSERT_TRUE(slow.wait_answer(4).has_value());
   ASSERT_TRUE(slow.wait_binary().has_value());
 
   slow.reads = false;
-  std::this_thread::sleep_for(std::chrono::seconds(10));
+  std::this_thread::sleep_for(std::chrono::seconds(4)); // the socket fills first, then the send waits
   slow.reads = true;
-  EXPECT_FALSE(slow.wait_closed(std::chrono::seconds(5)));
+  EXPECT_FALSE(slow.wait_closed(std::chrono::seconds(2)));
   slow.send(request(5, "device.release_control", {{"device", device}}));
   auto const released = slow.wait_answer(5);
   ASSERT_TRUE(released.has_value());

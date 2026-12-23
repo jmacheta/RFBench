@@ -2811,7 +2811,8 @@ TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
   std::filesystem::remove(log_file, ignored);
   rfbench::server::logging::start(rfbench::device::Level::info, log_file);
 
-  DeviceManager manager{std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{}};
+  DeviceManager manager{
+      std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{}, {}, {}, std::chrono::milliseconds(200)};
   ClientId const client = manager.connect();
   manager.request(client, {{"id", 1}, {"method", "hello"}, {"params", {{"client", "test"}, {"protocol", 1}}}});
   ASSERT_TRUE(wait_answer(manager, client, 1).has_value());
@@ -2823,7 +2824,7 @@ TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
   manager.request(client, {{"id", 3}, {"method", "device.watch"}, {"params", {{"device", device}}}});
   ASSERT_TRUE(wait_answer(manager, client, 3).has_value());
 
-  std::this_thread::sleep_for(std::chrono::seconds(11));
+  std::this_thread::sleep_for(std::chrono::seconds(1));
 
   manager.request(client, {{"id", 4}, {"method", "device.close"}, {"params", {{"device", device}}}});
   EXPECT_TRUE(wait_answer(manager, client, 4).has_value());
