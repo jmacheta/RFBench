@@ -3,6 +3,7 @@
 
 #include "tinysa_internal.hpp"
 
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -105,13 +106,13 @@ Value TinySaDevice::value_of(Id const &id) const { // NOLINT(readability-functio
   if (id == "continuous") {
     return Value{continuous};
   }
-  if (id.starts_with("generator.")) {
+  if (id.starts_with("generator.") || id == "calibration.output") {
     return value_of_generator(id);
   }
   return Value{};
 }
 
-// The value of one of the three generator ids: the device reports none, so the plugin answers what it wrote.
+// The value of a generator or calibration output id: the device reports no state, so the plugin answers what it wrote.
 Value TinySaDevice::value_of_generator(Id const &id) const {
   if (id == "generator.frequency") {
     return generator_frequency_hz.has_value() ? Value{*generator_frequency_hz} : Value{};
@@ -119,7 +120,41 @@ Value TinySaDevice::value_of_generator(Id const &id) const {
   if (id == "generator.level") {
     return generator_level_dbm.has_value() ? Value{*generator_level_dbm} : Value{};
   }
-  return Value{generator_output};
+  if (id == "generator.output") {
+    return Value{generator_output};
+  }
+  auto const known = [](auto const &copy) { return copy.has_value() ? Value{*copy} : Value{}; };
+  if (id == "calibration.output") {
+    return known(calibration_output);
+  }
+  if (id == "generator.modulation") {
+    return known(modulation);
+  }
+  if (id == "generator.modulation.frequency") {
+    return known(modulation_hz);
+  }
+  if (id == "generator.modulation.depth") {
+    return known(modulation_depth);
+  }
+  if (id == "generator.modulation.deviation") {
+    return known(modulation_deviation_hz);
+  }
+  if (id == "generator.level_change") {
+    return known(level_change_db);
+  }
+  if (id == "generator.sweep.start") {
+    return known(sweep_start_hz);
+  }
+  if (id == "generator.sweep.stop") {
+    return known(sweep_stop_hz);
+  }
+  if (id == "generator.sweep.span" && sweep_start_hz.has_value() && sweep_stop_hz.has_value()) {
+    return Value{*sweep_stop_hz - *sweep_start_hz};
+  }
+  if (id == "generator.sweep.time") {
+    return Value{sweep_time_s}; // the one sweep time of the device, which it prints
+  }
+  return Value{};
 }
 
 Values TinySaDevice::provenance_now() const {
@@ -139,7 +174,8 @@ Schema TinySaDevice::build_schema() const {
   // The groups the untagged parameters name, so the web UI places them in their chips.
   schema.groups = {Group{.id = "sweep", .label = "Sweep", .parent = ""},
                    Group{.id = "amplitude", .label = "Amplitude", .parent = ""},
-                   Group{.id = "setup", .label = "Setup", .parent = ""}};
+                   Group{.id = "setup", .label = "Setup", .parent = ""},
+                   Group{.id = "generator", .label = "Generator", .parent = ""}};
 
   auto real = [&](Id id, std::string label, std::string description, std::string unit, std::string tag, bool shapes) {
     Parameter parameter;
@@ -178,6 +214,54 @@ Schema TinySaDevice::build_schema() const {
   generator_output.tag = "generator.output";
   schema.parameters.insert(schema.parameters.end(),
                            {std::move(generator_frequency), std::move(generator_level), std::move(generator_output)});
+
+  // The generator's further settings and the calibration output; they have no tag, so their group places them.
+  auto generator_real = [&](Id id, std::string label, std::string description, std::string unit, Range range) {
+    auto parameter = real(std::move(id), std::move(label), std::move(description), std::move(unit), "", true);
+    parameter.ranges = {range};
+    parameter.group = "generator";
+    schema.parameters.push_back(std::move(parameter));
+  };
+  auto generator_choice = [&](Id id, std::string label, std::string description, std::string unit,
+                              std::span<std::string_view const> words) {
+    Parameter parameter;
+    parameter.id = std::move(id);
+    parameter.label = std::move(label);
+    parameter.description = std::move(description);
+    parameter.type = Type::choice;
+    parameter.unit = std::move(unit);
+    parameter.shapes_data = true;
+    parameter.group = "generator";
+    for (std::string_view const word : words) {
+      parameter.choices.push_back(Choice{.id = std::string{word}, .label = std::string{word}, .tag_value = ""});
+    }
+    schema.parameters.push_back(std::move(parameter));
+  };
+  bool const basic = this->model == Model::basic;
+  generator_choice("generator.modulation", "Modulation", "the generator's modulation.", "",
+                   basic ? std::span<std::string_view const>{basic_modulations}
+                         : std::span<std::string_view const>{ultra_modulations});
+  generator_real("generator.modulation.frequency", "Modulation frequency", "the frequency of the modulating tone.", "Hz",
+                 Range{.min = min_modulation_hz, .max = max_modulation_hz, .step = 1});
+  if (!basic) {
+    generator_real("generator.modulation.depth", "AM depth", "the depth of the amplitude modulation.", "%",
+                   Range{.min = 0, .max = max_depth_percent, .step = 1});
+    // ponytail: the 100 kHz bound is the plugin's own, to be replaced by the device's once measured
+    generator_real("generator.modulation.deviation", "FM deviation", "the deviation of the frequency modulation.", "Hz",
+                   Range{.min = min_deviation_hz, .max = max_deviation_hz, .step = 1});
+  }
+  Range const output_range{.min = generator_min_hz, .max = model.generator_f_max_hz, .step = 0};
+  generator_real("generator.sweep.start", "Sweep start", "the low edge of the generator's frequency sweep.", "Hz", output_range);
+  generator_real("generator.sweep.stop", "Sweep stop", "the high edge of the generator's frequency sweep.", "Hz", output_range);
+  generator_real("generator.sweep.span", "Sweep span", "the width of the generator's frequency sweep; 0 is one frequency.", "Hz",
+                 Range{.min = 0, .max = model.generator_f_max_hz - generator_min_hz, .step = 0});
+  generator_real("generator.sweep.time", "Sweep time", "the time of one generator sweep; the analyzer's sweep time too.", "s",
+                 Range{.min = min_sweep_time_s, .max = max_sweep_time_s, .step = 0});
+  generator_real("generator.level_change", "Level change", "the change of the level over the generator's sweep.", "dB",
+                 Range{.min = -max_level_change_db, .max = max_level_change_db, .step = 0});
+  generator_choice("calibration.output", "Calibration output",
+                   "an RF output: the calibration signal at this frequency, or off; the device prints no state.", "MHz",
+                   calibration_outputs);
 
   auto start = real("sweep.start", "Start", "the low edge of the sweep window.", "Hz", "spectrum.start", true);
   start.ranges = {Range{.min = model.f_min_hz, .max = model.f_max_hz, .step = 0}};

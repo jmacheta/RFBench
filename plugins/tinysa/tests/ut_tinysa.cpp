@@ -764,6 +764,139 @@ TEST(TinySa, ATinySaGeneratorModeWrites) {
       << "the acquisition sent a command that changes the device";
 }
 
+// A scripted device in the generator mode that takes every command of the generator's settings.
+struct GeneratorSession : ScriptedSession {
+  GeneratorSession() {
+    for (auto const *command :
+         {"mode low output", "mode low input", "output off", "modulation off", "modulation am", "modulation fm",
+          "modulation freq 1000", "modulation depth 80", "modulation deviation 3000", "levelchange -10", "sweep start 100000000",
+          "sweep stop 200000000", "sweep span 0", "sweeptime 2", "freq 433000000", "caloutput off", "caloutput 30", "caloutput 10"}) {
+      stream->answers[command] = std::string{command} + "\r\n";
+    }
+    stream->answers["calc 1"] = "calc 1\r\nOFF\r\n";
+    stream->answers["ext_gain"] = "ext_gain\r\n0.0\r\n";
+  }
+  // Writes one entry and answers its result.
+  WriteResult set(char const *id, Value value) {
+    auto const report = device->write({{Id{id}, std::move(value)}}, progress);
+    EXPECT_TRUE(report.has_value()) << id << ": " << report.error().message;
+    return report.has_value() ? report->results.at(0) : WriteResult{};
+  }
+  Value value(char const *id) {
+    auto const values = device->read({Id{id}}, progress);
+    EXPECT_TRUE(values.has_value()) << id;
+    return values.has_value() ? values->at(0).second : Value{};
+  }
+  [[nodiscard]] std::size_t sent(std::string const &command) const {
+    return static_cast<std::size_t>(std::ranges::count(stream->writes, command + "\r"));
+  }
+};
+
+TEST(TinySa, ATinySaGeneratorSettingsSendTheirCommands) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  EXPECT_EQ(session.set("generator.modulation", Value{std::string{"am"}}).outcome, Outcome::rejected);
+  EXPECT_EQ(session.sent("modulation am"), 0U) << "a generator setting was sent in the analyzer mode";
+  session.set("mode", Value{std::string{"generator"}});
+  EXPECT_EQ(session.value("generator.modulation").index(), 0U) << "unknown until written";
+
+  EXPECT_EQ(session.set("generator.modulation", Value{std::string{"am"}}).outcome, Outcome::applied);
+  EXPECT_EQ(session.set("generator.modulation", Value{std::string{"nfm"}}).outcome, Outcome::rejected) << "the Ultra has no NFM";
+  EXPECT_EQ(session.set("generator.modulation.frequency", Value{1000.0}).outcome, Outcome::applied);
+  EXPECT_EQ(session.set("generator.modulation.depth", Value{80.0}).outcome, Outcome::applied);
+  EXPECT_EQ(session.set("generator.modulation.deviation", Value{3000.0}).outcome, Outcome::applied);
+  EXPECT_EQ(session.set("generator.level_change", Value{-10.0}).outcome, Outcome::applied);
+  EXPECT_EQ(session.set("generator.sweep.time", Value{2.0}).outcome, Outcome::coerced) << "the device still prints 192 ms";
+  for (auto const *command : {"modulation am", "modulation freq 1000", "modulation depth 80", "modulation deviation 3000",
+                              "levelchange -10", "sweeptime 2"}) {
+    EXPECT_EQ(session.sent(command), 1U) << command;
+  }
+
+  session.stream->answers["sweep"] = "sweep\r\n100000000 200000000 450\r\n";
+  EXPECT_EQ(session.set("generator.sweep.start", Value{100e6}).outcome, Outcome::applied);
+  EXPECT_EQ(session.set("generator.sweep.stop", Value{200e6}).outcome, Outcome::applied);
+  EXPECT_EQ(std::get<double>(session.value("generator.sweep.span")), 100e6);
+  EXPECT_EQ(std::get<double>(session.value("sweep.start")), 88e6) << "the analyzer's window moved";
+  session.stream->answers["sweep"] = "sweep\r\n150000000 150000000 450\r\n";
+  EXPECT_EQ(session.set("generator.sweep.span", Value{0.0}).outcome, Outcome::applied);
+  EXPECT_EQ(std::get<double>(session.value("generator.sweep.stop")), 150e6) << "the window as the device reports it";
+  session.set("generator.frequency", Value{433e6});
+  EXPECT_EQ(session.value("generator.sweep.start").index(), 0U) << "one frequency ends the sweep";
+
+  // A mode change resets the device's generator settings; the copies go with them.
+  session.set("mode", Value{std::string{"analyzer"}});
+  session.set("mode", Value{std::string{"generator"}});
+  EXPECT_EQ(session.value("generator.modulation").index(), 0U);
+  EXPECT_EQ(session.value("generator.level_change").index(), 0U);
+}
+
+// The firmware answers arguments it does not take with its usage line: that is no accepted setting.
+TEST(TinySa, ATinySaUsageReplyRejectsTheSetting) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.set("mode", Value{std::string{"generator"}});
+  session.stream->answers["modulation fm"] = "modulation fm\r\nusage: modulation off|am\r\n";
+  EXPECT_EQ(session.set("generator.modulation", Value{std::string{"fm"}}).outcome, Outcome::rejected);
+  EXPECT_EQ(session.value("generator.modulation").index(), 0U);
+}
+
+TEST(TinySa, ATinySaCalibrationOutputIsUnknownUntilWritten) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  EXPECT_EQ(session.value("calibration.output").index(), 0U);
+  EXPECT_EQ(session.set("calibration.output", Value{std::string{"5"}}).outcome, Outcome::rejected);
+  EXPECT_EQ(session.set("calibration.output", Value{std::string{"30"}}).outcome, Outcome::applied);
+  EXPECT_EQ(session.sent("caloutput 30"), 1U);
+  EXPECT_EQ(std::get<std::string>(session.value("calibration.output")), "30");
+  // An off that is not confirmed keeps reading on.
+  session.stream->answers.erase("caloutput off");
+  EXPECT_FALSE(session.device->write({{Id{"calibration.output"}, Value{std::string{"off"}}}}, session.progress).has_value());
+  EXPECT_EQ(std::get<std::string>(session.value("calibration.output")), "30");
+}
+
+TEST(TinySa, ATinySaLostCalibrationSwitchOnSendsOff) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers.erase("caloutput 10");
+  EXPECT_FALSE(session.device->write({{Id{"calibration.output"}, Value{std::string{"10"}}}}, session.progress).has_value());
+  EXPECT_EQ(session.stream->writes.back(), "caloutput off\r");
+  EXPECT_EQ(std::get<std::string>(session.value("calibration.output")), "off");
+  // With the off lost too, the output reads on.
+  session.stream->answers.erase("caloutput off");
+  EXPECT_FALSE(session.device->write({{Id{"calibration.output"}, Value{std::string{"10"}}}}, session.progress).has_value());
+  EXPECT_EQ(std::get<std::string>(session.value("calibration.output")), "10");
+}
+
+// Opening, reading, every setting short of the two output switches, leaving the generator mode and closing: none of it
+// switches an output on.
+TEST(TinySa, ATinySaSettingsAndTheModeSwitchNoOutputOn) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  ASSERT_TRUE(session.device->read({}, session.progress).has_value());
+  session.set("mode", Value{std::string{"generator"}});
+  session.stream->answers["sweep"] = "sweep\r\n100000000 200000000 450\r\n";
+  for (auto const &[id, value] : Values{{Id{"generator.frequency"}, Value{433e6}},
+                                        {Id{"generator.modulation"}, Value{std::string{"am"}}},
+                                        {Id{"generator.modulation.frequency"}, Value{1000.0}},
+                                        {Id{"generator.modulation.depth"}, Value{80.0}},
+                                        {Id{"generator.modulation.deviation"}, Value{3000.0}},
+                                        {Id{"generator.level_change"}, Value{-10.0}},
+                                        {Id{"generator.sweep.start"}, Value{100e6}},
+                                        {Id{"generator.sweep.time"}, Value{2.0}}}) {
+    EXPECT_NE(session.set(id.c_str(), value).outcome, Outcome::rejected) << id;
+  }
+  ASSERT_TRUE(session.device->read({}, session.progress).has_value());
+  session.set("mode", Value{std::string{"analyzer"}});
+  session.set("continuous", Value{false});
+  ASSERT_TRUE(session.device->acquire(session.progress).has_value());
+  auto const writes = session.stream->writes; // the device owns the stream and takes it with it
+  session.device.reset();
+  for (auto const &write : writes) {
+    EXPECT_NE(write, "output on\r");
+    EXPECT_TRUE(!write.starts_with("caloutput") || write == "caloutput off\r") << write;
+  }
+}
+
 // One test per parameter: the write's outcome and the value as read back.
 TEST(TinySa, ATinySaWritesAndReadsBackSweepStart) {
   auto matrix = open_matrix();
