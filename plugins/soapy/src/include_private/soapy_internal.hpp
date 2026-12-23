@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -101,6 +102,14 @@ constexpr double enbw_blackman_harris = 2.0;
     return enbw_blackman_harris;
   }
   return enbw_rectangle;
+}
+
+// Two reals are equal for the applied-or-coerced decision when |lhs - rhs| <= abs + rel * |lhs| (the fsh plugin's
+// tolerance).
+constexpr double value_tolerance_abs = 1e-6;
+constexpr double value_tolerance_rel = 1e-9;
+[[nodiscard]] inline bool values_equal(double lhs, double rhs) {
+  return std::abs(lhs - rhs) <= value_tolerance_abs + (value_tolerance_rel * std::abs(lhs));
 }
 
 // A number out of a device answer: the value, or nothing when the text is not a number. The libstdc++ floating-point
@@ -319,15 +328,21 @@ private:
   [[nodiscard]] device::WriteResult write_freq_correction(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_clock_source(device::Value const &value);
   [[nodiscard]] device::WriteResult write_clock_reference_rate(device::Value const &value);
-  // The result filling of the rate, bandwidth and auto entries after the derivation and the receive-chain writes
-  // (read_write.cpp).
+  // The result filling of the rate, bandwidth and auto entries after the derivation (write_window.cpp), and the
+  // receive-chain writes that follow it (write_receiver.cpp).
   void fill_rate_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok, std::string const &derive_error) const;
   void fill_bandwidth_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
                               std::string const &derive_error) const;
   void fill_auto_results(WriteState const &state, std::vector<device::WriteResult> &results) const;
   void apply_receive_chain(WriteState &state, std::vector<device::WriteResult> &results);
   void apply_gfir(bool requested, device::WriteResult &result);
-  // The derivation and the result filling that follows the entries (read_write.cpp).
+  // While rf.gfir is on, writes its passband again with the bandwidth the receiver holds (derive.cpp).
+  [[nodiscard]] device::Result<void> write_gfir_passband();
+  // The receive settings rf.mimo writes again, on both channels (write_receiver.cpp).
+  void remember_receive_setting(device::Id const &id, device::Value const &value);
+  [[nodiscard]] std::string replay_receive_settings();
+  [[nodiscard]] device::Result<std::optional<std::string>> write_attribute(std::string const &attribute, std::string const &text);
+  // The derivation and the result filling that follows the entries (write_window.cpp).
   bool run_derivation(WriteState &state, std::string &derive_error);
   void fill_window_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,
                            std::string const &derive_error) const;
@@ -439,6 +454,8 @@ private:
   // The libiio context info the module's getHardwareInfo carries
   std::optional<std::string> hw_serial;
   std::optional<std::string> fw_version;
+  // The per-channel receive settings as last written, in that order: what rf.mimo writes on both channels.
+  device::Values receive_settings;
   // The sensors and their poll
   std::vector<Sensor> sensors;
   // the last poll's host time; the minimum marks "never polled", so the first acquire's poll is due whatever the clock

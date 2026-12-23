@@ -16,6 +16,9 @@ add_library(
   src/schema.cpp
   src/soapy_device.cpp
   src/soapy_sdr.cpp
+  src/stream.cpp
+  src/write_receiver.cpp
+  src/write_window.cpp
 )
 target_include_directories(
   rfbench_soapy PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>

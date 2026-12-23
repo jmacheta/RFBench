@@ -7,8 +7,11 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
+
+#include "rfbench/device/helpers.hpp"
 
 namespace rfbench::plugins::soapy {
 
@@ -23,6 +26,23 @@ constexpr std::array<std::int64_t, 7> fft_sizes = {256, 512, 1024, 2048, 4096, 8
 // which the AD9363 shares.
 constexpr double lime_max_input_dbm = 10.0;
 constexpr double plutosdr_max_input_dbm = 2.5;
+
+// The schema group of one receiver parameter; "" is the top level.
+std::string group_of(std::string_view id) {
+  if(id == "rf.frequency") {
+    return "frequency";
+  }
+  if(id.starts_with("rf.sample_rate") || id.starts_with("rf.bandwidth") || id.starts_with("trace.") || id == "rf.oversampling" || id == "rf.gfir") {
+    return "bandwidth";
+  }
+  if(id == "gain" || id.starts_with("gain.") || id == "antenna" || id == "agc.mode") {
+    return "amplitude";
+  }
+  if(id.starts_with("status.") || id.starts_with("info.") || id == "rf.rssi" || id == "clock.master_rate" || id == "max_input_level") {
+    return "status";
+  }
+  return "";
+}
 
 } // namespace
 
@@ -45,16 +65,8 @@ void SoapyDevice::build_schema() {
   Schema schema;
   schema.device_label = name.empty() ? hardware_key : name + (serial.empty() ? "" : " " + serial);
   auto &list = schema.parameters;
-  auto make = [](Id id, std::string label, std::string description, Type type, std::string unit, bool shapes, std::string tag) {
-    Parameter param;
-    param.id = std::move(id);
-    param.label = std::move(label);
-    param.description = std::move(description);
-    param.type = type;
-    param.unit = std::move(unit);
-    param.shapes_data = shapes;
-    param.tag = std::move(tag);
-    return param;
+  auto make = [](Id const &id, std::string const &label, std::string description, Type type, std::string unit, bool shapes, std::string tag) {
+    return described(param(id, label, type, std::move(unit), std::move(tag), shapes), std::move(description));
   };
 
   // The sweep window and the RBW are the settings; the labels and tags are the analyzers'.
@@ -242,18 +254,6 @@ void SoapyDevice::build_schema() {
       list.push_back(std::move(param));
     }
   }
-  for(Sensor const &sensor : sensors) {
-    // The shared status.temperature carries the fixed label; the device-specific sensors carry the name the device
-    // reports, or its id when it reports none.
-    std::string label = sensor.info.name.empty() ? sensor.id : sensor.info.name;
-    if(sensor.id == "status.temperature") {
-      label = "Temperature";
-    }
-    auto param = make(sensor.id, std::move(label), "the device's status sensor.", sensor.info.is_bool ? Type::boolean : Type::real,
-                      sensor.info.unit == "C" ? "°C" : sensor.info.unit, false, "");
-    param.access = Access::read;
-    list.push_back(std::move(param));
-  }
   {
     auto param = make("gain", "Gain", "the overall receive gain, distributed across the elements.", Type::real, "dB", true, "");
     param.ranges = {Range{.min = gain_range.min, .max = gain_range.max, .step = gain_range.step}};
@@ -316,6 +316,25 @@ void SoapyDevice::build_schema() {
     auto param = make("info.fw_version", "Firmware version", "the device's firmware version.", Type::text, "", false, "");
     param.access = Access::read;
     list.push_back(std::move(param));
+  }
+
+  for(Sensor const &sensor : sensors) {
+    // The shared status.temperature carries the fixed label; the device-specific sensors carry the name the device
+    // reports, or its id when it reports none.
+    std::string label = sensor.info.name.empty() ? sensor.id : sensor.info.name;
+    if(sensor.id == "status.temperature") {
+      label = "Temperature";
+    }
+    auto param = make(sensor.id, label, "the device's status sensor.", sensor.info.is_bool ? Type::boolean : Type::real,
+                      sensor.info.unit == "C" ? "°C" : sensor.info.unit, false, "");
+    param.access = Access::read;
+    list.push_back(std::move(param));
+  }
+  // The group places a parameter in its chip of the web UI; what no chip holds and no group names goes to Setup.
+  schema.groups = {Group{.id = "frequency", .label = "Frequency", .parent = ""}, Group{.id = "bandwidth", .label = "Bandwidth", .parent = ""},
+                   Group{.id = "amplitude", .label = "Amplitude", .parent = ""}, Group{.id = "status", .label = "Status", .parent = ""}};
+  for(Parameter &parameter : list) {
+    parameter.group = group_of(parameter.id);
   }
 
   if(generator != nullptr) {

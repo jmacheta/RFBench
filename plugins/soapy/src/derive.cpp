@@ -202,6 +202,18 @@ Result<void> SoapyDevice::set_receive_bandwidth(std::size_t channel_index, doubl
   return sdr->set_bandwidth(soapysdr_rx, channel_index, wanted * wider);
 }
 
+Result<void> SoapyDevice::write_gfir_passband() {
+  if(!gfir_on) {
+    return {};
+  }
+  for(std::size_t const channel_index : stream_channels()) {
+    if(auto const set = sdr->write_setting(soapysdr_rx, channel_index, "ENABLE_GFIR_LPF", std::to_string(bandwidth)); !set.has_value()) {
+      return set;
+    }
+  }
+  return {};
+}
+
 // Writes the derivation's LO, sample rate and bandwidth to every channel of the stream — the values are shared, one
 // derivation feeds them all — and reads them back from its first; the FFT size and the buffers are committed by the
 // caller. False with the device's message when a Set fails.
@@ -248,6 +260,11 @@ bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error
   frequency = sdr->get_frequency(soapysdr_rx, channels.front());
   sample_rate = sdr->get_sample_rate(soapysdr_rx, channels.front());
   bandwidth = sdr->get_bandwidth(soapysdr_rx, channels.front());
+  if(auto const set = write_gfir_passband(); !set.has_value()) {
+    error_message = set.error().message;
+    (void)resume(error_message); // NOLINT(bugprone-unused-return-value): the Set failed already
+    return false;
+  }
   return resume(error_message);
 }
 

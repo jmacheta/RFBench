@@ -227,7 +227,10 @@ hold and average state per channel. The LO, the rate and the bandwidth are share
 channels and reads them back from the first. `gain`, `gain.<element>`, `antenna`, the DC/IQ corrections and
 `calibrate_rx` are written to both channels and read back from both; when the two read-backs differ, the result is
 `coerced` and carries the first channel's value. `channel` is ignored while it is on: a write is `rejected` with the
-reason. The wide window sweeps in steps as well: each step writes its LO to both channels and reads both (§3b step 8).
+reason. A write of `gain`, `gain.<element>`, `antenna`, `agc.mode`, `rf.gfir`, `rf.dc_offset_mode`, `rf.dc_offset.*` or
+`rf.iq_balance.*` made before the toggle is written again to both channels when `rf.mimo` is switched on, in the order
+last written; a setting never written stays each channel's own, and `calibrate_rx` drops the remembered manual
+corrections. A setting that does not take is named in the `rf.mimo` result's message. The wide window sweeps in steps as well: each step writes its LO to both channels and reads both (§3b step 8).
 Toggling it rebuilds the stream the way a `channel` write does (§2c step 4) and sets `schema_changed`. The two RX channels
 share one LO synthesizer: a `setFrequency` on either channel moves both, and both read it back (LimeSDR-USB, 2026-12-22).
 
@@ -444,7 +447,8 @@ open places the default window around the LO it reads and writes nothing):
 Ranges "from the device" are read at open (`getSampleRateRange`, `getBandwidthRange`, `getFrequencyRange`, `getGainRange`,
 `listGains`, `listAntennas`) and are the plugin's `ranges`; a write outside a range is `coerced` to the nearest limit and the
 result carries the value applied (device model §4.2), while a value of a wrong type is rejected. The plugin receives on the
-RX direction only. The `plutosdr` driver carries the same ids, labels,
+RX direction only. A rejected entry carries the value the device holds, and a `run` of an unknown action is
+`invalid_argument`. The `plutosdr` driver carries the same ids, labels,
 units and tags; its ranges and lists are the device's own, read the same way (§6b).
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Driver |
@@ -466,7 +470,7 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 | `rf.bandwidth.auto` | boolean | | rw | no | | plugin copy / plugin copy | both |
 | `rf.mimo` | boolean | | rw | yes | | plugin copy / the toggle rebuilds the stream on both channels or back to the one (§3, the rule below) | Lime only |
 | `rf.oversampling` | integer | allowed 0 (auto), 1, 2, 4, 8, 16, 32 | rw | yes | | `read_device_setting(OVERSAMPLING)` / `write_device_setting(OVERSAMPLING)`; the module re-applies the rate with the new ratio on channel 0 only (SoapyLMS7/Settings.cpp:942-949), so on another channel the new ratio shows in the next derivation's read-back; a ratio the chip cannot run is `rejected` and the previous one written back (the module would keep it and fail every later rate write) | Lime only |
-| `rf.gfir` | boolean | | rw | yes | | `read_setting(RX, ch, ENABLE_GFIR_LPF)` (≥ 0 is on) / `write_setting(RX, ch, ENABLE_GFIR_LPF, rf.bandwidth)` or `DISABLE_GFIR_LPF` | Lime only |
+| `rf.gfir` | boolean | | rw | yes | | `read_setting(RX, ch, ENABLE_GFIR_LPF)` (≥ 0 is on) / `write_setting(RX, ch, ENABLE_GFIR_LPF, rf.bandwidth)` or `DISABLE_GFIR_LPF`, on every channel of the stream; while it is on, every rate or bandwidth the derivation writes is followed by the passband with the new bandwidth | Lime only |
 | `rf.dc_offset_mode` | boolean | | rw | yes | | Lime `getDCOffsetMode`/`setDCOffsetMode`; the LibreSDR would use the libiio `bb_dc_offset_tracking_en` + `rf_dc_offset_tracking_en`, but the bench (2026-12-14) found the firmware does not carry them, so the row is absent on it (§7) | both (absent on the bench LibreSDR) |
 | `rf.dc_offset.re`, `rf.dc_offset.im` | real | | rw | yes | | `getDCOffset`/`setDCOffset` — the complex I/Q of LimeSuite, the chip's correction units | Lime only |
 | `rf.iq_balance.re`, `rf.iq_balance.im` | real | | rw | yes | | `getIQBalance`/`setIQBalance` — the complex gain·polar(1, phase) of SoapyLMS7/Settings.cpp:237-258 | Lime only |
@@ -507,6 +511,10 @@ Rules of the rows:
   which layer 2 computes the spectrum of the `iq` stream (device model §5 adds new tags with the functions that need
   them); `trace.fft_size` carries no tag either: it is the FFT size, not the points per trace —
   `sweep.points` carries §5's `spectrum.points`. No new tag is added to device_model.md for the window.
+- **Groups.** The schema declares the groups `frequency` (`rf.frequency`), `bandwidth` (`rf.sample_rate*`,
+  `rf.bandwidth*`, `rf.oversampling`, `rf.gfir`, `trace.*`), `amplitude` (`gain`, `gain.<element>`, `antenna`,
+  `agc.mode`), `status` (the read-outs: `status.*`, `info.*`, `rf.rssi`, `clock.master_rate`, `max_input_level`) and
+  `generator` (§4a). The web UI shows `status` in its Setup chip, after the settings.
 - **Trace settings.** `sweep.points`, `detector`, `trace[1].mode` and `trace[1].average_count` carry the analyzers'
   tags and the labels the device model §5 table and the FSH use — `Points`, `Detector`, `Trace mode`, `Sweep count` — and
   are plugin-side: the detector and the trace modes run in the plugin on the trace stream (§3), with no device call. The
@@ -774,6 +782,12 @@ The receive controls (§3b step 4, §4), on the fake:
   instead of the rate-following one; a write outside the device's bandwidth bounds is `coerced` to the nearest limit).
 - `ASoapyOversamplingWritesReadsBackAndRejectsOtherValues` (the Lime fake: a `rf.oversampling` write of an allowed
   ratio reaches `write_device_setting(OVERSAMPLING)` and reads back; a value outside the allowed list is `rejected`).
+- `ASoapyRewritesTheGfirPassbandWithEveryNewBandwidth` (with `rf.gfir` on, a later `rf.bandwidth` or window write
+  writes `ENABLE_GFIR_LPF` with the new bandwidth).
+- `ASoapyMimoSwitchedOnLaterGivesBothChannelsTheReceiveSettings`, `ASoapyMimoDoesNotWriteWhatWasNeverSet` (`rf.mimo`
+  switched on writes the receive settings made before to both channels, and nothing that was never set).
+- `ASoapyARejectedEntryCarriesTheValueTheDeviceHolds` (the value and the text of a rejected entry; an unknown action is
+  `invalid_argument`) and `ASoapyKeepsTheReceiverControlsApartFromTheReadOuts` (the schema groups).
 - `ASoapyGfirWriteReadsBack` (the Lime fake: `rf.gfir` on writes `ENABLE_GFIR_LPF` with the current bandwidth and reads
   back on; off writes `DISABLE_GFIR_LPF` and reads back off).
 - `ASoapyDcOffsetModeWriteReadsBack` (the Lime fake: `rf.dc_offset_mode` reaches `set_dc_offset_mode` and reads back;

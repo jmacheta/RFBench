@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "rfbench/device/helpers.hpp"
+
 namespace rfbench::plugins::soapy {
 
 using namespace rfbench::device;
@@ -53,21 +55,6 @@ Value sensor_value_of(SoapySensorInfo const &info, std::optional<std::string> co
   }
   auto const number = parse_number(*raw);
   return number.has_value() ? Value{*number} : Value{};
-}
-
-// The equality of two sensor values: the same alternative and the same value; monostate reads as no value.
-bool sensor_values_equal(Value const &lhs, Value const &rhs) {
-  if(lhs.index() != rhs.index()) {
-    return false;
-  }
-  if(lhs.index() == 0) {
-    return true; // both monostate
-  }
-  if(auto const *left = std::get_if<bool>(&lhs)) {
-    return *left == std::get<bool>(rhs);
-  }
-  auto const *left_number = std::get_if<double>(&lhs);
-  return left_number != nullptr && *left_number == std::get<double>(rhs);
 }
 
 // A value the device takes: the value when it is positive and inside the range, else the fallback clamped into it.
@@ -264,10 +251,9 @@ void SoapyDevice::read_receive_controls() {
   if(has_iq_balance) {
     iq_balance = sdr->get_iq_balance(soapysdr_rx, channel_index);
   }
-  // The gain mode is single-channel: it stays on the held channel, as its write is. The GFIR row reads that channel too.
-  has_gain_mode = sdr->has_gain_mode(soapysdr_rx, channel);
+  has_gain_mode = sdr->has_gain_mode(soapysdr_rx, channel_index);
   if(has_gain_mode) {
-    gain_mode_auto = sdr->get_gain_mode(soapysdr_rx, channel);
+    gain_mode_auto = sdr->get_gain_mode(soapysdr_rx, channel_index);
   }
   clock_sources = sdr->list_clock_sources();
   has_clocking = !clock_sources.empty();
@@ -281,7 +267,7 @@ void SoapyDevice::read_receive_controls() {
   if(has_oversampling) {
     oversampling = parse_int(*oversampling_setting).value_or(0);
   }
-  auto const gfir_setting = sdr->read_setting(soapysdr_rx, channel, "ENABLE_GFIR_LPF");
+  auto const gfir_setting = sdr->read_setting(soapysdr_rx, channel_index, "ENABLE_GFIR_LPF");
   has_gfir = gfir_setting.has_value();
   if(has_gfir) {
     gfir_on = parse_number(*gfir_setting).value_or(-1) >= 0;
@@ -342,7 +328,7 @@ void SoapyDevice::poll_sensors(device::Sink &sink) {
     if(value.index() == 0) {
       continue; // a failed read keeps the last value
     }
-    if(!sensor_values_equal(sensor.value, value)) {
+    if(!same_value(sensor.value, value)) {
       sensor.value = value;
       changed.emplace_back(Id{sensor.id}, value);
     }

@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include "rfbench/device/clock.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/device/runner.hpp"
 
@@ -972,6 +973,82 @@ TEST_F(Soapy, ASoapyGfirReachesBothChannelsOfMimo) {
     }
   }
   EXPECT_EQ(channels, (std::set<std::size_t>{0, 1}));
+}
+
+TEST_F(Soapy, ASoapyRewritesTheGfirPassbandWithEveryNewBandwidth) {
+  open();
+  (void)written({{Id{"rf.gfir"}, Value{true}}});
+  for(Values const &changes : {Values{{Id{"rf.bandwidth"}, Value{3e6}}}, Values{{Id{"sweep.span"}, Value{8e6}}}}) {
+    fake::fake().setting_writes.clear();
+    (void)written(changes);
+    ASSERT_FALSE(fake::fake().setting_writes.empty()) << changes.front().first << ": the passband stayed at the old bandwidth";
+    EXPECT_EQ(fake::fake().setting_writes.back().first, "ENABLE_GFIR_LPF");
+    EXPECT_DOUBLE_EQ(std::stod(fake::fake().setting_writes.back().second), real(values(), "rf.bandwidth")) << changes.front().first;
+  }
+}
+
+TEST_F(Soapy, ASoapyMimoSwitchedOnLaterGivesBothChannelsTheReceiveSettings) {
+  open("lime");
+  (void)written({{Id{"channel"}, Value{std::int64_t{1}}}});
+  (void)written({{Id{"gain"}, Value{33.0}},
+                 {Id{"gain.lna"}, Value{11.0}},
+                 {Id{"antenna"}, Value{std::string{"lnaw"}}},
+                 {Id{"rf.dc_offset_mode"}, Value{true}},
+                 {Id{"rf.dc_offset.re"}, Value{0.125}},
+                 {Id{"rf.iq_balance.im"}, Value{-0.25}},
+                 {Id{"rf.gfir"}, Value{true}}});
+  fake::fake().gain_answers[0] = 10.0; // the channel the stream starts on holds its own gain
+  auto const before = fake::fake().calls().size();
+  auto const report = written({{Id{"rf.mimo"}, Value{true}}});
+  EXPECT_EQ(report.results.front().message, "");
+  auto const calls = fake::fake().calls();
+  for(char const *method :
+      {"set_gain", "set_gain_element", "set_antenna", "set_dc_offset_mode", "set_dc_offset", "set_iq_balance", "write_setting"}) {
+    for(std::size_t const channel : {std::size_t{0}, std::size_t{1}}) {
+      EXPECT_TRUE(std::ranges::any_of(calls | std::views::drop(before),
+                                      [&](fake::Call const &call) { return call.method == method && call.channel == channel; }))
+          << method << " did not reach channel " << channel;
+    }
+  }
+  EXPECT_DOUBLE_EQ(fake::fake().gain, 33.0) << "the settings were replaced by the new first channel's";
+}
+
+TEST_F(Soapy, ASoapyMimoDoesNotWriteWhatWasNeverSet) {
+  open("lime");
+  auto const before = fake::fake().calls().size();
+  (void)written({{Id{"rf.mimo"}, Value{true}}});
+  auto const calls = fake::fake().calls();
+  EXPECT_TRUE(std::ranges::none_of(calls | std::views::drop(before), [](fake::Call const &call) {
+    return call.method == "set_dc_offset" || call.method == "set_iq_balance" || call.method == "set_gain";
+  })) << "rf.mimo overwrote a channel's own settings";
+}
+
+TEST_F(Soapy, ASoapyARejectedEntryCarriesTheValueTheDeviceHolds) {
+  open();
+  auto const report = written({{Id{"gain"}, Value{std::string{"loud"}}}, {Id{"rf.frequency"}, Value{200e6}}, {Id{"nothing"}, Value{1.0}}});
+  ASSERT_EQ(report.results.size(), 3U);
+  EXPECT_EQ(report.results[0].message, "a finite number is required");
+  EXPECT_TRUE(same_value(report.results[0].value, Value{20.0}));
+  EXPECT_EQ(report.results[1].message, "read-only");
+  EXPECT_TRUE(same_value(report.results[1].value, Value{real(values(), "rf.frequency")}));
+  EXPECT_EQ(report.results[2].message, "unknown parameter");
+  EXPECT_TRUE(same_value(report.results[2].value, Value{}));
+  auto const unknown = dev().run(Id{"no_such_action"}, {}, probe);
+  ASSERT_FALSE(unknown.has_value());
+  EXPECT_EQ(unknown.error().code, Code::invalid_argument);
+}
+
+TEST_F(Soapy, ASoapyKeepsTheReceiverControlsApartFromTheReadOuts) {
+  open();
+  Schema const schema = dev().schema();
+  for(auto const &[id, group] :
+      {std::pair{"gain", "amplitude"}, std::pair{"gain.lna", "amplitude"}, std::pair{"antenna", "amplitude"}, std::pair{"rf.bandwidth", "bandwidth"},
+       std::pair{"status.temperature", "status"}, std::pair{"info.serial", "status"}}) {
+    auto const *param = find_param(schema, id);
+    ASSERT_NE(param, nullptr) << id;
+    EXPECT_EQ(param->group, group) << id;
+    EXPECT_TRUE(std::ranges::any_of(schema.groups, [&](Group const &declared) { return declared.id == group; })) << group;
+  }
 }
 
 // ---- wide windows swept in LO steps and stitched into one frame ---- On the fake (its highest rate 61 MS/s, RBW 10

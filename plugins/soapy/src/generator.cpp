@@ -13,6 +13,8 @@
 #include <ranges>
 #include <utility>
 
+#include "rfbench/device/helpers.hpp"
+
 namespace rfbench::plugins::soapy {
 
 using namespace rfbench::device;
@@ -62,16 +64,6 @@ std::complex<float> phasor(std::uint32_t phase) {
 
 std::uint32_t phase_step(double offset_hz, double sample_rate) {
   return static_cast<std::uint32_t>(static_cast<std::int64_t>(std::llround(offset_hz / sample_rate * phase_turn)));
-}
-
-std::optional<double> number_of(Value const &value) {
-  if(auto const *number = std::get_if<double>(&value); number != nullptr && std::isfinite(*number)) {
-    return *number;
-  }
-  if(auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
-    return static_cast<double>(*integer);
-  }
-  return std::nullopt;
 }
 
 constexpr std::array<std::string_view, 4> waveform_ids = {"cw", "am", "fm", "two_tone"};
@@ -196,19 +188,14 @@ device::Result<void> Generator::power_down() {
 }
 
 void Generator::add_to_schema(Schema &schema) const {
-  auto add = [&schema](Id id, std::string label, std::string description, Type type, std::string unit, double low, double high) -> Parameter & {
-    Parameter param;
-    param.id = std::move(id);
-    param.label = std::move(label);
-    param.description = std::move(description);
-    param.type = type;
-    param.unit = std::move(unit);
+  auto add = [&schema](Id const &id, std::string const &label, std::string description, Type type, std::string unit, double low,
+                       double high) -> Parameter & {
+    Parameter built = described(param(id, label, type, std::move(unit), {}, true), std::move(description));
     if(low < high) {
-      param.ranges = {Range{.min = low, .max = high, .step = 0}};
+      built.ranges = {Range{.min = low, .max = high, .step = 0}};
     }
-    param.shapes_data = true;
-    param.group = "generator";
-    return schema.parameters.emplace_back(std::move(param));
+    built.group = "generator";
+    return schema.parameters.emplace_back(std::move(built));
   };
   auto choices = [](Parameter &param, std::vector<std::string> const &ids, std::vector<std::string> const &labels) {
     for(std::size_t index = 0; index < ids.size(); ++index) {
@@ -298,10 +285,10 @@ Value Generator::value_of(Id const &id) const {
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): one branch per generator setting
 WriteResult Generator::write(Id const &id, Value const &value) {
-  WriteResult result;
+  WriteResult result{};
   result.id = id;
   result.outcome = Outcome::rejected;
-  auto const number = number_of(value);
+  double const number = as_number(value).value_or(0); // a choice carries none
   auto const *const text = std::get_if<std::string>(&value);
 
   bool const sets_strength = id == "generator.frequency" || id == "generator.offset" || id.starts_with("generator.gain.");
@@ -317,48 +304,37 @@ WriteResult Generator::write(Id const &id, Value const &value) {
   std::string next_antenna = antenna;
   std::optional<std::size_t> element;
   double next_gain = 0;
-  double applied = number.value_or(0);
+  double applied = number;
   if(id == "generator.waveform") {
-    auto const *const found = text == nullptr ? waveform_ids.end() : std::ranges::find(waveform_ids, *text);
-    if(found == waveform_ids.end()) {
-      result.message = "not one of the waveforms";
-      return result;
-    }
+    auto const *const found = std::ranges::find(waveform_ids, *text);
     wanted.waveform = static_cast<Waveform>(found - waveform_ids.begin());
   } else if(id == "generator.antenna") {
-    auto const found = text == nullptr ? antenna_ids.end() : std::ranges::find(antenna_ids, *text);
-    if(found == antenna_ids.end()) {
-      result.message = "not one of the antennas";
-      return result;
-    }
+    auto const found = std::ranges::find(antenna_ids, *text);
     next_antenna = antennas[static_cast<std::size_t>(found - antenna_ids.begin())];
-  } else if(!number.has_value()) {
-    result.message = "not a number";
-    return result;
   } else if(id == "generator.frequency") {
-    applied = carrier = clamp_to(*number - wanted.offset_hz, frequency_range) + wanted.offset_hz;
+    applied = carrier = clamp_to(number - wanted.offset_hz, frequency_range) + wanted.offset_hz;
   } else if(id == "generator.offset") {
-    wanted.offset_hz = *number;
-    carrier = clamp_to(carrier - *number, frequency_range) + *number;
+    wanted.offset_hz = number;
+    carrier = clamp_to(carrier - number, frequency_range) + number;
   } else if(id == "generator.digital_level") {
-    applied = level = std::clamp(*number, level_floor_dbfs, 0.0);
+    applied = level = std::clamp(number, level_floor_dbfs, 0.0);
     wanted.amplitude = std::pow(10.0, level / 20);
   } else if(id == "generator.mod_rate") {
-    applied = wanted.rate_hz = std::clamp(*number, 1.0, modulation_limit_hz);
+    applied = wanted.rate_hz = std::clamp(number, 1.0, modulation_limit_hz);
   } else if(id == "generator.depth") {
-    applied = std::clamp(*number, 0.0, 100.0);
+    applied = std::clamp(number, 0.0, 100.0);
     wanted.depth = applied / 100;
   } else if(id == "generator.deviation") {
-    applied = wanted.deviation_hz = std::clamp(*number, 0.0, modulation_limit_hz);
+    applied = wanted.deviation_hz = std::clamp(number, 0.0, modulation_limit_hz);
   } else if(id == "generator.spacing") {
-    applied = wanted.spacing_hz = std::clamp(*number, 1.0, modulation_limit_hz);
+    applied = wanted.spacing_hz = std::clamp(number, 1.0, modulation_limit_hz);
   } else if(id == "generator.bandwidth") {
-    applied = next_bandwidth = clamp_to(*number, bandwidth_range);
+    applied = next_bandwidth = clamp_to(number, bandwidth_range);
   } else {
     for(std::size_t index = 0; index < elements.size(); ++index) {
       if(id == "generator.gain." + element_ids[index]) {
         element = index;
-        applied = next_gain = std::clamp(*number, element_ranges[index].min, element_ranges[index].max);
+        applied = next_gain = std::clamp(number, element_ranges[index].min, element_ranges[index].max);
       }
     }
     if(!element.has_value()) {
@@ -417,7 +393,7 @@ WriteResult Generator::write(Id const &id, Value const &value) {
     return result;
   }
   result.value = value_of(id);
-  bool const as_asked = !number.has_value() || std::abs(applied - *number) <= 1e-6 + (1e-9 * std::abs(*number));
+  bool const as_asked = text != nullptr || std::abs(applied - number) <= 1e-6 + (1e-9 * std::abs(number));
   result.outcome = as_asked ? Outcome::applied : Outcome::coerced;
   return result;
 }
