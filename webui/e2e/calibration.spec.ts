@@ -153,10 +153,11 @@ test("a port assigned twice, nothing assigned and a server problem show in the d
 });
 
 test("an abort that cannot put the module back says so beside the abort", async ({ page }) => {
-  // The module's second write is the one that puts its ports back after an abort in the first sweep of the detection.
-  await openDialog(page, "sim:vna?ecal=12&speed=0.2", "sim:ecal?fail_write=2");
+  // The module's writes: the coefficient set, six of the detection, the open standard, then the ninth puts the ports back.
+  await openDialog(page, "sim:vna?ecal=12&speed=0.2", "sim:ecal?fail_write=9");
+  await dialog(page).getByLabel("Coefficient set").selectOption("FACTORY"); // the run then always writes the set
   await takeControlAndStart(page);
-  await expect(dialog(page).getByText(/detecting ports/)).toBeVisible();
+  await expect(dialog(page).getByText(/measuring open/)).toBeVisible();
   await dialog(page).getByRole("button", { name: "Abort" }).click();
   await expect(dialog(page).getByRole("alert")).toHaveText(["Aborted. The previous calibration stays.", /^The devices were not put back: .*did not answer/]);
 });
