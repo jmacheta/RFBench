@@ -1,0 +1,26 @@
+import { describe, expect, it } from "vitest";
+import { dataKind } from "./data_kind";
+import { measurementsFor, unsuited } from "./measure";
+import type { SchemaJson } from "./panel";
+
+const schema = { parameters: [{ id: "s.select", label: "S", type: "choice", tag: "vna.parameters", choices: [{ id: "full", tag_value: "s11,s21" }] }] } as unknown as SchemaJson;
+
+describe("dataKind", () => {
+  it("reads the kind from the stream and the x unit", () => {
+    expect(dataKind(schema, { id: "a", channels: ["trace[1]"] }, "")).toBe("spectrum");
+    expect(dataKind(schema, { id: "a", channels: ["trace[1]"] }, "s")).toBe("zero_span");
+    expect(dataKind(schema, { id: "a", channels: ["s11", "s21"] }, "Hz")).toBe("sparam");
+    expect(dataKind(schema, { id: "a", kind: "iq" }, "s")).toBe("iq");
+    expect(dataKind(schema, undefined, "Hz")).toBe("none");
+  });
+});
+
+describe("unsuited", () => {
+  it("drops a measurement and a noise marker the data cannot answer", () => {
+    const settings = { measurement: { id: "channel_power" }, markers: [{ id: "M1", kind: "noise" as const, x: 1 }] };
+    expect(unsuited(settings, "spectrum")).toBeNull();
+    expect(unsuited(settings, "zero_span")).toEqual({ measurement: undefined });
+    expect(unsuited(settings, "sparam")).toEqual({ measurement: undefined, markers: [{ id: "M1", kind: "x", x: 1 }] });
+    expect(measurementsFor("iq")).toEqual([]);
+  });
+});

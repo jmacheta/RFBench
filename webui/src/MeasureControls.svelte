@@ -27,7 +27,7 @@
   import { axisValues } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { isSParameterStream } from "./lib/vna";
+  import { applies, dataKind } from "./lib/data_kind";
 
   // The Measure chip of a device card: the measurements layer 2 computes as a select, the chosen one's settings in the
   // chip grid, the newest frame's result as a compact table, and the stream's limit lines with their verdicts. Nothing
@@ -65,13 +65,9 @@
   let openLimits = $state(false);
   let openSects = $state<Record<string, boolean>>({});
   const result = $derived<MeasurementReadout | null>(header?.measurement ?? null);
-  // The measurements the select lists: the zero-span ones on a zero-span view (x in s), the spectrum ones otherwise,
-  // and the cable loss only on a stream whose channels are S-parameters.
-  const shownStream = $derived(streams.find((candidate) => candidate.id === stream) ?? null);
-  const sParameter = $derived(
-    schema !== null && shownStream !== null && isSParameterStream(schema, shownStream),
-  );
-  const list = $derived(measurementsFor(pointUnit, sParameter));
+  // What the stream delivers decides which measurements and sections the chip offers (lib/data_kind.ts).
+  const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), frame?.header.x.unit ?? ""));
+  const list = $derived(measurementsFor(kind));
   const chosen = $derived(list.find((descriptor) => descriptor.id === settings.measurement?.id) ?? null);
   // The OBW's mode select and the result table's rows.
   const obwMode = $derived(settings.measurement?.mode ?? "percent");
@@ -651,6 +647,7 @@
                     <option value="lin">Linear</option>
                     <option value="log">Log</option>
                   </select>
+                  {#if applies.limit_format.includes(kind)}
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-format`}>Format</label></div>
                   <select
                     class="box wide"
@@ -668,6 +665,7 @@
                       <option value={candidate.id}>{candidate.label}{candidate.unit === "" ? "" : ` (${candidate.unit})`}</option>
                     {/each}
                   </select>
+                  {/if}
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-unit`}>Unit</label></div>
                   <input
                     class="box"
@@ -784,7 +782,7 @@
       </div>
     {/if}
   </div>
-  {#if sParameter}
+  {#if kind === "sparam"}
     <div class="sect" data-testid="deembed">
       <div class="shead">
         <button class="shexpand" aria-expanded={openDeembed} onclick={() => (openDeembed = !openDeembed)}>
@@ -901,7 +899,7 @@
       {/if}
     </div>
   {/if}
-  {#if !sParameter}
+  {#if applies.transducers.includes(kind)}
     <div class="sect" data-testid="transducers">
       <div class="shead">
         <button class="shexpand" aria-expanded={openTransducers} onclick={() => (openTransducers = !openTransducers)}>

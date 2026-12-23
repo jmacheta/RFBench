@@ -10,6 +10,7 @@
   import type { Tile } from "./lib/layout";
   import { deviceColor } from "./lib/name";
   import { stateChips } from "./lib/rail";
+  import { offersOf } from "./lib/views";
   import type { SessionPool } from "./lib/session.svelte";
 
   // One card of the device rail: the device's name and colour, its control, Run/Stop and Single, its state chips, and
@@ -21,11 +22,13 @@
     address,
     rung,
     timeTile = undefined,
+    expanded = false,
   }: {
     deviceId: string;
     address: string;
     rung: boolean;
     timeTile?: Tile;
+    expanded?: boolean; // the control panel of a device with nothing to plot: every group open, in its tile
   } = $props();
 
   const pool = getContext<SessionPool>("pool");
@@ -37,6 +40,8 @@
 
   let cardEl = $state<HTMLElement | null>(null);
   // The Traces, Markers and Measure chips of layer 2, for a schema with a trace stream.
+  // A device with nothing to plot shows its fields in its tile, not a second time in the rail.
+  const plotless = $derived(session.schema !== null && offersOf(session.schema).length === 0);
   const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
   // The chip row: the chips the schema fills, with the layer-2 chips in their place, in the chip order.
@@ -167,7 +172,30 @@
       {/if}
     </div>
   {/if}
+  {#if expanded}
+    {#if (session.schema?.streams ?? []).length === 0}
+      <p class="nodata">No data to plot: these are the controls of {session.deviceName}.</p>
+    {/if}
+    {#each chipRow as chip (chip.id)}
+      <h3 class="group">{chip.label}</h3>
+      <div class="fields">
+        <Panel
+          client={session.client}
+          deviceId={session.deviceId}
+          values={session.values}
+          schema={session.schema}
+          hasControl={session.hasControl}
+          openGroup={chip.id}
+          onSettingsSequence={session.noteWrite}
+          onRun={(action) => session.runAction(action)}
+        />
+      </div>
+    {/each}
+  {:else if !plotless}
   <div class="keys" role="toolbar" aria-label="Chips">
+    {#if calibratable}
+      <button class="chipbtn" aria-haspopup="dialog" title="Calibrate {session.deviceName} with a calibration module" onclick={() => calibrationDialog?.open()}>Calibration</button>
+    {/if}
     {#each chipRow as chip (chip.id)}
       <button class="chipbtn" aria-expanded={session.openKey === chip.id} onclick={() => session.toggleKey(chip.id)}>
         {chip.label}
@@ -199,6 +227,7 @@
   {#if session.markersOpen && hasTrace}
     <MarkersControls {session} />
   {/if}
+  {/if}
 </section>
 
 <style>
@@ -212,6 +241,15 @@
     flex-direction: column;
     gap: 0.3rem;
     flex: none;
+  }
+  .group {
+    margin: 0.4rem 0 0;
+    font-size: 0.85em;
+    color: var(--text-dim);
+  }
+  .nodata {
+    margin: 0.3rem 0;
+    color: var(--text-dim);
   }
   .card.rung {
     box-shadow: 0 0 0 2px var(--card-color);

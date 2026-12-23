@@ -25,7 +25,12 @@ constexpr std::int64_t vna_points = 501;
 constexpr double vna_stimulus_dbm = -40;
 constexpr double sa_start_hz = 950e6;
 constexpr double sa_stop_hz = 1050e6;
-constexpr double sa_rbw_hz = 10e3;
+constexpr double sa_rbw_hz = 10e3; // rbw.auto in zero span, where there is no span to follow
+
+// rbw.auto: the span over this. The device takes 2·span/RBW samples a sweep (at least one a point, six to eight times
+// that with signal ID), so a narrow RBW over a wide span costs minutes. Below the floor a sweep costs seconds again.
+constexpr double rbw_span_ratio = 100;
+constexpr double rbw_auto_floor_hz = 100;
 constexpr double gen_level_dbm = -40;
 
 // The GUI's DFT RBW limit (GUI librevnausbdriver.cpp:33): the DFT bit goes out at RBW at most 3 kHz.
@@ -59,6 +64,16 @@ void LibreVnaDevice::apply_defaults() {
                                                                  .port = 1,
                                                                  .output = false};
   settings.at(static_cast<std::size_t>(Mode::gen)) = ModeSettings{.frequency_hz = 1e9, .level_dbm = gen_level_dbm, .port = 1, .output = false};
+}
+
+void LibreVnaDevice::couple_rbw() {
+  ModeSettings &held = settings.at(static_cast<std::size_t>(Mode::sa));
+  if(!held.rbw_auto) {
+    return;
+  }
+  double const span = held.stop_hz - held.start_hz;
+  double const wanted = span > 0 ? std::max(span / rbw_span_ratio, rbw_auto_floor_hz) : sa_rbw_hz;
+  held.rbw_hz = std::clamp(std::round(wanted), static_cast<double>(info.min_rbw_hz), static_cast<double>(info.max_rbw_hz));
 }
 
 std::uint16_t LibreVnaDevice::stages_word() const {

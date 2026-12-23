@@ -8,6 +8,7 @@
     addTab,
     applyPreset,
     closeTile,
+    followMode,
     freshIds,
     makeTile,
     minSize,
@@ -21,6 +22,7 @@
     tilesOf,
     updateTile,
     type Direction,
+    type Layout,
     type LayoutNode,
     type Tile,
     type Workspace,
@@ -73,7 +75,7 @@
   // The tab of the device the page was opened for is shown once, when the page comes up.
   let entered = false;
 
-  const tab = $derived(workspace.tabs[workspace.active] as { name: string; root: LayoutNode } | undefined);
+  const tab = $derived(workspace.tabs[workspace.active] as Layout | undefined);
   const tiles = $derived(tab === undefined ? [] : tilesOf(tab.root));
   const shown = $derived(maximizedId === null ? null : (tiles.find((candidate) => candidate.id === maximizedId) ?? null));
   const focused = $derived(tiles.find((candidate) => candidate.id === focusId) ?? tiles[0]);
@@ -269,6 +271,29 @@
     focusId = id;
   };
 
+  /**
+   * Gives a device's tiles in the active tab the layout of what it offers now; every tile asks, the first one acts.
+   *
+   * @param device the device address
+   * @param schema its schema
+   *
+   * @return whether the tree changed, so the asking tile is no longer the one to adjust
+   */
+  function onSchema(device: string, schema: SchemaJson): boolean {
+    const before = tab;
+    const next = before === undefined ? null : followMode(before, device, offersOf(schema), () => startTree(device, schema));
+    if (before === undefined || next === null) {
+      return false;
+    }
+    commit({ ...workspace, tabs: workspace.tabs.map((entry, index) => (index === workspace.active ? next : entry)) });
+    if (next.root === before.root) {
+      return false;
+    }
+    focusId = null;
+    maximizedId = null;
+    return true;
+  }
+
   /** What a tile of this tab may do and show. */
   function opsFor(id: string): TileOps {
     const index = tiles.findIndex((candidate) => candidate.id === id);
@@ -286,6 +311,7 @@
       onMaximize: () => toggleMaximize(id),
       onClose: () => close(id),
       onDevices: () => void listDevices(),
+      onSchema: (schema) => index >= 0 && onSchema(tiles[index].device, schema),
     };
   }
 
@@ -470,7 +496,7 @@
             onImport={importLayout}
             {notice}
             {kind}
-            layoutReady={focusSchema !== null}
+            layoutReady={focusSchema !== null && offersOf(focusSchema).length > 0}
             onClose={() => (railOpen = false)}
           />
         </div>

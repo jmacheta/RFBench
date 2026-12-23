@@ -199,7 +199,7 @@ test("without an open module the dialog says so; a device another client holds i
   await page.goto(`/#/device/${vna}`);
   await showRail(page);
   await card(page, "sim:vna?speed=20").getByRole("button", { name: /^Calibration:/ }).click();
-  await expect(dialog(page)).toContainText("No calibration module is open. Open one on the All devices screen");
+  await expect(dialog(page)).toContainText("No calibration module is open");
   await expect(dialog(page)).toContainText("Simulated network analyzer");
   await expect(dialog(page)).toContainText("is controlled by another client.");
   await expect(dialog(page).getByRole("button", { name: "Start" })).toBeDisabled();

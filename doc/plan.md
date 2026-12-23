@@ -80,9 +80,9 @@ question.
 Multi-device sync, external trigger, several LibreVNAs as one compound device and the four stages: a separate step that
 needs two units.
 
-### LibreVNA trace mode and average progress
+### LibreVNA average progress
 
-The VNA's `trace[n].mode` stays unimplemented, and the device's average progress read-back (`AVGLEVel`) is not read;
+The device's average progress read-back (`AVGLEVel`) is not read;
 `trace[1].average_count` is the plugin's own count (the device does not average).
 
 ### RSA IF stream

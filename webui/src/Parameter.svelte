@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel } from "./lib/panel";
+  import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type TableValue } from "./lib/panel";
   import { display_digits, field_digits, formatParts, formatReadonly, formatSI, errorMessage, outcomeText } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
@@ -177,6 +177,32 @@
     sendWrite(id, next);
   }
 
+  /** The value as a table, or null before one was read. */
+  function tableOf(current: JsonValue | undefined): TableValue | null {
+    const table = current as unknown as TableValue | null | undefined;
+    if (!Array.isArray(table?.columns) || !Array.isArray(table?.rows)) {
+      return null;
+    }
+    // A value that names no columns takes the schema's.
+    return { columns: table.columns.length > 0 ? table.columns : parameter.columns, rows: table.rows };
+  }
+
+  /** Reads a table from the device: some are read by id only. The values arrive as a `device.values` event. */
+  function readTable(): void {
+    client.request("device.read", { device: deviceId, ids: [parameter.id], refresh: true }).catch((reason: unknown) => {
+      outcomes[parameter.id] = { outcome: "rejected", value: null, message: errorMessage(reason) };
+    });
+  }
+
+  /** Writes the whole table with one cell changed; a number cell takes a decimal comma too. */
+  function writeCell(table: TableValue, row: number, column: number, text: string): void {
+    const old = table.rows[row][column];
+    const number = Number(text.trim().replace(",", "."));
+    const cell = typeof old === "number" && text.trim() !== "" && Number.isFinite(number) ? number : text;
+    const rows = table.rows.map((cells, at) => (at === row ? cells.map((held, index) => (index === column ? cell : held)) : cells));
+    sendWrite(parameter.id, { columns: table.columns, rows });
+  }
+
   /** The number the slider input holds: the position of the current value (sliderPosition). */
   function sliderText(): string {
     const slider = parameter.slider;
@@ -223,7 +249,46 @@
       </span>
     {/if}
   </div>
-  {#if parameter.kind === "readonly"}
+  {#if parameter.kind === "table"}
+    {@const table = tableOf(value)}
+    <div class="tablebox">
+      {#if table === null}
+        <span class="roval">no value yet</span>
+        <button onclick={() => readTable()}>Read</button>
+      {:else}
+        <table aria-label={parameter.label}>
+          <thead>
+            <tr>
+              {#each table.columns as column (column)}
+                <th>{column}</th>
+              {/each}
+            </tr>
+          </thead>
+          <tbody>
+            {#each table.rows as cells, row (row)}
+              <tr>
+                {#each cells as cell, column (column)}
+                  <td>
+                    {#if parameter.readOnly}
+                      {String(cell ?? "")}
+                    {:else}
+                      <input
+                        type="text"
+                        aria-label={`${parameter.label} row ${row + 1} ${table.columns[column]}`}
+                        value={String(cell ?? "")}
+                        disabled={!writable}
+                        onchange={(event) => writeCell(table, row, column, event.currentTarget.value)}
+                      />
+                    {/if}
+                  </td>
+                {/each}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+    </div>
+  {:else if parameter.kind === "readonly"}
     <!-- The read-only number keeps the box/unit split; a text or null shows its whole value. -->
     <span class="box roval">{typeof value === "number" ? parts(value).mantissa : formatReadonly(value, parameter.unit)}</span>
   {:else if parameter.kind === "switch"}
@@ -358,9 +423,7 @@
     font-size: 0.9em;
   }
   .lab label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .autocap {
     display: flex;
@@ -394,6 +457,34 @@
   input[readonly].box {
     color: var(--text-dim);
     background: var(--surface-2);
+  }
+  .tablebox {
+    grid-column: 1 / -1;
+    max-height: 12rem;
+    overflow: auto;
+    font-family: var(--font-readout);
+    font-size: 0.8em;
+  }
+  .tablebox table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .tablebox th,
+  .tablebox td {
+    border: var(--border-w) solid var(--border);
+    padding: 0 0.25rem;
+    text-align: right;
+  }
+  .tablebox th {
+    position: sticky;
+    top: 0;
+    background: var(--surface-2);
+  }
+  .tablebox input {
+    width: 100%;
+    min-width: 4rem;
+    text-align: right;
+    font: inherit;
   }
   .switch {
     justify-self: start;
