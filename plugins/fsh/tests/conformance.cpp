@@ -62,6 +62,17 @@ char const *recording_of(Check check) {
   return "AFshOpens";
 }
 
+// The options of a replayed open: no status poll, and no wait for what the recording does not hold.
+FshOptions replay_options() {
+  using namespace std::chrono_literals;
+  FshOptions options;
+  options.status_interval = 1h; // the hardware tests' value, so that open does not poll the status
+  options.reply_limit = 500ms;
+  options.poll_interval = 0ms;
+  options.mode_reply_wait = 1ms;
+  return options;
+}
+
 std::vector<Fixture> fixtures() {
   auto harness = std::make_shared<Harness>();
 
@@ -76,9 +87,7 @@ std::vector<Fixture> fixtures() {
       return std::unexpected(rfbench::device::to_device_error(replayed.error()));
     }
     harness->log = std::make_shared<SpyLog>();
-    FshOptions options;
-    options.status_interval = 1h; // the hardware tests' value, so that open does not poll the status
-    return open_fsh(std::make_unique<SpyStream>(std::move(*replayed), harness->log), host, progress, options);
+    return open_fsh(std::make_unique<SpyStream>(std::move(*replayed), harness->log), host, progress, replay_options());
   };
   fixture.golden = "fsh";
   // The network analyzer's schema on the recording of the switch
@@ -92,9 +101,7 @@ std::vector<Fixture> fixtures() {
     if(!replayed.has_value()) {
       return std::unexpected(rfbench::device::to_device_error(replayed.error()));
     }
-    FshOptions options;
-    options.status_interval = 1h;
-    auto device = open_fsh(std::move(*replayed), host, progress, options);
+    auto device = open_fsh(std::move(*replayed), host, progress, replay_options());
     if(device.has_value()) {
       EXPECT_TRUE((*device)->write({{"mode", Value{mode}}}, progress).has_value());
     }

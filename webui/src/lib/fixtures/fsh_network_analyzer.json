@@ -14,7 +14,13 @@
     }
   ],
   "device_label": "R&S FSH20 (V3.50)",
-  "groups": [],
+  "groups": [
+    {
+      "id": "setup",
+      "label": "Setup",
+      "parent": ""
+    }
+  ],
   "parameters": [
     {
       "access": "read_write",
@@ -229,7 +235,7 @@
       "choices": [],
       "columns": [],
       "description": "the options the FSH reports.",
-      "group": "",
+      "group": "setup",
       "id": "options",
       "label": "Options",
       "log_scale": false,
@@ -257,7 +263,7 @@
       ],
       "columns": [],
       "description": "where the FSH gets its power.",
-      "group": "",
+      "group": "setup",
       "id": "power_source",
       "label": "Power source",
       "log_scale": false,
@@ -274,7 +280,7 @@
       "choices": [],
       "columns": [],
       "description": "the battery charge; no value without a battery.",
-      "group": "",
+      "group": "setup",
       "id": "battery_percent",
       "label": "Battery",
       "log_scale": false,

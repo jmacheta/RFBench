@@ -4,7 +4,20 @@
 # discovery seam.
 project(fsh LANGUAGES CXX)
 
-add_library(rfbench_fsh STATIC src/acquire.cpp src/fsh_device.cpp src/read.cpp src/schema.cpp src/scpi.cpp src/write.cpp)
+add_library(
+  rfbench_fsh STATIC
+  src/acquire.cpp
+  src/commands.cpp
+  src/fsh_device.cpp
+  src/markers.cpp
+  src/nan_acquire.cpp
+  src/read.cpp
+  src/schema.cpp
+  src/scpi.cpp
+  src/trace_read.cpp
+  src/values.cpp
+  src/write.cpp
+)
 target_include_directories(
   rfbench_fsh PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>

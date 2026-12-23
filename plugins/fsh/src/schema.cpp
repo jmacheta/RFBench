@@ -32,14 +32,10 @@ constexpr double max_level_offset_db = 200;       // the ref_level.offset range
 constexpr double max_display_range_db = 150;      // the display.range range
 constexpr double max_attenuation_db = 40;         // the highest input attenuation
 constexpr double attenuation_step_db = 5;         // the attenuation steps
-// The maximum permissible CW input of the data sheet: +30 dBm from 10 dB attenuation up, +20 dBm below it.
-constexpr double safe_input_high_dbm = 30;
-constexpr double safe_input_low_dbm = 20;
-constexpr double safe_input_min_attenuation_db = 10;
-constexpr double max_sweep_count = 999;          // the trace[1].average_count range
-constexpr double ref_level_range_min_dbm = -120; // the bottom of the ref_level range in dBm
-constexpr double ref_level_range_max_dbm = 30;   // the top of the ref_level range in dBm
-constexpr double max_latitude_deg = 90;          // the coordinate ranges of the position
+constexpr double max_sweep_count = 999;           // the trace[1].average_count range
+constexpr double ref_level_range_min_dbm = -120;  // the bottom of the ref_level range in dBm
+constexpr double ref_level_range_max_dbm = 30;    // the top of the ref_level range in dBm
+constexpr double max_latitude_deg = 90;           // the coordinate ranges of the position
 constexpr double max_longitude_deg = 180;
 
 // The two input impedances: the 75 ohm one assumes the RAZ matching pad and corrects the levels.
@@ -80,47 +76,96 @@ double from_dbm(double dbm, std::string_view scpi) {
   return dbm;
 }
 
-Parameter real_parameter(Id id, std::string label, std::string description, std::string unit, std::string tag, bool shapes) {
-  Parameter parameter;
-  parameter.id = std::move(id);
-  parameter.label = std::move(label);
-  parameter.description = std::move(description);
-  parameter.type = Type::real;
-  parameter.unit = std::move(unit);
-  parameter.tag = std::move(tag);
-  parameter.shapes_data = shapes;
-  return parameter;
+Parameter real_parameter(std::string_view id, std::string_view label, std::string description, std::string unit, std::string tag, bool shapes) {
+  return described(param(id, label, Type::real, std::move(unit), std::move(tag), shapes), std::move(description));
 }
 
-Parameter flag_parameter(Id id, std::string label, std::string description, std::string tag, bool shapes, std::string auto_of = {}) {
-  Parameter parameter = real_parameter(std::move(id), std::move(label), std::move(description), "", std::move(tag), shapes);
-  parameter.type = Type::boolean;
+Parameter flag_parameter(std::string_view id, std::string_view label, std::string description, std::string tag, bool shapes,
+                         std::string auto_of = {}) {
+  Parameter parameter = described(param(id, label, Type::boolean, "", std::move(tag), shapes), std::move(description));
   parameter.auto_of = std::move(auto_of);
   return parameter;
 }
 
-Parameter choice_parameter(Id id, std::string label, std::string description, std::string tag, std::vector<Choice> choices) {
-  Parameter parameter = real_parameter(std::move(id), std::move(label), std::move(description), "", std::move(tag), true);
-  parameter.type = Type::choice;
+Parameter choice_parameter(std::string_view id, std::string_view label, std::string description, std::string tag, std::vector<Choice> choices) {
+  Parameter parameter = described(param(id, label, Type::choice, "", std::move(tag), true), std::move(description));
   parameter.choices = std::move(choices);
   return parameter;
 }
 
-// One real argument of a marker result action: the plugin checks the number at run time.
-Parameter action_parameter(Id id, std::string label, std::string description, std::string unit, Access access) {
-  Parameter parameter;
-  parameter.id = std::move(id);
-  parameter.label = std::move(label);
-  parameter.description = std::move(description);
-  parameter.type = Type::real;
-  parameter.unit = std::move(unit);
+// One real argument or result of a marker result action: the plugin checks the number at run time.
+Parameter action_parameter(std::string_view id, std::string_view label, std::string description, std::string unit, Access access) {
+  Parameter parameter = described(param(id, label, Type::real, std::move(unit)), std::move(description));
   parameter.access = access;
   return parameter;
 }
 
+// The parameters, the action and the stream both modes carry.
+
+Parameter mode_parameter() {
+  return choice_parameter("mode", "Mode", "the instrument mode; only the analyzer and the network analyzer modes can be entered.", "device.mode",
+                          {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""},
+                           Choice{.id = "network_analyzer", .label = "Network analyzer", .tag_value = ""},
+                           Choice{.id = "other", .label = "Other", .tag_value = ""}});
+}
+
+// One of the four window parameters, from `low` to `high`.
+Parameter window_parameter(std::string_view id, std::string_view label, char const *description, char const *tag, double low, double high) {
+  Parameter parameter = real_parameter(id, label, description, "Hz", tag, true);
+  parameter.ranges = {Range{.min = low, .max = high, .step = 0}};
+  return parameter;
+}
+
+Parameter points_parameter() {
+  Parameter points =
+      described(param("sweep.points", "Points", Type::integer, "", "spectrum.points", true), "the points per trace; the FSH always sweeps 631.");
+  points.allowed = {static_cast<double>(trace_points)};
+  return points;
+}
+
+Parameter continuous_parameter() {
+  return flag_parameter("continuous", "Continuous", "measures while watched; off: only when armed.", "spectrum.continuous", false);
+}
+
+// The options, the power source and the battery: the SETUP key's readings.
+void add_state_parameters(std::vector<Parameter> &out) {
+  Parameter options = read_only(param("options", "Options", Type::text), "the options the FSH reports.");
+  options.group = "setup";
+  out.push_back(std::move(options));
+  auto source =
+      choice_parameter("power_source", "Power source", "where the FSH gets its power.", "",
+                       {Choice{.id = "mains", .label = "Mains", .tag_value = ""}, Choice{.id = "battery", .label = "Battery", .tag_value = ""}});
+  source.access = Access::read;
+  source.shapes_data = false;
+  source.group = "setup";
+  out.push_back(std::move(source));
+  Parameter charge = read_only(param("battery_percent", "Battery", Type::real, "%"), "the battery charge; no value without a battery.");
+  charge.ranges = {Range{.min = 0, .max = 100, .step = 0}};
+  charge.group = "setup";
+  out.push_back(std::move(charge));
+}
+
+Action single_sweep_action() {
+  Action single;
+  single.id = "single_sweep";
+  single.label = "Single sweep";
+  single.description = "arms one measurement; its frame comes from acquire.";
+  single.tag = "spectrum.single_sweep";
+  return single;
+}
+
+device::Stream trace_stream(Id id, std::string label, Id channel) {
+  device::Stream stream;
+  stream.id = std::move(id);
+  stream.label = std::move(label);
+  stream.kind = StreamKind::trace;
+  stream.channels = {std::move(channel)};
+  return stream;
+}
+
 } // namespace
 
-// The units the instrument accepts with the axis in its current unit (bench 2026-12-11): the five without a
+// The units the instrument accepts with the axis in its current unit: the five without a
 // field-strength transducer, the dBµV/m family with a dBµV/m axis, dBµA/m alone with a dBµA/m axis.
 std::vector<std::string_view> FshDevice::unit_names() const {
   if(settings.unit == "DUAM") {
@@ -130,17 +175,6 @@ std::vector<std::string_view> FshDevice::unit_names() const {
     return {"DUVM", "V_M", "W_M2"};
   }
   return {"DBM", "DBUV", "DBMV", "V", "W"};
-}
-
-// The selection a `SEL?` reply names: the file name when the label is one of the catalog's names, else the label as the
-// device answered it.
-std::string FshDevice::match_selection(std::string_view label) const {
-  for(auto const &file : transducer_catalog) {
-    if(file.name == label) {
-      return file.name + "." + file.extension;
-    }
-  }
-  return std::string{label};
 }
 
 // The choices of one transducer's `.select`: the catalog files of its list, `pritrd` for [1], `sectrd` for [2]; the id
@@ -156,284 +190,12 @@ std::vector<Choice> FshDevice::factor_choices(std::size_t slot) const {
   return out;
 }
 
-// Whether the catalog holds this file name for the transducer of the slot.
-bool FshDevice::holds_factor(std::size_t slot, std::string_view name) const {
-  std::string_view const extension = slot == 0 ? "pritrd" : "sectrd";
-  return std::ranges::any_of(transducer_catalog,
-                             [&](auto const &file) { return file.extension == extension && file.name + "." + file.extension == name; });
-}
+// The schema of the FSH in one mode, from the copy; the analyzer schema's choices of unit.power and ref_level follow the
+// selected unit, so a unit change rebuilds it.
+Schema FshDevice::schema_of(bool nan) const { return nan ? nan_schema() : analyzer_schema(); }
 
-// The value of one of the six transducer ids.
-Value FshDevice::value_of_transducer(Id const &id) const {
-  auto const slot = id.starts_with("correction.transducer[1]") ? std::size_t{0} : std::size_t{1};
-  if(id.ends_with(".state")) {
-    return Value{transducers[slot].state};
-  }
-  if(id.ends_with(".select")) {
-    auto const &select = transducers[slot].select;
-    return select.empty() ? Value{} : Value{select};
-  }
-  auto const &unit = transducers[slot].unit;
-  return unit.has_value() ? Value{*unit} : Value{};
-}
-
-// The value of one of the seven GPS ids: the receiver, the correction and the five position values, the coordinates and
-// the satellites without a value while no fix is valid.
-Value FshDevice::value_of_gps(Id const &id) const {
-  if(id == "gps.receiver") {
-    return Value{gps_state.receiver};
-  }
-  if(id == "gps.correction") {
-    return Value{gps_state.correction};
-  }
-  if(id == "position.fix") {
-    return Value{gps_position.fix};
-  }
-  if(id == "position.satellites") {
-    return gps_position.satellites.has_value() ? Value{*gps_position.satellites} : Value{};
-  }
-  if(id == "position.latitude") {
-    return gps_position.latitude.has_value() ? Value{*gps_position.latitude} : Value{};
-  }
-  if(id == "position.longitude") {
-    return gps_position.longitude.has_value() ? Value{*gps_position.longitude} : Value{};
-  }
-  if(id == "position.altitude") {
-    return gps_position.altitude.has_value() ? Value{*gps_position.altitude} : Value{};
-  }
-  return Value{};
-}
-
-// The value of one of the four window ids, computed from the settings' center and span.
-Value FshDevice::value_of_window(Id const &id) const {
-  if(id == "sweep.start") {
-    return Value{settings.center_hz - (settings.span_hz / 2)};
-  }
-  if(id == "sweep.stop") {
-    return Value{settings.center_hz + (settings.span_hz / 2)};
-  }
-  if(id == "sweep.center") {
-    return Value{settings.center_hz};
-  }
-  return Value{settings.span_hz};
-}
-
-// The plugin's own read-only state values: the options text, the power source and the battery.
-Value FshDevice::value_of_state(Id const &id) const {
-  if(id == "options") {
-    return Value{options_text};
-  }
-  if(id == "power_source") {
-    return Value{power_source};
-  }
-  return battery_percent.has_value() ? Value{*battery_percent} : Value{};
-}
-
-// The value of one of the five minor settings: the frequency offset and step, the Y scale and the reference position,
-// and the trigger level.
-Value FshDevice::value_of_minor(Id const &id) const {
-  if(id == "freq.offset") {
-    return Value{settings.freq_offset_hz};
-  }
-  if(id == "sweep.center_step") {
-    return Value{settings.center_step_hz};
-  }
-  if(id == "display.scale") {
-    return Value{std::string{find_name(display_scales, settings.y_scale).value_or("")}};
-  }
-  if(id == "display.ref_position") {
-    return Value{settings.ref_position_pct};
-  }
-  if(id == "trigger.level") {
-    return Value{settings.trigger_level_pct};
-  }
-  return Value{};
-}
-
-// The spectrum analyzer mode's measurement settings: the bandwidths, the detector, the trace, the levels, the sweep and
-// the trigger; an id it does not hold answers no value.
-Value FshDevice::value_of_spectrum(Id const &id) const {
-  if(id == "rbw") {
-    return Value{settings.rbw_hz};
-  }
-  if(id == "rbw.auto") {
-    return Value{settings.rbw_auto};
-  }
-  if(id == "vbw") {
-    return Value{settings.vbw_hz};
-  }
-  if(id == "vbw.auto") {
-    return Value{settings.vbw_auto};
-  }
-  if(id == "detector") {
-    return Value{std::string{find_name(detectors, settings.detector).value_or("")}};
-  }
-  if(id == "trace[1].mode") {
-    return Value{std::string{find_name(trace_modes, settings.trace_mode).value_or("")}};
-  }
-  if(id == "trace[1].average_count") {
-    return Value{settings.sweep_count};
-  }
-  if(id == "unit.power") {
-    return Value{settings.unit};
-  }
-  if(id == "ref_level") {
-    return Value{settings.ref_level};
-  }
-  if(id == "ref_level.offset") {
-    return Value{settings.ref_level_offset_db};
-  }
-  if(id == "display.range") {
-    return Value{settings.display_range_db};
-  }
-  if(id == "attenuation") {
-    return Value{settings.attenuation_db};
-  }
-  if(id == "attenuation.auto") {
-    return Value{settings.attenuation_auto};
-  }
-  if(id == "max_input_level") {
-    // The data sheet's CW rating follows the attenuation the instrument holds
-    return Value{settings.attenuation_db >= safe_input_min_attenuation_db ? safe_input_high_dbm : safe_input_low_dbm};
-  }
-  if(id == "preamp") {
-    return Value{settings.preamp};
-  }
-  if(id == "sweep_time") {
-    return Value{settings.sweep_time_s};
-  }
-  if(id == "sweep_time.auto") {
-    return Value{settings.sweep_time_auto};
-  }
-  if(id == "continuous") {
-    return Value{continuous};
-  }
-  if(id == "trigger.source") {
-    return Value{std::string{find_name(trigger_sources, settings.trigger_source).value_or("")}};
-  }
-  if(id == "trigger.slope") {
-    return Value{std::string{find_name(trigger_slopes, settings.trigger_slope).value_or("")}};
-  }
-  if(id == "input_impedance") {
-    return Value{settings.impedance_ohm};
-  }
-  if(id == "clock.source") {
-    return Value{std::string{find_name(reference_sources, settings.reference).value_or("")}};
-  }
-  return Value{};
-}
-
-// The value of one of the network analyzer mode's ids.
-Value FshDevice::value_of_nan(Id const &id) const {
-  if(id == "mode") {
-    return Value{mode};
-  }
-  if(id == "sweep.start") {
-    return Value{nan_settings.center_hz - (nan_settings.span_hz / 2)};
-  }
-  if(id == "sweep.stop") {
-    return Value{nan_settings.center_hz + (nan_settings.span_hz / 2)};
-  }
-  if(id == "sweep.points") {
-    return Value{trace_points};
-  }
-  if(id == "if_bandwidth") {
-    return Value{nan_settings.if_bandwidth_hz};
-  }
-  if(id == "s_parameters.select") {
-    // The choice the table holds for the SCPI name, or the name as the device answered it.
-    auto const choice = find_name(nan_selects, nan_settings.s_parameter);
-    return Value{choice.has_value() ? std::string{*choice} : nan_settings.s_parameter};
-  }
-  if(id == "generator.level") {
-    return Value{nan_settings.tg_level_dbm};
-  }
-  if(id == "calibration.active") {
-    return Value{calibration_state(cal_status, nan_settings.user_calibration)};
-  }
-  if(id == "continuous") {
-    return Value{continuous};
-  }
-  return Value{};
-}
-
-// The value of one id as the settings and the plugin's own state hold it now.
-Value FshDevice::value_of(Id const &id) const {
-  // The ids the two helpers below take; a set keeps the dispatch chain under its complexity limit, and the helpers
-  // check their own ids again.
-  static std::set<std::string_view> const minor_ids{"freq.offset", "sweep.center_step", "display.scale", "display.ref_position", "trigger.level"};
-  static std::set<std::string_view> const state_ids{"options", "power_source", "battery_percent"};
-  if(mode == "network_analyzer") {
-    return state_ids.contains(id) ? value_of_state(id) : value_of_nan(id);
-  }
-  if(id.starts_with("correction.transducer")) {
-    return value_of_transducer(id);
-  }
-  if(id.starts_with("gps.") || id.starts_with("position.")) {
-    return value_of_gps(id);
-  }
-  if(id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span") {
-    return value_of_window(id);
-  }
-  if(id == "mode") {
-    return Value{mode};
-  }
-  if(id == "sweep.points") {
-    return Value{trace_points};
-  }
-  if(minor_ids.contains(id)) {
-    return value_of_minor(id);
-  }
-  if(state_ids.contains(id)) {
-    return value_of_state(id);
-  }
-  return value_of_spectrum(id);
-}
-
-// The ids of the mode's schema, in schema order: the network analyzer mode carries its own list.
-std::span<std::string_view const> FshDevice::readable_ids() const {
-  return mode == "network_analyzer" ? std::span<std::string_view const>{nan_readable} : std::span<std::string_view const>{readable};
-}
-
-// Every readable value, in schema order.
-Values FshDevice::snapshot() const {
-  Values out;
-  for(auto const id : readable_ids()) {
-    out.emplace_back(Id{id}, value_of(Id{id}));
-  }
-  return out;
-}
-
-// The values of the shapes_data parameters the schema offers, without the position ones: the sequence rises for a
-// shaping change only.
-Values FshDevice::shapes_now() const {
-  Values out;
-  for(Parameter const &parameter : built_schema.parameters) {
-    if(parameter.shapes_data && parameter.access != Access::write) {
-      out.emplace_back(parameter.id, value_of(parameter.id));
-    }
-  }
-  return out;
-}
-
-// The values the provenance of a frame carries: the shapes_data parameters and the five `device.position` values, an
-// entry without a value carrying `std::monostate`.
-Values FshDevice::provenance_now() const {
-  Values out;
-  for(Parameter const &parameter : built_schema.parameters) {
-    if(parameter.access != Access::write && (parameter.shapes_data || parameter.tag == "device.position")) {
-      out.emplace_back(parameter.id, value_of(parameter.id));
-    }
-  }
-  return out;
-}
-
-// The schema of the FSH in the mode the plugin's copy holds; the analyzer schema's choices of unit.power and ref_level
-// follow the selected unit, so a unit change rebuilds it.
-Schema FshDevice::build_schema() const {
-  if(mode == "network_analyzer") {
-    return build_nan_schema();
-  }
+// The schema of the spectrum analyzer mode.
+Schema FshDevice::analyzer_schema() const {
   Schema schema;
   schema.device_label = "R&S " + model + " (" + firmware + ")";
   auto &out = schema.parameters;
@@ -442,20 +204,12 @@ Schema FshDevice::build_schema() const {
                    Group{.id = "setup", .label = "Setup", .parent = ""}, Group{.id = "position", .label = "Position", .parent = ""},
                    Group{.id = "markers", .label = "Markers", .parent = ""}};
 
-  auto mode = choice_parameter("mode", "Mode", "the instrument mode; only the analyzer and the network analyzer modes can be entered.", "device.mode",
-                               {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""},
-                                Choice{.id = "network_analyzer", .label = "Network analyzer", .tag_value = ""},
-                                Choice{.id = "other", .label = "Other", .tag_value = ""}});
-  out.push_back(std::move(mode));
+  out.push_back(mode_parameter());
 
-  auto window = [&](Id id, char const *label, char const *description, char const *tag, double low) {
-    auto parameter = real_parameter(std::move(id), label, description, "Hz", tag, true);
-    parameter.ranges = {Range{.min = low, .max = max_frequency_hz, .step = 0}};
-    out.push_back(std::move(parameter));
-  };
   // The FREQ and SPAN menus in their order: the center with its step and the converter offset first, then the window's
   // edges, the span and the points.
-  window("sweep.center", "Center", "the middle of the window; the span stays.", "spectrum.center", min_center_hz);
+  out.push_back(
+      window_parameter("sweep.center", "Center", "the middle of the window; the span stays.", "spectrum.center", min_center_hz, max_frequency_hz));
   auto center_step = real_parameter("sweep.center_step", "Center step",
                                     "the step the front panel's tuning moves the center by; tuning state, it shapes no "
                                     "data.",
@@ -470,21 +224,13 @@ Schema FshDevice::build_schema() const {
   freq_offset.ranges = {Range{.min = -max_frequency_offset_hz, .max = max_frequency_offset_hz, .step = 0}};
   freq_offset.group = "frequency";
   out.push_back(std::move(freq_offset));
-  window("sweep.start", "Start", "the low edge of the sweep window.", "spectrum.start", 0);
-  window("sweep.stop", "Stop", "the high edge of the sweep window.", "spectrum.stop", 0);
+  out.push_back(window_parameter("sweep.start", "Start", "the low edge of the sweep window.", "spectrum.start", 0, max_frequency_hz));
+  out.push_back(window_parameter("sweep.stop", "Stop", "the high edge of the sweep window.", "spectrum.stop", 0, max_frequency_hz));
   auto span = real_parameter("sweep.span", "Span", "the width of the window; the center stays; 0 is zero span.", "Hz", "spectrum.span", true);
   span.ranges = {Range{.min = 0, .max = 0, .step = 0}, Range{.min = 10, .max = max_frequency_hz, .step = 0}};
   out.push_back(std::move(span));
 
-  Parameter points;
-  points.id = "sweep.points";
-  points.label = "Points";
-  points.description = "the points per trace; the FSH always sweeps 631.";
-  points.type = Type::integer;
-  points.allowed = {static_cast<double>(trace_points)};
-  points.shapes_data = true;
-  points.tag = "spectrum.points";
-  out.push_back(std::move(points));
+  out.push_back(points_parameter());
 
   auto rbw = real_parameter("rbw", "RBW", "the resolution bandwidth; the FSH rounds other values.", "Hz", "spectrum.rbw", true);
   for(double const step : rbw_steps_hz) {
@@ -513,6 +259,7 @@ Schema FshDevice::build_schema() const {
                               "spectrum.average_count", true);
   count.type = Type::integer;
   count.ranges = {Range{.min = 1, .max = max_sweep_count, .step = 1}};
+  count.applies_when = AppliesWhen{.id = "trace[1].mode", .values = {"max_hold", "min_hold", "average"}};
   out.push_back(std::move(count));
 
   // The AMPT menu in its order: the reference level, the display, the unit, the offset, the attenuation with its auto,
@@ -588,7 +335,7 @@ Schema FshDevice::build_schema() const {
   sweep_time.ranges = {Range{.min = 0, .max = 1000, .step = 0}};
   out.push_back(std::move(sweep_time));
   out.push_back(flag_parameter("sweep_time.auto", "Sweep time auto", "the FSH picks the sweep time.", "", true, "sweep_time"));
-  out.push_back(flag_parameter("continuous", "Continuous", "measures while watched; off: only when armed.", "spectrum.continuous", false));
+  out.push_back(continuous_parameter());
 
   out.push_back(choice_parameter(
       "trigger.source", "Trigger source", "the trigger that starts a sweep; external and video wait for their signal trigger.", "spectrum.trigger",
@@ -614,26 +361,7 @@ Schema FshDevice::build_schema() const {
       {Choice{.id = "internal", .label = "Internal", .tag_value = ""}, Choice{.id = "external", .label = "External", .tag_value = ""}});
   clock.group = "setup";
   out.push_back(std::move(clock));
-  Parameter options;
-  options.id = "options";
-  options.label = "Options";
-  options.description = "the options the FSH reports.";
-  options.type = Type::text;
-  options.access = Access::read;
-  options.group = "setup";
-  out.push_back(std::move(options));
-  auto source =
-      choice_parameter("power_source", "Power source", "where the FSH gets its power.", "",
-                       {Choice{.id = "mains", .label = "Mains", .tag_value = ""}, Choice{.id = "battery", .label = "Battery", .tag_value = ""}});
-  source.access = Access::read;
-  source.shapes_data = false;
-  source.group = "setup";
-  out.push_back(std::move(source));
-  auto charge = real_parameter("battery_percent", "Battery", "the battery charge; no value without a battery.", "%", "", false);
-  charge.access = Access::read;
-  charge.ranges = {Range{.min = 0, .max = 100, .step = 0}};
-  charge.group = "setup";
-  out.push_back(std::move(charge));
+  add_state_parameters(out);
 
   // The GPS: the receiver switch first — the position values need it — and the coordinates right under it.
   auto receiver = flag_parameter("gps.receiver", "GPS receiver", "the GPS receiver is on; the position needs it.", "", false);
@@ -675,12 +403,7 @@ Schema FshDevice::build_schema() const {
   correction.group = "position";
   out.push_back(std::move(correction));
 
-  Action single;
-  single.id = "single_sweep";
-  single.label = "Single sweep";
-  single.description = "arms one measurement; its frame comes from acquire.";
-  single.tag = "spectrum.single_sweep";
-  schema.actions.push_back(std::move(single));
+  schema.actions.push_back(single_sweep_action());
 
   // The three marker result actions: one synchronised sweep under marker 1, the device back as found after it; no tag —
   // no layer-2 consumer keys on them yet. Their group is the Markers chip.
@@ -723,47 +446,25 @@ Schema FshDevice::build_schema() const {
   ndb.cancellable = true;
   schema.actions.push_back(std::move(ndb));
 
-  device::Stream spectrum;
-  spectrum.id = "spectrum";
-  spectrum.label = "Spectrum";
-  spectrum.kind = StreamKind::trace;
-  spectrum.channels = {Id{"trace[1]"}};
-  schema.streams.push_back(std::move(spectrum));
+  schema.streams.push_back(trace_stream("spectrum", "Spectrum", "trace[1]"));
   return schema;
 }
 
 // The schema of the FSH in the network analyzer mode: the shared rows and the mode's own — the window derived from the
 // settings query's fields 1–2, the IF bandwidth, the S-parameter selection, the tracking generator's level and the
 // calibration state; no transducer, GPS, trigger or marker rows.
-Schema FshDevice::build_nan_schema() const {
+Schema FshDevice::nan_schema() const {
   Schema schema;
   schema.device_label = "R&S " + model + " (" + firmware + ")";
   auto &out = schema.parameters;
 
-  auto mode = choice_parameter("mode", "Mode", "the instrument mode; only the analyzer and the network analyzer modes can be entered.", "device.mode",
-                               {Choice{.id = "analyzer", .label = "Spectrum analyzer", .tag_value = ""},
-                                Choice{.id = "network_analyzer", .label = "Network analyzer", .tag_value = ""},
-                                Choice{.id = "other", .label = "Other", .tag_value = ""}});
-  out.push_back(std::move(mode));
+  schema.groups = {Group{.id = "setup", .label = "Setup", .parent = ""}};
 
-  auto window = [&](Id id, char const *label, char const *description) {
-    std::string tag = id == "sweep.start" ? "spectrum.start" : "spectrum.stop";
-    auto parameter = real_parameter(std::move(id), label, description, "Hz", std::move(tag), true);
-    parameter.ranges = {Range{.min = nan_min_frequency_hz, .max = std::min(max_frequency_hz, nan_max_frequency_hz), .step = 0}};
-    out.push_back(std::move(parameter));
-  };
-  window("sweep.start", "Start", "the low edge of the sweep window.");
-  window("sweep.stop", "Stop", "the high edge of the sweep window.");
-
-  Parameter points;
-  points.id = "sweep.points";
-  points.label = "Points";
-  points.description = "the points per trace; the FSH always sweeps 631.";
-  points.type = Type::integer;
-  points.allowed = {static_cast<double>(trace_points)};
-  points.shapes_data = true;
-  points.tag = "spectrum.points";
-  out.push_back(std::move(points));
+  out.push_back(mode_parameter());
+  double const high = std::min(max_frequency_hz, nan_max_frequency_hz);
+  out.push_back(window_parameter("sweep.start", "Start", "the low edge of the sweep window.", "spectrum.start", nan_min_frequency_hz, high));
+  out.push_back(window_parameter("sweep.stop", "Stop", "the high edge of the sweep window.", "spectrum.stop", nan_min_frequency_hz, high));
+  out.push_back(points_parameter());
 
   auto if_bandwidth =
       real_parameter("if_bandwidth", "IF bandwidth", "the IF bandwidth the sweep runs at; the bench accepts the manual's range and more.", "Hz",
@@ -788,40 +489,11 @@ Schema FshDevice::build_nan_schema() const {
   calibration.access = Access::read;
   out.push_back(std::move(calibration));
 
-  out.push_back(flag_parameter("continuous", "Continuous", "measures while watched; off: only when armed.", "spectrum.continuous", false));
-
-  Parameter options;
-  options.id = "options";
-  options.label = "Options";
-  options.description = "the options the FSH reports.";
-  options.type = Type::text;
-  options.access = Access::read;
-  out.push_back(std::move(options));
-  auto source =
-      choice_parameter("power_source", "Power source", "where the FSH gets its power.", "",
-                       {Choice{.id = "mains", .label = "Mains", .tag_value = ""}, Choice{.id = "battery", .label = "Battery", .tag_value = ""}});
-  source.access = Access::read;
-  source.shapes_data = false;
-  out.push_back(std::move(source));
-  auto charge = real_parameter("battery_percent", "Battery", "the battery charge; no value without a battery.", "%", "", false);
-  charge.access = Access::read;
-  charge.ranges = {Range{.min = 0, .max = 100, .step = 0}};
-  out.push_back(std::move(charge));
-
-  Action single;
-  single.id = "single_sweep";
-  single.label = "Single sweep";
-  single.description = "arms one measurement; its frame comes from acquire.";
-  single.tag = "spectrum.single_sweep";
-  schema.actions.push_back(std::move(single));
-
+  out.push_back(continuous_parameter());
+  add_state_parameters(out);
+  schema.actions.push_back(single_sweep_action());
   // The stream's one channel is the selection's, in lowercase.
-  device::Stream s_parameters;
-  s_parameters.id = "s_parameters";
-  s_parameters.label = "S-parameters";
-  s_parameters.kind = StreamKind::trace;
-  s_parameters.channels = {Id{nan_channel_id(nan_settings.s_parameter)}};
-  schema.streams.push_back(std::move(s_parameters));
+  schema.streams.push_back(trace_stream("s_parameters", "S-parameters", nan_channel_id(nan_settings.s_parameter)));
   return schema;
 }
 

@@ -616,6 +616,14 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "trace[1].mode",
+        "values": [
+          "max_hold",
+          "min_hold",
+          "average"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
