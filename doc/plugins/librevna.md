@@ -187,7 +187,7 @@ its running state (§3); this observation is the only moment the plugin looks.
 The settings copies start at the values the GUI session recorded 2026-12-12 held — the same window and point counts a fresh GUI starts at, but its
 excitation and generator level defaults are −10 dBm (GUI `preferences.h:266`, `:275`): network analyzer 1 MHz–6 GHz, 501 points, IF bandwidth 1 kHz,
 stimulus −40 dBm, average 1, `s_parameters.select` `forward` (the plugin's choice: port 1 only);
-analyzer 950–1050 MHz, RBW 10 kHz, `kaiser`, `peak`, `clear_write`, average 1, tracking generator off at −20 dBm, offset 0, port 1; generator
+analyzer 950–1050 MHz, `rbw.auto` on (111.5 kHz at that span), `kaiser`, `peak`, `clear_write`, average 1, tracking generator off at −20 dBm, offset 0, port 1; generator
 1 GHz, −40 dBm (the recorded session; the startup default is −10 dBm), port 1 (a plugin default), output off. `continuous` true, nothing armed,
 settings sequence 1, schema built for the observed (or default) mode.
 
@@ -203,7 +203,8 @@ switches its outputs off in its teardown (§5), and the stimulus levels stay ins
   `RequestSourceCal` and collect the table it answers with (one `SourceCalPoint` per point, the first naming `totalPoints`); `calibration.receiver`
   and `read({})` do the same with `RequestReceiverCal`; `frequency.correction` and `read({})` send `RequestFrequencyCorrection` and update the copy
   with the `FrequencyCorrection` packet; `mode` and `sweeping` answer the copies (the mode last set or
-  observed at open, `sweeping` true from a settings packet until `SetIdle`, §2d); `calibration.active` answers `None`
+  observed at open, `sweeping` true from a settings packet until `SetIdle`, §2d; a `changed` event says `sweeping` true when a sweep starts and false
+  when none follows); `calibration.active` answers `None`
   always (§4). A pending sweep stays
   pending; datapoints that arrive during a read join its accumulator (§2d). An id that the current mode's schema does not have is
   `Error{Code::invalid_argument}`. A calibration table without points answers no point packet: the read takes the 5 s limit and the table is empty; a
@@ -216,7 +217,7 @@ switches its outputs off in its teardown (§5), and the stimulus levels stay ins
   `acquisition.limit` 0..65535, `trace[1].average_count` 1..65535, `generator.frequency` and `sweep.stimulus_frequency` to the frequency edges); the read-back is the copy, so a clamped entry
   reports `coerced` with the value the plugin now holds. A refused packet (`Nack`) makes its entries `rejected` with the `Nack`, and the plugin keeps the values it held.
 - Order: (1) `mode`; (2) `s_parameters.select`, `trace[2].enabled`; (3) the window; (4) `sweep.points`, `dwell_time`, `sweep.spacing`, `sweep.type`,
-  `sweep.stimulus_frequency`, `sweep.power_start`, `sweep.power_stop`, `sweep.fixed_power`, `sweep.suppress_peaks`; (5) `rbw`; (6) `if_bandwidth`;
+  `sweep.stimulus_frequency`, `sweep.power_start`, `sweep.power_stop`, `sweep.fixed_power`, `sweep.suppress_peaks`; (5) `rbw`, `rbw.auto`; (6) `if_bandwidth`;
   (7) `detector`, `dft_window`, `signal_id`, `dft_mode`, `apply_receiver_correction`, `apply_source_correction`;
   (8) `trace[1].mode`; (9) `trace[1].average_count`; (10) `generator.frequency`, `generator.level`, `generator.offset`, `generator.port`,
   `generator.output`; (11) `clock.source`, `reference.output`; (12) `continuous`, `acquisition.limit`: copy only.
@@ -224,6 +225,10 @@ switches its outputs off in its teardown (§5), and the stimulus levels stay ins
   `generator.output` follows to false (in generator mode that value is the live output state; in analyzer mode the tracking generator's enable
   resets with the mode); the acquisition limit's count starts over; the schema changes (device model §7). No settings packet is sent: the new mode's
   settings travel with its next sweep (§2d).
+- **RBW.** While `rbw.auto` is on (the default) `rbw` follows the window: a hundredth of the span, at least 100 Hz, inside the device's range; 10 kHz
+  in zero span. A written `rbw` turns `rbw.auto` off; `rbw.auto` off keeps the RBW it has.
+- **Failed writes.** A write that fails partway keeps what was done: after a mode switch or a channel change the schema is the new one at once and the
+  next `acquire` reports `schema_changed`; the reference copies keep their old values when the `Reference` packet was not confirmed.
 - **Window.** `sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span` act in request order on the held window exactly as before: one pair of edges,
   `start` keeps the stop, `stop` keeps the start, `center` keeps the span, `span` keeps the center; an inverted window collapses with the written edge
   winning (`plan_window`, unchanged); edges clamp to `MINF`..`MAXF` and round to 1 Hz; a negative `sweep.span` rejects every window entry. The device
@@ -287,6 +292,9 @@ sends the standby bit and never sends `InitiateSweep` (32); the firmware keeps b
   temperatures update their copies with every status packet and carry no `changed` event (they move with every packet; the reads answer them).
 - `Ack`, `Nack`: ignored (a command's own `Ack` is consumed by the sender).
 - Progress: every 250 ms, `report((passes·points + point) / (average_count·points), "sweeping")`.
+- **Partial frames** (analyzer): until the first complete sweep after a `shapes_data` write, every progress tick also delivers a frame with `complete`
+  false: the whole window as its `x`, NaN at the points that have not arrived. Later sweeps deliver complete frames only. Zero span has none (its
+  `x` is the device's times).
 - A failing transfer drops the cycle and `acquire` returns its error.
 - Stall: no packet at all for `stall_limit` (60 s): best-effort `SetIdle`, `Error{Code::timeout}`, the cycle is dropped.
 - `pause`: return at once, the cycle stays pending and **the device keeps sweeping** (pause does not abort); the next `acquire` collects it.
@@ -314,7 +322,7 @@ device's own timestamps are the native axis. Both sweep modes deliver it. `prove
 `settings_sequence` the sequence at the start; `overload` the latest `ADC_overload` status bit; `uncalibrated` true in the network analyzer mode
 (there is no error correction anywhere in the plugin), and in the analyzer mode while `apply_receiver_correction` is off (the device applies
 the stored table only with the bit, §2e); false in the analyzer mode otherwise; `complete` false when a pass lost points (a dropped USB
-transfer; the frame carries the points that arrived, at their `pointNum` positions); `gap` stays false.
+transfer; the frame carries the points that arrived, at their `pointNum` positions) and in the partial frames; `gap` stays false.
 
 ## 2e. What the plugin computes (the GUI's lines it follows)
 
@@ -386,10 +394,11 @@ transfer; the frame carries the points that arrived, at their `pointNum` positio
   after the last pass) and the next cycle averages fresh passes. The GUI's continuous sliding window across sweeps is not reproduced: every frame is
   the mean of its own cycle, which is what the GUI shows in single mode and what `trace[1].average_count` means in the schema.
 - **Trace mode** (analyzer, `trace[1].mode`) is the plugin's, as the GUI's trace does it (GUI `trace.cpp:104`–`135`): `max_hold` keeps the larger
-  linear level per point, `min_hold` the smaller, across cycles; `clear_write` overwrites. The hold applies to `trace[1]` only — `trace[2]` is always
+  linear level per point, `min_hold` the smaller, across cycles; `clear_write` overwrites. In the analyzer the hold applies to `trace[1]` only — `trace[2]` is always
   written fresh (§4). The hold persists until a `shapes_data` write resets it
   (the GUI's `ResetLiveTraces`, GUI `spectrumanalyzer.cpp:941`); the dBm conversion follows the hold, so holding in linear or in dB gives the same
-  trace. The network analyzer mode has no trace mode row (it stays "later", §4).
+  trace. In the network analyzer mode `trace[1].mode` holds every
+  S-parameter channel by magnitude, the held value keeping its phase; the hold is on the raw values, before the server's calibration.
 - **Zero span**: native, §2d — the device's µs timestamps are the axis.
 - **Frequencies**: the device computes them per point (linear interpolation, log when the log bit is set — `sweep.spacing`, §2e; the analyzer's are
   always linear; FW `VNA.cpp:59`–`76`, `SpectrumAnalyzer.cpp:59`, `:458`); the plugin reads them from the packets, so a log sweep's frame carries the
@@ -443,6 +452,9 @@ transfer; the frame carries the points that arrived, at their `pointNum` positio
   schema carries the count as `sweep.points` (default 1001). The device bins its samples into the `pointNum` the packet carries (FW
   `SpectrumAnalyzer.cpp:262`–`266`): with more requested points than the span's samples the bins hold one sample each and the trace is oversampled,
   not wrong.
+- **Analyzer sweep time.** The device takes `2·span/RBW` samples a sweep, rounded up to a multiple of `pointNum` (FW `SpectrumAnalyzer.cpp:250`–`266`),
+  so at least one a point, and six to eight times that with signal ID. Measured at 1001 points with `rbw.auto`: 100 MHz span 9 s (1.1 s with signal ID
+  off), 20 MHz 4.5 s, 2 MHz 5.4 s, 10 kHz 1.9 s; several GHz takes minutes. The GUI's settings cost the same: 100 MHz at 10 kHz RBW is about 110 s.
 - **The device rounds the RBW**: it picks a sample count that is a multiple of 16 and caps it, so the real RBW differs slightly from the requested one
   (FW `SpectrumAnalyzer.cpp:250`–`259`); the levels belong to the real RBW. The GUI never shows the real RBW either; the plugin reports the requested
   value (the schema's `rbw`).
@@ -490,13 +502,14 @@ The ids, kinds, units, tags and streams follow the device model §5 spellings; t
 | `sweep.power_start`, `sweep.power_stop` | real, dBm | `MINPOW` to `MAXPOW`, coerced; the power sweep's endpoints (the GUI's `VNA:POW:START/STOP`); inert while `sweep.type` is `frequency`; the defaults are the GUI's startup −30 and −10 dBm (GUI `preferences.h:267`–`268`) | rw | yes | | `SweepSettings.cdbm_excitation_start/stop` in a power sweep |
 | `sweep.fixed_power` | boolean, default true | the attenuator and source power stay across the sweep; the device adapts them per point when it is off or the two excitation levels differ (§2e) | rw | yes | | the `SweepSettings` fixed power bit |
 | `sweep.suppress_peaks` | boolean, default true | the device shifts the PLL references and the 2.LO to keep integer spurs and LO shifts out of the sweep (§2e) | rw | yes | | the `SweepSettings` suppress peaks bit |
-| `trace[n].mode` | choice | `clear_write`, `max_hold`, `min_hold` | rw | yes | `spectrum.trace_mode` | not implemented; a later step |
+| `trace[1].mode` | choice | `clear_write`, `max_hold`, `min_hold`; every S-parameter channel, by magnitude (§2e) | rw | yes | `spectrum.trace_mode` | copy only (the plugin holds) |
 | calibration with standards | | | | | | the server computes it from the raw data ([protocol](../protocol.md#calibration)) |
 | de-embedding | | | | | | the server computes it from the raw data (a future step) |
 | **analyzer** | | | | | | |
 | `sweep.start`, `sweep.stop`, `sweep.center`, `sweep.span` | real, Hz | `MINF` to `MAXF`; span 0 to `MAXF − MINF`; span 0 is the native zero span (§2d) | rw | yes | `spectrum.start`…`span` | `SpectrumAnalyzerSettings.f_start/f_stop` |
 | `sweep.points` | integer | 2 to `MAXP`, coerced; the count the device bins its samples into (§3), the default the GUI asks for at spans of 1 kHz and above | rw | yes | `spectrum.points` | `SpectrumAnalyzerSettings.pointNum` |
-| `rbw` | real, Hz, log scale | `MINRBW` to `MAXRBW`; no automatic RBW; the device rounds it (§3) | rw | yes | `spectrum.rbw` | `SpectrumAnalyzerSettings.RBW` |
+| `rbw` | real, Hz, log scale | `MINRBW` to `MAXRBW`; the device rounds it (§3); a write turns `rbw.auto` off | rw | yes | `spectrum.rbw` | `SpectrumAnalyzerSettings.RBW` |
+| `rbw.auto` | boolean, default true | `rbw` follows the span (§2c) | rw | yes | `auto_of` `rbw` | copy only |
 | `detector` | choice | `peak`, `neg_peak`, `normal`, `sample`, `average` (`tag_value` `vendor:average`) | rw | yes | `spectrum.detector` | the configuration bits (device computes, §2e) |
 | `dft_window` | choice | `none`, `kaiser`, `hann`, `flattop` | rw | yes | | the configuration bits |
 | `signal_id` | boolean, default true (the GUI's default) | image rejection: the device samples every point with six to eight LO and prescaler combinations and keeps the smallest level per bin (§2e) | rw | yes | | the configuration bit 2 |
@@ -520,7 +533,7 @@ The ids, kinds, units, tags and streams follow the device model §5 spellings; t
 | `generator.port` | choice | `port1`, `port2`; kept while the output is off | rw | yes | | the configuration bits |
 | `generator.output` | boolean | the output is on until the next packet or `SetIdle` (§2b, §2c) | rw | yes | `generator.output` | the configuration bits (0 = off) |
 
-Not offered: `ref_level`, `display.range`, `attenuation`, `preamp`, `sweep_time`, `rbw.auto`, `unit.power` — the LibreVNA has none of them.
+Not offered: `ref_level`, `display.range`, `attenuation`, `preamp`, `sweep_time`, `unit.power` — the LibreVNA has none of them.
 
 `calibration.active` keeps its text kind (the schema is unchanged) and reads `None` always: no error correction is active, and the network analyzer
 frames carry `uncalibrated` true (§2d).
@@ -630,6 +643,7 @@ frames carry `uncalibrated` true (§2d).
 | --- | --- | --- |
 | `ALibreVnaIsDiscoveredAndOpens` | basic | `discover`: one entry for the serial; `Driver::open` in < 15 s (logged); the label starts `LibreVNA `; `read({})` has every readable id; then close and re-open: the same values, open < 15 s again |
 | `ALibreVnaSweepsTheAnalyzerOnce` | basic | standard analyzer write; one frame: 1001 finite levels, `x` equals the window; `sweeping` false after `idle`; duration logged |
+| `ALibreVnaDefaultAnalyzerShowsATraceWithinTwoSeconds` | basic | `mode` `analyzer` alone on a fresh open: the first (partial) frame in < 2 s, the complete sweep in < 15 s with finite levels |
 | `ALibreVnaSweepsTheNetworkAnalyzerOnce` | basic | standard network analyzer write; one frame: channels `s11`, `s21`, 101 finite complex points each, `x` equals the window, `uncalibrated`; `sweeping` false after `idle`; duration logged |
 | `ALibreVnaReadsBackAndCoercesEverySetting` | basic | IF bandwidth 0.001 Hz, 1 point and −90 dBm are `coerced`; window start above stop; RBW 1 Hz `coerced`; detector, trace mode and RBW read back |
 | `ALibreVnaSwitchesModes` | basic | analyzer → network analyzer → analyzer → generator → analyzer; each mode reads back and the schema has the mode's ids; the generator output reads false after the switch back |

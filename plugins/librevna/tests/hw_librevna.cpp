@@ -167,9 +167,10 @@ protected:
              "the standard analyzer write");
   }
 
-  // One frame: acquire returns on the pause the sink asks for after it.
+  // One complete frame: acquire returns on the pause the sink asks for after it.
   std::optional<Frame> sweep_once() {
     TestSink one;
+    one.count_complete_only = true;
     one.request_after_frames(1, StopReason::pause);
     auto const started = Clock::now();
     auto const acquired = device->acquire(one);
@@ -179,7 +180,7 @@ protected:
     if(frames.empty()) {
       return std::nullopt;
     }
-    return std::move(frames.front());
+    return std::move(frames.back());
   }
 
   // Stops what a pending sweep left: acquire returns at once on idle and the device stops the acquisition.
@@ -263,6 +264,33 @@ TEST_F(LibreVnaHardware, ALibreVnaSweepsTheAnalyzerOnce) {
   EXPECT_NEAR(grid->stop, 434.92e6, 1.0);
   settle();
   EXPECT_FALSE(read_bool("sweeping"));
+}
+
+TEST_F(LibreVnaHardware, ALibreVnaDefaultAnalyzerShowsATraceWithinTwoSeconds) {
+  ASSERT_TRUE(open());
+  write_ok({{"mode", Value{std::string{"analyzer"}}}}, "the mode alone: every analyzer setting is the default");
+  TestSink live;
+  live.count_complete_only = true;
+  live.request_after_frames(1, StopReason::pause);
+  auto const started = Clock::now();
+  std::optional<Result<void>> outcome;
+  std::thread acquiring{[&] { outcome = device->acquire(live); }};
+  while(live.received_frames().empty() && seconds_since(started) < 30.0) {
+    std::this_thread::sleep_for(10ms);
+  }
+  double const first_s = seconds_since(started);
+  acquiring.join();
+  double const complete_s = seconds_since(started);
+  ASSERT_TRUE(outcome.has_value() && outcome->has_value());
+  auto const frames = live.received_frames();
+  ASSERT_FALSE(frames.empty());
+  std::println("[M] default analyzer: first frame {:.2f} s, complete sweep {:.2f} s, {} frames", first_s, complete_s, frames.size());
+  EXPECT_LT(first_s, 2.0);
+  EXPECT_LT(complete_s, 15.0); // 100 MHz at the automatic RBW with signal ID
+  EXPECT_TRUE(frames.back().complete);
+  auto const *levels = std::get_if<std::vector<float>>(&frames.back().channels.front().data);
+  ASSERT_TRUE(levels != nullptr);
+  EXPECT_TRUE(std::ranges::all_of(*levels, [](float level) { return std::isfinite(level); }));
 }
 
 TEST_F(LibreVnaHardware, ALibreVnaSweepsTheNetworkAnalyzerOnce) {

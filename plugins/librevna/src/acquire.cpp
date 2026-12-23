@@ -112,11 +112,19 @@ void LibreVnaDevice::accumulate_result(SpectrumAnalyzerPoint const &point, Cycle
 
 bool LibreVnaDevice::acquisition_limit_reached() const { return continuous && acquisition_limit > 0 && frames_delivered >= acquisition_limit; }
 
+void LibreVnaDevice::announce_sweeping(device::Sink &sink) {
+  if(sweeping != told_sweeping) {
+    told_sweeping = sweeping;
+    sink.changed({{"sweeping", sweeping}}, settings_sequence);
+  }
+}
+
 Result<bool> LibreVnaDevice::begin_cycle(device::Sink &sink) {
   if((!continuous && !armed) || acquisition_limit_reached()) {
     // Nothing starts a cycle: no arm, or the limit is reached — the device is idle by then (the cycle ended with
     // SetIdle) and acquire does its read passes; a write of the limit or `continuous`, a mode switch or an arm starts
     // the count over.
+    announce_sweeping(sink);
     if(auto const done = read_pass(sink); !done.has_value()) {
       return std::unexpected{done.error()};
     }
@@ -167,6 +175,7 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   }
   sweeping = true;
   armed = false;
+  announce_sweeping(sink);
   return {};
 }
 
@@ -176,11 +185,17 @@ void LibreVnaDevice::report_progress(Cycle const &cycle, device::Sink &sink) {
   auto const fraction =
       std::clamp((static_cast<double>(cycle.passes) * points + static_cast<double>(cycle.next_point)) / (averages * points), 0.0, 1.0);
   sink.report(fraction, "sweeping");
+  // The first sweep of new settings grows on the screen; later sweeps replace the trace when they are complete.
+  bool const first_sweep = mode == Mode::sa && trace_hold.empty() && !cycle.zero_span;
+  if(first_sweep && (cycle.passes > 0 || cycle.next_point > 0)) {
+    sink.frame(build_frame(cycle, std::chrono::system_clock::now(), true));
+  }
 }
 
 Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
   while(pending.has_value()) {
-    if(pending->passes >= pending->settings.average_count) {
+    Cycle &cycle = pending.value(); // only this function drops it below, and returns when it does
+    if(cycle.passes >= cycle.settings.average_count) {
       return true; // the cycle's passes are all in
     }
     if(sink.stop_requested() != StopReason::none) {
@@ -193,16 +208,16 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
       sweeping = false;
       return std::unexpected{received.error()};
     }
-    if(now - pending->last_progress >= progress_interval) {
-      pending->last_progress = now;
-      report_progress(pending.value(), sink);
+    if(now - cycle.last_progress >= progress_interval) {
+      cycle.last_progress = now;
+      report_progress(cycle, sink);
     }
     if(received->has_value()) {
-      pending->last_packet = now;
+      cycle.last_packet = now;
       handle_packet(received->value(), &sink);
       continue;
     }
-    if(now - pending->last_packet >= options.stall_limit) {
+    if(now - cycle.last_packet >= options.stall_limit) {
       std::ignore = set_idle(); // best effort
       pending.reset();
       sweeping = false;
@@ -226,6 +241,9 @@ Result<void> LibreVnaDevice::finish_cycle(device::Sink &sink) {
   }
   sink.frame(build_frame(cycle, std::chrono::system_clock::now()));
   ++frames_delivered;
+  if(!continuous || acquisition_limit_reached()) {
+    announce_sweeping(sink); // no cycle follows
+  }
   return {};
 }
 
@@ -246,7 +264,7 @@ Result<void> LibreVnaDevice::read_pass(device::Sink &sink) {
   return {};
 }
 
-Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
+Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool partial) {
   Frame frame;
   frame.stream = mode == Mode::vna ? "s_parameters" : "spectrum";
   frame.settings_sequence = cycle.sequence;
@@ -261,7 +279,13 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
   powers.resize(size, nan());
   // A power sweep's axis is the per-point excitation in dBm; a log sweep's frequencies do not lie on a grid, so
   // frequency_axis carries them as the device's list.
-  if(cycle.zero_span) {
+  if(partial) {
+    // The frequencies of the points still to come are the window's: the device interpolates them linearly.
+    frame.x = Axis{.points = Grid{.start = std::round(cycle.settings.start_hz),
+                                  .stop = std::round(cycle.settings.stop_hz),
+                                  .count = static_cast<std::uint32_t>(size)},
+                   .unit = "Hz"};
+  } else if(cycle.zero_span) {
     frame.x = time_axis(times);
   } else if(cycle.settings.power_sweep) {
     frame.x = power_axis(powers);
@@ -277,23 +301,22 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
       channel.resize(size, {0.0, 0.0});
     }
     auto const means = mean_complex(sums, counts);
+    sparameter_hold.resize(cycle.channels.size());
     for(std::size_t index = 0; index < cycle.channels.size(); ++index) {
-      std::vector<std::complex<float>> data;
-      data.reserve(size);
-      for(std::complex<double> const &value : means.at(index)) {
-        data.emplace_back(static_cast<float>(std::real(value)), static_cast<float>(std::imag(value)));
-      }
-      frame.channels.push_back(Channel{.id = cycle.channels.at(index), .unit = "", .data = std::move(data)});
+      apply_trace_hold(cycle.settings.trace_mode, means.at(index), sparameter_hold.at(index));
+      frame.channels.push_back(Channel{.id = cycle.channels.at(index), .unit = "", .data = sparameter_hold.at(index)});
     }
   } else {
     std::vector<double> level_sums = cycle.level_sums;
     level_sums.resize(size, 0);
     auto const means = mean_per_point(level_sums, counts);
-    apply_trace_hold(cycle.settings.trace_mode, means, trace_hold); // the hold lives on the linear levels
+    if(!partial) {
+      apply_trace_hold(cycle.settings.trace_mode, means, trace_hold); // the hold lives on the linear levels
+    }
     std::vector<float> levels;
-    levels.reserve(trace_hold.size());
-    for(float const &held : trace_hold) {
-      levels.push_back(to_dbm(held));
+    levels.reserve(size);
+    for(std::size_t index = 0; index < size; ++index) {
+      levels.push_back(to_dbm(partial ? static_cast<float>(means.at(index)) : trace_hold.at(index)));
     }
     frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(levels)});
     if(cycle.settings.port2_trace) {
@@ -314,13 +337,17 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished) {
   // receiver correction is off, because the device applies its stored table only with the bit.
   frame.uncalibrated = mode == Mode::vna || !cycle.settings.arc;
   frame.overload = adc_overload;
-  frame.complete = !cycle.lost;
+  frame.complete = !partial && !cycle.lost;
   frame.gap = false;
   return frame;
 }
 
 Result<void> LibreVnaDevice::acquire(device::Sink &sink) {
   Current const guard{*this, &sink};
+  if(schema_unannounced) {
+    schema_unannounced = false;
+    sink.schema_changed();
+  }
   while(true) {
     switch(sink.stop_requested()) {
     case StopReason::close:
@@ -337,6 +364,7 @@ Result<void> LibreVnaDevice::acquire(device::Sink &sink) {
         }
         pending.reset();
         sweeping = false;
+        announce_sweeping(sink);
       }
       return {};
     case StopReason::none:
