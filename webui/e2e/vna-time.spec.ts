@@ -215,8 +215,7 @@ for (const [width, height] of [[1920, 1080], [1366, 768]] as const) {
     await page.screenshot({ path: `${shots}/time-${width}x${height}.png` });
     // The same view in distance, with the DTF marks: the x axis turns to metres and the faults are labelled. The first
     // Escape closes the open Traces chip (the card takes it first), the second hides the rail so the plot takes the click.
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Hide the device rail" }).click();
     await expect(page.locator(".rail")).toHaveCount(0);
     await tile(page, 1).getByLabel("Distance", { exact: true }).check();
     await expect(plot).toHaveAttribute("data-x-min", "0");

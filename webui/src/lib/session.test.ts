@@ -194,23 +194,21 @@ describe("SessionPool", () => {
     expect(session.isClosed).toBe(false);
     expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(2);
   });
-  it("opens one key of the card at a time, a chip or Measure or Traces, and a second press closes it", () => {
+  it("keeps several keys of the card open, a second press closes one and Escape the last opened", () => {
     const { client } = fakeClient();
     const session = new SessionPool(client, "me").acquire("d1");
     session.toggleKey("frequency");
-    expect(session.openGroups).toEqual(["frequency"]);
     session.toggleKey("measure");
-    expect(session.openGroups).toEqual([]);
+    session.toggleKey("sweep");
+    expect(session.openGroups).toEqual(["frequency", "sweep"]);
     expect([session.measureOpen, session.tracesOpen]).toEqual([true, false]);
-    session.toggleKey("traces");
-    expect([session.measureOpen, session.tracesOpen]).toEqual([false, true]);
-    session.toggleKey("sweep");
+    session.toggleKey("frequency");
     expect(session.openGroups).toEqual(["sweep"]);
-    session.toggleKey("sweep");
-    expect(session.openKey).toBeNull();
-    session.toggleKey("traces");
-    session.closeAllKeys();
-    expect(session.openKey).toBeNull();
+    session.closeLastKey();
+    expect(session.openGroups).toEqual([]);
+    expect(session.measureOpen).toBe(true);
+    session.closeLastKey();
+    expect(session.openKeys).toEqual([]);
   });
   it("keeps the calibration it started with its outcome, and ignores the operations of others", async () => {
     const { client, requests, emit } = fakeClient();

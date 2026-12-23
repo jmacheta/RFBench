@@ -48,10 +48,10 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - Every row names its device by the display name (`label` plus the last six characters of the
     `serial`, `R&S FSH20 · 55/030`); the address stands under it as a detail. An open device row has a Close button that
     sends `device.close`; its answer and the `device.closed` event both take the row out of the list.
-- **Device**: the workspace: the tile grid fills the page and the device rail stands hidden beside
-  it — one ☰ at the top left brings it as an overlay over the plots (Workspace below); the tiles are views only and
+- **Device**: the workspace: the tile grid fills the page and the device rail (the device panel) stands hidden beside
+  it — one ☰ at the top left brings it, over the plots or pinned beside them (Workspace below); the tiles are views only and
   carry no device chrome.
-  - The card of a device, from top to bottom: its display name — the `label` and short `serial` of its `devices.list`
+  - The card of a device, from top to bottom: a button that folds the card to its header, its display name — the `label` and short `serial` of its `devices.list`
     entry, the schema's `device_label` until that entry arrives, the session id as a tooltip — under its colour dot
     and colour edge, "Refresh" and its control button ("Take control", or an "In control" mark and "Release control");
     the state chips — the correction or calibration state (`vna.calibration`, for a VNA the key of the calibration
@@ -60,7 +60,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     carries a parameter tagged `device.position` (the label of the `position.fix` value with the satellite count —
     `Low · 8`; no chip while no fix is valid) — and Run/Stop and Single; then the chips (for a VNA a **Calibration**
     key first, which opens the calibration dialog) — the schema's chips as keys that open
-    their fields inside the card, one chip at a time, the card scrolling when they need more room than the rail has.
+    their fields inside the card, any number of chips open at once, the rail scrolling when the cards need more room than it has.
     There is no Details key and no values list: every parameter of the schema sits in a chip;
   - Run/Stop writes the parameter tagged `spectrum.continuous` (the button reads Stop while it is true, Run while it is
     false) and Single runs the action tagged `spectrum.single_sweep`; each exists only for a schema that has the
@@ -80,10 +80,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     `single_sweep` in Sweep, `spectrum.trigger` in Trigger, `device.position` in Position, `device.mode` in Setup,
     `spectrum.detector`/`trace_mode`/`average_count`/`average_domain`/`trace_enabled` in Traces, `generator.*` in
     Generator); an `auto_of` switch belongs to its target's chip, and everything a tag and a group do not name goes
-    into Setup — the More group is dissolved. A chip toggles its fields inside the card and closes the open chip;
-    Escape closes the open chip first and only then hides the rail. For a schema with a trace stream the card adds the
-    layer-2 Traces, Markers and Measure chips of Layer 2 below into that order; only one chip of a card is open at a
-    time. The three chips render their own controls (`TracesControls`, `MarkersControls`, `MeasureControls`); a plugin's
+    into Setup — the More group is dissolved. A chip toggles its fields inside the card and leaves the others
+    as they are; Escape closes the chip opened last and, with none open, hides an unpinned rail. For a schema with a trace stream the card adds the
+    layer-2 Traces, Markers and Measure chips of Layer 2 below into that order. The three chips render their own controls (`TracesControls`, `MarkersControls`, `MeasureControls`); a plugin's
     `markers` group — the FSH's marker actions today — shows its actions in the Markers chip.
     The Transducers parameters (`correction.transducer`) sit in the Amplitude chip under their own sub-heading, so an
     SDR — which carries no `correction.transducer` — shows no sub-heading.
@@ -167,16 +166,42 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   (50 + 30 px axis and label, 12 px), so a waterfall tile above or below a trace tile of equal width lines up with its
   plot area. The Display button of the tile opens a popup with the tile's settings, which every channel draws with:
   follow the level axis (default) or a floor and ceiling in the stream's unit, the palette (turbo, gray, heat) and the
-  row count (20 to 2000, default 300). Following takes the device's level axis, or the stable fallback axis of the Level
-  axis item below when the device has no level tags. Under the cursor a readout names the channel, the frequency of the
+  row count (20 to 2000, default 300). Following takes the device's level axis, or, when the device has no level tags, the held
+  default of the Value axes item below. The colour bar under the stack is the scale's handle: a click opens the settings,
+  the wheel zooms the scale and a drag moves it (either switches following off); the popup and the context menu also have
+  **Fit once** (floor and ceiling of the sweep on screen, in whole 10 dB steps). ◂ and ▸ beside the bar say that the newest
+  row has data below or above the scale. Under the cursor a readout names the channel, the frequency of the
   bin the column's maximum came from, the time of the row's frame and the row's own level — the resampled value its
   pixels were coloured from, so a level outside the scale reads back its true one; it follows the rows that scroll under
   the pointer and shows only where a drawn row is.
-- **Level axis**: the plot's y range is `ref_level − display_range … ref_level`, from the device values whose parameters
-  carry the tags `spectrum.ref_level` and `spectrum.display_range`, and it updates when those values change. An "Autoscale"
-  checkbox per plot (off by default) lets uPlot scale to the data instead. A device that does not carry both tags keeps a
-  stable level axis: the range of the first frame, rounded out to whole 10 dB steps, kept until Autoscale is switched
-  on or the frame's x window changes — generic, no device-specific code.
+- **Value axes** (`lib/axis.ts`, `src/AxisControl.svelte`): no value axis moves from sweep to sweep. A device that
+  carries the tags `spectrum.ref_level` and `spectrum.display_range` gives a spectrum's level axis
+  `ref_level − display_range … ref_level`, and it moves with those values. Every other axis is fitted to the first
+  complete sweep of what it shows and then held, also over a maximized tile and another tab; it is fitted anew when the
+  thing shown changes: the view or format, the channels, the x window, the unit, an applied memory math or the
+  transducers. While only partial sweeps (`complete` false) have arrived, the fit of the first one stands in, so the axis
+  settles once. The fits:
+  - a level in dBm, dBµV, dBFS, …: whole 10 dB steps, at least 5 dB above the highest value and at least 100 dB high; a
+    ratio in dB (memory math) at least 40 dB; any other unit of a spectrum its values in 1-2-5 steps;
+  - log magnitude and return loss: as above, at least 40 dB high;
+  - wrapped phase ±180°; unwrapped phase the points within 30 dB of the channel's peak in 90° steps, at least 180°;
+  - group delay: the points within 30 dB of the peak without the outermost 2 % on each side, in 1-2-5 steps, at least
+    10 ns;
+  - VSWR from 1 to the highest value, between 2 and 10;
+  - time domain: the response with 10 % above it, at least 0.1 (linear) or 40 dB;
+  - the polar chart's radius is 1; the Smith chart's plane is fixed.
+
+  Data outside an axis is clipped, and a small triangle at the top or bottom of the plot area (right side for a second
+  y axis, a line of text on the polar chart) says so.
+
+  Each y axis (and the polar radius) has the user's own range on top: a click on the axis opens Min and Max with the
+  unit, **Set**, **Fit once** (the fit of the sweep on screen, kept), **Auto** (fit every sweep) and **Reset** (back to
+  the held or device axis); the wheel over the axis zooms about the pointer, a drag moves it, and from the keyboard
+  Enter opens the fields, the arrows move and `+`/`−` zoom. The same actions are in the plot's context menu. A range is
+  kept in the tile's settings with its unit — it survives a reload and goes into the layout export — and does not apply
+  in another unit. A trace plot's "Autoscale" checkbox (off by default) is its Auto and drops the manual ranges. The x
+  axes keep their drag zoom.
+
   The level unit is the schema's: the reference-level field shows the `unit` of the `spectrum.ref_level`
   parameter, the y axis label the frame's channel unit, and the `unit.power` choice (tag `spectrum.level_unit`) sits in the
   Amplitude group; a unit write is a schema change, and the `device.schema` event re-renders all of it (device model §5 Units).
@@ -468,13 +493,17 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   (`rfbench-layout.json`). Version is 2 (a tile's `device` is an address); a version 1 file is migrated by dropping its tabs, whose session
   ids mean nothing in another run, and keeping its saved defaults; a file with a newer or missing version, or that is not
   JSON, is refused, and a tab whose tree is invalid is dropped.
-- **Rail** (`webui/src/Rail.svelte`, `lib/rail.ts`): hidden by default; the one ☰ button — always visible at the top
-  left of the plot area — brings the rail as an overlay over the plots, and a press outside it or Escape hides it again.
-  The rail keeps no state: a reload leaves it hidden. Its top row holds the "All devices" button; below it the General card comes first — the colour
+- **Rail** (`webui/src/Rail.svelte`, `lib/rail.ts`, `lib/panel_prefs.ts`): the device panel. Hidden by default; the one
+  ☰ button — always visible at the top left of the plot area — brings it. Unpinned it lies over the plots, and a press
+  outside it or Escape hides it again. **Pin** puts it beside the plots, which shrink so nothing is covered; a pinned
+  panel stays through presses on the plots and Escape and is open again after a reload; × hides either. A divider on its
+  right edge sets its width (256 to 640 px, leaving the plots at least 220 px; 304 px by default and on a double click or
+  Enter). Pinned state, width and the folded cards are kept under the `localStorage` key `rfb:panel`. Its top row holds
+  the "All devices", Pin and × buttons; below it the General card comes first — the colour
   scheme segment (Auto, Light, Dark), the layout presets and the layout actions ("Save as default for this kind", "Reset", "Export",
-  "Import", the notice of one) — then one card per device the active
-  tab shows, in the server's list order, and a card with only its name and an Open button for an address the tab names
-  that is not open; a device no tile names has no card. Nothing is device-specific: the chips and the buttons
+  "Import", the notice of one) — then one card per open device, also one no tile of the tab shows, in the server's list
+  order, and a card with only its name and an Open button for an address the tab names that is not open. The open devices
+  are read again each time the panel opens. Nothing is device-specific: the chips and the buttons
   come from the schema and its tags. The card column scrolls on its own
   when the cards need more room than the screen has, so the page itself never scrolls.
 - **Tiles**: every tile is a view only. Its header (a tile whose device is not open has a
@@ -523,8 +552,11 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   carries its own control button, Run/Stop and Single and acts on its own device whatever the focus is; a write from a
   card goes to that card's device. Tiles of a device this client controls show an "in control" badge and the card an
   "In control" mark; no other chrome names the active device.
-- **Dividers**: between two neighbours a `separator` is dragged with the pointer or, focused, moved with the arrow keys
-  along the split (2 % of the split a step, 10 % with Shift). A move never takes a tile below 220 × 150 px. When the tiles
+- **Dividers** (`src/Divider.svelte`): between two neighbouring tiles, between the plots of a split trace view and between
+  the waterfalls of a tile with several channels, a `separator` is dragged with the pointer or a finger or, focused, moved
+  with the arrow keys (2 % a step, 10 % with Shift); a double click or Enter makes the parts beside each other equal. A
+  move never takes a tile below 220 × 150 px (a nested split below the sum of its tiles'), a split plot below 80 px or a
+  waterfall below 120 px. The sizes are kept with the layout and the tile settings. When the tiles
   need more room than the area has (`minSize`), the grid scrolls inside its area; the page does not. Below about 1400 px a
   2×2 grid still fits, a row of six tiles scrolls.
 - **Presets**: the General card of the rail holds 1, 2 side by side, 2 stacked, 1+2 and 2×2, built for the focused tile's device from its offers (repeated when
@@ -637,8 +669,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   read-only form, a `rejected` one the plugin's message),
   `layout.test.ts` the split tree (split, close, resize clamping, minimum sizes, presets, retargeting, mode switches, tab titles) and the
   versioned JSON (round trip, refusal of a wrong or newer version, invalid tabs dropped), `views.test.ts` the registry's
-  `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entries, `rail.test.ts` the rail's cards (one per device of the tab, the open ones in the server's order, the
-  not-open addresses after them), the state chips and the position chip of the `device.position` tag (the label of
+  `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entries, `axis.test.ts` the held axis
+  ranges (complete and partial sweeps), the default and manual ranges, the clip signs and the panel preferences,
+  `rail.test.ts` the rail's cards (one per open device in the server's order, the
+  not-open addresses of the tab after them), the state chips and the position chip of the `device.position` tag (the label of
   the fix value with the satellite count, the label alone without a satellite count, no chip while no fix is
   valid or for a schema without the tag), `session.test.ts` the
   pool (one watch for several panels, unwatch after the last and none for a closed device, frames per stream,
@@ -713,7 +747,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   on, naming the true level of a pixel clamped outside the scale and keeping the same level over a stopped row when the
   palette changes, and the screenshots `test-results/waterfall-channels-light.png` and `-dark.png`;
   `multi.spec.ts` — on its own server with three sims (`sim:analyzer`, `?seed=2`, `?seed=3`): every preset on each device;
-  two devices in one tab show two cards and one the tab does not show none, a write and control per card and a write
+  every open device has a card, also one no tile shows, and each folds on its own, a write and control per card and a write
   that reaches only that card's device, the ring that follows the focused tile; Run/Stop, Single and Alt+R per card with
   the last frame kept (waterfall rows stop growing while the other device's go on), the disabled buttons without control
   and their absence in the sim's iq mode; the rail hidden over a reload with the ☰ bringing it back; maximize, close and reload; closing a device
@@ -729,11 +763,15 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   grid scrolls; screenshots `test-results/workspace-1920x1080.png` and `-1366x768.png`; `responsiveness.spec.ts` runs the sim at its
   fastest stream (~100 frames/s) and asserts a Center write shows within 200 ms and that the plot redraws at most once per
   animation frame with the newest frame only; `softkeys.spec.ts` checks the rail and the chips: the rail is hidden by
-  default and the ☰ brings it as an overlay over the plots, an outside click or Escape hides it again, a chip opens its
-  fields and another chip replaces them with its own, the same chip and Escape close them (Escape closing the chip
-  first and leaving the rail standing), there is no Details chip, the page has no vertical scroll at 1280×800,
+  default and the ☰ brings it as an overlay over the plots, an outside click or Escape hides it again, several chips stay
+  open side by side, the same chip and Escape close them (Escape closing the chips
+  first, the last opened first, and leaving the rail standing), there is no Details chip, the page has no vertical scroll at 1280×800,
   the card's status strip shows a running operation with every chip closed, and a chip with more fields than fit
-  scrolls in the rail instead of on the page; `measure.spec.ts`, on its own server (port 18550) — an average of 20 narrows the noise spread to under half, a max
+  scrolls in the rail instead of on the page; `axes.spec.ts`, on its own
+  server — the page's socket is routed through the spec, which changes level and phase slope from sweep to sweep: no axis
+  of the spectrum, the split plots, the waterfall or any VNA view moves, clipped data is marked, partial sweeps settle
+  once, and a range set on an axis (fields, wheel, drag, keys, context menu) is kept and reset; `dock.spec.ts` the pinned
+  panel and its width over a reload and the dividers' double click; `measure.spec.ts`, on its own server (port 18550) — an average of 20 narrows the noise spread to under half, a max
   hold is at or above every plain frame of its window, the Measure chip's channel power shows its value in `dBm` and
   follows its Start/Stop fields, each measurement selected shows a value, the channel power in a narrow window is
   within 0.5 dB of the sim's tone level, and the screenshots `test-results/aclr-*.png`, `obw-*.png` and

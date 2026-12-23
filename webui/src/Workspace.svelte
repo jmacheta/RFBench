@@ -2,6 +2,8 @@
   import { onDestroy, onMount, setContext, untrack } from "svelte";
   import Rail from "./Rail.svelte";
   import Tree from "./Tree.svelte";
+  import Divider from "./Divider.svelte";
+  import { loadPanelPrefs, panel_width, savePanelPrefs, type PanelPrefs } from "./lib/panel_prefs";
   import { errorMessage } from "./lib/format";
   import { downloadBlob } from "./lib/download";
   import {
@@ -36,7 +38,7 @@
   import type { ProtocolClient } from "./lib/protocol";
   import type { TileOps } from "./tile_ops";
 
-  // The workspace: tabs of split-tree layouts, the device rail as an overlay the plots keep the full width beside, and
+  // The workspace: tabs of split-tree layouts, the device panel over the plots or pinned beside them, and
   // the focused tile's device the one its card rings.
   let {
     client,
@@ -54,8 +56,26 @@
     onScheme: (choice: SchemeChoice) => void;
   } = $props();
 
-  // The rail is hidden by default; one ☰ brings it as an overlay over the plots.
-  let railOpen = $state(false);
+  // The panel is hidden by default; one ☰ brings it, over the plots or, pinned, beside them.
+  let prefs = $state<PanelPrefs>(loadPanelPrefs());
+  // svelte-ignore state_referenced_locally
+  let railOpen = $state(prefs.pinned);
+  let workArea = $state<HTMLDivElement | null>(null);
+  let workWidth = $state(0);
+  // A narrow window leaves the plots their room.
+  const railWidth = $derived(Math.min(prefs.width, Math.max(panel_width.min, (workWidth || Infinity) - panel_width.plots)));
+
+  function setPrefs(patch: Partial<PanelPrefs>): void {
+    prefs = { ...prefs, ...patch };
+    savePanelPrefs(prefs);
+  }
+
+  // A device opened by another client since shows when the panel opens.
+  $effect(() => {
+    if (railOpen) {
+      untrack(() => void listDevices());
+    }
+  });
 
   // The tiles find the pool in the context.
   // svelte-ignore state_referenced_locally
@@ -395,13 +415,13 @@
     }
   }
 
-  /** A press outside the open rail hides it, as an overlay does; a press on the rail acts on its controls. */
+  /** A press outside the open panel hides it unless it is pinned; a press on the panel acts on its controls. */
   function onZoneMousedown(event: MouseEvent): void {
-    if (!railOpen) {
+    if (!railOpen || prefs.pinned) {
       return;
     }
     const target = event.target;
-    if (!(target instanceof Element) || target.closest(".rail-overlay") === null) {
+    if (!(target instanceof Element) || target.closest(".rail-dock") === null) {
       railOpen = false;
     }
   }
@@ -449,9 +469,47 @@
   </div>
 {:else}
 <div class="device-screen">
-  <div class="work-area">
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="plot-zone" onmousedown={onZoneMousedown}>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="work-area" bind:this={workArea} bind:clientWidth={workWidth} onmousedown={onZoneMousedown}>
+    {#if railOpen}
+      <div class="rail-dock" class:pinned={prefs.pinned}>
+        <div class="rail-box" style:width="{railWidth}px">
+          <Rail
+            {tiles}
+            {devices}
+            focusedAddress={focused?.device ?? null}
+            {client}
+            onOpened={() => void listDevices()}
+            {schemeChoice}
+            {onScheme}
+            onPreset={usePreset}
+            onSaveDefault={saveDefault}
+            onReset={reset}
+            onExport={exportLayout}
+            onImport={importLayout}
+            {notice}
+            {kind}
+            layoutReady={focusSchema !== null && offersOf(focusSchema).length > 0}
+            pinned={prefs.pinned}
+            onPin={() => setPrefs({ pinned: !prefs.pinned })}
+            collapsed={prefs.collapsed}
+            onCollapse={(address) => setPrefs({ collapsed: prefs.collapsed.includes(address) ? prefs.collapsed.filter((entry) => entry !== address) : [...prefs.collapsed, address] })}
+            onClose={() => (railOpen = false)}
+          />
+        </div>
+        <Divider
+          row
+          sizes={[railWidth, Math.max(0, workWidth - railWidth)]}
+          index={0}
+          mins={[panel_width.min, panel_width.plots]}
+          label="Resize the device panel"
+          total={() => workArea?.clientWidth ?? 0}
+          onSizes={([width]) => setPrefs({ width: Math.round(Math.min(panel_width.max, width)) })}
+          onReset={() => setPrefs({ width: panel_width.initial })}
+        />
+      </div>
+    {/if}
+    <div class="plot-zone">
       <button class="rail-btn" aria-label="Show the device rail" title="Show the device rail" hidden={railOpen} onclick={() => (railOpen = true)}>☰</button>
       <div class="tabs" role="tablist" aria-label="Layouts">
         {#each workspace.tabs as _, index (index)}
@@ -479,28 +537,6 @@
           </div>
         {/if}
       </div>
-      {#if railOpen}
-        <div class="rail-overlay">
-          <Rail
-            {tiles}
-            {devices}
-            focusedAddress={focused?.device ?? null}
-            {client}
-            onOpened={() => void listDevices()}
-            {schemeChoice}
-            {onScheme}
-            onPreset={usePreset}
-            onSaveDefault={saveDefault}
-            onReset={reset}
-            onExport={exportLayout}
-            onImport={importLayout}
-            {notice}
-            {kind}
-            layoutReady={focusSchema !== null && offersOf(focusSchema).length > 0}
-            onClose={() => (railOpen = false)}
-          />
-        </div>
-      {/if}
     </div>
   </div>
 </div>
@@ -516,6 +552,7 @@
     overflow: hidden;
   }
   .work-area {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -545,12 +582,21 @@
     padding: 0.1rem 0.45rem;
     background: var(--surface-2);
   }
-  .rail-overlay {
+  /* The panel and its divider: over the plots, or, pinned, beside them. */
+  .rail-dock {
     position: absolute;
     top: 0;
     bottom: 0;
     left: 0;
     z-index: 30;
+    display: flex;
+    min-height: 0;
+  }
+  .rail-dock.pinned {
+    position: static;
+    flex: none;
+  }
+  .rail-box {
     display: flex;
     min-height: 0;
   }

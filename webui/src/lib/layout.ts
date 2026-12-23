@@ -205,28 +205,39 @@ export function updateTile(root: LayoutNode, id: string, patch: Partial<Omit<Til
 
 /**
  * Moves the divider after child `index` of a split by `delta` (a fraction of the split's whole size): the child before it
- * grows and the one after it shrinks, and neither goes below `min` (a fraction). A move that cannot keep both above `min`
- * is cut back to the limit; a pair too small for two minimums stays unchanged.
+ * grows and the one after it shrinks, and neither goes below its minimum (a fraction). A move that cannot keep both above
+ * them is cut back to the limit; a pair too small for both minimums stays unchanged.
  *
  * @param sizes the split's weights
  * @param index the child before the divider
  * @param delta the move as a fraction of the whole
- * @param min the smallest share of a child as a fraction of the whole
+ * @param min the smallest share of the child before the divider as a fraction of the whole
+ * @param minAfter the smallest share of the child after it
  *
  * @return the new weights, with the same sum
  */
-export function resizeSizes(sizes: number[], index: number, delta: number, min: number): number[] {
+export function resizeSizes(sizes: number[], index: number, delta: number, min: number, minAfter = min): number[] {
   const total = sizes.reduce((sum, size) => sum + size, 0);
   const pair = sizes[index] + sizes[index + 1];
   const floor = min * total;
-  if (pair < 2 * floor) {
+  const ceiling = pair - minAfter * total;
+  if (ceiling < floor) {
     return sizes;
   }
-  const before = Math.min(pair - floor, Math.max(floor, sizes[index] + delta * total));
+  const before = Math.min(ceiling, Math.max(floor, sizes[index] + delta * total));
   const next = [...sizes];
   next[index] = before;
   next[index + 1] = pair - before;
   return next;
+}
+
+/**
+ * The stored weights of `count` parts a view stacks, from the tile's `sizes` setting; equal when it holds none or
+ * another number of parts.
+ */
+export function partSizes(setting: JsonValue | undefined, count: number): number[] {
+  const fits = Array.isArray(setting) && setting.length === count && setting.every((size) => typeof size === "number" && size > 0);
+  return fits ? (setting as number[]) : Array.from({ length: count }, () => 1);
 }
 
 /**

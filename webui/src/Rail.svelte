@@ -9,9 +9,8 @@
   import type { SchemeChoice } from "./lib/theme";
   import type { ProtocolClient } from "./lib/protocol";
 
-  // The device rail: the General card (the colour scheme, the layout presets and the actions) over one card per device
-  // the active tab shows, or the "not open" cards. The rail stands as an overlay over the plots (Workspace positions
-  // it); the tiles beside it are views only.
+  // The device panel: the General card (the colour scheme, the layout presets and the actions) over one card per open
+  // device, and the "not open" cards of the active tab. Workspace places it; the tiles beside it are views only.
   let {
     tiles,
     devices,
@@ -28,6 +27,10 @@
     notice,
     kind,
     layoutReady,
+    pinned,
+    onPin,
+    collapsed,
+    onCollapse,
     onClose,
   }: {
     tiles: Tile[];
@@ -45,6 +48,10 @@
     notice: string | null;
     kind: string | null;
     layoutReady: boolean;
+    pinned: boolean;
+    onPin: () => void;
+    collapsed: string[];
+    onCollapse: (address: string) => void;
     onClose: () => void;
   } = $props();
 
@@ -67,9 +74,9 @@
   let failure = $state<{ address: string; message: string } | null>(null);
   let fileInput = $state<HTMLInputElement | null>(null);
 
-  /** Escape hides the rail; a card with an open chip takes the key first (DeviceCard stops its propagation). */
+  /** Escape hides an unpinned panel; a card with an open chip takes the key first (DeviceCard stops its propagation). */
   function onKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && !pinned) {
       onClose();
     }
   }
@@ -93,6 +100,8 @@
 <aside class="rail" aria-label="Devices">
   <div class="rail-top">
     <button class="all-devices" onclick={() => (window.location.hash = "#/")}>All devices</button>
+    <button aria-pressed={pinned} title={pinned ? "Let the panel lie over the plots" : "Keep the panel beside the plots"} onclick={onPin}>Pin</button>
+    <button aria-label="Hide the device rail" title="Hide the panel" onclick={onClose}>×</button>
   </div>
   <div class="rail-cards">
     <section class="card general" data-address="general" aria-label="General">
@@ -140,7 +149,8 @@
       {#if card.open && card.id !== null}
         <!-- The key is the session id: a reopened device gets a new id and a fresh card. -->
         {#key card.id}
-          <DeviceCard deviceId={card.id} address={card.address} rung={focusedAddress === card.address} timeTile={timeTiles.get(card.address)} />
+          <DeviceCard deviceId={card.id} address={card.address} rung={focusedAddress === card.address} timeTile={timeTiles.get(card.address)}
+            collapsed={collapsed.includes(card.address)} onCollapse={() => onCollapse(card.address)} />
         {/key}
       {:else}
         <section class="card closed" class:rung={focusedAddress === card.address} data-address={card.address} aria-label="Device {card.name}">
@@ -166,7 +176,7 @@
     gap: var(--gap);
     min-height: 0;
     min-width: 0;
-    width: 19rem;
+    width: 100%;
     background: var(--bg);
     box-shadow: 2px 0 12px rgb(0 0 0 / 0.35);
   }
@@ -175,6 +185,10 @@
     gap: var(--gap);
     flex: none;
     padding: 0 0.45rem;
+  }
+  .rail-top button[aria-pressed="true"] {
+    background: var(--key-active-bg);
+    color: var(--key-active-text);
   }
   .rail-top button {
     padding: 0.1rem 0.5rem;

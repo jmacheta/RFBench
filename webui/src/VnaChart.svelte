@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import AxisControl from "./AxisControl.svelte";
+  import { axisSetting, outside, withAxis, type Range } from "./lib/axis";
   import { axisValues, isStale, plotProvenance } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
@@ -41,6 +43,7 @@
   let menu = $state<PlotMenu | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
   let box = $state<HTMLDivElement | null>(null);
+  let control = $state<AxisControl | null>(null);
   let cursor = $state(-1); // the point under the cursor, −1 when none
   let observer: ResizeObserver | null = null;
   let size = $state({ width: 0, height: 0 });
@@ -65,6 +68,18 @@
   // The full provenance of the shown frame behind its own toggle in the caption.
   let showProvenance = $state(false);
   let markerDots: { re: number; im: number }[] = [];
+
+  // The polar view's radius: 1, the user's, or the trace's largest magnitude when Fit once or Auto ask for it.
+  const radiusSetting = $derived(smith ? null : axisSetting(settings, "radius", ""));
+  const fitted = (trace: Float32Array | null): number => {
+    let top = 0;
+    for (let index = 0; trace !== null && index + 1 < trace.length; index += 2) {
+      top = Math.max(top, Math.hypot(trace[index], trace[index + 1]) || 0);
+    }
+    return top === 0 ? 1 : Math.ceil(top * 10) / 10;
+  };
+  const full = $derived(radiusSetting === null ? 1 : radiusSetting === "auto" ? fitted(values) : radiusSetting.max);
+  const setRadius = (range: Range | "auto" | null): void => onSettings({ ranges: withAxis(settings, "radius", range) });
 
   // The space left around the chart for the labels at its rim, in CSS pixels.
   const label_margin = 26;
@@ -116,7 +131,7 @@
       }
       return [{ re: y.re, im: y.im }];
     });
-    draw(values, size, scheme, smith, cursor, memory);
+    draw(values, size, scheme, smith, cursor, memory, full);
   });
 
   /** The centre and the radius of the unit circle in CSS pixels. */
@@ -140,7 +155,7 @@
    * @param marked the point under the cursor, −1 for none
    * @param memory the shown memory's trace and slot, null when none is drawn
    */
-  function draw(trace: Float32Array | null, area: { width: number; height: number }, _scheme: string, isSmith: boolean, marked: number, memory: { values: Float32Array | null; slot: string } | null): void {
+  function draw(trace: Float32Array | null, area: { width: number; height: number }, _scheme: string, isSmith: boolean, marked: number, memory: { values: Float32Array | null; slot: string } | null, top: number): void {
     const el = canvas;
     if (el === null || area.width === 0 || area.height === 0) {
       return;
@@ -221,7 +236,7 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
       for (const r of [0.2, 0.4, 0.6, 0.8]) {
-        ctx.fillText(String(r), cx + r * radius - 8, cy - 2);
+        ctx.fillText(String(+(r * top).toPrecision(3)), cx + r * radius - 8, cy - 2);
       }
       ctx.textBaseline = "middle";
       for (let angle = -150; angle <= 180; angle += 30) {
@@ -231,15 +246,34 @@
       }
     }
     el.dataset.points = "0";
+    el.dataset.radius = String(top);
+    el.dataset.clip = "";
     if (trace === null || trace.length < 2) {
       return;
+    }
+    // The data's Γ to pixels; what the radius cuts off is marked in the corner.
+    const unit = radius / top;
+    let beyond = false;
+    for (let index = 0; index + 1 < trace.length && !smith; index += 2) {
+      beyond ||= Math.hypot(trace[index], trace[index + 1]) > top * (1 + 1e-6);
+    }
+    ctx.save();
+    if (beyond) {
+      el.dataset.clip = "above";
+      ctx.fillStyle = axis;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText("▲ outside the range", 4, 4);
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
+      ctx.clip();
     }
     ctx.strokeStyle = trace_color;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     for (let index = 0; index < trace.length / 2; ++index) {
-      const x = cx + trace[2 * index] * radius;
-      const y = cy - trace[2 * index + 1] * radius;
+      const x = cx + trace[2 * index] * unit;
+      const y = cy - trace[2 * index + 1] * unit;
       if (index === 0) {
         ctx.moveTo(x, y);
       } else {
@@ -249,7 +283,7 @@
     ctx.stroke();
     ctx.fillStyle = trace_color;
     ctx.beginPath();
-    ctx.arc(cx + trace[0] * radius, cy - trace[1] * radius, 3, 0, 2 * Math.PI);
+    ctx.arc(cx + trace[0] * unit, cy - trace[1] * unit, 3, 0, 2 * Math.PI);
     ctx.fill(); // the first point of the sweep, so the direction of the trace is visible
     // The shown memory as a second dashed trace, in its own colour with its name.
     if (memory !== null && memory.values !== null && memory.values.length >= 2) {
@@ -259,8 +293,8 @@
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
       for (let index = 0; index < memory.values.length / 2; ++index) {
-        const x = cx + memory.values[2 * index] * radius;
-        const y = cy - memory.values[2 * index + 1] * radius;
+        const x = cx + memory.values[2 * index] * unit;
+        const y = cy - memory.values[2 * index + 1] * unit;
         if (index === 0) {
           ctx.moveTo(x, y);
         } else {
@@ -272,18 +306,19 @@
       ctx.fillStyle = memory_color;
       ctx.textAlign = "left";
       ctx.textBaseline = "bottom";
-      ctx.fillText(memory.slot, cx + memory.values[0] * radius + 4, cy - memory.values[1] * radius - 4);
+      ctx.fillText(memory.slot, cx + memory.values[0] * unit + 4, cy - memory.values[1] * unit - 4);
     }
     if (marked >= 0 && marked < trace.length / 2) {
       ctx.strokeStyle = axis;
-      circle(cx + trace[2 * marked] * radius, cy - trace[2 * marked + 1] * radius, 5);
+      circle(cx + trace[2 * marked] * unit, cy - trace[2 * marked + 1] * unit, 5);
     }
     // The layer-2 markers: a ring at each marker's point on the Γ plane.
     ctx.strokeStyle = cssColor("--accent", "#0057b8");
     ctx.lineWidth = 1.5;
     for (const dot of markerDots) {
-      circle(cx + dot.re * radius, cy - dot.im * radius, 4);
+      circle(cx + dot.re * unit, cy - dot.im * unit, 4);
     }
+    ctx.restore();
     el.dataset.points = String(trace.length / 2);
   }
 
@@ -301,7 +336,8 @@
     }
     const bounds = el.getBoundingClientRect();
     const { cx, cy, radius } = geometry(bounds.width, bounds.height);
-    return { re: (event.clientX - bounds.left - cx) / radius, im: -(event.clientY - bounds.top - cy) / radius, radius };
+    const unit = radius / full;
+    return { re: (event.clientX - bounds.left - cx) / unit, im: -(event.clientY - bounds.top - cy) / unit, radius: unit };
   }
 
   /**
@@ -314,7 +350,7 @@
     if (plane === null || values === null) {
       return;
     }
-    cursor = Math.hypot(plane.re, plane.im) > 1.1 ? -1 : nearestPoint(values, plane.re, plane.im);
+    cursor = Math.hypot(plane.re, plane.im) > 1.1 * full ? -1 : nearestPoint(values, plane.re, plane.im);
   }
 
   /** The id of the tile's own marker whose dot lies within ten pixels of the pointer's, or "" for none. */
@@ -342,7 +378,7 @@
   /** Places a marker at the trace point nearest to the pointer, on the tile's channel. */
   function placeAt(event: PointerEvent, id: string): void {
     const plane = planeOf(event);
-    if (plane === null || values === null || Math.hypot(plane.re, plane.im) > 1.1) {
+    if (plane === null || values === null || Math.hypot(plane.re, plane.im) > 1.1 * full) {
       return;
     }
     const index = nearestPoint(values, plane.re, plane.im);
@@ -355,8 +391,16 @@
   /** A right click or the context-menu key: a new marker goes to the trace point nearest to the pointer. */
   function onContextMenu(event: MouseEvent): void {
     const plane = planeOf(event);
-    const index = plane === null || values === null || Math.hypot(plane.re, plane.im) > 1.1 ? -1 : nearestPoint(values, plane.re, plane.im);
-    void menu?.open(event, { x: frequencies[index] ?? null, hit: markerAt(event), frame, markable: true, channel });
+    const index = plane === null || values === null || Math.hypot(plane.re, plane.im) > 1.1 * full ? -1 : nearestPoint(values, plane.re, plane.im);
+    const axes = smith
+      ? []
+      : [
+          { label: "Set radius range…", run: () => void control?.open() },
+          { label: "Fit radius once", run: () => setRadius({ min: 0, max: fitted(values) }) },
+          { label: radiusSetting === "auto" ? "Autoscale radius off" : "Autoscale radius on", run: () => setRadius(radiusSetting === "auto" ? null : "auto") },
+          { label: "Reset radius range", run: () => setRadius(null) },
+        ];
+    void menu?.open(event, { x: frequencies[index] ?? null, hit: markerAt(event), frame, markable: true, channel, axes });
   }
 
   function onPointerDown(event: PointerEvent): void {
@@ -488,6 +532,11 @@
       onkeydown={onKeyDown}
       oncontextmenu={onContextMenu}
     ></canvas>
+    {#if !smith}
+      <AxisControl bind:this={control} name="Radius" unit="" width={36} fromZero
+        read={() => ({ min: 0, max: full, top: 0, height: size.height })}
+        onSet={setRadius} onFit={() => setRadius({ min: 0, max: fitted(values) })} onAuto={() => setRadius("auto")} onReset={() => setRadius(null)} />
+    {/if}
     <!-- The overload and input badges sit in the chart's top-left corner. -->
     <PlotBadges {session} streamId={stream.id} />
     <ReadoutCorner rows={corner} />

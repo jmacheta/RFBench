@@ -29,6 +29,7 @@
     traceNo?: number;
     autoscale?: MenuContext["autoscale"];
     resetZoom?: () => void;
+    axes?: MenuItem[];
   }
 
   async function write(id: string, value: number): Promise<void> {
@@ -61,6 +62,7 @@
       write: (parameter, value) => void write(parameter.id, value),
       autoscale: press.autoscale,
       resetZoom: press.resetZoom,
+      axes: press.axes,
       exports: exports?.items(),
     });
     if (next.length === 0) {

@@ -105,12 +105,12 @@ export class DeviceSession {
   // The control holder; undefined: no `device.control` event heard yet, which reads as "no control".
   controller = $state<string | null | undefined>(undefined);
   takeError = $state<string | null>(null);
-  // The one open key of the device's card, closed by default: a chip's id, or measure or traces.
-  openKey = $state<string | null>(null);
-  readonly openGroups = $derived(this.openKey === null || layerKeys.includes(this.openKey) ? [] : [this.openKey]);
-  readonly measureOpen = $derived(this.openKey === "measure");
-  readonly tracesOpen = $derived(this.openKey === "traces");
-  readonly markersOpen = $derived(this.openKey === "markers");
+  // The open keys of the device's card in the order they were opened, none by default: chip ids, measure, traces, markers.
+  openKeys = $state<string[]>([]);
+  readonly openGroups = $derived(this.openKeys.filter((key) => !layerKeys.includes(key)));
+  readonly measureOpen = $derived(this.openKeys.includes("measure"));
+  readonly tracesOpen = $derived(this.openKeys.includes("traces"));
+  readonly markersOpen = $derived(this.openKeys.includes("markers"));
   // The running sweep's progress (`device.progress`); a frame ends it.
   progress = $state<{ fraction: number | null; note: string } | null>(null);
   running = $state<Record<string, Running>>({});
@@ -206,14 +206,14 @@ export class DeviceSession {
     this.lastWriteSequence = sequence;
   };
 
-  /** Opens or closes a key of the card: the pressed key toggles it and closes the key that was open. */
+  /** Opens or closes a key of the card; the others stay as they are. */
   toggleKey = (key: string): void => {
-    this.openKey = this.openKey === key ? null : key;
+    this.openKeys = this.openKeys.includes(key) ? this.openKeys.filter((open) => open !== key) : [...this.openKeys, key];
   };
 
-  /** Closes the open key, as Escape does on an analyzer's menu. */
-  closeAllKeys = (): void => {
-    this.openKey = null;
+  /** Closes the key opened last, as Escape does on an analyzer's menu. */
+  closeLastKey = (): void => {
+    this.openKeys = this.openKeys.slice(0, -1);
   };
 
   /**

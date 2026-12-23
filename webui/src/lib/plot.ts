@@ -4,6 +4,7 @@
  * and no uPlot.
  */
 
+import { levelRange, niceRange, type Range } from "./axis";
 import { formatQuantity, formatValue } from "./format";
 import type { MeasureHeader, MeasurementArt, Readout } from "./measure";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
@@ -343,4 +344,30 @@ export function stableLevelAxis(data: PlotData): { min: number; max: number } | 
   }
   // the `|| 0` normalises a −0 edge (what ceil of a small negative number rounds to) to 0
   return { min: (Math.floor(min / 10) * 10) || 0, max: (Math.ceil(max / 10) * 10) || 0 };
+}
+
+/**
+ * The level axis a plot without a device reference level starts with: for a level (dBm, dBFS, …) 100 dB, for a ratio in dB
+ * 40 dB, with headroom above the highest value; any other unit fits its values.
+ *
+ * @param data the plot data of the sweep the axis is taken from
+ *
+ * @return the y range, or null when the sweep holds no values
+ */
+export function defaultLevelAxis(data: PlotData): Range | null {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const series of data.series) {
+    for (const value of series.values) {
+      if (Number.isFinite(value)) {
+        min = Math.min(min, value);
+        max = Math.max(max, value);
+      }
+    }
+  }
+  if (min > max) {
+    return null;
+  }
+  const unit = data.series[0]?.unit ?? "";
+  return unit.startsWith("dB") ? levelRange(min, max, unit === "dB" ? 40 : 100) : niceRange({ min, max });
 }

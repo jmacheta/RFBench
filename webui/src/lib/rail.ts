@@ -1,5 +1,5 @@
 /**
- * The device rail: which device gets a card in the active tab, and the state chips of a card (the correction or
+ * The device panel: which devices get a card, and the state chips of a card (the correction or
  * calibration state and the run state). Pure functions, no Svelte.
  */
 
@@ -17,20 +17,19 @@ export interface RailCard {
 }
 
 /**
- * The cards of a tab, one per device it shows: the open devices in the server's list order, then the addresses that are
- * not open, in the tiles' order. A device no tile names has no card; an address the server has open twice (a leftover
- * of another run) keeps the first device of the list, the one its tiles resolve to.
+ * The cards of the panel: every open device in the server's list order, then the addresses the tab's tiles name that are
+ * not open, in the tiles' order. An address the server has open twice (a leftover of another run) keeps the first device
+ * of the list, the one its tiles resolve to.
  *
  * @param tiles the tiles of the active tab
  * @param devices the open devices of this server run
  *
- * @return the cards in rail order
+ * @return the cards in panel order
  */
 export function railCards(tiles: Tile[], devices: OpenDevice[]): RailCard[] {
-  const shown = new Set(tiles.map((tile) => tile.device));
   const open: RailCard[] = [];
   for (const device of devices) {
-    if (shown.has(device.address) && !open.some((entry) => entry.address === device.address)) {
+    if (!open.some((entry) => entry.address === device.address)) {
       open.push({ open: true, id: device.id, address: device.address, name: device.name });
     }
   }

@@ -10,6 +10,8 @@
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
   import type { PlotUnit } from "./lib/plot";
   import type { DeviceSession } from "./lib/session.svelte";
+  import AxisControl from "./AxisControl.svelte";
+  import { drawClipSigns, type Range } from "./lib/axis";
 
   // One plot of a trace view: the uPlot instance of one PlotUnit, the markers drawn on it, and the pointer and keyboard
   // interaction; the view computes the units and applies what a click or a key asks for.
@@ -32,6 +34,10 @@
     onMenu,
     onScale,
     register,
+    onRange,
+    onFit,
+    onAutoRange,
+    onResetRange,
   }: {
     session: DeviceSession;
     unit: PlotUnit;
@@ -48,7 +54,11 @@
     onMove: (id: string, x: number) => void;
     onUp: (id: string, x: number | null, dragged: boolean) => void;
     onKey: (action: NonNullable<KeyAction>) => void;
-    onMenu: (event: MouseEvent, x: number | null, hit: string, resetZoom: () => void) => void;
+    onMenu: (event: MouseEvent, x: number | null, hit: string, resetZoom: () => void, openRange: () => void) => void;
+    onRange: (range: Range) => void;
+    onFit: () => void;
+    onAutoRange: () => void;
+    onResetRange: () => void;
     onScale?: (plot: uPlot) => void;
     register?: (plot: uPlot | null) => void;
   } = $props();
@@ -68,6 +78,15 @@
   let downClientX = 0;
   let dragged = false;
   let observer: ResizeObserver | null = null;
+  // The fixed y range the plot's range function reads; null while Autoscale is on.
+  let fixed: Range | null = null;
+  let axisControl = $state<AxisControl | null>(null);
+
+  /** The shown y range with the plot area's place, for the axis handle. */
+  function shownRange(): (Range & { top: number; height: number }) | null {
+    const { min, max } = plot?.scales.y ?? {};
+    return plot === null || min === undefined || max === undefined ? null : { min, max, top: plot.over.offsetTop, height: plot.over.clientHeight };
+  }
 
   onMount(() => {
     observer = new ResizeObserver(() => {
@@ -99,9 +118,10 @@
       current.key,
       current.data.xUnit,
       ...current.data.series.map((series) => `${series.id}:${series.unit}:${series.color ?? ""}:${series.stroke ?? ""}`),
-      current.axis === null ? "auto" : `${current.axis.min},${current.axis.max}`,
+      current.axis === null ? "auto" : "fixed",
       scheme,
     ].join("|");
+    fixed = current.axis;
     const xs = current.data.x;
     const extent: [number, number] = [xs[0], xs[xs.length - 1]];
     if (plot === null || key !== plotKey) {
@@ -124,6 +144,9 @@
         plot.setData(uPlotData(current), false);
         plot.setScale("x", { min, max });
       }
+    }
+    if (fixed !== null && (plot.scales.y.min !== fixed.min || plot.scales.y.max !== fixed.max)) {
+      plot.setScale("y", fixed);
     }
     // The x scale snaps to the data extent (uPlot pads only y), so these are the window the axis shows.
     el.dataset.xMin = String(plot.scales.x.min ?? "");
@@ -167,11 +190,11 @@
     const data = current.data;
     const scales: uPlot.Scales = { x: { time: false } };
     if (current.axis !== null) {
-      scales.y = { range: [current.axis.min, current.axis.max] };
+      scales.y = { range: (_u, min, max) => (fixed === null ? [min, max] : [fixed.min, fixed.max]) };
     }
     const grid = plotColor("--uplot-grid", "#c9ccd2");
     const axis_color = plotColor("--uplot-axis", "#5a6068");
-    const hooks: { draw?: ((u: uPlot) => void)[]; setScale?: ((u: uPlot, key: string) => void)[] } = { draw: [drawArt, drawMarkers] };
+    const hooks: { draw?: ((u: uPlot) => void)[]; setScale?: ((u: uPlot, key: string) => void)[] } = { draw: [drawArt, drawMarkers, drawClip] };
     if (onScale !== undefined) {
       // The split plots share the x scale: a zoom of one moves the others, and the window attributes follow the zoom.
       hooks.setScale = [(u, key) => {
@@ -347,6 +370,15 @@
     ctx.restore();
   }
 
+  /** The sign of data outside the y axis; the sides stand in `data-clip`. */
+  function drawClip(u: uPlot): void {
+    if (container !== null) {
+      container.dataset.clip = drawClipSigns(u, plotColor("--text", "#1b1f24"));
+      container.dataset.yMin = String(u.scales.y.min ?? "");
+      container.dataset.yMax = String(u.scales.y.max ?? "");
+    }
+  }
+
   /**
    * The data array uPlot takes: the x values first, then one array per channel.
    *
@@ -411,7 +443,7 @@
     onMenu(event, frameXAt(event), markerAt(event), () => {
       const xs = unit.data.x;
       plot?.setScale("x", { min: xs[0], max: xs[xs.length - 1] });
-    });
+    }, () => void axisControl?.open());
   }
 
   function onPointerDown(event: PointerEvent): void {
@@ -503,6 +535,16 @@
     onkeydown={onKeyDown}
     oncontextmenu={onContextMenu}
   ></div>
+  <AxisControl
+    bind:this={axisControl}
+    name={unit.trace === undefined ? "Level" : `T${unit.trace} level`}
+    unit={unit.data.series[0]?.unit ?? ""}
+    read={shownRange}
+    onSet={onRange}
+    {onFit}
+    onAuto={onAutoRange}
+    onReset={onResetRange}
+  />
   <!-- The overload and input badges sit past the y axis, in the plot's top-left corner. -->
   <PlotBadges {session} streamId={streamId} left="84px" />
   <ReadoutCorner rows={corner} limits={limits} measurement={measurement} />
@@ -513,6 +555,7 @@
     position: relative;
     flex: 1;
     min-height: 0;
+    min-width: 0;
     display: flex;
   }
   .plot-canvas {
@@ -520,6 +563,7 @@
     /* The spectrum plot is the centre of the device view: it fills the space the layout leaves it. */
     flex: 1;
     min-height: 0;
+    min-width: 0;
   }
   .plot-canvas[data-stale="true"] {
     opacity: 0.35;

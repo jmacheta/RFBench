@@ -31,6 +31,7 @@ export interface MenuContext {
   write: (parameter: SchemaParameter, value: number) => void;
   autoscale?: { on: boolean; toggle: () => void };
   resetZoom?: () => void;
+  axes?: MenuItem[];         // the range entries of the plot's value axes
   exports?: { label: string; reason?: string; run: () => void }[];
 }
 
@@ -96,6 +97,6 @@ export function plotMenu(context: MenuContext): MenuItem[] {
   if (context.resetZoom !== undefined) {
     items.push({ label: "Reset zoom", run: context.resetZoom });
   }
-  items.push(...(context.exports ?? []));
+  items.push(...(context.axes ?? []), ...(context.exports ?? []));
   return items;
 }

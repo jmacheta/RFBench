@@ -23,12 +23,16 @@
     rung,
     timeTile = undefined,
     expanded = false,
+    collapsed = false,
+    onCollapse = undefined,
   }: {
     deviceId: string;
     address: string;
     rung: boolean;
     timeTile?: Tile;
     expanded?: boolean; // the control panel of a device with nothing to plot: every group open, in its tile
+    collapsed?: boolean;
+    onCollapse?: () => void; // the card has a disclosure button when set
   } = $props();
 
   const pool = getContext<SessionPool>("pool");
@@ -86,8 +90,8 @@
   function onKeydown(event: KeyboardEvent): void {
     if (event.key === "Escape" && cardEl?.querySelector("dialog.calibration[open]")) {
       event.stopImmediatePropagation(); // the dialog closes itself; the rail stays
-    } else if (event.key === "Escape" && session.openKey !== null) {
-      session.closeAllKeys();
+    } else if (event.key === "Escape" && !collapsed && session.openKeys.length > 0) {
+      session.closeLastKey();
       event.stopImmediatePropagation();
     }
   }
@@ -99,6 +103,9 @@
 
 <section class="card" class:rung bind:this={cardEl} style="--card-color: {color}" data-device={session.deviceId} data-address={address} aria-label="Device {session.deviceName}">
   <header class="cardhead">
+    {#if onCollapse !== undefined}
+      <button class="disclose" aria-expanded={!collapsed} aria-label="{collapsed ? "Expand" : "Collapse"} {session.deviceName}" onclick={onCollapse}>{collapsed ? "▸" : "▾"}</button>
+    {/if}
     <span class="dot" style:background={color}></span>
     <h2 title={session.deviceId}>{session.deviceName}</h2>
     <span class="spacer"></span>
@@ -110,6 +117,7 @@
       <button onclick={() => session.takeControl()}>Take control</button>
     {/if}
   </header>
+  {#if !collapsed}
   <div class="cardcontrols">
     {#each status as chip (chip.id)}
       {#if chip.id === "correction" && calibratable}
@@ -197,7 +205,7 @@
       <button class="chipbtn" aria-haspopup="dialog" title="Calibrate {session.deviceName} with a calibration module" onclick={() => calibrationDialog?.open()}>Calibration</button>
     {/if}
     {#each chipRow as chip (chip.id)}
-      <button class="chipbtn" aria-expanded={session.openKey === chip.id} onclick={() => session.toggleKey(chip.id)}>
+      <button class="chipbtn" aria-expanded={session.openKeys.includes(chip.id)} onclick={() => session.toggleKey(chip.id)}>
         {chip.label}
       </button>
     {/each}
@@ -226,6 +234,7 @@
   {/if}
   {#if session.markersOpen && hasTrace}
     <MarkersControls {session} />
+  {/if}
   {/if}
   {/if}
 </section>
@@ -267,6 +276,13 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 100%;
+  }
+  .disclose {
+    flex: none;
+    padding: 0 0.25rem;
+    border: none;
+    background: none;
+    box-shadow: none;
   }
   .dot {
     flex: none;
