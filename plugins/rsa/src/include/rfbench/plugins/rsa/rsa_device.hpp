@@ -89,6 +89,7 @@ public:
   [[nodiscard]] std::vector<device::Found> discover(device::DiscoveryContext const &context) override;
   [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open(std::string_view address, device::Host &host,
                                                                     device::Progress &progress) override;
+  [[nodiscard]] bool wait_until_released(std::chrono::milliseconds timeout) override;
 
 private:
   std::move_only_function<device::Result<Api>()> loader;

@@ -425,6 +425,16 @@ public:
    * @return the open device, or why it could not be opened
    */
   [[nodiscard]] virtual Result<std::unique_ptr<Device>> open(std::string_view address, Host &host, Progress &progress) = 0;
+
+  /**
+   * Waits until the sessions the driver closed have ended, where a device is destroyed, or an open fails, before that
+   * is so. A process that ends with the device waits here first.
+   *
+   * @param timeout real time to wait at most
+   *
+   * @return true when no session is still ending
+   */
+  [[nodiscard]] virtual bool wait_until_released([[maybe_unused]] std::chrono::milliseconds timeout) { return true; }
 };
 
 } // namespace rfbench::device

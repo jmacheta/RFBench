@@ -22,6 +22,8 @@ namespace rfbench::host {
 
 constexpr std::size_t max_message_bytes = 64U << 20U;
 constexpr std::size_t header_bytes = 5; // the length and the kind
+// How long the host waits for the sessions its driver closed; the server's patience with it follows from this.
+constexpr std::chrono::milliseconds release_patience{30000};
 
 struct Message {
   bool is_frame = false;

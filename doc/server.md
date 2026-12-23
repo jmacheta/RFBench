@@ -174,6 +174,10 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
   asks the running call to stop and stops the host 3 s later (SIGTERM, then SIGKILL); a close that does not end is stopped
   after 3 s, a discovery 0.5 s after its deadline. A hung `open` ends only with the server, and like any hung open it
   holds up the other opens of its plugin until then.
+- **Sessions that take time to end.** After a `Device` is destroyed, and after a failed `open`, the host says so and waits
+  for `Driver::wait_until_released`, up to 30 s, before it answers or ends; the server then waits up to 35 s. A close of
+  such a device takes that long: it holds one worker of the pool, the other devices stay usable, the closing device is
+  no longer listed, and an open of it waits for the close. A host that hangs before this is stopped as above.
 - **The server ends** (also killed): on Linux the hosts get SIGKILL (the parent-death signal), on Windows their job
   object ends them. No host outlives it.
 

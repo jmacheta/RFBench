@@ -242,8 +242,14 @@ TEST(Host, AModuleThatIsNotTheNamedPluginIsRefused) {
   EXPECT_NO_CHILDREN();
 }
 
-TEST(Host, ThreadsThePluginLeftRunningFinishBeforeTheHostEnds) {
-  auto const file = std::filesystem::temp_directory_path() / ("rfbench_linger_" + std::to_string(steady_clock::now().time_since_epoch().count()));
+// A file that does not exist yet, for the hostile module to write.
+std::filesystem::path fresh_file() {
+  return std::filesystem::temp_directory_path() / ("rfbench_linger_" + std::to_string(steady_clock::now().time_since_epoch().count()));
+}
+
+// A vendor's disconnect on a thread of its own takes seconds: the host waits for it.
+TEST(Host, ASessionThatTakesSecondsToEndEndsBeforeTheHostDoes) {
+  auto const file = fresh_file();
   Listener listener;
   auto driver = hostile();
   {
@@ -251,6 +257,35 @@ TEST(Host, ThreadsThePluginLeftRunningFinishBeforeTheHostEnds) {
     ASSERT_TRUE(device.has_value()) << device.error().message;
   }
   EXPECT_TRUE(std::filesystem::exists(file));
+  std::filesystem::remove(file);
+}
+
+TEST(Host, AnOpenThatFailedPastTheConnectAnswersAfterTheSessionEnded) {
+  auto const file = fresh_file();
+  Listener listener;
+  auto driver = hostile();
+  auto const device = driver.open("hostile:x?fail=open&linger=" + file.string(), listener, listener);
+  ASSERT_FALSE(device.has_value());
+  EXPECT_EQ(device.error().code, device::Code::device_error) << device.error().message;
+  EXPECT_TRUE(std::filesystem::exists(file));
+  std::filesystem::remove(file);
+  EXPECT_NO_CHILDREN();
+}
+
+TEST(Host, ASlowCloseLeavesOtherDevicesUsableAndAReopenWaitsForIt) {
+  auto const file = fresh_file();
+  Server server;
+  auto const address = "hostile:x?linger=" + file.string();
+  auto const device = server.open(address);
+  auto const other = server.open("sim:analyzer");
+  server.watch(device);
+  EXPECT_TRUE(server.call("device.close", {{"device", device}}).contains("result"));
+  EXPECT_TRUE(server.streams(other, "spectrum"));
+  EXPECT_FALSE(std::filesystem::exists(file)); // the close still runs
+  auto const reopened = server.call("device.open", {{"address", address}});
+  EXPECT_TRUE(reopened.contains("result")) << reopened;
+  EXPECT_TRUE(std::filesystem::exists(file)); // and the open ran after it
+  server.manager.reset();
   std::filesystem::remove(file);
 }
 
@@ -352,7 +387,7 @@ TEST(Host, AHungCloseEndsItsHost) {
   auto const device = server.open("hostile:x?hang=close");
   server.watch(device);
   EXPECT_TRUE(server.call("device.close", {{"device", device}}).contains("result"));
-  EXPECT_TRUE(server.event("device.closed", device).has_value());
+  EXPECT_TRUE(server.event("device.closed", device, 8s).has_value()); // a hung close gets no wait for a session
   expect_bounded_shutdown(server);
 }
 

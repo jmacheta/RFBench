@@ -580,6 +580,8 @@ TEST_F(Rsa, ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopDisconnectOnTheThr
   // off.
   EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_Stop", "DEVICE_Disconnect"}));
   EXPECT_FALSE(wait_until_released(50ms));
+  RsaDriver driver; // what a plugin host asks before it ends
+  EXPECT_FALSE(static_cast<Driver &>(driver).wait_until_released(50ms));
   EXPECT_EQ(claimed_serial(), (std::optional<std::string>{serial}));
   fake().release("DEVICE_Disconnect");
   EXPECT_TRUE(wait_until_released(5s));

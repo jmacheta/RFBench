@@ -1,7 +1,9 @@
 // The test-only module of the process host: a device that hangs, aborts or lingers where its address says so.
-// hostile:x?hang=open|write|acquire|close, ?abort=acquire, ?linger=<file>; the configured address hostile:discover hangs
-// the discovery.
+// hostile:x?hang=open|write|acquire|close, ?abort=acquire, ?linger=<file> (the session of a closed device ends 4 s later,
+// then the file is written), ?fail=open (after that session began), ?wait=cancel;
+// the configured address hostile:discover hangs the discovery.
 
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -20,6 +22,8 @@ using namespace rfbench::device;
   }
 }
 
+std::atomic<int> sessions_ending = 0;
+
 class Hostile final : public Device {
 public:
   Hostile(Address address, Host &host) : address(std::move(address)), host(host) {}
@@ -33,9 +37,11 @@ public:
       hang();
     }
     if (auto const file = option("linger"); !file.empty()) {
+      ++sessions_ending;
       std::thread([file] {
-        std::this_thread::sleep_for(std::chrono::milliseconds{300});
+        std::this_thread::sleep_for(std::chrono::seconds{4});
         std::ofstream{file} << "done"; // NOLINT(cert-err33-c): the test sees whether the file is there
+        --sessions_ending;
       }).detach();
     }
   }
@@ -155,7 +161,20 @@ public:
     }
     progress.report(0.25, "opening");
     host.log(Level::warning, "opened");
-    return std::make_unique<Hostile>(std::move(*parsed), host);
+    bool const fails = parsed->options["fail"] == "open";
+    auto device = std::make_unique<Hostile>(std::move(*parsed), host);
+    if (fails) {
+      return std::unexpected(Error{.code = Code::device_error, .message = "no answer after the connect", .id = ""});
+    }
+    return device;
+  }
+
+  [[nodiscard]] bool wait_until_released(std::chrono::milliseconds timeout) override {
+    auto const end = std::chrono::steady_clock::now() + timeout;
+    while (sessions_ending != 0 && std::chrono::steady_clock::now() < end) {
+      std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    return sessions_ending == 0;
   }
 };
 

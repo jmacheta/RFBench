@@ -14,7 +14,6 @@
 #  include <crtdbg.h>
 #  include <stdlib.h>
 #  include <windows.h>
-#  include <tlhelp32.h>
 #endif
 
 #include "rfbench/device/json.hpp"
@@ -27,25 +26,6 @@ using namespace rfbench;
 using nlohmann::json;
 using std::chrono::milliseconds;
 using std::chrono::steady_clock;
-
-// How long threads the plugin started may still run after its device is destroyed (a disconnect on a thread of its own).
-// ponytail: a plugin that keeps a thread for the process's life costs this much at every close
-constexpr milliseconds straggler_patience{2000};
-
-std::size_t thread_count() {
-#ifdef _WIN32
-  std::size_t count = 0;
-  HANDLE const snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-  THREADENTRY32 entry{.dwSize = sizeof(THREADENTRY32)};
-  for (BOOL more = Thread32First(snapshot, &entry); more != FALSE; more = Thread32Next(snapshot, &entry)) {
-    count += entry.th32OwnerProcessID == GetCurrentProcessId() ? 1 : 0;
-  }
-  CloseHandle(snapshot);
-  return count;
-#else
-  return static_cast<std::size_t>(std::distance(std::filesystem::directory_iterator{"/proc/self/task"}, {}));
-#endif
-}
 
 struct Malformed : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -251,14 +231,16 @@ void serve(Server &server, std::filesystem::path const &module, std::string cons
   std::unique_ptr<ForwardedHost> forwarded;
   std::unique_ptr<device::Device> device;
   Relay relay{server};
-  std::size_t threads = 0;
+  bool opened = false; // the driver may still hold a session
+  // Destroys the device and waits until the driver's sessions have ended: the process ends the threads that do it.
   auto const close = [&] {
-    if (device == nullptr) {
+    device.reset();
+    if (!std::exchange(opened, false)) {
       return;
     }
-    device.reset();
-    for (auto const end = steady_clock::now() + straggler_patience; thread_count() > threads && steady_clock::now() < end;) {
-      std::this_thread::sleep_for(milliseconds{10});
+    server.send({{"event", "releasing"}});
+    if (!library->driver().wait_until_released(host::release_patience)) {
+      forwarded->log(device::Level::warning, "the device's session did not end in time");
     }
   };
   while (auto const request = server.request()) {
@@ -290,13 +272,13 @@ void serve(Server &server, std::filesystem::path const &module, std::string cons
       } else if (call == "open" && device == nullptr) {
         forwarded = std::make_unique<ForwardedHost>(server, static_cast<device::Level>(std::clamp(request->at("log_level").get<int>(), 0, 4)),
                                                     request->at("data_directory").get<std::string>());
-        threads = thread_count();
-        auto opened = library->driver().open(request->at("address").get<std::string>(), *forwarded, relay);
-        if (opened.has_value()) {
-          device = std::move(*opened);
+        opened = true;
+        auto result = library->driver().open(request->at("address").get<std::string>(), *forwarded, relay);
+        if (result.has_value()) {
+          device = std::move(*result);
           reply = {{"result", json::object()}};
         } else {
-          reply = {{"error", device::to_json(opened.error())}};
+          reply = {{"error", device::to_json(result.error())}};
         }
       } else if (device != nullptr) {
         reply = device_call(*device, *request, relay);
@@ -311,6 +293,9 @@ void serve(Server &server, std::filesystem::path const &module, std::string cons
       reply = {{"error", device::to_json(device::Error{.code = device::Code::device_error, .message = e.what(), .id = ""})}};
     } catch (...) {
       reply = {{"error", device::to_json(device::Error{.code = device::Code::device_error, .message = "the device threw an exception", .id = ""})}};
+    }
+    if (device == nullptr) {
+      close(); // a failed open may have left a session that is still ending
     }
     server.send(reply);
   }

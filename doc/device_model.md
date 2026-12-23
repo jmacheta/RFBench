@@ -175,8 +175,13 @@ public:
   virtual std::string_view name() const = 0;                            // "tinysa"; addresses start with "tinysa:"
   virtual std::vector<Found> discover(DiscoveryContext const &context) = 0;
   virtual Result<std::unique_ptr<Device>> open(std::string_view address, Host &host, Progress &progress) = 0;
+  virtual bool wait_until_released(std::chrono::milliseconds timeout) { return true; }
 };
 ```
+
+`wait_until_released` returns once the sessions the driver closed have ended, or false after `timeout`. A driver overrides
+it when a session still ends after the `Device` is destroyed or after `open` failed (a disconnect on a thread of its own):
+a [plugin host](server.md#process-host) calls it before it answers or ends.
 
 **Open reads, close ends the session.** Opening a device reads its current configuration and changes nothing, so that
 someone using the device (its front panel, another program before) is not disturbed; a device the plugin cannot work in
@@ -205,8 +210,8 @@ in the state its measurement needed).
   may run while an `open` of the same driver runs.
 - A plugin may run in a process of its own ([server internals](server.md#process-host)); the rules above hold there too.
   Its code does not know: `stop_requested()` reads what the server pushed to the host, `Host::log` lines written while no
-  call runs arrive with the next call, and after the `Device` is destroyed the process lives up to 2 s for the threads the
-  plugin left running.
+  call runs arrive with the next call, and after the `Device` is destroyed, or an `open` failed, the process lives until
+  `Driver::wait_until_released` returns, 30 s at most.
 
 
 ### 4.2 read and write
@@ -708,7 +713,7 @@ Plugins are shared libraries (`rfbench_plugin_<name>.so`) loaded into the server
 with the same toolchain family as the server.
 
 ```cpp
-inline constexpr std::uint32_t abi_version = 1;
+inline constexpr std::uint32_t abi_version = 2;
 
 struct PluginRecord {                 // returned by rfbench_plugin_entry(); fields only appended, abi_version first
   std::uint32_t abi_version;          // rfbench::device::abi_version

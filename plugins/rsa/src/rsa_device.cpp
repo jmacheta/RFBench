@@ -314,4 +314,8 @@ Result<std::unique_ptr<Device>> RsaDriver::open(std::string_view address, Host &
   return open_rsa(api.value(), unit_serial, host, progress, clock);
 }
 
+bool RsaDriver::wait_until_released(std::chrono::milliseconds timeout) {
+  return rsa::wait_until_released(timeout);
+}
+
 } // namespace rfbench::plugins::rsa

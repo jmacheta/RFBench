@@ -24,6 +24,8 @@ constexpr milliseconds send_patience{5000};
 constexpr milliseconds stop_grace{3000};  // a call asked to close returns within this, else the host is killed
 constexpr milliseconds close_patience{3000};
 constexpr milliseconds exit_grace{1000};
+// Beyond the host's own wait for the sessions its driver closed.
+constexpr auto releasing_patience = release_patience + milliseconds{5000};
 constexpr milliseconds schema_patience{10000}; // schema() does no device I/O
 constexpr milliseconds discover_margin{500};
 constexpr auto no_limit = steady_clock::time_point::max();
@@ -76,10 +78,11 @@ public:
   Process(Process &&) = delete;
   Process &operator=(Process &&) = delete;
 
-  // The host ends on the closed channel; one that does not is stopped.
+  // The host ends on the closed channel, after the sessions its driver closed; one that does not is stopped. A host
+  // given up by end() is stopped already.
   ~Process() {
     wire.reset();
-    for (auto waited = milliseconds{0}; waited < exit_grace && child.is_running(); waited += poll_step) {
+    for (auto waited = milliseconds{0}; waited < releasing_patience && child.is_running(); waited += poll_step) {
       std::this_thread::sleep_for(poll_step);
     }
     child.stop(exit_grace);
@@ -99,6 +102,8 @@ public:
       return std::unexpected(end("does not take requests"));
     }
     auto close_deadline = no_limit;
+    releasing = false;
+    bool waits_for_release = false;
     while (true) {
       auto const message = wire->receive(poll_step); // NOLINT(bugprone-unchecked-optional-access): end() alone resets it, and returns
       if (!message.has_value()) {
@@ -117,7 +122,13 @@ public:
         stop = now;
         std::ignore = wire->send_json({{"stop", static_cast<int>(stop)}}, send_patience); // NOLINT(bugprone-unchecked-optional-access): as above
       }
-      if (stop == device::StopReason::close && close_deadline == no_limit) {
+      // the call has returned, and the host waits for a session to end: that wait has a limit of its own
+      if (releasing && !waits_for_release) {
+        waits_for_release = true;
+        limit = steady_clock::now() + releasing_patience;
+        close_deadline = no_limit;
+      }
+      if (stop == device::StopReason::close && close_deadline == no_limit && !waits_for_release) {
         close_deadline = steady_clock::now() + stop_grace;
       }
       if (steady_clock::now() >= std::min(limit, close_deadline)) {
@@ -131,7 +142,7 @@ public:
 private:
   // nullopt: the message was an event.
   std::optional<device::Result<json>> take(Message const &message, device::Progress &progress, device::Sink *sink,
-                                           device::Host *host) const {
+                                           device::Host *host) {
     if (message.is_frame) {
       auto decoded = value_or_throw(device::decode_frame(message.payload));
       if (sink != nullptr) {
@@ -159,6 +170,8 @@ private:
       constexpr std::int64_t year_ms = 366LL * 24 * 3600 * 1000;
       progress.busy_until(left < 0 || left > year_ms ? steady_clock::time_point::max() : steady_clock::now() + milliseconds{left},
                           body.at("note").get<std::string>());
+    } else if (event == "releasing") {
+      releasing = true;
     } else if (event == "not_busy") {
       progress.not_busy();
     } else if (event == "log") {
@@ -188,6 +201,7 @@ private:
 
   std::string name;
   std::string reason;
+  bool releasing = false; // the host said so during the running call
   transport::ChildProcess child;
   std::optional<Wire> wire;
 
