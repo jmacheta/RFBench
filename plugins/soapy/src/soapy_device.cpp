@@ -173,6 +173,18 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
         return std::unexpected(off.error());
       }
     }
+    // The LMS7002M's receiver takes the transmitter's synthesizer while both LOs are equal and keeps its own, stale one
+    // when the transmitter moves away.
+    if (driver == "lime") {
+      transmitter->retune_receiver = [this]() -> Result<void> {
+        for (std::size_t const channel_index : stream_channels()) {
+          if (auto const set = this->sdr->set_frequency(soapysdr_rx, channel_index, frequency); !set.has_value()) {
+            return set;
+          }
+        }
+        return {};
+      };
+    }
     generator = std::move(transmitter);
   }
 
@@ -436,7 +448,8 @@ Result<void> SoapyDevice::rebuild_stream() {
   read_ranges();
   read_sensors(); // the channel's sensor list can differ
   read_settings();
-  // The window the plugin holds is placed on the new channels too: the derivation runs again on the new ranges.
+  // The window the plugin holds is placed on the new channels too: the derivation runs again on the new ranges. Its rate
+  // write also restarts SoapyLMS7's streams, without which a receiver rebuilt under the running output mixes its channels.
   Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
   if (!derived.ok) {
     return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.rejection, .id = ""}};
@@ -453,6 +466,24 @@ Result<void> SoapyDevice::rebuild_stream() {
   prepare_trace();
   build_schema();
   return {};
+}
+
+// SoapyLMS7 crashes when the TX stream is set up while the two-channel receiver runs: the LimeSDR's receiver stands
+// still for it. A receiver that does not start again is left inactive, and the next acquire starts it or says why not.
+Result<void> SoapyDevice::switch_generator_on() {
+  bool const restart = driver == "lime" && stream_active;
+  if (restart) {
+    if (auto const deactivated = sdr->deactivate_stream(stream); !deactivated.has_value()) {
+      return deactivated;
+    }
+    stream_active = false;
+  }
+  auto switched = generator->switch_on(sample_rate);
+  if (restart && sdr->activate_stream(stream).has_value()) {
+    stream_active = true;
+    host_origin.reset();
+  }
+  return switched;
 }
 
 Result<std::unique_ptr<Device>> open_soapy(std::unique_ptr<Soapy> sdr, [[maybe_unused]] Host &host, Progress &progress,

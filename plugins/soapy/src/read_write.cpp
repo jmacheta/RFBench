@@ -330,7 +330,7 @@ void SoapyDevice::switch_output_on(WriteState &state, std::vector<WriteResult> &
       done = apply_stream_settings();
     }
     if (done.has_value()) {
-      done = generator->switch_on(sample_rate);
+      done = switch_generator_on();
     }
   }
   result.outcome = done.has_value() ? Outcome::applied : Outcome::rejected;
@@ -1236,6 +1236,13 @@ void SoapyDevice::apply_receive_chain(WriteState &state, std::vector<WriteResult
     result.outcome = *read_back == ratio ? Outcome::applied : Outcome::coerced;
     result.value = Value{*read_back};
     state.settings_moved = true;
+  }
+  // SoapyLMS7 writes the transmitter's last rate after the receiver's, which moves the receiver's when the two differ.
+  if (!state.oversampling_entries.empty() && generator != nullptr) {
+    for (std::size_t const channel_index : stream_channels()) {
+      (void)sdr->set_sample_rate(soapysdr_rx, channel_index, sample_rate); // NOLINT(bugprone-unused-return-value): the read-back says what holds
+    }
+    sample_rate = sdr->get_sample_rate(soapysdr_rx, stream_channels().front());
   }
   if (transmitting) {
     (void)generator->resume(sample_rate); // NOLINT(bugprone-unused-return-value): a failure switches the output off and shows in generator.fault

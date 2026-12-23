@@ -5,6 +5,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -59,6 +60,9 @@ private:
 
 class Generator {
 public:
+  // Set where writing the TX LO moves the receiver's: it writes the receiver's LO again, after every write of the TX LO.
+  std::function<device::Result<void>()> retune_receiver;
+
   // The device outlives the generator.
   explicit Generator(Soapy &sdr) : sdr(sdr) {}
   ~Generator() { (void)off(); }

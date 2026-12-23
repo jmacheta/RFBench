@@ -122,6 +122,7 @@ struct Fake {
   // returns this code while it is not 0; one write waits this long before it takes its samples.
   std::set<std::string> fail_tx;
   double tx_gain_surplus = 0;
+  std::map<std::string, double> tx_gain_floor; // an element reads no lower than this
   bool tx_drop_frequency = false; // set_frequency answers ok and keeps the old LO
   long tx_write_result = 0;
   std::chrono::microseconds tx_stall_once{0};
@@ -129,6 +130,8 @@ struct Fake {
   bool tx_stream_open = false;
   bool tx_stream_active = false;
   std::size_t tx_written = 0;
+  bool rx_active = false;
+  int tx_setups_while_receiving = 0;
   std::vector<std::complex<float>> tx_samples; // the first samples of the last activation, up to 65536
 
   std::map<std::string, std::string> tx_setup_kwargs;
@@ -228,6 +231,7 @@ struct Fake {
     tx_gains = {{"PAD", 30}, {"IAMP", 0}};
     fail_tx.clear();
     tx_drop_frequency = false;
+    tx_gain_floor.clear();
     tx_gain_surplus = 0;
     tx_write_result = 0;
     tx_stall_once = std::chrono::microseconds{0};
@@ -638,7 +642,9 @@ public:
   double get_gain(int direction, std::size_t channel, std::string const &element) override {
     fake().log("get_gain_element", direction, channel);
     if (direction == s::soapysdr_tx) {
-      return fake().tx_gains[element] + fake().tx_gain_surplus;
+      double const held = fake().tx_gains[element] + fake().tx_gain_surplus;
+      auto const floor = fake().tx_gain_floor.find(element);
+      return floor != fake().tx_gain_floor.end() ? std::max(held, floor->second) : held;
     }
     auto const found = fake().element_gains.find(element);
     return found != fake().element_gains.end() ? found->second : 0;
@@ -683,6 +689,7 @@ public:
       }
       fake().tx_setup_kwargs = kwargs;
       fake().tx_stream_open = true;
+      fake().tx_setups_while_receiving += fake().rx_active ? 1 : 0;
       return static_cast<void *>(&tx_handle);
     }
     fake().log("setup_stream", direction);
@@ -705,6 +712,7 @@ public:
     }
     fake().log("activate_stream", -1);
     ++fake().activate_count;
+    fake().rx_active = true;
     return {};
   }
   device::Result<void> deactivate_stream(void *stream) override {
@@ -716,6 +724,7 @@ public:
       return done;
     }
     fake().log("deactivate_stream", -1);
+    fake().rx_active = false;
     return {};
   }
   s::StreamRead read_stream(void *, void *const *buffs, std::size_t num_elems, long timeout_us) override {

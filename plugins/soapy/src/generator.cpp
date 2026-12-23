@@ -35,8 +35,10 @@ constexpr long soapysdr_underflow = -7;
 // ponytail: the underrun estimate from the host clock, for a driver that reports none: a shorter gap than this is within
 // the jitter of the writes and the samples the driver holds, so it is not counted.
 constexpr auto underrun_slack = std::chrono::milliseconds(10);
-// A gain read back this far above the request stops the switch-on: the device's own rounding stays below it.
-constexpr double gain_tolerance_db = 1.0;
+// A gain read back this far above the request, or above 0 dB for a request below it, stops the switch-on: the device's
+// own rounding stays below it. The LMS7002M's PAD has steps of 2 dB, and its IAMP cannot go below -6 dB after some TX
+// filter calibrations.
+constexpr double gain_tolerance_db = 2.0;
 // A TX LO read back this far from the request is refused: above the synthesizer steps of the AD9363 (a few Hz) and the
 // LMS7002M (under 30 Hz).
 constexpr double lo_tolerance_hz = 1e3;
@@ -82,8 +84,14 @@ double span_min(std::vector<SoapyRange> const &ranges) {
 double span_max(std::vector<SoapyRange> const &ranges) {
   return ranges.empty() ? 0 : ranges.back().max;
 }
+// A value between two ranges goes to the upper one, as SoapyLMS7 does with its TX filter.
 double clamp_to(double value, std::vector<SoapyRange> const &ranges) {
-  return ranges.empty() ? value : std::clamp(value, span_min(ranges), span_max(ranges));
+  for (SoapyRange const &range : ranges) {
+    if (value <= range.max) {
+      return std::max(value, range.min);
+    }
+  }
+  return ranges.empty() ? value : span_max(ranges);
 }
 
 Result<void> invalid(std::string message) {
@@ -291,7 +299,7 @@ Value Generator::value_of(Id const &id) const {
     return found == antennas.end() ? Value{} : Value{antenna_ids[static_cast<std::size_t>(found - antennas.begin())]};
   }
   if (id == "generator.bandwidth") {
-    return Value{bandwidth};
+    return bandwidth > 0 ? Value{bandwidth} : Value{}; // SoapyLMS7 reads -1 while none was set
   }
   if (id == "generator.underruns") {
     return Value{static_cast<std::int64_t>(underruns())};
@@ -522,6 +530,11 @@ Result<void> Generator::set_lo() {
   if (auto const set = sdr.set_frequency(soapysdr_tx, tx_channel, wanted); !set.has_value()) {
     return set;
   }
+  if (retune_receiver) {
+    if (auto const set = retune_receiver(); !set.has_value()) {
+      return set;
+    }
+  }
   double const back = sdr.get_frequency(soapysdr_tx, tx_channel);
   if (!(std::abs(back - wanted) <= lo_tolerance_hz)) {
     return std::unexpected{Error{.code = Code::device_error,
@@ -539,13 +552,13 @@ Result<void> Generator::set_gain(std::size_t element) {
     return set;
   }
   double const back = sdr.get_gain(soapysdr_tx, tx_channel, elements[element]);
-  if (!(back <= wanted + gain_tolerance_db)) {
+  if (!(back <= std::max(wanted, 0.0) + gain_tolerance_db)) {
     return std::unexpected{Error{.code = Code::device_error,
                                  .message = "soapy: the TX gain " + elements[element] + " reads " +
                                             std::to_string(back) + " dB after " + std::to_string(wanted) + " dB was set",
                                  .id = ""}};
   }
-  gains[element] = back;
+  gains[element] = std::clamp(back, element_ranges[element].min, element_ranges[element].max);
   return {};
 }
 

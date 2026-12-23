@@ -1,6 +1,6 @@
 // The hardware tests of the LimeSDR-USB and the LibreSDR (plutosdr) on this bench. They skip unless RFBENCH_HARDWARE=1,
-// and a test whose instrument is not found skips with a message naming it. The LimeSDR only receives: its TX ports have
-// nothing cabled. Every test has a time limit and closes its stream on every path, also on failure (the device
+// and a test whose instrument is not found skips with a message naming it. The LimeSDR's TX ports have nothing cabled:
+// its transmit tests (suite LimeTransmit) check read-backs, states and what the receiver does with the chip's own signal. Every test has a time limit and closes its stream on every path, also on failure (the device
 // destructor). No test depends on a signal from the air: the LimeSDR's inputs are terminated and its tone tests use the
 // chip's own test signal. The LibreSDR's advanced tests (label hardware_rf) transmit from TX1A into RX1A and run only
 // when RFBENCH_RF_SETUP names libresdr_loopback_<dB>db, dB at least 20.
@@ -75,7 +75,7 @@ public:
       return StopReason::idle;
     }
     if (trace_frame_limit != 0 && trace_frame_count >= trace_frame_limit) {
-      return StopReason::idle;
+      return limit_reason;
     }
     return StopReason::none;
   }
@@ -138,6 +138,8 @@ public:
     hold_first_trace = true;
     hold_last_trace = true;
   }
+  // The frame limit ends the run with a pause, as a write does: the hardware stream keeps running.
+  void leave_running() { limit_reason = StopReason::pause; }
   // The channel count every iq frame must carry; a frame that differs counts as a violation (0: no check).
   void expect_iq_channels(std::size_t wanted) {
     iq_channels = wanted;
@@ -176,6 +178,7 @@ private:
   bool hold_first_trace = false;
   bool have_last_stop = false;
   std::size_t trace_frame_limit = 0;
+  StopReason limit_reason = StopReason::idle;
   bool hold_last_trace = false;
   double last_stop = 0;
   std::size_t iq_frame_count = 0;
@@ -428,7 +431,7 @@ protected:
     auto const serial_it = devices.front().find("serial");
     serial = serial_it != devices.front().end() ? serial_it->second : std::string{};
   }
-  // The device destructor deactivates and closes the stream; these tests never switch the output on.
+  // The device destructor deactivates and closes the stream; and switches the output off.
   void TearDown() override {
     device.reset();
     runner.reset();
@@ -1804,6 +1807,277 @@ double level_at(Frame const &frame, double wanted_hz) {
     }
   }
   return out;
+}
+
+class LimeTransmit : public SoapyHardware {
+protected:
+  void SetUp() override {
+    SoapyHardware::SetUp();
+    if (IsSkipped()) {
+      return;
+    }
+    open();
+  }
+  // The output is switched off and seen off, also after a failure.
+  void TearDown() override {
+    if (device != nullptr) {
+      (void)dev().write({{Id{"generator.output"}, Value{false}}}, progress); // NOLINT(bugprone-unused-return-value): the reads below say what holds
+      EXPECT_FALSE(output_is_on());
+      if (switched_on) {
+        expect_tx_muted(*chip);
+      }
+    }
+    SoapyHardware::TearDown();
+  }
+  // The chip's TX muted: the PAD at its lowest, the IAMP at the lowest the TX filter's calibration leaves it.
+  static void expect_tx_muted(Soapy &sdr) {
+    EXPECT_NEAR(sdr.get_gain(soapysdr_tx, 0, "PAD"), 0.0, 0.1);
+    EXPECT_LE(sdr.get_gain(soapysdr_tx, 0, "IAMP"), -6.0);
+  }
+  Value one(std::string_view id) {
+    auto const back = dev().read(std::vector<Id>{Id{id}}, progress);
+    auto const *value = back.has_value() ? find(*back, id) : nullptr;
+    return value != nullptr ? *value : Value{};
+  }
+  double number(std::string_view id) {
+    auto const value = one(id);
+    auto const *real_value = std::get_if<double>(&value);
+    return real_value != nullptr ? *real_value : std::nan("");
+  }
+  std::int64_t underruns() {
+    auto const value = one("generator.underruns");
+    auto const *count = std::get_if<std::int64_t>(&value);
+    return count != nullptr ? *count : -1;
+  }
+  std::string fault() {
+    auto const value = one("generator.fault");
+    auto const *text = std::get_if<std::string>(&value);
+    return text != nullptr ? *text : "no generator.fault";
+  }
+  bool output_is_on() {
+    auto const value = one("generator.output");
+    auto const *flag = std::get_if<bool>(&value);
+    return flag != nullptr && *flag;
+  }
+  void expect_no_fault() {
+    EXPECT_TRUE(output_is_on());
+    EXPECT_EQ(fault(), "");
+  }
+  void write_all(Values const &changes) {
+    for (WriteResult const &result : written(changes).results) {
+      EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+    }
+  }
+  void switch_on(Values more = {}) {
+    switched_on = true;
+    more.emplace_back(Id{"generator.output"}, Value{true});
+    write_all(more);
+    ASSERT_TRUE(output_is_on()) << fault();
+  }
+  // The eighth trace frame from here: what the driver still held is read through. The receive stream stays running, so
+  // the writes that follow meet it as a client's do.
+  Frame trace() {
+    CountingSink sink;
+    sink.stop_after_trace_frames(8);
+    sink.leave_running();
+    sink.deadline(std::chrono::steady_clock::now() + 30s);
+    auto const result = dev().acquire(sink);
+    EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+    EXPECT_TRUE(sink.last_trace().has_value()) << "no trace frame arrived";
+    return sink.last_trace().value_or(Frame{});
+  }
+  // Each receive channel shows its own test tone (a rate / 8 on the first, a rate / 4 on the second) at the rate that
+  // reads back: the channels are neither mixed nor swapped.
+  void expect_tones(std::vector<std::size_t> const &channels) {
+    Frame const frame = trace();
+    ASSERT_EQ(frame.channels.size(), channels.size());
+    double const rate = number("rf.sample_rate");
+    double const lo_hz = number("rf.frequency");
+    auto const *grid = std::get_if<Grid>(&frame.x.points);
+    ASSERT_NE(grid, nullptr);
+    double const point_hz = (grid->stop - grid->start) / static_cast<double>(grid->count - 1);
+    for (std::size_t const slot : iota(std::size_t{0}, channels.size())) {
+      EXPECT_NEAR(peak_of(frame, slot).hz, lo_hz + (rate / (channels[slot] == 0 ? 8 : 4)), std::max(2e3, 2 * point_hz))
+          << "slot " << slot;
+    }
+    EXPECT_NEAR(chip->get_sample_rate(soapysdr_rx, channels.front()), rate, 1.0);
+  }
+  // A receive window of one capture at about 2 MS/s.
+  void window_at(double center_hz) {
+    write_all({{Id{"sweep.center"}, Value{center_hz}}, {Id{"sweep.span"}, Value{span_for_rate(2e6)}}});
+  }
+
+  bool switched_on = false;
+};
+
+TEST_F(LimeTransmit, TheOutputSwitchesOnAndOffAndTheChipFollows) {
+  EXPECT_FALSE(output_is_on());
+  switch_on({{Id{"generator.frequency"}, Value{433e6}},
+             {Id{"generator.gain.pad"}, Value{20.0}},
+             {Id{"generator.gain.iamp"}, Value{0.0}}});
+  EXPECT_NEAR(chip->get_gain(soapysdr_tx, 0, "PAD"), 20.0, 0.1);
+  EXPECT_NEAR(chip->get_gain(soapysdr_tx, 0, "IAMP"), 0.0, 0.1);
+  EXPECT_NEAR(chip->get_frequency(soapysdr_tx, 0), 433e6 - 100e3, 100);
+  std::this_thread::sleep_for(1s); // transmitting alone: no receive stream was ever set up
+  expect_no_fault();
+  std::println("[lime tx] alone for 1 s: {} underruns", underruns());
+  EXPECT_EQ(underruns(), 0);
+  {
+    window_at(100e6);
+    TestTone const tone(*chip);
+    expect_tones({0}); // the receiver starts under the running output
+  }
+  expect_no_fault();
+  write_all({{Id{"generator.output"}, Value{false}}});
+  EXPECT_FALSE(output_is_on());
+  expect_tx_muted(*chip);
+}
+
+TEST_F(LimeTransmit, EveryControlReadsBackWhileTheOutputIsOn) {
+  window_at(100e6);
+  (void)trace();
+  switch_on();
+  Schema const schema = dev().schema();
+  auto const set = [&](char const *id, Value value) {
+    SCOPED_TRACE(id);
+    check_setting(dev(), progress, Id{id}, std::move(value));
+    expect_no_fault();
+  };
+  for (double const carrier : {1e6, 30e6, 100.1e6, 433e6, 1.2e9, 2.4e9, 3.8e9}) {
+    set("generator.frequency", Value{carrier});
+  }
+  set("generator.offset", Value{-200e3});
+  set("generator.digital_level", Value{-20.0});
+  for (char const *const waveform : {"am", "fm", "two_tone", "cw"}) {
+    set("generator.waveform", Value{std::string{waveform}});
+  }
+  set("generator.mod_rate", Value{5e3});
+  set("generator.depth", Value{80.0});
+  set("generator.deviation", Value{25e3});
+  set("generator.spacing", Value{40e3});
+  // the whole range of both gain elements, between their steps too
+  for (char const *const id : {"generator.gain.pad", "generator.gain.iamp"}) {
+    Span const span = span_of(schema, id);
+    for (int step = 0; span.min + (0.85 * step) < span.max; ++step) {
+      set(id, Value{span.min + (0.85 * step)});
+    }
+    set(id, Value{span.max});
+  }
+  Parameter const *const antenna = find_param(schema, "generator.antenna");
+  ASSERT_NE(antenna, nullptr);
+  for (Choice const &choice : antenna->choices) {
+    set("generator.antenna", Value{choice.id});
+  }
+  for (double const bandwidth : {5e6, 20e6, 45e6, 60e6, 130e6, 1e6}) {
+    set("generator.bandwidth", Value{bandwidth});
+    EXPECT_GE(number("generator.bandwidth"), 5e6);
+  }
+  Frame const frame = trace(); // the receiver still delivers
+  EXPECT_FALSE(frame.channels.empty());
+  expect_no_fault();
+}
+
+// The chip's receiver takes the transmitter's synthesizer while both LOs are equal: moving the transmitter away must
+// not leave the receiver on the LO it had before.
+TEST_F(LimeTransmit, TheReceiverKeepsItsLoWhileTheTransmitterMoves) {
+  window_at(900e6);
+  (void)trace();
+  // the LO the window asks for, to the hertz: only then does the chip take one synthesizer for both
+  double const shared_lo = number("sweep.start") - lo_guard_hz;
+  window_at(600e6);
+  (void)trace();
+  switch_on({{Id{"generator.frequency"}, Value{shared_lo + 100e3}}});
+  window_at(900e6); // the receiver comes to the transmitter's LO
+  ASSERT_NEAR(number("rf.frequency"), shared_lo, 100);
+  EXPECT_NEAR(chip->get_frequency(soapysdr_rx, 0), shared_lo, 100);
+  write_all({{Id{"generator.frequency"}, Value{1.3e9}}});
+  EXPECT_NEAR(chip->get_frequency(soapysdr_rx, 0), shared_lo, 100) << "the receiver is not where it reads";
+  EXPECT_NEAR(chip->get_frequency(soapysdr_tx, 0), 1.3e9 - 100e3, 100);
+  write_all({{Id{"generator.output"}, Value{false}}});
+  switch_on({{Id{"generator.frequency"}, Value{700e6}}});
+  EXPECT_NEAR(chip->get_frequency(soapysdr_rx, 0), shared_lo, 100);
+}
+
+TEST_F(LimeTransmit, ReceivingKeepsItsRateAndItsSignalWhileTransmitting) {
+  window_at(100e6);
+  TestTone const tone(*chip);
+  expect_tones({0});
+  switch_on(); // under a running receiver
+  expect_tones({0});
+  CountingSink sink;
+  sink.skip_first(1s);
+  sink.deadline(std::chrono::steady_clock::now() + 11s);
+  auto const result = dev().acquire(sink); // ends idle: the next one restarts the receiver under the transmitter
+  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+  double const rate = number("rf.sample_rate");
+  double const received = static_cast<double>(sink.iq_samples()) / sink.counted_seconds();
+  std::println("[lime tx duplex] rate {:.0f}, received {:.0f} S/s, {} gaps, {} underruns", rate, received, sink.gaps(),
+               underruns());
+  EXPECT_NEAR(received, rate, rate * 0.02);
+  EXPECT_EQ(underruns(), 0);
+  write_all({{Id{"sweep.span"}, Value{span_for_rate(4e6)}}}); // a rate change with the output on
+  expect_tones({0});
+  expect_no_fault();
+  write_all({{Id{"generator.output"}, Value{false}}});
+  expect_tones({0});
+}
+
+// SoapyLMS7 crashes on a TX stream set up under the two-channel receiver, and mixes the channels of a receiver set up
+// under a running transmitter until the streams restart.
+TEST_F(LimeTransmit, TheTwoChannelReceiverAndTheOutputSwitchInEitherOrder) {
+  window_at(100e6);
+  TestTone const first(*chip, 0, "8");
+  TestTone const second(*chip, 1, "4");
+  write_all({{Id{"rf.mimo"}, Value{true}}});
+  expect_tones({0, 1});
+  switch_on(); // under the running two-channel receiver
+  expect_tones({0, 1});
+  write_all({{Id{"rf.mimo"}, Value{false}}}); // rebuilds under the running output
+  expect_tones({0});
+  expect_no_fault();
+  write_all({{Id{"channel"}, Value{std::int64_t{1}}}});
+  expect_tones({1});
+  expect_no_fault();
+  write_all({{Id{"rf.mimo"}, Value{true}}});
+  expect_tones({0, 1});
+  expect_no_fault();
+  write_all({{Id{"sweep.span"}, Value{span_for_rate(4e6)}}});
+  expect_tones({0, 1});
+  write_all({{Id{"generator.output"}, Value{false}}});
+  expect_tones({0, 1});
+  switch_on();
+  expect_tones({0, 1});
+}
+
+// SoapyLMS7 re-applies the transmitter's last rate on an oversampling write, after the output is off too.
+TEST_F(LimeTransmit, AnOversamplingWriteKeepsTheReceiversRate) {
+  window_at(100e6);
+  TestTone const tone(*chip);
+  (void)trace();
+  switch_on();
+  write_all({{Id{"generator.output"}, Value{false}}});
+  write_all({{Id{"sweep.span"}, Value{span_for_rate(8e6)}}});
+  write_all({{Id{"rf.oversampling"}, Value{std::int64_t{8}}}});
+  expect_tones({0});
+  switch_on();
+  write_all({{Id{"rf.oversampling"}, Value{std::int64_t{4}}}});
+  expect_tones({0});
+  expect_no_fault();
+  write_all({{Id{"rf.oversampling"}, Value{std::int64_t{0}}}});
+}
+
+// A second handle keeps the driver open over the close, so the chip's TX state is read as the close left it.
+TEST_F(LimeTransmit, TheOutputIsOffAfterCloseWhileReceiving) {
+  auto held = make_soapy_sdr("lime", serial.empty() ? std::nullopt : std::optional<std::string>{serial});
+  ASSERT_TRUE(held.has_value()) << held.error().message;
+  window_at(100e6);
+  write_all({{Id{"rf.mimo"}, Value{true}}});
+  (void)trace();
+  switch_on({{Id{"generator.gain.pad"}, Value{30.0}}, {Id{"generator.gain.iamp"}, Value{0.0}}});
+  (void)trace();
+  ASSERT_NEAR((*held)->get_gain(soapysdr_tx, 0, "PAD"), 30.0, 0.1);
+  device.reset();
+  expect_tx_muted(**held);
 }
 
 class PlutoTransmit : public PlutoHardware {

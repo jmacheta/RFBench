@@ -2961,3 +2961,86 @@ TEST_F(Generator, ASoapyRefusesTheRxCalibrationWhileTheOutputIsOn) {
   EXPECT_EQ(report.results.front().outcome, Outcome::applied);
   EXPECT_FALSE(next_samples(100).empty());
 }
+
+TEST_F(Generator, ASoapyWritesTheLimeReceiversLoAgainAfterTheTransmitters) {
+  open("lime");
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  double const receiver_lo = fake::fake().frequency;
+  auto const writes = fake::fake().frequency_writes.size();
+  (void)written({{Id{"generator.frequency"}, Value{433e6}}});
+  ASSERT_GT(fake::fake().frequency_writes.size(), writes) << "the receiver keeps the stale LO";
+  EXPECT_DOUBLE_EQ(fake::fake().frequency_writes.back(), receiver_lo);
+}
+
+TEST_F(Generator, ASoapyLeavesThePlutoReceiversLoAloneWhenTheTransmitterMoves) {
+  open_pluto();
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  auto const writes = fake::fake().frequency_writes.size();
+  (void)written({{Id{"generator.frequency"}, Value{433e6}}});
+  EXPECT_EQ(fake::fake().frequency_writes.size(), writes);
+}
+
+TEST_F(Generator, ASoapyNeverSetsUpTheLimeTransmitStreamWhileTheReceiverRuns) {
+  open("lime");
+  acquire_until(1);
+  ASSERT_TRUE(fake::fake().rx_active);
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  EXPECT_EQ(fake::fake().tx_setups_while_receiving, 0);
+  EXPECT_TRUE(fake::fake().rx_active) << "the receiver runs again";
+}
+
+// SoapyLMS7 mixes the channels of a receiver set up under a running transmitter until a rate write restarts the streams.
+TEST_F(Generator, ASoapyWritesTheRateAfterRebuildingTheReceiverUnderTheOutput) {
+  open("lime");
+  acquire_until(1);
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  fake::fake().clear_calls();
+  auto const report = written({{Id{"rf.mimo"}, Value{true}}});
+  ASSERT_EQ(report.results.front().outcome, Outcome::applied) << report.results.front().message;
+  auto const calls = fake::fake().calls();
+  auto const activated = std::ranges::find(calls, std::string{"activate_stream"}, &fake::Call::method);
+  ASSERT_NE(activated, calls.end());
+  EXPECT_NE(std::ranges::find(activated, calls.end(), std::string{"set_sample_rate"}, &fake::Call::method), calls.end());
+  EXPECT_TRUE(output_is_on());
+}
+
+TEST_F(Generator, ASoapyKeepsTheLimeReceiversRateAfterAnOversamplingWrite) {
+  open("lime");
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  ASSERT_EQ(output(false).outcome, Outcome::applied);
+  fake::fake().clear_calls();
+  (void)written({{Id{"rf.oversampling"}, Value{std::int64_t{4}}}});
+  auto const calls = fake::fake().calls();
+  auto const setting = std::ranges::find(calls, std::string{"write_device_setting"}, &fake::Call::method);
+  ASSERT_NE(setting, calls.end());
+  EXPECT_NE(std::ranges::find_if(setting, calls.end(),
+                                 [](fake::Call const &call) {
+                                   return call.method == "set_sample_rate" && call.direction == soapysdr_rx;
+                                 }),
+            calls.end());
+}
+
+TEST_F(Generator, ASoapyTakesAPadGainTheLimeRoundsUpByLessThanAStep) {
+  open("lime");
+  fake::fake().tx_gain_surplus = 1.5;
+  (void)written({{Id{"generator.gain.pad"}, Value{4.5}}});
+  EXPECT_EQ(output(true).outcome, Outcome::applied);
+}
+
+TEST_F(Generator, ASoapyShowsNoLimeTxBandwidthUntilOneWasSet) {
+  fake::fake().tx_bandwidth = -1;
+  open("lime");
+  auto const back = values({Id{"generator.bandwidth"}});
+  auto const *value = find(back, "generator.bandwidth");
+  ASSERT_NE(value, nullptr);
+  EXPECT_EQ(value->index(), 0U) << "-1 Hz is not a bandwidth";
+}
+
+TEST_F(Generator, ASoapySwitchesOnWhenTheLimeIampCannotGoAsLowAsAsked) {
+  fake::fake().tx_gain_floor["IAMP"] = -6.02;
+  open("lime");
+  (void)written({{Id{"generator.gain.iamp"}, Value{-12.0}}});
+  auto const result = output(true);
+  EXPECT_EQ(result.outcome, Outcome::applied) << result.message;
+  EXPECT_DOUBLE_EQ(real(values(), "generator.gain.iamp"), -6.02);
+}

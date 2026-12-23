@@ -58,6 +58,10 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate"
     PROPERTIES LABELS "hardware\;hw_long" TIMEOUT 600)
+  # The LimeSDR's generator: nothing is cabled to its TX ports
+  gtest_discover_tests(rfbench_hw_soapy
+    TEST_FILTER "LimeTransmit.*"
+    PROPERTIES LABELS hardware TIMEOUT 180)
   gtest_discover_tests(rfbench_hw_soapy
     TEST_FILTER "Pluto/PlutoHardware.*:-Pluto/PlutoHardware.APlutoSdrFindsTheHighestSustainableSampleRate*"
     PROPERTIES LABELS hardware TIMEOUT 180)

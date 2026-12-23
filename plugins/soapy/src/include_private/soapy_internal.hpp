@@ -239,6 +239,7 @@ private:
   [[nodiscard]] device::WriteResult write_generator(std::size_t index, device::Id const &id, device::Value const &value,
                                                     WriteState &state);
   void switch_output_on(WriteState &state, std::vector<device::WriteResult> &results);
+  [[nodiscard]] device::Result<void> switch_generator_on();
 
   // The derivation: the window, the LO outside it, the rate, the bandwidth and the FFT size the RBW sets.
   [[nodiscard]] Derivation derive_window(double center, double span, double rbw) const;

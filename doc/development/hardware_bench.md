@@ -51,8 +51,8 @@ instrument.
 - **Basic** tests carry the CTest label `hardware` (and `hw_long` where they are long). The device only needs to be
   attached: they check discovery, open, read, write and read-back, frames with the right shape, close and re-open, and
   timing. They assert nothing about what the RF input sees (no peak, no level, no noise-floor value); an output
-  a test switches on is off again at its end (rule 4). The LimeSDR's tests read its terminated inputs and
-  the chip's internal digital test signal; nothing leaves the chip.
+  a test switches on is off again at its end (rule 4). The LimeSDR's tests read its terminated inputs and the chip's
+  internal digital test signal; `LimeTransmit` switches its generator on into its open TX ports.
 - **Advanced** tests carry the label `hardware_rf` (and `hw_long` where they are long). They measure over a known RF path
   and run only when `RFBENCH_RF_SETUP` — a comma-separated list of setup names — names the setup they need; otherwise
   they skip with a message naming it.

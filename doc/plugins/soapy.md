@@ -40,7 +40,8 @@ The output is off unless switched on. Opening, reading, closing and every receiv
 stream set up and nothing written in the transmit direction until then, with one exception: opening a plutosdr device
 switches off what a killed process left (§6c). The generator, its off paths and what stays unverified are in §2b and §4a.
 The LimeSDR's TX ports are not cabled on this bench ([bench rules](../development/hardware_bench.md)), so its transmit
-part is **tested on the fake only and not verified on the device**. Every hardware test has a time limit and closes its
+part is verified on the device by read-backs, states and the received chip test signal (§5); what leaves the TX ports
+is **not measured**. Every hardware test has a time limit and closes its
 stream on every path, also on failure; a test that transmits switches the output off and reads it back in its teardown.
 
 ### 2a. The `Soapy` interface
@@ -92,7 +93,7 @@ answer "no context".
 
 **Off** means: the TX thread joined, every TX gain element at its lowest, the TX stream deactivated and closed (where the
 driver powers the TX LO down). It happens on a write of `generator.output` off, on `close` and the destructor, on a failed
-switch-on, when a gain reads back more than 1 dB above the one written, on a TX stream error or a stream that takes no
+switch-on, when a gain reads back more than 2 dB above the one written (above 0 dB when less than 0 dB was written), on a TX stream error or a stream that takes no
 sample for 2 s, on a failed or lost receiver, and on a `write` that fails. A fault switches the output off by itself and
 shows in `generator.fault`. The gain is written first, so the output is muted whatever the stream calls do afterwards.
 **An off that fails is not off:** when a step of it fails, `generator.output` reads on and `generator.fault` reads
@@ -104,6 +105,31 @@ off, `close` and the destructor try again, and a success clears the fault. A kil
 read back, then `setupStream` with `skipCal=true` and `activateStream`. The gains are the lowest at every open.
 The TX LO is read back after every write of it; more than 1 kHz off the request (the synthesizer steps of the AD9363 and
 the LMS7002M are below 30 Hz) stops the switch-on, or switches a running output off.
+
+**SoapyLMS7 (LimeSuite 23.11) with the transmitter**, as the LimeSDR behaves and what the plugin does about it:
+
+- The receiver takes the transmitter's synthesizer while both LOs are equal and returns to its own, stale one when the
+  transmitter moves away: the plugin writes the RX LO again after every write of the TX LO.
+- Setting up the TX stream while the two-channel receiver runs crashes the process: the RX stream is deactivated around
+  every switch-on.
+- A receiver set up with another channel set under a running transmitter mixes the two channels until a sample-rate write
+  restarts the streams: the rate write of the derivation every stream rebuild runs does that.
+- The two directions share the clock generator: a TX rate that differs from the RX rate moves the RX rate. The
+  transmitter is always written the receiver's rate, and after an `rf.oversampling` write — which re-applies the last TX
+  rate, also with the output off — the plugin writes the RX rate again.
+- A sample-rate write restarts the receive stream, so a switch-on or a rate change breaks the `iq` run (the settings
+  sequence rises with it).
+- **Off** is the TX gain elements at their lowest and the stream closed. The TX synthesizer and the TX channel stay
+  powered until the device is closed, so LO leakage at the lowest gain remains.
+- The `PAD` element (0…52 dB) has steps of 2 dB below 42 dB and 1 dB above. The `IAMP` element (−12…12 dB) is relative
+  to a value the TX filter's tune sets: its lowest step is between −6 and −15 dB, and a lower request reads back as that
+  step. A change of the sample rate or the TX bandwidth retunes the filter, after which `IAMP` can read differently.
+- TX antennas are `NONE`, `BAND1` (30 MHz…1.9 GHz) and `BAND2` (2…2.6 GHz); the driver does not follow the frequency,
+  the user picks. `BAND1` is selected at open.
+- `generator.bandwidth` (5…40 and 50…130 MHz; a value between goes to 50 MHz) reads empty until it is written: the
+  driver then sets the filter from the sample rate.
+- On a USB 2.0 link the two directions together do not hold 10 MS/s (about 5.5 MS/s each); `generator.underruns` counts
+  and the receiver's frames carry `gap`.
 
 The unit tests (`ASoapyMakesNoTransmitCall` for the lime fake, `ASoapyPlutoMakesNoTransmitCall` for the plutosdr fake,
 §6e) assert that with the output never switched on the fake saw no transmit call (on the plutosdr, only the switch-off at
@@ -127,7 +153,7 @@ the one `activateStream` itself uses, Streaming.cpp:249).
 Whether the calibration emits on a TX port: the SoapyLMS7 sources only show the call into the LimeSuite core, whose
 `Calibrate` is not in the module's source tree; the RX calibration of the LMS7002M runs over the chip's internal
 TX-to-RX loopback (§2b above), so nothing leaves the chip — **unverified on the bench**: the bench tests never run the
-action (the LimeSDR's TX ports are not cabled), and this document marks it so. The action is not cancellable (it
+action, and this document marks it so. The action is not cancellable (it
 finishes in well under a second) and returns no values. It is refused (`busy`) while the output is on. The LibreSDR's `calib_mode` is **not offered**: its name and
 trigger semantics come only from the AD wiki, which could not be fetched, so they are **unverified**, and the module
 carries no calibration code — whether the LibreSDR offers a calibration is an open question.
@@ -571,8 +597,8 @@ thread pauses, the TX rate is written and the phase steps follow it. A rate that
 **Underruns** are the stream's `SOAPY_SDR_UNDERFLOW` answers plus an estimate from the host clock (SoapyPlutoSDR reports
 none): a write that comes more than 10 ms after the written samples have run out counts one. Shorter gaps are not seen.
 
-**Unverified on the LimeSDR:** how SoapyLMS7 powers the TX LO with the stream, the meaning and range of its TX gain
-elements on the air, and whether receive and transmit keep their rate together.
+**Unverified on the LimeSDR:** what leaves the TX ports (frequency, level, waveform, the effect of the gain elements and
+of the antenna choice) — nothing is cabled to them; §2b has what the device does on the digital side.
 
 ## 5. Tests
 
@@ -584,14 +610,16 @@ elements on the air, and whether receive and transmit keep their rate together.
 - Hardware tests (`rfbench_hw_soapy`, suite `SoapyHardware`, `TIMEOUT` per test; skipped unless
   `RFBENCH_HARDWARE=1`; a test whose LimeSDR is not found skips with a message naming it). They carry the label
   `hardware` (the table below). They open the real `SoapySdr` and
-  run receive-only on the LimeSDR; every test deactivates and closes the stream on every path, also on failure, and has a time limit.
-- The bench ([bench rules](../development/hardware_bench.md)): the LimeSDR is attached, receive only, with all its RX inputs terminated. No test needs a signal at an input. No LimeSDR test transmits.
+  run receive-only on the LimeSDR (the generator's are the suite `LimeTransmit`); every test deactivates and closes the stream on every path, also on failure, and has a time limit.
+- The bench ([bench rules](../development/hardware_bench.md)): the LimeSDR is attached, receive only, with all its RX inputs terminated. No test needs a signal at an input. The `LimeTransmit` tests transmit into the open TX ports.
 
 ### Unit tests
 
 The generator's tests (suite `Generator`, plutosdr fake) cover each off path of §2b, the switch-on order, the refusals,
 the rate change with the output on, the waveforms' sidebands and levels, the underrun count, the switch-off at open and
-the plutosdr's lowest rate.
+the plutosdr's lowest rate. On the lime fake they cover the
+LimeSDR's behaviour of §2b: the RX LO written again after the TX LO, the RX stream inactive at every TX stream setup, the
+rate write after a rebuild and after `rf.oversampling`, the gain read-back limits and the unset TX bandwidth.
 
 
 - `TheSoapyModuleLoads`.
@@ -831,6 +859,20 @@ assertions still hold but the measured throughput says nothing about the device.
 | `ALimeSdrStatusSensorsAreRead` | basic | reads `status.clock_locked`, `status.temperature` (the `lms7_temp` sensor) and `status.lo_locked` and prints the values and their units; read-only, nothing to restore |
 | `ALimeSdrDcOffsetModeChangesTheCentreBin` | basic | the DC component of the `iq` stream — the mean of the samples of LO-centred blocks, the centre bin of the LO — measured with `rf.dc_offset_mode` on and off over ~1 s each on `LNAW`: the mode-off bin is at least 5× the mode-on one (the bench measures about 57×, §7) |
 | `ALimeSdrMimoDeliversBothChannels` | basic | `rf.mimo` on, the same gain and `LNAW` on both channels: every `iq` frame carries both channels, the stream delivers at the configured rate (≥ 0.9× the read-back one over 5 s) and the two noise floors agree within 6 dB; with the test signal on the second channel only, `trace[2]` peaks above −3 dBFS and `trace[1]` stays below −40 dBFS; five 100 MHz stepped sweeps come within 10 s with the tone clean (under a tenth of the points above −40 dBFS) |
+
+The generator's tests on the LimeSDR (suite `LimeTransmit`, label `hardware`; every teardown switches the output off
+and reads the TX gains back from the driver). They assert read-backs, states, underruns and the chip's RX test signal,
+nothing received from outside:
+
+| Test (`LimeTransmit`) | What it expects |
+| --- | --- |
+| `TheOutputSwitchesOnAndOffAndTheChipFollows` | the gain and the TX LO as written; 1 s alone without an underrun; a receiver starting under the running output delivers; off leaves the gains lowest |
+| `EveryControlReadsBackWhileTheOutputIsOn` | frequencies from 1 MHz to 3.8 GHz, the offset, the level, the four waveforms and their settings, both gain elements in steps of 0.85 dB, every antenna and bandwidths read back; the output stays on without a fault |
+| `TheReceiverKeepsItsLoWhileTheTransmitterMoves` | with the two LOs brought together and apart again, the chip's RX LO stays the one the plugin reads |
+| `ReceivingKeepsItsRateAndItsSignalWhileTransmitting` | the test tone stands at its frequency before, during and after the output, also after a rate change; 10 s at 2.56 MS/s hold the rate (within 2 %) without an underrun |
+| `TheTwoChannelReceiverAndTheOutputSwitchInEitherOrder` | each channel keeps its own test tone through switch-on under `rf.mimo`, `rf.mimo` and `channel` writes under the output, a rate change, off and on |
+| `AnOversamplingWriteKeepsTheReceiversRate` | after the output was on, `rf.oversampling` writes leave the test tone at its frequency and the chip's RX rate the one that reads back |
+| `TheOutputIsOffAfterCloseWhileReceiving` | a close with the output on and `rf.mimo` on leaves the TX gains lowest, read through a second handle on the driver |
 
 ### Bench measurements
 
