@@ -470,6 +470,10 @@ Result<WriteResult> TinySaDevice::write_generator_output(Value const &value, std
   }
   auto const sent = send_command(*wanted ? "output on" : "output off", index, state);
   if (!sent.has_value()) {
+    // The device may have taken a switch-on whose reply was lost: it is not left emitting.
+    if (*wanted && !generator_output) {
+      (void)ask("output off", state.progress); // NOLINT(bugprone-unused-return-value): best effort; the switch-on's error is the one to report
+    }
     return std::unexpected(sent.error());
   }
   if (!*sent) {

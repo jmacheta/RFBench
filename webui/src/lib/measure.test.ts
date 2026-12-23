@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, defaultMeasurement, deleteMarker, detectorParameter, devTraces, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, mayWrite, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
@@ -325,6 +325,56 @@ describe("MeasureState", () => {
     answers[1]({ markers: [{ id: "M1", kind: "peak" }] });
     await second;
     expect(state.of("spectrum").markers.map((marker) => marker.id)).toEqual(["M1"]); // the last answer is the server's list
+  });
+  it("imports again when a change was sent while the import was under way", async () => {
+    const answers: ((answer: unknown) => void)[] = [];
+    const methods: string[] = [];
+    const client = {
+      on: () => () => undefined,
+      request: (method: string) => {
+        methods.push(method);
+        return method === "measure.limit.import" ? new Promise((resolve) => answers.push(resolve)) : Promise.resolve({ devices: [] });
+      },
+    } as unknown as ProtocolClient;
+    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    const done = state.importLimits("spectrum", new File(["{}"], "l.json"));
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    await state.update("spectrum", { excursion: 9 }); // replaces the server's list without the file's line
+    answers[0]({ limits: [newLimit([], 0, 1, "dBm")] });
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]({ limits: [newLimit([], 0, 2, "dBm")] });
+    await done;
+    expect(methods.filter((method) => method === "measure.limit.import")).toHaveLength(2);
+    expect(state.of("spectrum").limits).toEqual([newLimit([], 0, 2, "dBm")]);
+  });
+  it("forgets settings and memory slots when its device closed and opened again, as the server did", async () => {
+    let closed: (params: unknown) => void = () => undefined;
+    const client = {
+      on: (name: string, handler: (params: unknown) => void) => {
+        if (name === "device.closed") {
+          closed = handler;
+        }
+        return () => undefined;
+      },
+      request: (method: string) => Promise.resolve(method === "measure.store" ? { file: { base64: frameFile() } } : { devices: [{ device: "d1" }] }),
+    } as unknown as ProtocolClient;
+    const session = new SessionPool(client, "me").acquire("d1");
+    const state = measureOf(session);
+    await state.update("spectrum", { markers: addMarker([], "peak") });
+    await state.storeFrom("spectrum", 1);
+    session.noteWrite(40);
+    closed({ device: "d1" });
+    await vi.waitFor(() => expect(session.isClosed).toBe(false));
+    expect(state.of("spectrum").markers).toEqual([]);
+    expect(state.fileOf("spectrum", "MEM1")).toBeUndefined();
+    expect(state.shownSlots("spectrum")).toEqual([]);
+    expect(session.lastWriteSequence).toBe(0); // the new run's frames are not greyed
+  });
+  it("does not switch a slot's display on when the store is refused", async () => {
+    const client = { on: () => () => undefined, request: (method: string) => (method === "measure.store" ? Promise.reject(new Error("no frame yet")) : Promise.resolve({ devices: [] })) } as unknown as ProtocolClient;
+    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    await state.storeFrom("spectrum", 1);
+    expect(state.shownSlots("spectrum")).toEqual([]);
   });
   it("shares the chosen stream per session", () => {
     const client = { on: () => () => undefined, request: () => Promise.resolve({ devices: [] }) } as unknown as ProtocolClient;

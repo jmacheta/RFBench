@@ -105,6 +105,9 @@ public:
   // the drop happens once and the second send is answered.
   std::optional<PacketType> drop_first_ack;
 
+  // Every send of this type takes effect and is not answered with an Ack.
+  std::optional<PacketType> lose_acks;
+
   // The first request of this type is answered with its Ack but not its data packet, dropped the same way; the drop
   // happens once and the second request is answered fully.
   std::optional<PacketType> drop_first_data;
@@ -186,8 +189,9 @@ public:
       queue(Packet{.type = PacketType::Nack, .payload = {}});
       return {};
     }
-    bool const drop_ack = drop_first_ack.has_value() && *drop_first_ack == packet.type;
-    if (drop_ack) {
+    bool const drop_first = drop_first_ack.has_value() && *drop_first_ack == packet.type;
+    bool const drop_ack = drop_first || lose_acks == packet.type;
+    if (drop_first) {
       drop_first_ack.reset();
     }
     auto const queue_ack = [&]() {

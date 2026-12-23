@@ -142,6 +142,15 @@ describe("SessionPool", () => {
     emit("device.values", { device: "d1", values: { run: false } });
     expect(session.continuous).toBe(false);
   });
+  it("reports a write the plugin rejected, on Run/Stop and on every other write through the session", async () => {
+    const { client, emit } = fakeClient();
+    client.request = (() => Promise.resolve({ results: [{ id: "run", outcome: "rejected", message: "no sweep in this mode" }] })) as typeof client.request;
+    const session = new SessionPool(client, "me").acquire("d1");
+    await expect(session.write("center", 1)).rejects.toThrow("no sweep in this mode");
+    emit("device.schema", { device: "d1", schema: { parameters: [{ id: "run", type: "boolean", access: "read_write", tag: "spectrum.continuous" }] } });
+    await session.setContinuous(false);
+    expect(session.takeError).toBe("no sweep in this mode");
+  });
   it("does not offer Run/Stop for a continuous parameter that is read-only", () => {
     const { client, emit } = fakeClient();
     const session = new SessionPool(client, "me").acquire("d1");

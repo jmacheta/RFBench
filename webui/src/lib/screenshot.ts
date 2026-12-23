@@ -17,15 +17,15 @@ export function shotMetrics(scale: number): { pad: number; headerHeight: number;
 
 /**
  * The composed screenshot's layout: its size in pixels and where each canvas lands. The canvases stand at the left
- * edge under the header's band, the text lines under them.
+ * edge under the header's band, a labelled one under a text line of its own, the text lines under them.
  *
- * @param sizes the canvases' on-screen sizes in pixels (their CSS size × the pixel ratio)
+ * @param sizes the canvases' on-screen sizes in pixels (their CSS size × the pixel ratio) and their labels, if any
  * @param scale the pixel ratio
  * @param textLines the number of text lines under the canvases
  *
  * @return the layout
  */
-export function composeLayout(sizes: { w: number; h: number }[], scale: number, textLines: number): { width: number; height: number; rects: { x: number; y: number; w: number; h: number }[] } {
+export function composeLayout(sizes: { w: number; h: number; label?: string }[], scale: number, textLines: number): { width: number; height: number; rects: { x: number; y: number; w: number; h: number }[] } {
   const { pad, headerHeight, lineHeight, gap } = shotMetrics(scale);
   // A tile without a canvas (before its first frame) still gets a usable picture: the header text needs room.
   let width = Math.round(320 * scale);
@@ -33,6 +33,9 @@ export function composeLayout(sizes: { w: number; h: number }[], scale: number, 
   const rects: { x: number; y: number; w: number; h: number }[] = [];
   let y = pad + headerHeight + gap;
   for (const size of sizes) {
+    const label = size.label === undefined || size.label === "" ? 0 : lineHeight;
+    y += label;
+    height += label;
     rects.push({ x: 0, y, w: size.w, h: size.h });
     y += size.h + gap;
     height += size.h + gap;
@@ -56,7 +59,12 @@ export async function tilePngBlob(tile: HTMLElement, header: { device: string; s
   const scale = window.devicePixelRatio || 1;
   // A canvas goes in at its on-screen size: a stretched one — the waterfall's fixed-row backing — keeps the
   // proportions the tile shows instead of its backing store's.
-  const sizes = canvases.map((canvas) => ({ w: Math.round(canvas.clientWidth * scale), h: Math.round(canvas.clientHeight * scale) }));
+  const sizes = canvases.map((canvas) => ({
+    w: Math.round(canvas.clientWidth * scale),
+    h: Math.round(canvas.clientHeight * scale),
+    // A waterfall of several channels names each canvas above it.
+    label: canvas.closest(".wf-block")?.querySelector(".wf-label")?.textContent?.trim() ?? "",
+  }));
   const lines = shotLines(tile);
   const layout = composeLayout(sizes, scale, lines.length);
   const { pad, headerHeight, lineHeight, gap } = shotMetrics(scale);
@@ -84,12 +92,15 @@ export async function tilePngBlob(tile: HTMLElement, header: { device: string; s
     context.font = `600 ${headerSize}px system-ui, sans-serif`;
   }
   context.fillText(heading, pad, pad);
-  let y = pad + headerHeight + gap;
-  for (let index = 0; index < canvases.length; ++index) {
-    context.drawImage(canvases[index], 0, y, sizes[index].w, sizes[index].h);
-    y += sizes[index].h + gap;
-  }
   context.font = `${Math.round(12 * scale)}px system-ui, sans-serif`;
+  for (let index = 0; index < canvases.length; ++index) {
+    const { x, y, w, h } = layout.rects[index];
+    if (sizes[index].label !== "") {
+      context.fillText(sizes[index].label, pad, y - lineHeight);
+    }
+    context.drawImage(canvases[index], x, y, w, h);
+  }
+  let y = layout.height - pad - lines.length * lineHeight;
   for (const line of lines) {
     context.fillText(line, pad, y);
     y += lineHeight;

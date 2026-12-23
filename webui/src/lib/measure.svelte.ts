@@ -60,6 +60,17 @@ export class MeasureState {
    */
   constructor(session: DeviceSession) {
     this.session = session;
+    session.onRevive(() => this.forget());
+  }
+
+  /** Forgets everything the server dropped when the device closed: the settings and the memory slots. */
+  private forget(): void {
+    for (const held of [this.streams, this.files, this.shown, this.hidden, this.hiddenLines, this.picked]) {
+      for (const stream of Object.keys(held)) {
+        delete held[stream];
+      }
+    }
+    this.error = null;
   }
 
   /**
@@ -208,6 +219,21 @@ export class MeasureState {
     }
   }
 
+  /** Imports a file of limit lines, ripple tables or transducer factors; the answer's list replaces the stored one. */
+  private async importList(method: string, stream: string, key: "limits" | "ripple" | "transducers", file: File): Promise<void> {
+    const base64 = await encodeFile(file);
+    let sent: number;
+    let answer: Partial<StreamSettings> | null;
+    // A change sent while the import was under way replaced the server's list without the file's entries: import again.
+    do {
+      sent = this.updates[stream] ?? 0;
+      answer = await this.ask<Partial<StreamSettings>>(method, { stream, file: { base64 } });
+    } while (answer !== null && (this.updates[stream] ?? 0) !== sent);
+    if (answer?.[key] !== undefined) {
+      this.streams[stream] = { ...(this.streams[stream] ?? emptySettings()), [key]: answer[key] };
+    }
+  }
+
   /**
    * The stored settings of a stream: the server's traces only — the device's traces are derived from the schema and
    * merged into every send.
@@ -334,12 +360,8 @@ export class MeasureState {
    *
    * @return the request's promise
    */
-  async importLimits(stream: string, file: File): Promise<void> {
-    const answer = await this.ask<{ limits?: LimitSetting[] }>("measure.limit.import", { stream, file: { base64: await encodeFile(file) } });
-    if (answer?.limits !== undefined) {
-      const held = this.streams[stream] ?? emptySettings();
-      this.streams[stream] = { ...held, limits: answer.limits };
-    }
+  importLimits(stream: string, file: File): Promise<void> {
+    return this.importList("measure.limit.import", stream, "limits", file);
   }
 
   /**
@@ -366,12 +388,8 @@ export class MeasureState {
    *
    * @return the request's promise
    */
-  async importTransducers(stream: string, file: File): Promise<void> {
-    const answer = await this.ask<{ transducers?: TransducerSetting[] }>("measure.transducer.import", { stream, file: { base64: await encodeFile(file) } });
-    if (answer?.transducers !== undefined) {
-      const held = this.streams[stream] ?? emptySettings();
-      this.streams[stream] = { ...held, transducers: answer.transducers };
-    }
+  importTransducers(stream: string, file: File): Promise<void> {
+    return this.importList("measure.transducer.import", stream, "transducers", file);
   }
 
   /**
@@ -398,12 +416,8 @@ export class MeasureState {
    *
    * @return the request's promise
    */
-  async importRipple(stream: string, file: File): Promise<void> {
-    const answer = await this.ask<{ ripple?: RippleTableSetting[] }>("measure.ripple.import", { stream, file: { base64: await encodeFile(file) } });
-    if (answer?.ripple !== undefined) {
-      const held = this.streams[stream] ?? emptySettings();
-      this.streams[stream] = { ...held, ripple: answer.ripple };
-    }
+  importRipple(stream: string, file: File): Promise<void> {
+    return this.importList("measure.ripple.import", stream, "ripple", file);
   }
 
   /**
@@ -437,7 +451,7 @@ export class MeasureState {
       return;
     }
     await this.store(stream, slot, trace);
-    if (!this.shownSlots(stream).includes(slot)) {
+    if (this.fileOf(stream, slot) !== undefined && !this.shownSlots(stream).includes(slot)) {
       this.toggleShow(stream, slot);
     }
   }

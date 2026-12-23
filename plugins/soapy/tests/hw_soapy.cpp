@@ -1611,8 +1611,8 @@ TEST_P(PlutoHardware, APlutoSdrZeroSpanFrameHasATimeAxis) {
 }
 
 TEST_P(PlutoHardware, APlutoSdrTraceFrameWithATwoMegahertzWindow) {
-  // The test checks the axis and that no DC spike sits in the window — the bin at the LO is outside it; what the
-  // antenna on RX1A picks up is not asserted.
+  // The test checks the axis and that no DC spike sits in the window — the bin at the LO is outside it; what
+  // reaches RX1A over the loopback is not asserted.
   written({{Id{"sweep.start"}, Value{99e6}}, {Id{"sweep.stop"}, Value{101e6}}});
   CountingSink sink;
   sink.stop_after_trace();
