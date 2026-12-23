@@ -190,9 +190,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   "Connection to the server lost. The screen shows the last received data." with a **Reconnect** button that reloads
   the page; there is no automatic reconnect. The screen keeps the last data, greyed and `inert`: no control, chip,
   tab or plot takes input, no window holds control, nothing shows as busy or running, open dialogs close and the
-  discovery stops. The tiles' CSV, Touchstone and PNG exports keep working. The page notices only a connection the
-  browser reports as closed: a network that goes silent (a pulled cable) leaves the last frame on screen with no banner,
-  because the page has no heartbeat and the server sends no WebSocket pings.
+  discovery stops. The tiles' CSV, Touchstone and PNG exports keep working. A network that goes silent (a pulled
+  cable) closes nothing: after 5 s without a message the page asks `devices.list`, and 15 s without any message later
+  the connection counts as lost.
 
 ## Layer 2
 

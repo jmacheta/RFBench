@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { decodeFrame, perf, perfDone, ProtocolClient, ProtocolError, type DecodedFrame, type ProtocolSocket } from "./protocol";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { decodeFrame, patience_ms, perf, perfDone, ProtocolClient, silence_ms, ProtocolError, type DecodedFrame, type ProtocolSocket } from "./protocol";
 
 /**
  * Builds one frame message exactly as the server lays it out: a little-endian uint32 header length, the header JSON,
@@ -292,6 +292,30 @@ describe("a connection that ends", () => {
     socket.drop();
     await expect(hello).rejects.toThrow("the connection closed");
     expect(seen).toEqual([]);
+  });
+
+  it("gives up a connection that went silent, after asking for a sign of life", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, socket } = await connectedClient();
+      let lost = 0;
+      client.on("connection.lost", () => ++lost);
+      vi.advanceTimersByTime(silence_ms + 1000);
+      expect(JSON.parse(socket.sent.at(-1) ?? "")).toMatchObject({ id: 2, method: "devices.list" });
+      socket.answer(2, { devices: [] });
+      // An answer starts over; any message counts.
+      vi.advanceTimersByTime(patience_ms - 1000);
+      socket.emit("device.busy", {});
+      vi.advanceTimersByTime(patience_ms);
+      expect(lost).toBe(0);
+      vi.advanceTimersByTime(silence_ms + 2000);
+      expect(lost).toBe(1);
+      await expect(client.request("devices.list")).rejects.toThrow("not connected");
+      vi.advanceTimersByTime(60_000);
+      expect(lost).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

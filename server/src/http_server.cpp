@@ -223,14 +223,17 @@ void HttpServer::Impl::send_messages(WsClient &client) {
 }
 
 device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string const &bind, std::uint16_t port,
-                                             std::filesystem::path const &webui) {
+                                             std::filesystem::path const &webui, std::chrono::milliseconds ping) {
   std::string const listening = bind + ":" + std::to_string(port);
   std::string const root = webui.string();
+  std::string const ping_ms = std::to_string(ping.count());
   // tcp_nodelay: without it a small request or answer waits up to the peer's delayed ACK (~40 ms measured), which
   // would put every command behind frames on the wire.
+  // The pings find a client whose network went silent; without them it would hold control for hours.
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays): mg_start takes a null-terminated C array
   const char *options[] = {"listening_ports", listening.c_str(), "num_threads", "8", "document_root",
-                           root.c_str(),      "enable_directory_listing", "no", "tcp_nodelay", "1", nullptr};
+                           root.c_str(),      "enable_directory_listing", "no", "tcp_nodelay", "1",
+                           "websocket_timeout_ms", ping_ms.c_str(), "enable_websocket_ping_pong", "yes", nullptr};
   mg_context *ctx = mg_start(nullptr, nullptr, options);
   if (ctx == nullptr) {
     return std::unexpected(

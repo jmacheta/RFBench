@@ -5,6 +5,7 @@
 // at the class's limit, the server answers far inside it.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -54,6 +55,21 @@ public:
   }
 
   [[nodiscard]] bool connected() const { return conn != nullptr; }
+
+  // Whether the client answers the server's pings; without it, it looks like one whose network went silent.
+  std::atomic_bool answers_pings{true};
+
+  /**
+   * Waits for the server to end the connection.
+   *
+   * @param patience how long to wait
+   *
+   * @return true when it did
+   */
+  bool wait_closed(std::chrono::milliseconds patience) {
+    std::unique_lock lock{mutex};
+    return cv.wait_for(lock, patience, [this] { return closed; });
+  }
 
   /**
    * Sends one text message to the server.
@@ -140,9 +156,12 @@ public:
   }
 
 private:
-  static int on_data(struct mg_connection *, int bits, char *data, size_t data_len, void *user) {
+  static int on_data(struct mg_connection *from, int bits, char *data, size_t data_len, void *user) {
     auto *self = static_cast<WsClient *>(user);
     std::string const payload(data, data_len);
+    if ((bits & 0xF) == MG_WEBSOCKET_OPCODE_PING && self->answers_pings) {
+      mg_websocket_client_write(from, MG_WEBSOCKET_OPCODE_PONG, data, data_len);
+    }
     {
       std::lock_guard lock{self->mutex};
       if ((bits & 0xF) == MG_WEBSOCKET_OPCODE_BINARY) {
