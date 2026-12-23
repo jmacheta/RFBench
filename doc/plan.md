@@ -93,10 +93,6 @@ The `IFSTREAM_*` API (a rare use); no step yet.
 Cable and antenna measurement / distance to fault (`CALC:DTF:*`, `CALC:TRAC:CABL:*`, `INP:ANT:*`), the interference
 analyzer (K15/K16: C/N, C/I, maps, geographic data), scan lists (list mode, SEM).
 
-### Final — formatting and lint
-
-clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint job. It runs after every other step.
-
 ## Open gaps
 
 - The `rsa` plugin in its plugin host is unverified on the instrument, also that a close with the tracking generator on leaves

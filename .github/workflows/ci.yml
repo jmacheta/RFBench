@@ -11,6 +11,70 @@ permissions:
   contents: read
 
 jobs:
+  format:
+    name: 🧹 Formatting and spelling
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      # The versions are fixed: another one formats differently.
+      - name: 🔧 Install clang-format and cmake-format
+        run: pipx install clang-format==21.1.8 && pipx install "cmakelang[YAML]==0.6.13"
+
+      - name: 🧹 clang-format
+        run: git ls-files '*.cpp' '*.hpp' | xargs clang-format --dry-run -Werror
+
+      - name: 🧹 cmake-format
+        if: always()
+        run: git ls-files '*CMakeLists.txt' '*.cmake' | grep -v CPM.cmake | xargs cmake-format -c .cmake-format --check
+
+      - name: 🧹 cspell
+        if: always()
+        run: npx --yes cspell@10.7.0 lint --config .cspell.yml --no-progress "**"
+
+  clang-tidy:
+    name: 🧹 clang-tidy (${{ matrix.part }} of 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      # SoapySDR: with it the soapy plugin is configured, and so checked, too.
+      - name: 🔧 Install clang-tidy, Ninja, libusb-1.0 and SoapySDR
+        run: |
+          sudo install -m 644 /dev/stdin /etc/apt/trusted.gpg.d/llvm.asc < <(curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key)
+          echo "deb https://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-21 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update && sudo apt-get install -y clang-tidy-21 ninja-build libusb-1.0-0-dev libsoapysdr-dev
+
+      - name: 🔧 Install the newest GCC
+        uses: jmacheta/setup-gcc-toolchain@v2
+        with:
+          toolchain: x86_64-gcc
+
+      - name: 🔨 Configure
+        run: cmake --preset native-linux
+
+      # One entry per file (the Debug one), and this part's share of the files.
+      - name: 🧹 clang-tidy
+        run: |
+          mkdir build/tidy
+          jq 'map(select((.output | contains("Debug")) and (.file | test("/\\.cpm-cache/|/build/") | not))) | unique_by(.file)' \
+            build/native-linux/compile_commands.json > build/tidy/compile_commands.json
+          jq -r '.[].file' build/tidy/compile_commands.json | awk 'NR % 4 == ${{ matrix.part }} % 4' |
+            xargs -P "$(nproc)" -n 1 clang-tidy-21 -p build/tidy --quiet --warnings-as-errors='*' \
+              --extra-arg-before=--gcc-install-dir="$(dirname "$(g++ -print-libgcc-file-name)")"
+
   linux:
     name: 🔨 Linux tests (${{ matrix.preset }})
     runs-on: ubuntu-latest

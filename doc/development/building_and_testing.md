@@ -17,6 +17,8 @@ a package one project uses is declared in that project's `CMakeLists.txt`, one s
 | unit tests | `ctest --preset native-linux -LE "hardware|hw_long" -j8` |
 | one component's tests | `ctest --preset native-linux -R <TestSuite>` |
 | sanitizers | `cmake --workflow --preset native-linux-asan`, `cmake --workflow --preset native-linux-tsan` |
+| formatting | `git ls-files '*.cpp' '*.hpp' \| xargs clang-format -i`; `git ls-files '*CMakeLists.txt' '*.cmake' \| grep -v CPM.cmake \| xargs cmake-format -c .cmake-format -i` |
+| spelling | `npx cspell@10.7.0 lint --config .cspell.yml --no-progress "**"` |
 | clang-tidy, one project | `run-clang-tidy -p build/native-linux '<source-dir regex>'`, e.g. `run-clang-tidy -p build/native-linux 'plugins/sim'` (no warnings are allowed: [conventions](conventions.md#style-checks)) |
 | hardware tests | see [hardware bench](hardware_bench.md) |
 | cppcheck (optional) | `cmake --build --preset native-linux-debug --target static_analysis`; the target exists when cppcheck is installed (`cmake/static_analysis.cmake`) |

@@ -56,8 +56,10 @@
 - Test code relaxes only the checks that fight it, in the project's own `tests/.clang-tidy` (`InheritParentConfig: true`),
   each disabled check named with a one-line reason in that file's header; the sim plugin's file is the pattern the other
   projects copy.
-- clang-format, cmake-format and cspell run once, at the end of the project. The work before them keeps code readable
-  and consistent with the surrounding code.
+- clang-format (21), cmake-format and cspell pass over the whole tree; the CI's lint jobs check them and clang-tidy. The
+  commands: [building and testing](building_and_testing.md). A new word goes into `.cspell.yml`.
+- A `NOLINT` whose reason makes its line longer than 150 columns goes on the line above as `NOLINTNEXTLINE`: clang-format
+  would move it away from the code it stands for.
 
 ## Commits
 
