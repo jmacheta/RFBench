@@ -321,6 +321,26 @@ TEST_F(CalibrationTest, ACalibratedFrameEqualsTheDeviceUnderTest) {
   EXPECT_EQ(provenance(*cleared, "calibration.active"), "None");
 }
 
+TEST_F(CalibrationTest, ARefreshTellsTheOtherWatchersNothingNewAboutTheCalibration) {
+  bench();
+  ASSERT_TRUE(operate("calibration.run", request()).contains("result"));
+  ClientId const other = hello();
+  call("device.watch", {{"device", vna}}, other);
+  // Its own cached read is answered behind everything queued so far; frames keep coming, so there is no quiet to wait for.
+  call("device.read", {{"device", vna}}, other);
+  values(vna); // the controller's refresh
+  std::vector<std::string> told;
+  auto const end = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+  while (std::chrono::steady_clock::now() < end) {
+    if (auto const message = next(other, std::chrono::milliseconds(50));
+        message && message->value("event", std::string{}) == "device.values" &&
+        (*message)["params"]["values"].contains("calibration.active")) {
+      told.push_back((*message)["params"]["values"]["calibration.active"].get<std::string>());
+    }
+  }
+  EXPECT_TRUE(told.empty()) << told.front();
+}
+
 TEST_F(CalibrationTest, OnePortCalibratesThatPortAlone) {
   bench();
   json const done = operate("calibration.run", request({{"ports", {{"2", "unused"}}}}));

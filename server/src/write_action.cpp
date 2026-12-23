@@ -107,15 +107,16 @@ void DeviceManager::Impl::do_read(std::weak_ptr<Client> const &who, nlohmann::js
             nlohmann::json differing = nlohmann::json::object();
             {
               std::scoped_lock const lock{mutex};
+              // Compared with the cache as it was, after labelling: the plugin's raw calibration.active is no news.
+              device::Values const before = entry->cache.values;
+              merge_values(entry->cache, *result, entry->cache.settings_sequence);
+              label_calibration(*entry, *result);
               for (auto const &[vid, value] : *result) {
-                auto const held = std::find_if(entry->cache.values.begin(), entry->cache.values.end(),
-                                               [&](auto const &item) { return item.first == vid; });
-                if (held == entry->cache.values.end() || device::to_json(held->second) != device::to_json(value)) {
+                auto const held = std::find_if(before.begin(), before.end(), [&](auto const &item) { return item.first == vid; });
+                if (held == before.end() || device::to_json(held->second) != device::to_json(value)) {
                   differing[vid] = device::to_json(value);
                 }
               }
-              merge_values(entry->cache, *result, entry->cache.settings_sequence);
-              label_calibration(*entry, *result);
               if (!differing.empty()) {
                 push_to_watchers(*entry, event("device.values",
                                                {{"device", entry->id}, {"values", std::move(differing)},
