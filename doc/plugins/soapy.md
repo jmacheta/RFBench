@@ -130,6 +130,9 @@ the LMS7002M are below 30 Hz) stops the switch-on, or switches a running output 
   driver then sets the filter from the sample rate.
 - On a USB 2.0 link the two directions together do not hold 10 MS/s (about 5.5 MS/s each); `generator.underruns` counts
   and the receiver's frames carry `gap`.
+  A dock can bring the LimeSDR back on USB 2.0 after a reconnect; `ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap`,
+  `ALimeSdrTraceFrameShowsTheTestToneAtItsFrequency`, `ALimeSdrTracesAWindowWiderThanOneCapture` and
+  `ALimeSdrMimoDeliversBothChannels` then fail (seen 2026-12-23): `lsusb -t` must show it at 5000M.
 
 The unit tests (`ASoapyMakesNoTransmitCall` for the lime fake, `ASoapyPlutoMakesNoTransmitCall` for the plutosdr fake,
 §6e) assert that with the output never switched on the fake saw no transmit call (on the plutosdr, only the switch-off at
