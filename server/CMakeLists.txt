@@ -99,7 +99,7 @@ if (RFBENCH_TESTS)
 # unless RFBENCH_RF_SETUP names fsh_input_10db and RFBENCH_FSH_HOST is set). All plugin modules share the output
 # directory, so the manager loads every one of them.
   add_executable(rfbench_hw_measure tests/hw_measure.cpp)
-  target_link_libraries(rfbench_hw_measure PRIVATE rfbench_server rfbench_test_support GTest::gtest_main)
+  target_link_libraries(rfbench_hw_measure PRIVATE rfbench_server rfbench_measure rfbench_test_support GTest::gtest_main)
   target_compile_definitions(rfbench_hw_measure PRIVATE RFBENCH_HW_MEASURE_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_librevna>")
   add_dependencies(rfbench_hw_measure rfbench_plugin_librevna rfbench_plugin_fsh rfbench_plugin_librecal)
   gtest_discover_tests(rfbench_hw_measure PROPERTIES LABELS hardware_rf TIMEOUT 300)
