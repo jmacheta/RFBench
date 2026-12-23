@@ -113,7 +113,7 @@ clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint jo
 
 - The `rsa` plugin in its plugin host is unverified on the instrument, also that a close with the tracking generator on leaves
   its output off.
-- The Windows build is tested under Wine only. On a Windows machine with instruments: the serial port and the USB lists
+- The Windows build is tested in CI and under Wine, without instruments. On a Windows machine with instruments: the serial port and the USB lists
   (COM names, VID, PID, serial number and product from SetupAPI), the LibreVNA through WinUSB, the RSA with `RSA_API.dll`,
   and the console control events.
 - The FSH rejects an out-of-range number (no recording of its answers to clamped commands); the other plugins coerce to
