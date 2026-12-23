@@ -281,10 +281,10 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
   // frequency_axis carries them as the device's list.
   if(partial) {
     // The frequencies of the points still to come are the window's: the device interpolates them linearly.
-    frame.x = Axis{.points = Grid{.start = std::round(cycle.settings.start_hz),
-                                  .stop = std::round(cycle.settings.stop_hz),
-                                  .count = static_cast<std::uint32_t>(size)},
-                   .unit = "Hz"};
+    frame.x = Axis{
+        .points =
+            Grid{.start = std::round(cycle.settings.start_hz), .stop = std::round(cycle.settings.stop_hz), .count = static_cast<std::uint32_t>(size)},
+        .unit = "Hz"};
   } else if(cycle.zero_span) {
     frame.x = time_axis(times);
   } else if(cycle.settings.power_sweep) {

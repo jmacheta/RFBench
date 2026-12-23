@@ -790,3 +790,112 @@ TEST(Codec, AnErrorEncodesItsCodeName) {
   EXPECT_FALSE(without_target.contains("target"));
   EXPECT_EQ(to_json(Error{.code = Code::disconnected, .message = "gone", .id = ""})["code"], "disconnected");
 }
+
+namespace {
+
+// Seconds since 1970 are those of `date -u`; the dates sit on the edges of the calendar arithmetic.
+struct FrameTime {
+  std::string_view text;
+  std::int64_t seconds;
+  std::int64_t micros;
+};
+
+class CodecTime : public ::testing::TestWithParam<FrameTime> {};
+
+} // namespace
+
+TEST_P(CodecTime, AFrameTimeIsWrittenAndReadAsItsUtcInstant) {
+  auto const &[text, seconds, micros] = GetParam();
+  auto const instant = std::chrono::system_clock::time_point{std::chrono::seconds{seconds} + std::chrono::microseconds{micros}};
+  EXPECT_EQ(format_iso_utc(instant), text);
+  auto const parsed = parse_iso_utc(text);
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+  EXPECT_EQ(parsed.value(), instant);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Calendar, CodecTime,
+    ::testing::Values(FrameTime{"1970-01-01T00:00:00.000000Z", 0, 0}, FrameTime{"1969-12-31T23:59:59.999999Z", -1, 999999},
+                      FrameTime{"1900-03-01T00:00:00.000000Z", -2203891200, 0}, FrameTime{"1999-12-31T23:59:59.000001Z", 946684799, 1},
+                      FrameTime{"2000-02-29T00:00:00.000000Z", 951782400, 0}, FrameTime{"2000-03-01T00:00:00.000000Z", 951868800, 0},
+                      FrameTime{"2024-12-31T23:59:59.500000Z", 1735689599, 500000}, FrameTime{"2025-01-31T12:00:00.000000Z", 1738324800, 0},
+                      FrameTime{"2100-03-01T00:00:00.000000Z", 4107542400, 0},
+                      // The ends of a nanosecond clock: 2^63 ns on either side of 1970.
+                      FrameTime{"1677-09-21T00:12:44.000000Z", -9223372036, 0}, FrameTime{"2262-04-11T23:47:16.854775Z", 9223372036, 854775}));
+
+TEST(Codec, AShortOrMissingFractionOfAFrameTimeReadsAsMicroseconds) {
+  auto const instant = [](std::int64_t micros) { return std::chrono::system_clock::time_point{std::chrono::microseconds{micros}}; };
+  for(auto const &[text, micros] : std::vector<std::pair<std::string_view, std::int64_t>>{
+          {"1970-01-01T00:00:01Z", 1000000}, {"1970-01-01T00:00:01.5Z", 1500000}, {"1970-01-01T00:00:01.000025Z", 1000025}}) {
+    auto const parsed = parse_iso_utc(text);
+    ASSERT_TRUE(parsed.has_value()) << text << ": " << parsed.error().message;
+    EXPECT_EQ(parsed.value(), instant(micros)) << text;
+  }
+}
+
+TEST(Codec, AFrameTimeThatIsNoUtcInstantIsRefused) {
+  for(std::string_view const text :
+      {"2026-00-10T10:00:00Z", "2026-13-10T10:00:00Z", "2026-12-00T10:00:00Z", "2026-12-32T10:00:00Z", "2026-12-10T24:00:00Z", "2026-12-10T10:60:00Z",
+       "2026-12-10T10:00:60Z", "2026-12-10T10:00:00", "2026-12-10T10:00Z", "2026-12-10 10:00:00Z", "2026-12-10T10:00:00.1234567Z",
+       "2026-12-10T10:00:00.12x4Z", "2026-12-10T10:00:00+01Z",
+       // One step past either end of a nanosecond clock.
+       "1677-09-21T00:12:43.000000Z", "2262-04-11T23:47:16.854776Z", "2262-04-11T23:47:17.000000Z"}) {
+    auto const parsed = parse_iso_utc(text);
+    ASSERT_FALSE(parsed.has_value()) << text;
+    EXPECT_EQ(parsed.error().code, Code::invalid_argument) << text;
+  }
+}
+
+TEST(Codec, AnIntegerIsReadUpToTheLargestOfInt64) {
+  auto const largest = value_from_json(json::parse("9223372036854775807"), Type::integer);
+  ASSERT_TRUE(largest.has_value()) << largest.error().message;
+  EXPECT_EQ(std::get<std::int64_t>(largest.value()), std::numeric_limits<std::int64_t>::max());
+  auto const above = value_from_json(json::parse("9223372036854775808"), Type::integer);
+  ASSERT_FALSE(above.has_value());
+  EXPECT_EQ(above.error().code, Code::invalid_argument);
+}
+
+TEST(Codec, AHeaderThatEndsTheMessageAndAnEmptyAxisAreRead) {
+  auto header = json::parse(R"({
+    "device": "d1", "stream": "s", "sequence": 1, "settings_sequence": 1,
+    "time_start": "1970-01-01T00:00:00.000000Z", "time": "1970-01-01T00:00:00.000000Z",
+    "device_sweep_count": null, "y": null, "x": {"start": 0.0, "stop": 1.0, "count": 4294967295, "unit": "Hz"},
+    "channels": [], "provenance": {}, "info": {}, "gap": false, "uncalibrated": false, "overload": false
+  })");
+  // A header whose length is a multiple of four takes no pad: the message ends with its last byte.
+  while(header.dump().size() % 4 != 0) {
+    header["stream"] = header["stream"].get<std::string>() + "s";
+  }
+  auto const widest = decode_frame(header_message(header));
+  ASSERT_TRUE(widest.has_value()) << widest.error().message;
+  EXPECT_EQ(std::get<Grid>(widest->second.x.points).count, std::numeric_limits<std::uint32_t>::max());
+
+  header["x"]["count"] = 0;
+  header["channels"] = {{{"id", "c"}, {"unit", ""}, {"complex", false}}};
+  auto const empty = decode_frame(header_message(header));
+  ASSERT_TRUE(empty.has_value()) << empty.error().message;
+  EXPECT_TRUE(std::get<std::vector<float>>(empty->second.channels.at(0).data).empty());
+}
+
+TEST(Codec, ATextNestedDeeperThanAnyMessageIsDetectedBeforeItIsParsed) {
+  auto const nested = [](std::size_t depth, std::string const &inside) { return std::string(depth, '[') + inside + std::string(depth, ']'); };
+  EXPECT_FALSE(nested_too_deep(nested(32, "")));
+  EXPECT_TRUE(nested_too_deep(nested(33, "")));
+  EXPECT_TRUE(nested_too_deep(std::string(100000, '{')));
+  std::string objects;
+  for(int i = 0; i < 33; ++i) {
+    objects += R"({"a":1,"b":)";
+  }
+  EXPECT_TRUE(nested_too_deep(objects));
+  // Depth counts, not the number of brackets: siblings close before the next one opens.
+  std::string siblings = "[";
+  for(int i = 0; i < 100; ++i) {
+    siblings += R"({"a":[1]},)";
+  }
+  EXPECT_FALSE(nested_too_deep(siblings + "0]"));
+  // Brackets inside a string nest nothing, also after an escaped quote; a string that ends in a backslash does end.
+  std::string const brackets(40, '[');
+  EXPECT_FALSE(nested_too_deep('"' + brackets + '"'));
+  EXPECT_FALSE(nested_too_deep(R"("a\")" + brackets + '"'));
+  EXPECT_TRUE(nested_too_deep(R"(["a\\",)" + brackets));
+}

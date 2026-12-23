@@ -294,7 +294,7 @@ private:
   device::Schema current_schema;
   bool continuous = true;
   bool armed = false;
-  bool sweeping = false; // true from a settings packet until SetIdle
+  bool sweeping = false;           // true from a settings packet until SetIdle
   bool told_sweeping = false;      // `sweeping` as the owner last got it, by a write's report or a changed event
   bool schema_unannounced = false; // a failed write left a schema no write report carried
   bool pll_unlocked = false;
@@ -312,7 +312,7 @@ private:
   std::optional<device::Table> calibration_receiver; // calibration.receiver, monostate until a read fetches it
   std::uint64_t settings_sequence = 1;
   std::optional<Cycle> pending;
-  std::vector<float> trace_hold; // the analyzer's held linear levels, reset by a shapes_data write
+  std::vector<float> trace_hold;                                 // the analyzer's held linear levels, reset by a shapes_data write
   std::vector<std::vector<std::complex<float>>> sparameter_hold; // [channel][point], reset like trace_hold
 };
 

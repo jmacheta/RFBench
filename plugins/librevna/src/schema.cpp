@@ -189,8 +189,7 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     dwell.ranges = {Range{.min = 0, .max = static_cast<double>(info.max_dwell_time_us) / 1e6, .step = 0}};
     add(dwell);
   } else if(target == Mode::sa) {
-    Parameter rbw =
-        described(param("rbw", "RBW", Type::real, "Hz", "spectrum.rbw", true), "Resolution bandwidth; the device rounds it.");
+    Parameter rbw = described(param("rbw", "RBW", Type::real, "Hz", "spectrum.rbw", true), "Resolution bandwidth; the device rounds it.");
     rbw.ranges = {Range{.min = static_cast<double>(info.min_rbw_hz), .max = static_cast<double>(info.max_rbw_hz), .step = 0}};
     rbw.log_scale = true;
     add(rbw);

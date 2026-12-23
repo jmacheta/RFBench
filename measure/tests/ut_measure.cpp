@@ -2053,6 +2053,9 @@ TEST(Measure, ABurstWithLinearRampsGivesItsRiseAndFallTime) {
   EXPECT_NEAR(measurement.fall_time.value(), 6.38845, 1e-4);
   ASSERT_EQ(measurement.rise_points.size(), 2U); // the 10 % and 90 % points of the rise
   ASSERT_EQ(measurement.fall_points.size(), 2U);
+  // The ramp points between the 10 % and 90 % crossings are no off level: only the flat regions are.
+  ASSERT_TRUE(measurement.off_level.has_value());
+  EXPECT_NEAR(measurement.off_level.value(), -60.0, 1e-6);
 }
 
 TEST(Measure, ASingleBurstAnswersNeedsTwoBurstsForPeriodAndDutyCycle) {
@@ -4407,3 +4410,664 @@ TEST(Transducers, AMeasurementIsRefusedOnlyForAGapItReads) {
   EXPECT_EQ(toi.warnings.at(1), "the trace has no value at the tone at 2000");
 }
 } // namespace
+
+// Every documented count and range is inclusive: the settings at the limit are accepted.
+TEST(Measure, SettingsAtTheDocumentedLimitsAreAccepted) {
+  using rfbench::measure::MeasurementSpec;
+  std::vector<device::Id> const channels{"s21"};
+  auto const refusal = [&channels](Settings const &settings) { return rfbench::measure::check(settings, channels).value_or(""); };
+  for(auto const &spec : {
+          MeasurementSpec{.id = "aclr", .adjacent = std::vector<rfbench::measure::AclrBandSpec>(4, {.offset = 1, .bandwidth = 1})},
+          MeasurementSpec{.id = "obw", .percent = 0},
+          MeasurementSpec{.id = "obw", .percent = 100},
+          MeasurementSpec{.id = "cnr", .stop = 10, .noise_offset = 7, .noise_bandwidth = 4},  // the noise band starts where the carrier ends
+          MeasurementSpec{.id = "cnr", .stop = 10, .noise_offset = -7, .noise_bandwidth = 4}, // and ends where it starts
+          MeasurementSpec{.id = "harmonics", .count = 2},
+          MeasurementSpec{.id = "peak_table", .peaks = 1},
+          MeasurementSpec{.id = "burst", .db = 0},
+      }) {
+    Settings settings;
+    settings.measurement = spec;
+    EXPECT_EQ(refusal(settings), "") << spec.id;
+  }
+
+  Settings settings;
+  settings.smoothing = 100;
+  settings.excursion = 0;
+  settings.traces[0].count = 2;
+  settings.traces[1].count = 10000;
+  settings.traces[0].math = "T6";
+  settings.markers = {marker("m", MarkerKind::peak)};
+  settings.markers[0].trace_no = 6;
+  for(int i = 0; i < 8; ++i) {
+    std::string const name = std::to_string(i);
+    std::vector<rfbench::measure::LimitPoint> points(256);
+    for(auto [at_x, point] : std::views::enumerate(points)) {
+      point.x = static_cast<double>(at_x);
+    }
+    settings.limits.push_back(limit_line("L" + name, std::move(points)));
+    settings.limits.back().trace_no = 6;
+    settings.ripple.push_back({.id = "R" + name,
+                               .name = "",
+                               .trace_no = 6,
+                               .format = rfbench::measure::SFormat::logmag,
+                               .bands = std::vector<rfbench::measure::RippleBandSpec>(64, {.f1 = 1, .f2 = 2, .max = 0})});
+    std::vector<rfbench::measure::TransducerPoint> factor_points;
+    for(int f = 1; f <= 1024; ++f) {
+      factor_points.push_back({.f = static_cast<double>(f), .db = 0});
+    }
+    settings.transducers.push_back(factor("T" + name, TransducerKind::loss, std::move(factor_points)));
+    rfbench::measure::FixtureSpec fixture;
+    fixture.name = "F" + name;
+    fixture.port = 2;
+    fixture.vna_side = 2;
+    for(int f = 0; f < 2001; ++f) { // a file may start at 0 Hz
+      fixture.points.push_back({.f = static_cast<double>(f)});
+    }
+    settings.fixtures.push_back(std::move(fixture));
+  }
+  settings.limits[0].points[1].x = settings.limits[0].points[0].x; // a vertical step
+  // One antenna factor may be enabled beside a disabled one.
+  settings.transducers[0].kind = TransducerKind::antenna;
+  settings.transducers[1].kind = TransducerKind::antenna;
+  settings.transducers[1].enabled = false;
+  for(std::uint32_t const points : {2U, 10001U}) {
+    settings.time_domain = rfbench::measure::TimeDomainSpec{.mode = "bandpass", .kaiser_beta = 0, .points = points, .velocity_factor = 1};
+    EXPECT_EQ(refusal(settings), "") << points;
+  }
+}
+
+namespace {
+
+// The burst measurement of a zero-span frame with one point per second.
+rfbench::measure::MeasurementResult burst_of(std::vector<float> const &levels, rfbench::measure::MeasurementSpec const &spec = {.id = "burst"}) {
+  Processor processor{measured_settings(spec)};
+  auto const result = processor.process(zero_span(levels, static_cast<double>(levels.size() - 1)), schema(), 1);
+  return result.value().measurement.value();
+}
+
+// `count` points at `level` dBm appended to the levels.
+void then(std::vector<float> &levels, int count, float level) { levels.insert(levels.end(), static_cast<std::size_t>(count), level); }
+
+} // namespace
+
+TEST(Measure, ABurstOneOffPointFromEitherEdgeReadsItsEdges) {
+  // A step between two points, linear in power: 10 % to 90 % of it is 0.8 of the point distance.
+  std::vector<float> levels{-60.0F};
+  then(levels, 10, -20.0F);
+  then(levels, 1, -60.0F);
+  auto const burst = burst_of(levels);
+  EXPECT_NEAR(burst.rise_time.value(), 0.8, 1e-6);
+  EXPECT_NEAR(burst.fall_time.value(), 0.8, 1e-6);
+  EXPECT_NEAR(burst.rise_points.at(0).x, 0.1, 1e-6);
+  EXPECT_NEAR(burst.fall_points.at(1).x, 10.9, 1e-6);
+}
+
+TEST(Measure, ADipOnABurstsTopBeforeItsEndIsNotTheFall) {
+  std::vector<float> levels{-60.0F};
+  then(levels, 8, -20.0F);
+  then(levels, 1, -22.0F); // below the 90 % point, at or above the threshold of -23 dBm
+  then(levels, 1, -20.0F);
+  then(levels, 5, -60.0F);
+  auto const burst = burst_of(levels);
+  ASSERT_EQ(burst.on_periods.size(), 1U);
+  EXPECT_GT(burst.fall_points.at(0).x, burst.on_periods[0].end);
+  EXPECT_LT(burst.fall_time.value(), 1.0);
+}
+
+TEST(Measure, AnEdgeThatNeverReachesItsTenPercentPointIsNotInsideTheWindow) {
+  // -26 dBm is off (the threshold is -23 dBm) but above 10 % of the step from the mean off level.
+  std::vector<float> slow_rise;
+  then(slow_rise, 3, -26.0F);
+  then(slow_rise, 10, -20.0F);
+  then(slow_rise, 50, -60.0F);
+  auto const rise = burst_of(slow_rise);
+  EXPECT_FALSE(rise.rise_time.has_value());
+  EXPECT_TRUE(rise.fall_time.has_value());
+  EXPECT_EQ(rise.warnings.at(0), "the first burst's rise is not inside the window");
+
+  std::vector<float> const slow_fall(slow_rise.rbegin(), slow_rise.rend());
+  auto const fall = burst_of(slow_fall);
+  EXPECT_TRUE(fall.rise_time.has_value());
+  EXPECT_FALSE(fall.fall_time.has_value());
+  EXPECT_EQ(fall.warnings.at(0), "the first burst's fall is not inside the window");
+}
+
+TEST(Measure, APointAtTheAbsoluteThresholdIsOn) {
+  std::vector<float> levels(5, -60.0F);
+  then(levels, 10, -20.0F);
+  then(levels, 5, -60.0F);
+  auto const burst = burst_of(levels, {.id = "burst", .threshold = -20.0});
+  ASSERT_EQ(burst.on_periods.size(), 1U);
+  EXPECT_EQ(burst.on_periods[0].start, 5.0);
+  EXPECT_EQ(burst.on_periods[0].end, 14.0);
+  EXPECT_NEAR(burst.width.value(), 9.0, 1e-6); // the threshold crosses at the first and the last on-point
+}
+
+TEST(Measure, ABurstMustStandItsDbAboveTheOffLevel) {
+  std::vector<float> levels(10, -31.5F);
+  then(levels, 10, -29.5F);
+  then(levels, 10, -31.5F);
+  auto const weak = burst_of(levels, {.id = "burst", .db = 3, .threshold = -30.0});
+  EXPECT_FALSE(weak.value.has_value());
+  EXPECT_EQ(weak.warnings, std::vector<std::string>{"no burst above the threshold"});
+  auto const enough = burst_of(levels, {.id = "burst", .db = 1.5, .threshold = -30.0});
+  EXPECT_NEAR(enough.value.value(), -29.5, 1e-6);
+}
+
+TEST(Measure, TheAMFrequencyInterpolatesCrossingsThatFallBetweenThePoints) {
+  // A triangle envelope of 1 ± 0.2 V whose period is 40.25 points, with two rising crossings of the mid level: each
+  // sits elsewhere between its two points, and on a straight edge the interpolation is exact.
+  constexpr double period = 40.25;
+  std::vector<float> levels;
+  for(int k = 0; k <= 75; ++k) {
+    double const turn = std::fmod((k / period) + 0.5, 1.0);
+    double const voltage = 0.8 + (0.8 * (turn < 0.5 ? turn : 1.0 - turn));
+    levels.push_back(static_cast<float>(20.0 * std::log10(voltage)));
+  }
+  auto const out = burst_of(levels, {.id = "am"});
+  EXPECT_NEAR(out.frequency.value(), 1.0 / period, 1e-6 / period);
+  EXPECT_NEAR(out.vmax.value(), 20.0 * std::log10(1.2), 0.1);
+  EXPECT_NEAR(out.vmin.value(), 20.0 * std::log10(0.8), 0.1);
+  EXPECT_NEAR(out.value.value(), 20.0, 0.5);
+}
+
+namespace {
+
+// The time domain's transform, window and gate against their direct Fourier sums: eight points 10 MHz apart, padded to
+// 64 bins, so a time grid on whole bins reads the sums themselves.
+constexpr std::size_t bins = 64;
+constexpr double bin_step = 1e7; // Hz
+constexpr std::array<double, 8> sweep{0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2};
+constexpr double sweep_dc = 1.0; // the low-pass DC point: the first two samples extrapolated
+
+double seconds_of(double bin) { return bin / (bins * bin_step); }
+
+std::shared_ptr<Frame const> sweep_frame() {
+  std::vector<std::complex<float>> values;
+  values.reserve(sweep.size());
+  for(double const value : sweep) {
+    values.emplace_back(static_cast<float>(value), 0.0F);
+  }
+  return harmonic_frame(values, bin_step);
+}
+
+// The symmetric window at x in 0…1.
+double window_at(std::string const &name, double place) {
+  double const turn = std::cos(2.0 * std::numbers::pi * place);
+  if(name == "hann") {
+    return 0.5 - (0.5 * turn);
+  }
+  if(name == "hamming") {
+    return 0.54 - (0.46 * turn);
+  }
+  double const offset = (2.0 * place) - 1.0;
+  return name == "kaiser" ? std::cyl_bessel_i(0.0, 6.0 * std::sqrt(std::max(0.0, 1.0 - (offset * offset)))) / std::cyl_bessel_i(0.0, 6.0) : 1.0;
+}
+
+// The spectrum on the 64 bins: the band-pass's measured points, or the low-pass's DC point, harmonics and mirrors.
+std::array<double, bins> spectrum_of(bool lowpass) {
+  std::array<double, bins> out{};
+  for(std::size_t k = 0; k < sweep.size(); ++k) {
+    if(lowpass) {
+      out.at(k + 1) = out.at(bins - k - 1) = sweep.at(k);
+    } else {
+      out.at(k) = sweep.at(k);
+    }
+  }
+  out[0] = lowpass ? sweep_dc : out[0];
+  return out;
+}
+
+std::complex<double> rotor(int turns) { return std::polar(1.0, 2.0 * std::numbers::pi * turns / static_cast<double>(bins)); }
+
+class TimeWindow : public ::testing::TestWithParam<std::tuple<std::string, std::string>> {};
+class TimeGate : public ::testing::TestWithParam<std::tuple<std::string, std::string, std::string, double, double>> {};
+
+} // namespace
+
+TEST_P(TimeWindow, TheImpulseResponseIsTheWindowedSpectrumsSumOverTheWindowsSum) {
+  auto const &[mode, window] = GetParam();
+  bool const lowpass = mode == "lowpass_impulse";
+  auto const result =
+      run_time_domain({.mode = mode, .window = window, .start = seconds_of(-8), .stop = seconds_of(55), .points = bins}, sweep_frame());
+  auto const &out = result.value().time_domain.value();
+  auto const spectrum = spectrum_of(lowpass);
+  std::array<double, bins> weights{};
+  for(std::size_t k = 0; k < sweep.size(); ++k) {
+    if(lowpass) { // the right half of the window over 0…f_max, mirrored
+      for(std::size_t const harmonic : {k + 1, bins - k - 1}) {
+        weights.at(harmonic) = window_at(window, 0.5 + (0.5 * static_cast<double>(k + 1) / static_cast<double>(sweep.size())));
+      }
+    } else {
+      weights.at(k) = window_at(window, static_cast<double>(k) / static_cast<double>(sweep.size() - 1));
+    }
+  }
+  weights[0] = lowpass ? window_at(window, 0.5) : weights[0];
+  double sum = 0;
+  for(double const weight : weights) {
+    sum += weight;
+  }
+  for(std::size_t point = 0; point < bins; ++point) {
+    int const bin = static_cast<int>(point) - 8;
+    std::complex<double> response;
+    for(std::size_t k = 0; k < bins; ++k) {
+      response += weights.at(k) * spectrum.at(k) * rotor(static_cast<int>(k) * bin);
+    }
+    EXPECT_NEAR(out.time.at(point), seconds_of(bin), 1e-15);
+    EXPECT_NEAR(out.values.at("s21").at(point), (lowpass ? response.real() : std::abs(response)) / sum, 1e-6) << point;
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(Transforms, TimeWindow,
+                         ::testing::Combine(::testing::Values("bandpass", "lowpass_impulse"),
+                                            ::testing::Values("rect", "hamming", "hann", "kaiser")));
+
+TEST_P(TimeGate, TheGatedSweepIsTheGatedImpulseResponseTransformedBack) {
+  auto const &[mode, shape, type, first, last] = GetParam();
+  bool const lowpass = mode == "lowpass_impulse";
+  auto const result = run_time_domain(
+      {.mode = mode,
+       .points = bins,
+       .gate = rfbench::measure::TimeGateSpec{.on = true, .start = seconds_of(first), .stop = seconds_of(last), .shape = shape, .type = type}},
+      sweep_frame());
+  ASSERT_EQ(result.value().time_domain.value().reason, "");
+  auto const &gated = std::get<std::vector<std::complex<float>>>(result.value().frame->channels.front().data);
+  // 1 inside the gate; `normal` and `wide` taper beyond each edge over half and the whole of its width.
+  auto const gate = [&](double bin) {
+    if(bin >= first && bin <= last) {
+      return 1.0;
+    }
+    double const width = shape == "rect" ? 0.0 : (shape == "wide" ? 1.0 : 0.5) * (last - first);
+    double const part = (bin < first ? first - bin : bin - last) / width;
+    return part < 1.0 ? (std::cyl_bessel_i(0.0, 6.0 * std::sqrt(1.0 - (part * part))) - 1.0) / (std::cyl_bessel_i(0.0, 6.0) - 1.0) : 0.0;
+  };
+  auto const spectrum = spectrum_of(lowpass);
+  std::array<std::complex<double>, bins> impulse{};
+  for(std::size_t n = 0; n < bins; ++n) {
+    for(std::size_t k = 0; k < bins; ++k) {
+      impulse.at(n) += spectrum.at(k) * rotor(static_cast<int>(k * n)) / static_cast<double>(bins);
+    }
+    auto const at_bin = static_cast<double>(n);
+    // The bins past the middle also stand at their negative times when the gate starts below 0.
+    double const weight = first < 0 && n >= bins / 2 ? std::max(gate(at_bin), gate(at_bin - static_cast<double>(bins))) : gate(at_bin);
+    impulse.at(n) *= type == "notch" ? 1.0 - weight : weight;
+  }
+  for(std::size_t point = 0; point < sweep.size(); ++point) {
+    std::complex<double> expected;
+    for(std::size_t n = 0; n < bins; ++n) {
+      expected += impulse.at(n) * rotor(-static_cast<int>((point + (lowpass ? 1 : 0)) * n));
+    }
+    EXPECT_NEAR(gated.at(point).real(), expected.real(), 1e-6) << point;
+    EXPECT_NEAR(gated.at(point).imag(), expected.imag(), 1e-6) << point;
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Transforms, TimeGate,
+    ::testing::Values(std::tuple{"bandpass", "rect", "bandpass", 4.0, 12.0}, std::tuple{"bandpass", "normal", "bandpass", 4.0, 12.0},
+                      std::tuple{"bandpass", "wide", "notch", 9.5, 15.5}, std::tuple{"bandpass", "normal", "bandpass", -6.5, 5.5},
+                      std::tuple{"lowpass_impulse", "wide", "bandpass", 4.5, 12.5}, std::tuple{"lowpass_impulse", "rect", "notch", -6.5, 5.5}));
+
+TEST(Measure, ALowpassStepOfTwoPointsSettlesAtTheExtrapolatedDcPoint) {
+  auto const result = run_time_domain({.mode = "lowpass_step"}, harmonic_frame({{0.5F, 0.0F}, {0.3F, 0.0F}}, bin_step));
+  EXPECT_NEAR(result.value().time_domain.value().values.at("s21").back(), 0.7, 1e-6);
+}
+
+TEST(Measure, TheTimeGridAndTheGateReachBothEndsOfTheAliasFreeRange) {
+  // Eight points 10 MHz apart: the alias-free range is 100 ns, and both may start at −50 ns and stop at 100 ns.
+  double const range = 1.0 / bin_step;
+  auto const reason = [](rfbench::measure::TimeDomainSpec spec, std::shared_ptr<Frame const> const &frame) {
+    return run_time_domain(std::move(spec), frame).value().time_domain.value().reason;
+  };
+  auto const gate = [](double start, double stop) {
+    return rfbench::measure::TimeDomainSpec{.mode = "bandpass", .gate = rfbench::measure::TimeGateSpec{.on = true, .start = start, .stop = stop}};
+  };
+  auto const frame = sweep_frame();
+  EXPECT_EQ(reason({.mode = "bandpass", .start = -0.5 * range, .stop = range}, frame), "");
+  EXPECT_EQ(reason(gate(-0.5 * range, range), frame), "");
+  EXPECT_EQ(reason({.mode = "bandpass", .start = -0.5 * range, .stop = -0.5 * range}, frame), "");
+  EXPECT_EQ(reason({.mode = "bandpass", .start = range, .stop = range}, frame), "");
+  EXPECT_EQ(reason({.mode = "bandpass", .start = -0.6 * range}, frame), "time outside the alias-free range");
+  EXPECT_EQ(reason({.mode = "bandpass", .stop = -0.6 * range}, frame), "time outside the alias-free range");
+  EXPECT_EQ(reason({.mode = "bandpass", .stop = 1.1 * range}, frame), "time outside the alias-free range");
+  EXPECT_EQ(reason(gate(1e-9, 1e-9), frame), "the gate's stop is not above its start");
+  EXPECT_EQ(reason(gate(-0.6 * range, 0), frame), "the gate is outside the time range");
+  EXPECT_EQ(reason(gate(0, 1.1 * range), frame), "the gate is outside the time range");
+
+  // The low-pass takes a start within 1 % of the step of the step itself.
+  auto const off_by = [&reason](double share) {
+    auto frame_off = std::make_shared<Frame>(*sweep_frame());
+    frame_off->x.points = device::Grid{.start = bin_step * (1 + share), .stop = bin_step * (8 + share), .count = 8};
+    return reason({.mode = "lowpass_impulse"}, frame_off);
+  };
+  EXPECT_EQ(off_by(0.005), "");
+  EXPECT_EQ(off_by(-0.005), "");
+  EXPECT_EQ(off_by(0.02), "low-pass needs start equal to the frequency step");
+}
+
+TEST(Measure, AFaultAtTheSearchsEdgeIsListedWithItsDistanceInTheCable) {
+  // A reflection on bin 256 of the transform's 8192, searched from and to that very time, on a cable of 0.66.
+  double const echo = 256.0 / (8192.0 * bin_step);
+  auto const result = run_time_domain({.mode = "bandpass", .start = echo, .stop = echo, .velocity_factor = 0.66},
+                                      harmonic_frame(delay_line(bin_step, 2.0, echo / 2, 0.5, 2000), bin_step, "s11"));
+  auto const &faults = result.value().time_domain.value().faults.at("s11");
+  ASSERT_EQ(faults.size(), 1U);
+  EXPECT_NEAR(faults[0].distance, echo * 0.66 * 299792458.0 / 2.0, 1e-3);
+}
+
+TEST(Measure, ASweepFarFromZeroListsOneFaultForOneReflection) {
+  // 1 GHz to 1.2 GHz: the resolution is that of the 200 MHz span, not of the highest frequency.
+  auto frame = std::make_shared<Frame>(*harmonic_frame(delay_line(1e6, 2.0, 100e-9, 0.5, 201), 1e6, "s11"));
+  frame->x.points = device::Grid{.start = 1e9, .stop = 1.2e9, .count = 201};
+  auto const result = run_time_domain({.mode = "bandpass"}, frame);
+  EXPECT_EQ(result.value().time_domain.value().faults.at("s11").size(), 1U);
+}
+
+// Markers at the ends of a trace, beside points without a value and between equal points.
+TEST(Measure, NDbDownEndsAtTheFirstPointAtOrBelowItsLevelAndReadsTheMiddle) {
+  // The level is exactly −3 dB at x 2 and x 4, and the trace rises above it again beyond both.
+  MarkerSpec at_peak = marker("m1", MarkerKind::x);
+  at_peak.x = 3;
+  auto const width = markers(frame({-10, -1, -3, 0, -3, -1, -10}), {at_peak, marker("m2", MarkerKind::ndb, "m1", 3)});
+  ASSERT_TRUE(width[1].found);
+  EXPECT_DOUBLE_EQ(width[1].left.value(), 2.0);
+  EXPECT_DOUBLE_EQ(width[1].right.value(), 4.0);
+  EXPECT_DOUBLE_EQ(width[1].x, 3.0);
+}
+
+TEST(Measure, NDbDownIsNotFoundTowardsAnEndOrAPointWithoutALevel) {
+  float const none = -std::numeric_limits<float>::infinity();
+  for(auto const &levels : {std::vector<float>{-9, -1, 0, -1, -2}, std::vector<float>{-2, -1, 0, -1, -9}, std::vector<float>{-9, none, -1, 0, -1, -9},
+                            std::vector<float>{-9, -1, 0, -1, none, -9}}) {
+    auto const readouts = markers(frame(levels), {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::ndb, "m1", 3)});
+    EXPECT_FALSE(readouts[1].found) << testing::PrintToString(levels);
+  }
+}
+
+TEST(Measure, APeakBetweenUnevenlySpacedPointsIsRefinedTowardsItsHigherNeighbour) {
+  // The parabola's vertex is a sixth of a point towards the higher side, on that side's spacing.
+  auto const right = markers(points_frame({0, 1, 2, 4, 8}, {-10, -2, 0, -1, -10}), {marker("m1", MarkerKind::peak)});
+  EXPECT_NEAR(right[0].x, 2.0 + (2.0 / 6.0), 1e-9);
+  auto const left = markers(points_frame({0, 1, 2, 4, 8}, {-10, -1, 0, -2, -10}), {marker("m1", MarkerKind::peak)});
+  EXPECT_NEAR(left[0].x, 2.0 - (1.0 / 6.0), 1e-9);
+}
+
+TEST(Measure, TheMinimumIsTheMiddleOfTheFirstLowestRun) {
+  auto const x_of = [](std::vector<float> const &levels) { return markers(frame(levels), {marker("m1", MarkerKind::min)})[0].x; };
+  EXPECT_DOUBLE_EQ(x_of({0, -5, -5, -5, 0, -5, 0}), 2.0);
+  EXPECT_DOUBLE_EQ(x_of({-5, -5, -5, 0, 0}), 1.0);
+  EXPECT_DOUBLE_EQ(x_of({0, 0, -5, -5, -5}), 3.0);
+}
+
+TEST(Measure, ThePointSpacingWarningComesFromTheSpacingNotTheFrequency) {
+  auto const input = frame({-30, -10, -30}, "dBm", 1, 1e6, 1.002e6);
+  EXPECT_TRUE(markers(input, {marker("m1", MarkerKind::peak)}, 3000.0)[0].warnings.empty());
+}
+
+TEST(Measure, ANextPeakStepsThroughEqualPeaksButNotToAPeakAsHighAsAPointThatIsNone) {
+  auto const twins = markers(frame({-20, 0, -20, 0, -20}), {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1")});
+  ASSERT_TRUE(twins[1].found);
+  EXPECT_DOUBLE_EQ(twins[1].x, 3.0);
+  MarkerSpec on_slope = marker("m1", MarkerKind::x);
+  on_slope.x = 2;
+  auto const slope = markers(frame({-30, 0, -10, -30, -10, -30}), {on_slope, marker("m2", MarkerKind::next_peak, "m1")});
+  EXPECT_FALSE(slope[1].found);
+}
+
+TEST(Measure, AMarkerOnAPointWithoutAValueCarriesNoLevel) {
+  MarkerSpec at_gap = marker("m1", MarkerKind::x);
+  at_gap.x = 1;
+  auto const readouts = markers(frame({0, std::numeric_limits<float>::quiet_NaN(), 0}), {at_gap});
+  EXPECT_FALSE(readouts[0].found);
+  EXPECT_FALSE(readouts[0].y.has_value());
+}
+
+TEST(Measure, APeakCountsWhenItFallsByExactlyTheExcursionAndAnEqualPeakDoesNotEndItsSide) {
+  auto const peaks = [](std::vector<float> const &levels) {
+    Settings settings = measured_settings({.id = "peak_table", .threshold = 0.0}); // a peak at the threshold counts
+    settings.excursion = 6;
+    Processor processor{std::move(settings)};
+    std::vector<double> places;
+    for(auto const &peak : processor.process(measured(levels), schema(), 1).value().measurement.value().peaks) {
+      places.push_back(peak.x);
+    }
+    return places;
+  };
+  EXPECT_EQ(peaks({-6, 0, -6}), std::vector<double>{1});
+  EXPECT_EQ(peaks({-20, 0, -3, 0, -20}), (std::vector<double>{1, 3}));
+}
+
+// Band measurements away from 0 Hz and at the edges of what they read.
+TEST(Measure, AChannelPowersDensityIsOverItsWidthWhereverItSits) {
+  Processor processor{measured_settings({.id = "channel_power", .start = 100, .stop = 102})};
+  auto const out = processor.process(measured({-10, -20, -10}, 100, 102), schema(), 1).value().measurement.value();
+  EXPECT_NEAR(out.density.value(), out.value.value() - (10.0 * std::log10(2.0)), 1e-6);
+}
+
+TEST(Measure, ACnrCorrectsTheNoiseByTheDetectorAndTheNoiseBandwidth) {
+  // Five carrier points at −30 dBm from 1000 Hz, five noise points at −60 dBm around 1012 Hz, RBW 1 kHz, ENBW ratio
+  // 1.5 and a sample detector (+2.51 dB).
+  std::vector<float> levels(18, -90.0F);
+  std::ranges::fill(levels.begin(), levels.begin() + 5, -30.0F);
+  std::ranges::fill(levels.begin() + 10, levels.begin() + 15, -60.0F);
+  auto const [tags, input] = with_prov(frame(levels, "dBm", 1, 1000, 1017),
+                                       {.rbw = 1000.0, .enbw_ratio = 1.5, .detector = "sample", .device_trace_mode = "", .average_domain = ""});
+  Processor processor{measured_settings({.id = "cnr", .start = 1000, .stop = 1004, .noise_offset = 10, .noise_bandwidth = 4})};
+  auto const out = processor.process(input, tags, 1).value().measurement.value();
+  double const density = -60.0 - (10.0 * std::log10(1500.0)) + 2.51;
+  double const cn0 = (-30.0 + (10.0 * std::log10(5.0))) - density;
+  EXPECT_NEAR(out.density.value(), density, 1e-2);
+  EXPECT_NEAR(out.cn0.value(), cn0, 1e-2);
+  EXPECT_NEAR(out.value.value(), cn0 - (10.0 * std::log10(4.0)), 1e-2);
+}
+
+TEST(Measure, ACnrNoiseBandIsPlacedFromTheCarriersCentre) {
+  Settings settings;
+  settings.measurement = {.id = "cnr", .start = 100, .stop = 200, .noise_offset = 100, .noise_bandwidth = 50};
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "");
+  for(double const offset : {60.0, -60.0}) {
+    settings.measurement->noise_offset = offset;
+    EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "measurement: the noise band overlaps the carrier") << offset;
+  }
+}
+
+TEST(Measure, AHarmonicIsSearchedUpToTheWindowsEdge) {
+  Processor processor{measured_settings({.id = "harmonics", .fundamental = 100, .count = 2, .window = 10})};
+  auto const input = std::make_shared<Frame>(*points_frame({100, 190, 200, 210, 300}, {0, -60, -50, -20, -60}));
+  input->provenance = {{"rbw", 1000.0}};
+  auto const out = processor.process(input, schema(), 1).value().measurement.value();
+  EXPECT_DOUBLE_EQ(out.harmonics.at(0).x.value(), 210.0);
+  EXPECT_NEAR(out.harmonics.at(0).level.value(), -20.0, 1e-6);
+}
+
+TEST(Measure, ATraceWithExactlyTwoPeaksGivesBothTones) {
+  Processor processor{measured_settings({.id = "toi"})};
+  auto const out = processor.process(measured({-60, -10, -60, -10, -60}), schema(), 1).value().measurement.value();
+  EXPECT_DOUBLE_EQ(out.tone1_x.value(), 1.0);
+  EXPECT_DOUBLE_EQ(out.tone2_x.value(), 3.0);
+}
+
+TEST(Measure, AnObwEdgeIsTheFirstPointAtTheDbDownLevel) {
+  auto const obw = [](std::vector<float> const &levels, rfbench::measure::MeasurementSpec const &spec) {
+    Processor processor{measured_settings(spec)};
+    return processor.process(measured(levels), schema(), 1).value().measurement.value();
+  };
+  auto const edges = obw({-30, -1, -3, 0, -3, -1, -30}, {.id = "obw", .mode = "db_down"});
+  EXPECT_DOUBLE_EQ(edges.lower.value(), 2.0);
+  EXPECT_DOUBLE_EQ(edges.upper.value(), 4.0);
+  auto const open = obw({-30, 0, -1}, {.id = "obw", .mode = "db_down"});
+  EXPECT_FALSE(open.value.has_value());
+  EXPECT_EQ(open.warnings.size(), 1U);
+  // The share of the power mode is a share of the total, whatever the total is.
+  auto const faint = obw({-100, -50, -50, -50, -100}, {.id = "obw"});
+  EXPECT_DOUBLE_EQ(faint.lower.value(), 1.0);
+  EXPECT_DOUBLE_EQ(faint.upper.value(), 3.0);
+}
+
+TEST(Measure, ACableLossReadsItsWindowToTheSpansEndsAndSkipsAPointWithoutReflection) {
+  auto const input = harmonic_frame({{0.5F, 0}, {0, 0}, {0.25F, 0}}, 1e6, "s11");
+  auto const loss = [&input](double start, double stop) {
+    Processor processor{measured_settings({.id = "cable_loss", .start = start, .stop = stop})};
+    return processor.process(input, schema(), 1).value().measurement.value();
+  };
+  double const half = -10.0 * std::log10(0.5);
+  EXPECT_NEAR(loss(0, 0).value.value(), 1.5 * half, 1e-6); // the mean of 3.01 and 6.02 dB
+  EXPECT_NEAR(loss(1e6, 1e6).value.value(), half, 1e-6);
+  EXPECT_NEAR(loss(3e6, 3e6).value.value(), 2 * half, 1e-6);
+}
+
+TEST(Transducers, AGapIsRefusedOnlyInsideTheBandsAMeasurementReads) {
+  Settings settings;
+  settings.transducers = ends_at_1khz(); // the point at 2000 Hz has no value
+  auto const run = [&settings](rfbench::measure::MeasurementSpec spec) {
+    settings.measurement = std::move(spec);
+    Processor processor{settings};
+    return processor.process(measured_frame({100, 200, 300, 400, 2000}, {-30, -70, -58, -59, 0}), schema(), 1, nullptr)->measurement.value();
+  };
+  std::string const refused = "the trace has points without a value";
+  EXPECT_EQ(run({.id = "channel_power", .start = 2000, .stop = 2100}).warnings.at(0), refused);
+  EXPECT_EQ(run({.id = "aclr", .start = 2200, .stop = 2300, .adjacent = {{.offset = 250, .bandwidth = 100}}}).warnings.at(0), refused);
+  EXPECT_TRUE(run({.id = "aclr", .start = 200, .stop = 300, .adjacent = {{.offset = 1600, .bandwidth = 100}}}).value.has_value());
+  EXPECT_TRUE(run({.id = "aclr", .start = 200, .stop = 300, .adjacent = {{.offset = 1900, .bandwidth = 100}}}).value.has_value());
+}
+
+// Sweep counting, the trace a line or table reads, and what a settings change keeps.
+TEST(Measure, ASweepCounterThatStandsStillCountsFramesBySequence) {
+  Processor processor{mode(TraceMode::max_hold)};
+  for(std::uint64_t const sequence : {1U, 2U}) {
+    auto input = std::make_shared<Frame>(*frame({-10}, "dBm", sequence));
+    input->device_sweep_count = 100;
+    auto const out = processor.process(input, schema(), 1);
+    EXPECT_EQ(out.value().traces.front().sweeps, sequence);
+  }
+}
+
+TEST(Measure, ALimitLineAndARippleTableReadTheirOwnTrace) {
+  // Trace 1 follows the sweep, trace 2 holds the first one.
+  Settings settings = with_limits({limit_line("L1", {{0, -30}, {1, -30}})});
+  settings.limits[0].trace_no = 2;
+  settings.traces[1].mode = TraceMode::max_hold;
+  settings.ripple = {{.id = "R1", .name = "", .trace_no = 2, .bands = {{.f1 = 0, .f2 = 1, .max = 5}}}};
+  Processor processor{std::move(settings)};
+  std::ignore = processor.process(frame({-10, -20}, "dBm", 1), schema(), 1);
+  auto const out = processor.process(frame({-50, -50}, "dBm", 2), schema(), 1).value();
+  EXPECT_EQ(out.traces.at(1).id, 2U);
+  EXPECT_FALSE(out.limits.value().lines.at(0).passed);
+  EXPECT_DOUBLE_EQ(out.ripple.value().tables.at(0).bands.at(0).measured.value(), 10.0);
+}
+
+TEST(Measure, RenamingAFixtureKeepsAHold) {
+  Settings settings = mode(TraceMode::max_hold);
+  settings.fixtures = {{.name = "a", .points = {{.f = 1}, {.f = 2}}}};
+  Processor processor{settings};
+  (void)processor.process(frame({0}, "dBm", 1), schema(), 1);
+  settings.fixtures[0].name = "b";
+  processor.configure(settings);
+  EXPECT_EQ(processor.process(frame({0}, "dBm", 2), schema(), 1).value().traces.front().count, 2U);
+}
+
+TEST(Measure, AnXMarkerThatDoesNotTrackStillReadsItsOwnX) {
+  MarkerSpec fixed = marker("m1", MarkerKind::x);
+  fixed.x = 1.4;
+  fixed.track = false;
+  Settings settings;
+  settings.markers = {fixed};
+  Processor processor{std::move(settings)};
+  EXPECT_DOUBLE_EQ(processor.process(frame({0, 0, 0}, "dBm", 1), schema(), 1).value().markers.at(0).x, 1.0);
+  EXPECT_DOUBLE_EQ(processor.process(frame({0, 0, 0, 0, 0, 0}, "dBm", 2, 0, 2), schema(), 1).value().markers.at(0).x, 1.2);
+}
+
+TEST(Measure, ANoiseMarkerNeedsAFiniteXAndAPeakMarkerNone) {
+  Settings settings;
+  settings.markers = {marker("m1", MarkerKind::noise)};
+  settings.markers[0].x = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_NE(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "");
+  settings.markers[0].kind = MarkerKind::peak;
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "");
+}
+
+TEST(Measure, SmoothingOverTheWholeSpanOfTwoPointsIsTheirMean) {
+  Settings settings;
+  settings.smoothing = 100;
+  Processor processor{std::move(settings)};
+  auto const out = processor.process(complex_frame({{1, 2}, {3, 6}}), schema(), 1).value();
+  for(auto const value : std::get<std::vector<std::complex<float>>>(out.frame->channels.front().data)) {
+    EXPECT_FLOAT_EQ(value.real(), 2.0F);
+    EXPECT_FLOAT_EQ(value.imag(), 4.0F);
+  }
+}
+
+TEST(Measure, ARippleBandPassesAtItsMaxAndItsEdgesMayBeTheSpansEnds) {
+  auto const run = [](std::vector<float> const &levels, double max) {
+    Settings settings;
+    settings.ripple = {{.id = "R1", .name = "", .bands = {{.f1 = 0, .f2 = 2, .max = max}}}};
+    Processor processor{std::move(settings)};
+    return processor.process(frame(levels), schema(), 1).value().ripple.value().tables.at(0).bands.at(0);
+  };
+  EXPECT_TRUE(run({-10, -12, -11}, 2).passed);
+  EXPECT_FALSE(run({-10, -12, -11}, 1.9).passed);
+  // A point without a value leaves no PASS, but a ripple already above the max stays a failure.
+  float const none = std::numeric_limits<float>::quiet_NaN();
+  EXPECT_FALSE(run({-10, -12, none}, 2).reason.empty());
+  EXPECT_TRUE(run({-10, -12, none}, 1.9).reason.empty());
+
+  Settings settings;
+  settings.ripple = {{.id = "R1", .name = "", .bands = {{.f1 = 0, .f2 = 100, .max = 1}, {.f1 = 200, .f2 = 300, .max = 1}}}};
+  std::vector<device::Id> const channels{"trace[1]"};
+  EXPECT_EQ(rfbench::measure::check(settings, channels, std::pair{100.0, 200.0}).value_or(""), "");
+  settings.ripple[0].bands = {{.f1 = 5, .f2 = 5, .max = 1}};
+  EXPECT_EQ(rfbench::measure::check(settings, channels).value_or(""), "ripple R1: a band needs f1 below f2");
+}
+
+TEST(Measure, AnUnwrapOrDelayRippleTableMeasuresThatFormat) {
+  // A 100 ns delay on 1…9 MHz: the unwrapped phase falls 36° per MHz and the delay is flat.
+  auto const run = [](rfbench::measure::SFormat format) {
+    Settings settings;
+    settings.ripple = {{.id = "R1", .name = "", .format = format, .bands = {{.f1 = 1e6, .f2 = 9e6, .max = 1000}}}};
+    Processor processor{std::move(settings)};
+    return processor.process(harmonic_frame(delay_line(1e6, 1.0, 100e-9, 1.0, 9), 1e6), schema(), 1)
+        .value()
+        .ripple.value()
+        .tables.at(0)
+        .bands.at(0)
+        .measured.value();
+  };
+  EXPECT_NEAR(run(rfbench::measure::SFormat::unwrap), 8 * 36.0, 1e-3);
+  EXPECT_NEAR(run(rfbench::measure::SFormat::delay), 0.0, 1e-12);
+}
+
+TEST(Measure, ALogLineIsLinearInTheLogOfXAndARelativeLinesGapMovesWithItsMarker) {
+  Settings log_line = with_limits({limit_line("L1", {{10, -40}, {1000, -60}})});
+  log_line.limits[0].interp = rfbench::measure::LimitInterp::log;
+  Processor log_processor{std::move(log_line)};
+  auto const at_100 = log_processor.process(points_frame({100}, {-45}), schema(), 1).value();
+  EXPECT_NEAR(at_100.limits.value().lines.at(0).worst_margin.value(), -5.0, 1e-9); // the line stands at −50
+
+  // The line spans one point either side of the marker at x 3; the point at x 2 has no value.
+  Settings relative = with_limits({limit_line("L1", {{-1, 0}, {1, 0}}, "dB")});
+  relative.limits[0].relative = true;
+  relative.limits[0].reference = "m1";
+  relative.markers = {marker("m1", MarkerKind::x)};
+  relative.markers[0].x = 3;
+  Processor processor{std::move(relative)};
+  auto const out = processor.process(frame({0, 0, std::numeric_limits<float>::quiet_NaN(), 0, 0}), schema(), 1).value();
+  EXPECT_FALSE(out.limits.value().lines.at(0).evaluated);
+}
+
+TEST(Measure, ACnrOverACarrierWindowOfNoWidthHasADensityAndNoRatio) {
+  auto const [tags, input] = cnr_case(std::vector<float>(15, -50.0F), "rms");
+  Processor processor{measured_settings({.id = "cnr", .start = 2, .stop = 2, .noise_offset = 8, .noise_bandwidth = 4})};
+  auto const out = processor.process(input, tags, 1).value().measurement.value();
+  EXPECT_TRUE(out.density.has_value());
+  EXPECT_FALSE(out.value.has_value());
+}
+
+TEST(Measure, TheChainLeavesAMarkerThatIsNoPeakAlone) {
+  Settings settings;
+  settings.markers = {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::min), marker("m3", MarkerKind::peak)};
+  rfbench::measure::chain_markers(settings);
+  EXPECT_EQ(settings.markers[1].kind, MarkerKind::min);
+  EXPECT_EQ(settings.markers[2].kind, MarkerKind::next_peak);
+  EXPECT_EQ(settings.markers[2].of, "m1");
+}
