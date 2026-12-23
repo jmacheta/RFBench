@@ -72,6 +72,9 @@ that `device.closed` before the answer of the new open, and one id never has two
 A client id (`c1`, `c2`, ...) is assigned when the WebSocket connection is accepted; `hello` returns it and it appears
 in `device.control` events.
 
+A client silent for 5 s gets a WebSocket ping, and one that answers none of six (about 35 s) is disconnected, which
+releases what it controls. Browsers and most libraries answer pings by themselves.
+
 - Opening does not take control and does not watch. A device stays open until `device.close` by its controller, a
   `disconnected` error, or server exit; a device without a controller may be closed by any client.
 - Any client may `read`, `watch` and `devices.*`. `write`, `run` and `operation.cancel` need control; `close` needs control

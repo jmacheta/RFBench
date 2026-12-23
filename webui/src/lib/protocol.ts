@@ -192,6 +192,11 @@ export function perfDone(counter: { count: number; total: number; max: number } 
   counter.max = Math.max(counter.max, ms);
 }
 
+/** How long the connection may be silent before the page asks for a sign of life; the browser reports no pulled cable. */
+export const silence_ms = 5000;
+/** How long the server may stay silent after that before the connection counts as lost. */
+export const patience_ms = 15000;
+
 /** The WebSocket URL of the server that served the page. */
 function defaultUrl(): string {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -201,13 +206,16 @@ function defaultUrl(): string {
 /**
  * One connection to the server: `connect` sends `hello` and resolves with its result, `request` sends one request and
  * resolves with its result or rejects with a {@link ProtocolError}, and events and frames reach the subscribers of
- * {@link on}.
+ * {@link on}. A connection that ends after `hello` without `close` is reported once as `"connection.lost"`.
  */
 export class ProtocolClient {
   #socket: ProtocolSocket | null = null;
   #nextId = 1;
   #pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   #handlers = new Map<string, Set<(params: unknown) => void>>();
+  #heard = 0; // Date.now() of the last message
+  #asked: number | null = null; // when a sign of life was asked for; null once a message arrived
+  #watchdog: ReturnType<typeof setInterval> | undefined;
   #url: string;
   #factory: (url: string) => ProtocolSocket;
 
@@ -239,18 +247,39 @@ export class ProtocolClient {
     const socket = this.#factory(this.#url);
     socket.binaryType = "arraybuffer";
     this.#socket = socket;
+    let greeted = false;
     return new Promise<HelloResult>((resolve, reject) => {
       const id = this.#nextId++;
-      this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      const answered = (value: unknown): void => {
+        greeted = true;
+        this.#watchdog = setInterval(() => this.#checkLife(ended), 1000);
+        resolve(value as HelloResult);
+      };
+      this.#pending.set(id, { resolve: answered, reject });
       socket.onopen = () => {
         socket.send(JSON.stringify({ id, method: "hello", params: { client: "webui", protocol: 1 } }));
       };
-      socket.onmessage = (event) => this.#onMessage(event);
-      socket.onerror = () => reject(new Error("the WebSocket could not open"));
-      socket.onclose = () => {
-        this.#socket = null;
-        this.#failPending(new Error("the connection closed"));
+      // A message still queued on a socket the client has let go of changes nothing.
+      socket.onmessage = (event) => {
+        if (this.#socket === socket) {
+          this.#heard = Date.now();
+          this.#asked = null;
+          this.#onMessage(event);
+        }
       };
+      socket.onerror = () => reject(new Error("the WebSocket could not open"));
+      const ended = (): void => {
+        if (this.#socket !== socket) {
+          return; // `close` let go of it, or its end is known already
+        }
+        this.#socket = null;
+        clearInterval(this.#watchdog);
+        this.#failPending(new Error("the connection closed"));
+        if (greeted) {
+          this.#dispatch("connection.lost", undefined);
+        }
+      };
+      socket.onclose = ended;
     });
   }
 
@@ -275,9 +304,9 @@ export class ProtocolClient {
   }
 
   /**
-   * Subscribes to one server event, or to `"frame"` for the decoded binary frames.
+   * Subscribes to one server event, to `"frame"` for the decoded binary frames or to `"connection.lost"`.
    *
-   * @param event the event name, or `"frame"`
+   * @param event the event name, `"frame"` or `"connection.lost"`
    * @param handler receives the event's params, or the {@link DecodedFrame}
    *
    * @return the function that removes the handler again
@@ -298,8 +327,25 @@ export class ProtocolClient {
   close(): void {
     const socket = this.#socket;
     this.#socket = null;
+    clearInterval(this.#watchdog);
     this.#failPending(new Error("the client closed"));
     socket?.close();
+  }
+
+  /** Asks a silent server for a sign of life, and gives the connection up when none comes. */
+  #checkLife(ended: () => void): void {
+    const now = Date.now();
+    if (this.#asked !== null) {
+      // The time since the question, not since the last message: a page that slept asks first.
+      if (now - this.#asked >= patience_ms) {
+        const socket = this.#socket;
+        ended();
+        socket?.close();
+      }
+    } else if (now - this.#heard >= silence_ms) {
+      this.#asked = now;
+      this.request("devices.list").catch(() => undefined);
+    }
   }
 
   /** Fails every waiting request with one error. */

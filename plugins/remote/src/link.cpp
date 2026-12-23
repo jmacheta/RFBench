@@ -166,8 +166,12 @@ struct Inbox {
 
 namespace {
 
-int on_data(struct mg_connection * /*conn*/, int bits, char *data, size_t length, void *user) {
+int on_data(struct mg_connection *conn, int bits, char *data, size_t length, void *user) {
   auto *inbox = static_cast<Inbox *>(user);
+  if ((static_cast<unsigned>(bits) & opcode_mask) == MG_WEBSOCKET_OPCODE_PING) {
+    // the server drops a client that does not answer
+    mg_websocket_client_write(conn, MG_WEBSOCKET_OPCODE_PONG, data, length);
+  }
   try {
     return inbox->take(static_cast<unsigned>(bits), std::string_view{data, length}) ? 1 : 0;
   } catch (...) { // out of memory: the connection ends, civetweb's thread must not throw

@@ -274,6 +274,7 @@
       <!-- The title sits on the wrapper — a disabled button shows no tooltip of its own — and the label carries the reason, so assistive technology reads it. -->
       <span title={csvTitle}>
         <button
+          data-offline
           aria-label={`Export CSV of tile ${ops.index}${csvReason === "" ? "" : ` — ${csvReason}`}`}
           disabled={csvDisabled}
           onclick={exportCsv}
@@ -286,6 +287,7 @@
       <!-- The title sits on the wrapper: a disabled button shows no tooltip of its own; the label carries the reason, and the title the s1p note on what it leaves out. -->
       <span title={touchstoneTitle}>
         <button
+          data-offline
           aria-label={`Export Touchstone of tile ${ops.index}${touchstone.kind === null ? ` — ${touchstoneReason}` : ""}`}
           disabled={touchstone.kind === null}
           onclick={exportTouchstone}
@@ -294,7 +296,7 @@
         </button>
       </span>
     {/if}
-    <button aria-label={`Save PNG of tile ${ops.index}`} title="Save PNG" onclick={() => void exportPng()}>PNG</button>
+    <button data-offline aria-label={`Save PNG of tile ${ops.index}`} title="Save PNG" onclick={() => void exportPng()}>PNG</button>
     <button aria-label="Split tile {ops.index} side by side" title="Split side by side" onclick={() => ops.onSplit("row")}>⬌</button>
     <button aria-label="Split tile {ops.index} stacked" title="Split top and bottom" onclick={() => ops.onSplit("col")}>⬍</button>
     <button

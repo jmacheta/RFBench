@@ -172,6 +172,7 @@ public:
   // What a request of `method` gets instead of the script's answer; returns false to go on with the script.
   std::function<bool(mg_connection *, std::string const &method, json const &id)> instead;
   std::atomic_bool silent{false};
+  std::atomic_int pongs{0};
   int protocol = 1;
   char const *kind = "trace";
   std::string name;
@@ -194,6 +195,7 @@ public:
 private:
   static int on_data(mg_connection *conn, int bits, char *data, size_t length, void *user) {
     auto *self = static_cast<Script *>(user);
+    self->pongs += (static_cast<unsigned>(bits) & 0xFU) == MG_WEBSOCKET_OPCODE_PONG ? 1 : 0;
     if ((static_cast<unsigned>(bits) & 0xFU) != MG_WEBSOCKET_OPCODE_TEXT || self->silent) {
       return 1;
     }
@@ -602,6 +604,10 @@ TEST_F(Remote, AFragmentedMessageIsJoinedAndFragmentsOutOfOrderEndTheConnection)
   auto const read = device->read({}, progress);
   ASSERT_TRUE(read.has_value()) << read.error().message;
   EXPECT_EQ(std::get<double>(value_of(*read, "level")), 2.0);
+  for (auto const end = Clock::now() + 5s; script.pongs == 0 && Clock::now() < end;) {
+    std::this_thread::sleep_for(5ms);
+  }
+  EXPECT_EQ(script.pongs, 1); // a server drops a client that does not answer its pings
   broken = true;
   auto const lost = device->read({}, progress);
   ASSERT_FALSE(lost.has_value());

@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { decodeFrame, perf, perfDone, ProtocolClient, ProtocolError, type DecodedFrame, type ProtocolSocket } from "./protocol";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { decodeFrame, patience_ms, perf, perfDone, ProtocolClient, silence_ms, ProtocolError, type DecodedFrame, type ProtocolSocket } from "./protocol";
 
 /**
  * Builds one frame message exactly as the server lays it out: a little-endian uint32 header length, the header JSON,
@@ -78,6 +78,11 @@ class FakeSocket implements ProtocolSocket {
   }
 
   close(): void {
+    this.onclose?.({});
+  }
+
+  /** The connection ends from the other side. */
+  drop(): void {
     this.onclose?.({});
   }
 
@@ -248,6 +253,69 @@ describe("ProtocolClient", () => {
     expect(frames[0].channels[0].values).toEqual(Float32Array.from([1.5, -2.25, 3.125]));
     expect(frames[0].channels[1].values).toEqual(Float32Array.from([1, 2, -3, 4, 0.5, -0.25]));
     client.close();
+  });
+});
+
+describe("a connection that ends", () => {
+  it("is reported once after hello, and late messages change nothing", async () => {
+    const { client, socket } = await connectedClient();
+    const seen: string[] = [];
+    client.on("connection.lost", () => seen.push("lost"));
+    client.on("device.values", () => seen.push("values"));
+    client.on("frame", () => seen.push("frame"));
+    const waiting = client.request("devices.list");
+    socket.drop();
+    socket.drop();
+    socket.emit("device.values", { device: "d1", values: {} });
+    socket.frame(buildFrame(testHeader(0), [new Float32Array(3), new Float32Array(6)]));
+    await expect(waiting).rejects.toThrow("the connection closed");
+    await expect(client.request("devices.list")).rejects.toThrow("not connected");
+    expect(seen).toEqual(["lost"]);
+  });
+
+  it("is not reported for the client's own close", async () => {
+    const { client, socket } = await connectedClient();
+    const seen: string[] = [];
+    client.on("connection.lost", () => seen.push("lost"));
+    client.close();
+    socket.drop();
+    expect(seen).toEqual([]);
+  });
+
+  it("is not reported before hello answered; connect rejects", async () => {
+    const socket = new FakeSocket();
+    const client = new ProtocolClient("ws://test/ws", () => socket);
+    const seen: string[] = [];
+    client.on("connection.lost", () => seen.push("lost"));
+    const hello = client.connect();
+    socket.open();
+    socket.drop();
+    await expect(hello).rejects.toThrow("the connection closed");
+    expect(seen).toEqual([]);
+  });
+
+  it("gives up a connection that went silent, after asking for a sign of life", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, socket } = await connectedClient();
+      let lost = 0;
+      client.on("connection.lost", () => ++lost);
+      vi.advanceTimersByTime(silence_ms + 1000);
+      expect(JSON.parse(socket.sent.at(-1) ?? "")).toMatchObject({ id: 2, method: "devices.list" });
+      socket.answer(2, { devices: [] });
+      // An answer starts over; any message counts.
+      vi.advanceTimersByTime(patience_ms - 1000);
+      socket.emit("device.busy", {});
+      vi.advanceTimersByTime(patience_ms);
+      expect(lost).toBe(0);
+      vi.advanceTimersByTime(silence_ms + 2000);
+      expect(lost).toBe(1);
+      await expect(client.request("devices.list")).rejects.toThrow("not connected");
+      vi.advanceTimersByTime(60_000);
+      expect(lost).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

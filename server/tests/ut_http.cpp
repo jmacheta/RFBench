@@ -117,6 +117,42 @@ TEST_F(Http, StoppingTheServerWithAClientConnectedReturns) {
   EXPECT_LT(std::chrono::steady_clock::now() - begin, limit);
 }
 
+// A pulled cable closes nothing: the server's pings find it out, and what the client held is free again.
+TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
+  server.reset();
+  auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui, std::chrono::milliseconds(50));
+  ASSERT_TRUE(started.has_value()) << started.error().message;
+  server = std::make_unique<HttpServer>(std::move(*started));
+  WsClient silent;
+  WsClient alive;
+  silent.answers_pings = false;
+  for (WsClient *const client : {&silent, &alive}) {
+    ASSERT_TRUE(client->connect(server->port(), std::chrono::steady_clock::now() + limit));
+    client->send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
+    ASSERT_TRUE(client->wait_answer(1).has_value());
+  }
+  silent.send(request(2, "device.open", {{"address", "sim:analyzer"}}));
+  auto const opened = silent.wait_answer(2);
+  ASSERT_TRUE(opened.has_value() && opened->contains("result"));
+  auto const device = (*opened)["result"]["device"];
+  silent.send(request(3, "device.take_control", {{"device", device}}));
+  auto const taken = silent.wait_answer(3);
+  ASSERT_TRUE(taken.has_value() && taken->contains("result"));
+
+  EXPECT_TRUE(silent.wait_closed(limit));
+  EXPECT_FALSE(alive.wait_closed(std::chrono::milliseconds(700))); // twice what the silent one was given
+  // The server releases the control as it drops the client, a moment after the client sees the end.
+  auto const end = std::chrono::steady_clock::now() + limit;
+  bool free = false;
+  for (int id = 2; !free && std::chrono::steady_clock::now() < end; ++id) {
+    alive.send(request(id, "device.take_control", {{"device", device}}));
+    auto const answer = alive.wait_answer(id);
+    ASSERT_TRUE(answer.has_value());
+    free = answer->contains("result");
+  }
+  EXPECT_TRUE(free);
+}
+
 TEST_F(Http, EveryMethodAnswersOverWebSocket) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
