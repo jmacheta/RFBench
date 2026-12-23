@@ -82,22 +82,22 @@ std::vector<Fixture> fixtures() {
   };
   fixture.opt_outs = {{Check::stop, "cancel", "no long-running action: single_sweep arms and returns, align is not long-running"}};
   // The same fake switched to its IQ mode, so that the checks of an iq stream and its frames run on the plugin.
-  Fixture iq = fixture;
-  iq.label = "rsa_iq";
-  iq.open = [open = fixture.open](Check check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
+  Fixture iq_mode = fixture;
+  iq_mode.label = "rsa_iq";
+  iq_mode.open = [open = fixture.open](Check check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
     auto device = open(check, host, progress);
     if (device.has_value()) {
       EXPECT_TRUE((*device)->write({{"mode", Value{std::string{"iq"}}}}, progress).has_value());
     }
     return device;
   };
-  iq.x_units = {{"rx", "s"}};
-  iq.settings_sequence = 2; // the mode write
-  iq.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "rsa.md: ref_level and the IQ samples are referred to dBm"};
-  iq.safe_writes = {{"iq.center", Value{200.0e6}, std::nullopt, "an in-range write the device accepts"}};
-  iq.opt_outs.push_back({Check::open_close, "", "the mode write of this fixture sends setters; open is checked by the rsa fixture"});
+  iq_mode.x_units = {{"rx", "s"}};
+  iq_mode.settings_sequence = 2; // the mode write
+  iq_mode.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "rsa.md: ref_level and the IQ samples are referred to dBm"};
+  iq_mode.safe_writes = {{"iq.center", Value{200.0e6}, std::nullopt, "an in-range write the device accepts"}};
+  iq_mode.opt_outs.push_back({Check::open_close, "", "the mode write of this fixture sends setters; open is checked by the rsa fixture"});
 
-  return {fixture, iq};
+  return {fixture, iq_mode};
 }
 
 } // namespace
