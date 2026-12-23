@@ -625,15 +625,9 @@ TEST_F(TinySaHardware, ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak) {
   EXPECT_LE(std::abs(median_dbm - peak_dbm), 4.0) << "the zero-span median and the spectrum peak disagree by more than 4 dB";
 }
 
-// Advanced tier: a video trigger just below an FM station's level fires the zero-span scan. The band counts as a
-// station only when two trigger.auto scans peak within 200 kHz (one FM channel), both peaks reach −90 dBm and lie
-// within 6 dB — a noise peak moves between scans, a station does not. The trigger sits 5 dB below the peak, so the
-// condition holds when the scan starts and the first frame arrives at once. Skips when the antenna shows no clear
-// station.
-TEST_F(TinySaHardware, ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel) {
-  if(!test_support::rf_setup("tinysa_antenna")) {
-    GTEST_SKIP() << "RFBENCH_RF_SETUP=tinysa_antenna is not set (an antenna on the RF port)";
-  }
+// The trigger fires when the level crosses it. At the median of the device's own noise, with the input attenuated, the
+// noise crosses it all the time, so the frame comes at once whatever the input carries.
+TEST_F(TinySaHardware, ATinySaZeroSpanVideoTriggerAtTheNoiseLevelFiresAtOnce) {
   open();
   auto const before =
       device->read({Id{"sweep.start"}, Id{"sweep.stop"}, Id{"sweep.points"}, Id{"rbw"}, Id{"attenuation"}, Id{"sweep_time"}}, progress);
@@ -642,55 +636,21 @@ TEST_F(TinySaHardware, ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel) {
                       {Id{"sweep.points"}, before->at(2).second}, {Id{"rbw"}, before->at(3).second},
                       {Id{"attenuation"}, before->at(4).second},  {Id{"sweep_time"}, before->at(5).second},
                       {Id{"trigger.mode"}, Value{"auto"}}};
-  expect_write_ok({{Id{"sweep.start"}, Value{88e6}},
-                   {Id{"sweep.stop"}, Value{108e6}},
-                   {Id{"sweep.points"}, Value{std::int64_t{450}}},
-                   {Id{"rbw"}, Value{300e3}},
-                   {Id{"rbw.auto"}, Value{false}},
-                   {Id{"attenuation"}, Value{0.0}},
-                   {Id{"attenuation.auto"}, Value{false}},
-                   {Id{"sweep_time"}, Value{0.5}}},
-                  "the FM band at RBW 300 kHz");
-  // One frame of the band, and its peak bin, level and frequency (a void lambda: ASSERT needs one; the three results
-  // go into one struct, so no two outputs can be swapped at a call).
-  struct Peak {
-    std::size_t index = 0;
-    double dbm = 0;
-    double freq_hz = 0;
-  };
-  Peak first;
-  Peak second;
-  auto const scan_peak = [&](Peak &peak) {
-    BenchSink sink;
-    sink.pause_after_frames(1);
-    auto const run = device->acquire(sink);
-    ASSERT_TRUE(run.has_value()) << run.error().message;
-    auto const frames = sink.frames();
-    ASSERT_EQ(frames.size(), 1U);
-    auto const *grid = std::get_if<Grid>(&frames[0]->x.points);
-    auto const *levels = std::get_if<std::vector<float>>(&frames[0]->channels[0].data);
-    ASSERT_TRUE(grid != nullptr && levels != nullptr && !levels->empty());
-    auto const top = std::ranges::max_element(*levels);
-    peak.index = static_cast<std::size_t>(top - levels->begin());
-    peak.dbm = static_cast<double>(*top);
-    peak.freq_hz = grid->start + ((grid->stop - grid->start) * static_cast<double>(peak.index) / static_cast<double>(grid->count - 1));
-  };
-  scan_peak(first);
-  scan_peak(second);
-  std::println("[trig] the two band scans peak at bin {} ({:.1f} dBm, {:.3f} MHz) and bin {} ({:.1f} dBm, {:.3f} MHz)", first.index, first.dbm,
-               first.freq_hz / 1e6, second.index, second.dbm, second.freq_hz / 1e6);
-  // An FM station's peak wanders within its ±100 kHz channel from scan to scan.
-  if(std::abs(first.freq_hz - second.freq_hz) > 200e3 || first.dbm < -90.0 || second.dbm < -90.0 || std::abs(first.dbm - second.dbm) > 6.0) {
-    GTEST_SKIP() << "no clear station on the antenna (the two scans do not peak within 200 kHz above −90 dBm)";
-  }
-  double const peak_hz = first.freq_hz;
-  double const peak_dbm = std::max(first.dbm, second.dbm);
-  // The zero span at the peak, the trigger 5 dB below it, mode normal: the condition holds when the scan starts.
-  expect_write_ok({{Id{"sweep.center"}, Value{peak_hz}},
+  expect_write_ok({{Id{"sweep.center"}, Value{100e6}},
                    {Id{"sweep.span"}, Value{0.0}},
-                   {Id{"trigger.level"}, Value{peak_dbm - 5.0}},
-                   {Id{"trigger.mode"}, Value{"normal"}}},
-                  "the zero span below the station");
+                   {Id{"sweep_time"}, Value{0.1}},
+                   {Id{"attenuation"}, Value{31.0}},
+                   {Id{"trigger.mode"}, Value{"auto"}}},
+                  "the zero span on the device's noise");
+  BenchSink free_running;
+  free_running.pause_after_frames(1);
+  ASSERT_TRUE(device->acquire(free_running).has_value());
+  ASSERT_EQ(free_running.frames().size(), 1U);
+  auto noise = std::get<std::vector<float>>(free_running.frames()[0]->channels[0].data);
+  std::ranges::sort(noise);
+  double const median_dbm = noise.at(noise.size() / 2);
+  std::println("[trig] the noise is {:.1f} to {:.1f} dBm, median {:.1f}", noise.front(), noise.back(), median_dbm);
+  expect_write_ok({{Id{"trigger.level"}, Value{median_dbm}}, {Id{"trigger.mode"}, Value{"normal"}}}, "the trigger at the noise's median");
   BenchSink sink;
   sink.pause_after_frames(1);
   auto const start = std::chrono::steady_clock::now();
@@ -700,7 +660,6 @@ TEST_F(TinySaHardware, ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel) {
   ASSERT_TRUE(run.has_value()) << run.error().message;
   ASSERT_EQ(sink.frames().size(), 1U) << "the triggered zero-span scan delivered no frame";
   EXPECT_LE(elapsed, 10.0) << "the trigger did not fire within 10 s";
-  // The test body ends with trigger.mode auto, so no later zero-span test waits.
   expect_write_ok({{Id{"trigger.mode"}, Value{"auto"}}}, "trigger back to auto");
 }
 

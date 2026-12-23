@@ -1,7 +1,13 @@
 {
   "actions": [],
   "device_label": "ADALM-PLUTO",
-  "groups": [],
+  "groups": [
+    {
+      "id": "generator",
+      "label": "Generator",
+      "parent": ""
+    }
+  ],
   "parameters": [
     {
       "access": "read_write",
@@ -304,7 +310,7 @@
         }
       ],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.center",
       "type": "real",
       "unit": "Hz"
     },
@@ -322,12 +328,12 @@
       "ranges": [
         {
           "max": 61440000.0,
-          "min": 65104.166666666664,
+          "min": 521000.0,
           "step": 0.0
         }
       ],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.sample_rate",
       "type": "real",
       "unit": "Hz"
     },
@@ -1017,6 +1023,321 @@
       "group": "",
       "id": "info.fw_version",
       "label": "Firmware version",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the transmitter on TX1; off at every open.",
+      "group": "generator",
+      "id": "generator.output",
+      "label": "Output",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "generator.output",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the carrier: the TX LO plus the offset.",
+      "group": "generator",
+      "id": "generator.frequency",
+      "label": "Frequency",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 70000000.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "generator.frequency",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the carrier's baseband frequency, which keeps the LO leakage off the carrier.",
+      "group": "generator",
+      "id": "generator.offset",
+      "label": "LO offset",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the waveform's peak against the converter's full scale.",
+      "group": "generator",
+      "id": "generator.digital_level",
+      "label": "Digital level",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 0.0,
+          "min": -90.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "dBFS"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "cw",
+          "label": "CW",
+          "tag_value": ""
+        },
+        {
+          "id": "am",
+          "label": "AM",
+          "tag_value": ""
+        },
+        {
+          "id": "fm",
+          "label": "FM",
+          "tag_value": ""
+        },
+        {
+          "id": "two_tone",
+          "label": "Two tones",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "what the carrier is modulated with.",
+      "group": "generator",
+      "id": "generator.waveform",
+      "label": "Waveform",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "generator.waveform",
+        "values": [
+          "am",
+          "fm"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the modulating sine of AM and FM.",
+      "group": "generator",
+      "id": "generator.mod_rate",
+      "label": "Modulation rate",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 10000000.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "generator.waveform",
+        "values": [
+          "am"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the depth of the amplitude modulation.",
+      "group": "generator",
+      "id": "generator.depth",
+      "label": "AM depth",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "%"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "generator.waveform",
+        "values": [
+          "fm"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the peak frequency deviation of FM.",
+      "group": "generator",
+      "id": "generator.deviation",
+      "label": "FM deviation",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 10000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "generator.waveform",
+        "values": [
+          "two_tone"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the distance between the two tones.",
+      "group": "generator",
+      "id": "generator.spacing",
+      "label": "Tone spacing",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 10000000.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the transmit gain; more is stronger.",
+      "group": "generator",
+      "id": "generator.gain.pga",
+      "label": "PGA gain",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 89.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the analogue bandwidth of the transmit filter.",
+      "group": "generator",
+      "id": "generator.bandwidth",
+      "label": "TX bandwidth",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 10000000.0,
+          "min": 200000.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "how often the transmitter ran out of samples.",
+      "group": "generator",
+      "id": "generator.underruns",
+      "label": "TX underruns",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "why the output switched itself off.",
+      "group": "generator",
+      "id": "generator.fault",
+      "label": "TX fault",
       "log_scale": false,
       "ranges": [],
       "shapes_data": false,

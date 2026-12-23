@@ -9,16 +9,11 @@
 #include <utility>
 #include <vector>
 
+#include "rfbench/device/helpers.hpp"
+
 namespace rfbench::plugins::tinysa {
 
 using namespace rfbench::device;
-
-namespace {
-
-// The entries of one write that move the sweep window.
-bool is_window_id(Id const &id) { return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span"; }
-
-} // namespace
 
 // The entries of a write whose window cannot be applied stay rejected with the reason.
 void reject_window_entries(Values const &changes, WindowPlan const &window, std::vector<WriteResult> &results) {
@@ -131,7 +126,7 @@ WindowPlan TinySaDevice::plan_window(Values const &changes) const {
       continue;
     }
     plan.indices.push_back(index);
-    auto const wanted = parse_scalar_real(value);
+    auto const wanted = as_number(value);
     if(!wanted.has_value()) {
       plan.valid_types = false;
       continue;

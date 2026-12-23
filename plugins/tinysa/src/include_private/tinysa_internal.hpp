@@ -33,6 +33,7 @@ using WallTime = std::chrono::system_clock::time_point;
 
 constexpr std::string_view prompt = "ch> ";           // the shell prompt after every reply
 constexpr auto slice = std::chrono::milliseconds(50); // the longest wait without a stop check
+constexpr int sweep_time_decimals = 3;                // the sweeptime command takes milliseconds
 constexpr auto scan_wait = std::chrono::minutes(10);  // the least wait for a scan's output before it is given up
 constexpr double scan_limit_factor = 3;               // or this many times its estimate, when that is longer
 constexpr double display_divisions = 10;              // the screen's vertical divisions; the display range is the scale times this
@@ -52,14 +53,6 @@ constexpr double max_level_change_db = 90.0;          // the levelchange command
 
 constexpr double min_channel_width_hz = 100.0;     // the narrowest channel offered
 constexpr double default_channel_width_hz = 200e3; // the channel width before a write
-
-// The words the firmware takes: the modulations of the Ultra and of the Basic, and the calibration output's frequencies in MHz.
-inline constexpr std::array<std::string_view, 3> ultra_modulations = {"off", "am", "fm"};
-inline constexpr std::array<std::string_view, 4> basic_modulations = {"off", "am", "nfm", "wfm"};
-inline constexpr std::array<std::string_view, 8> calibration_outputs = {"off", "30", "15", "10", "4", "3", "2", "1"};
-
-// The `calc 1` modes the firmware offers: the plugin sends and accepts these, and reads them back.
-inline constexpr std::array<std::string_view, 10> calc_modes = {"off", "minh", "maxh", "maxd", "aver4", "aver16", "aver", "quasi", "log", "lin"};
 
 // The plugin's view of the models; the identity fixes the ranges and the RBW ladder.
 enum class Model { ultra_zs407, ultra_other, basic };
@@ -150,8 +143,8 @@ inline ModelInfo model_info(Model model) {
 [[nodiscard]] std::optional<std::pair<double, double>> parse_range(std::string_view text);
 [[nodiscard]] std::string format_hz(double frequency_hz);
 [[nodiscard]] std::string format_khz(double rbw_hz);
-[[nodiscard]] std::string format_seconds(double seconds);
-[[nodiscard]] std::string format_plain(double value);
+// A plain decimal with at most `decimals` decimals, trailing zeros cut, never `e` notation.
+[[nodiscard]] std::string format_plain(double value, int decimals = 6);
 
 // The `channel` reply, three lines `channel[n] : <power>`; nullopt for any other text.
 [[nodiscard]] std::optional<std::array<double, 3>> parse_channels(std::string_view text);
@@ -161,20 +154,8 @@ inline device::Error device_error(std::string message, device::Id id = {}) {
   return device::Error{.code = device::Code::device_error, .message = "tinysa: " + std::move(message), .id = std::move(id)};
 }
 
-// The value as a number: an integer counts for a real parameter.
-inline std::optional<double> parse_scalar_real(device::Value const &value) {
-  if(auto const *number = std::get_if<double>(&value); number != nullptr) {
-    return *number;
-  }
-  if(auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
-    return static_cast<double>(*integer);
-  }
-  return std::nullopt;
-}
-
-// The schema queries read and write share (schema.cpp).
+// The ids read({}) answers, in schema order (schema.cpp).
 [[nodiscard]] std::vector<device::Id> readable_ids(device::Schema const &schema);
-[[nodiscard]] device::Parameter const *find_parameter(device::Schema const &schema, device::Id const &id);
 
 // A scan this plugin owns: sent, deaf while the device prints, read in slices. The levels are parsed from the complete
 // `{ … }` block when the prompt arrives; an interrupted scan stays so a later call or acquire finishes it.
@@ -226,6 +207,7 @@ struct WriteState {
   std::vector<device::WriteResult> &results;
   std::vector<std::pair<std::size_t, double>> &round_check;
   device::Progress &progress;
+  std::size_t index = 0; // the entry being applied
   bool read_back_rbw = false;
   bool read_back_attenuation = false;
   bool read_back_sweep_time = false;
@@ -245,8 +227,7 @@ public:
   device::Result<std::string> ask(std::string_view command, device::Progress &progress, std::chrono::milliseconds at_least = {});
   device::Result<void> sync_input(device::Progress &progress);
   [[nodiscard]] static device::Result<std::unique_ptr<device::Device>> open_device(std::unique_ptr<transport::Stream> stream, device::Host &host,
-                                                                                   device::Progress &progress,
-                                                                                   std::chrono::steady_clock::duration scan_limit);
+                                                                                   device::Progress &progress, TinySaOptions options);
 
   device::Schema schema() override { return current_schema; }
   using device::Device::read;
@@ -272,10 +253,11 @@ private:
   device::Result<void> poll_stopped_values(device::Sink &sink); // the battery and display poll while stopped
 
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
-  // The value of a generator or calibration output id: the device reports none, so the plugin answers what it wrote.
-  [[nodiscard]] device::Value value_of_generator(device::Id const &id) const;
   [[nodiscard]] device::Values provenance_now() const; // every readable shapes_data value now
-  [[nodiscard]] device::Schema build_schema() const;
+  [[nodiscard]] device::Schema build_schema() const;   // the current mode's
+  void add_generator_settings(device::Schema &schema) const;
+  static void add_calibration_output(device::Schema &schema);
+  void add_analyzer_settings(device::Schema &schema) const;
   // The model's table, with the generator's level range as the device printed it.
   [[nodiscard]] ModelInfo info() const {
     ModelInfo table = model_info(model);
@@ -293,40 +275,33 @@ private:
   device::Result<void> refresh_calc(device::Progress &);
   device::Result<void> refresh_for_read(device::Id const &id, device::Progress &progress, bool &trace_refreshed);
 
-  // A generator number: clamped to [min, max], rounded when integral, sent after the command; the plugin's copy answers.
-  device::Result<device::WriteResult> write_generator_number(device::Id const &id, std::string_view command, double min, double max, bool integral,
-                                                             device::Value const &value, std::optional<double> &copy, std::size_t index,
-                                                             WriteState &state);
-  device::Result<device::WriteResult> write_generator_sweep(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_calibration_output(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> apply_generator_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  // Sends the one command of a write entry: taken or rejected as the device answers.
+  device::Result<device::WriteResult> send_entry(device::Id const &id, std::string const &command, bool coerced, WriteState &state);
+  // send_entry, and once the device has taken the command the plugin's copy holds what was sent.
+  template <class Copy, class Sent>
+  device::Result<device::WriteResult> send_and_keep(device::Id const &id, std::string const &command, bool coerced, Copy &copy, Sent const &sent,
+                                                    WriteState &state) {
+    auto result = send_entry(id, command, coerced, state);
+    if(result.has_value() && result->outcome != device::Outcome::rejected) {
+      copy = sent;
+    }
+    return result;
+  }
+  // The write of one non-window entry, checked against the schema; an error ends the whole write.
+  device::Result<device::WriteResult> apply_entry(device::Id const &id, device::Value const &value, WriteState &state);
+  device::Result<device::WriteResult> apply_boolean(device::Id const &id, bool wanted, WriteState &state);
+  device::Result<device::WriteResult> apply_choice(device::Id const &id, std::string const &wanted, WriteState &state);
+  device::Result<device::WriteResult> apply_number(device::Parameter const &parameter, double wanted, WriteState &state);
+  device::Result<device::WriteResult> write_rbw(device::Parameter const &parameter, double wanted, WriteState &state);
+  device::Result<device::WriteResult> write_mode(std::string const &wanted, WriteState &state);
+  device::Result<device::WriteResult> write_generator_sweep(device::Parameter const &parameter, double wanted, WriteState &state);
+  device::Result<device::WriteResult> write_generator_output(bool wanted, WriteState &state);
+  device::Result<device::WriteResult> write_calibration_output(std::string const &wanted, WriteState &state);
   // Channel power: the device's own measurement, over its own window of three channels around the window's middle.
   [[nodiscard]] std::string measure_command() const;
-  device::Result<device::WriteResult> write_measurement(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_channel_width(device::Value const &value, std::size_t index, WriteState &state);
+  device::Result<device::WriteResult> write_measurement(std::string const &wanted, WriteState &state);
+  device::Result<device::WriteResult> write_channel_width(device::Parameter const &parameter, double wanted, WriteState &state);
   device::Result<void> refresh_channel_power(device::Progress &);
-  // The write of one non-window entry, dispatched by its id; an error ends the whole write.
-  device::Result<device::WriteResult> apply_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_points(device::Value const &value);
-  device::Result<device::WriteResult> write_rbw(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_rbw_auto(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_attenuation(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_attenuation_auto(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_sweep_time(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_ref_level(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_display_range(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_preamp(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_spur_removal(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_ext_gain(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_trace_mode(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_trigger_level(device::Value const &value, std::size_t index, WriteState &state);
-  // A word-taking setting the device accepts silently and reports none of it: the plugin's copy answers.
-  device::Result<device::WriteResult> write_word_choice(device::Id const &id, std::string_view command, std::span<std::string_view const> allowed,
-                                                        device::Value const &value, std::optional<std::string> &copy, std::size_t index,
-                                                        WriteState &state);
-  device::Result<device::WriteResult> write_continuous(device::Value const &value);
-  device::Result<device::WriteResult> write_mode(device::Value const &value, std::size_t index, WriteState &state);
-  device::Result<device::WriteResult> write_generator_output(device::Value const &value, std::size_t index, WriteState &state);
   // The acquisition sends the mode it needs when the plugin does not know the device is in the low input.
   device::Result<bool> ensure_low_input(device::Progress &progress);
   device::Result<void> refresh_after_mode(device::Sink &sink);
@@ -335,17 +310,17 @@ private:
   device::Result<void> keep_pending_scan(device::Progress &progress);
   [[nodiscard]] bool in_generator_mode() const { return mode.has_value() && *mode == "generator"; }
 
-  // Sends one command of a write and records the answer.
-  device::Result<bool> send_command(std::string const &command, std::size_t index, WriteState &state);
   // Sends the window's two edges and lands them in the copies.
   device::Result<void> send_window(WindowPlan const &window, device::Progress &progress);
   // Reads back what the changes can affect; the device's answer is the value.
-  device::Result<void> read_back_entries(WriteState &state, bool window_applied, device::Progress &progress);
+  device::Result<void> read_back_entries(WriteState &state, device::Progress &progress);
 
   // The window a write's entries end with, applied in request order on the window the device holds now.
   [[nodiscard]] WindowPlan plan_window(device::Values const &changes) const;
   // One window entry's place in the candidate window and the collapse it may cause.
   void place_window_entry(device::Id const &id, double wanted, std::size_t index, WindowPlan &plan) const;
+  // The window entries of a write: sent as one window, or all rejected.
+  device::Result<void> apply_window(device::Values const &changes, WindowPlan const &window, WriteState &state);
   // The report's entries: the window an applied write holds, the values as read back, and what a shaping change moved.
   void report_window_entry(device::Id const &id, std::size_t index, WindowPlan const &window, WriteState &state);
   void report_read_back_values(WriteState &state);
@@ -410,7 +385,7 @@ private:
     sweep_start_hz.reset();
     sweep_stop_hz.reset();
   }
-  std::chrono::steady_clock::duration scan_limit = scan_wait; // the least wait for a scan's output
+  TinySaOptions options;
   bool continuous = true;
   bool armed = false; // the single_sweep action armed one scan
   double battery_v = 0;

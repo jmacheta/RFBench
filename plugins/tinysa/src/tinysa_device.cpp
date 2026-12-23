@@ -67,14 +67,13 @@ std::string tinysa_serial(transport::UsbSerialPort const &port) { return port.ve
 
 } // namespace
 
-Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream> stream, Host &host, Progress &progress,
-                                                          std::chrono::steady_clock::duration scan_limit) {
+Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream> stream, Host &host, Progress &progress, TinySaOptions options) {
   // The trace of the traffic goes outside a recording, so that the recorded bytes stay the ones the device sent.
   if(host.log_level() == Level::trace) {
     stream = transport::traced(std::move(stream), [&host](std::string line) { host.log(Level::trace, std::move(line)); });
   }
   auto device = std::make_unique<TinySaDevice>(std::move(stream));
-  device->scan_limit = scan_limit;
+  device->options = options;
 
   if(auto const synced = device->sync_input(progress); !synced.has_value()) {
     return std::unexpected(synced.error());
@@ -162,9 +161,8 @@ Result<std::unique_ptr<Device>> TinySaDevice::open_device(std::unique_ptr<Stream
   return device;
 }
 
-Result<std::unique_ptr<Device>> open_tinysa(std::unique_ptr<Stream> stream, Host &host, Progress &progress,
-                                            std::chrono::steady_clock::duration scan_limit) {
-  return TinySaDevice::open_device(std::move(stream), host, progress, scan_limit);
+Result<std::unique_ptr<Device>> open_tinysa(std::unique_ptr<Stream> stream, Host &host, Progress &progress, TinySaOptions options) {
+  return TinySaDevice::open_device(std::move(stream), host, progress, options);
 }
 
 std::string_view TinySaDriver::name() const { return "tinysa"; }

@@ -64,6 +64,11 @@
           "id": "iq",
           "label": "IQ",
           "tag_value": ""
+        },
+        {
+          "id": "dpx",
+          "label": "DPX",
+          "tag_value": ""
         }
       ],
       "columns": [],
@@ -97,7 +102,7 @@
         }
       ],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.center",
       "type": "real",
       "unit": "Hz"
     },
@@ -118,7 +123,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
-      "tag": "",
+      "tag": "iq.sample_rate",
       "type": "real",
       "unit": "Hz"
     },

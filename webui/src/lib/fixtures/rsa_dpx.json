@@ -2,18 +2,6 @@
   "actions": [
     {
       "arguments": [],
-      "cancellable": true,
-      "description": "arms one acquisition; with continuous on it does nothing.",
-      "group": "",
-      "id": "single_sweep",
-      "label": "Single sweep",
-      "long_running": false,
-      "prompt": "",
-      "results": [],
-      "tag": "spectrum.single_sweep"
-    },
-    {
-      "arguments": [],
       "cancellable": false,
       "description": "runs the analyzer's internal alignment.",
       "group": "",
@@ -42,10 +30,15 @@
           "id": "iq",
           "label": "IQ",
           "tag_value": ""
+        },
+        {
+          "id": "dpx",
+          "label": "DPX",
+          "tag_value": ""
         }
       ],
       "columns": [],
-      "description": "the analyzer measures spectrum, the IQ mode streams samples; DPX is not offered.",
+      "description": "the analyzer sweeps the spectrum, the IQ mode streams samples, DPX shows the real-time persistence spectrum.",
       "group": "",
       "id": "mode",
       "label": "Mode",
@@ -85,61 +78,15 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
-      "description": "the low edge of the sweep window; a write sets center and span.",
-      "group": "",
-      "id": "sweep.start",
-      "label": "Start",
-      "log_scale": false,
-      "ranges": [
-        {
-          "max": 11250000000.0,
-          "min": 0.0,
-          "step": 0.0
-        }
-      ],
-      "shapes_data": true,
-      "tag": "spectrum.start",
-      "type": "real",
-      "unit": "Hz"
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "the high edge of the sweep window; a write sets center and span.",
-      "group": "",
-      "id": "sweep.stop",
-      "label": "Stop",
-      "log_scale": false,
-      "ranges": [
-        {
-          "max": 11250000000.0,
-          "min": 0.0,
-          "step": 0.0
-        }
-      ],
-      "shapes_data": true,
-      "tag": "spectrum.stop",
-      "type": "real",
-      "unit": "Hz"
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "the width of the sweep window; 0 is zero span, the level at the center against time.",
+      "description": "the width of the DPX spectrum.",
       "group": "",
       "id": "sweep.span",
       "label": "Span",
       "log_scale": false,
       "ranges": [
         {
-          "max": 7500000000.0,
-          "min": 0.0,
+          "max": 40000000.0,
+          "min": 1000.0,
           "step": 0.0
         }
       ],
@@ -154,61 +101,15 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
-      "description": "the length of one zero-span sweep; the level over it is the frame.",
-      "group": "",
-      "id": "sweep_time",
-      "label": "Sweep time",
-      "log_scale": false,
-      "ranges": [
-        {
-          "max": 2.2,
-          "min": 0.001,
-          "step": 0.0
-        }
-      ],
-      "shapes_data": true,
-      "tag": "spectrum.sweep_time",
-      "type": "real",
-      "unit": "s"
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "points per trace; the library accepts odd counts only.",
-      "group": "",
-      "id": "sweep.points",
-      "label": "Points",
-      "log_scale": false,
-      "ranges": [
-        {
-          "max": 64001.0,
-          "min": 801.0,
-          "step": 2.0
-        }
-      ],
-      "shapes_data": true,
-      "tag": "spectrum.points",
-      "type": "integer",
-      "unit": ""
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "the resolution bandwidth of the window set below; the library rounds it.",
+      "description": "the resolution bandwidth of the DPX; its range follows the span.",
       "group": "",
       "id": "rbw",
       "label": "RBW",
       "log_scale": true,
       "ranges": [
         {
-          "max": 10000000.0,
-          "min": 10.0,
+          "max": 5000000.0,
+          "min": 999.881,
           "step": 0.0
         }
       ],
@@ -219,50 +120,47 @@
     },
     {
       "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [
-        {
-          "id": "kaiser",
-          "label": "Kaiser",
-          "tag_value": ""
-        },
-        {
-          "id": "mil_6db",
-          "label": "MIL 6 dB",
-          "tag_value": ""
-        },
-        {
-          "id": "blackman_harris",
-          "label": "Blackman-Harris",
-          "tag_value": ""
-        },
-        {
-          "id": "rectangle",
-          "label": "Rectangle",
-          "tag_value": ""
-        },
-        {
-          "id": "flat_top",
-          "label": "Flat top",
-          "tag_value": ""
-        },
-        {
-          "id": "hann",
-          "label": "Hann",
-          "tag_value": ""
-        }
+      "allowed": [
+        201.0,
+        401.0,
+        801.0,
+        1001.0,
+        3001.0,
+        5001.0
       ],
+      "auto_of": "",
+      "choices": [],
       "columns": [],
-      "description": "the FFT window; the RBW is that of this window.",
+      "description": "the columns of the persistence bitmap; the traces hold points per column each.",
       "group": "",
-      "id": "window",
-      "label": "Window",
+      "id": "sweep.points",
+      "label": "Points",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.points",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [
+        1.0,
+        3.0,
+        5.0
+      ],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "trace points per bitmap column.",
+      "group": "",
+      "id": "dpx.points_per_pixel",
+      "label": "Points per column",
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
       "tag": "",
-      "type": "choice",
+      "type": "integer",
       "unit": ""
     },
     {
@@ -271,22 +169,22 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
-      "description": "the video bandwidth; it applies while vbw.enabled is on (the library has no automatic VBW).",
+      "description": "the level of the bitmap's first row.",
       "group": "",
-      "id": "vbw",
-      "label": "VBW",
-      "log_scale": true,
+      "id": "dpx.level_top",
+      "label": "Top level",
+      "log_scale": false,
       "ranges": [
         {
-          "max": 10000000.0,
-          "min": 1.0,
+          "max": 50.0,
+          "min": -200.0,
           "step": 0.0
         }
       ],
       "shapes_data": true,
-      "tag": "spectrum.vbw",
+      "tag": "",
       "type": "real",
-      "unit": "Hz"
+      "unit": "dBm"
     },
     {
       "access": "read_write",
@@ -294,10 +192,56 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
-      "description": "applies the video bandwidth to the trace.",
+      "description": "the level of the bitmap's last row.",
       "group": "",
-      "id": "vbw.enabled",
-      "label": "VBW enabled",
+      "id": "dpx.level_bottom",
+      "label": "Bottom level",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 50.0,
+          "min": -200.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "how long a hit stays in the bitmap.",
+      "group": "",
+      "id": "dpx.persistence",
+      "label": "Persistence",
+      "log_scale": true,
+      "ranges": [
+        {
+          "max": 60.0,
+          "min": 0.05,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "s"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "hits never fade.",
+      "group": "",
+      "id": "dpx.persistence.infinite",
+      "label": "Infinite persistence",
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
@@ -311,40 +255,199 @@
       "auto_of": "",
       "choices": [
         {
-          "id": "dBm",
-          "label": "dBm",
-          "tag_value": "dBm"
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average"
         },
         {
-          "id": "W",
-          "label": "W",
-          "tag_value": "W"
+          "id": "max",
+          "label": "Max",
+          "tag_value": "vendor:max"
         },
         {
-          "id": "V",
-          "label": "V",
-          "tag_value": "V"
+          "id": "max_hold",
+          "label": "Max hold",
+          "tag_value": "max_hold"
         },
         {
-          "id": "A",
-          "label": "A",
-          "tag_value": "A"
+          "id": "min",
+          "label": "Min",
+          "tag_value": "vendor:min"
         },
         {
-          "id": "dBmV",
-          "label": "dBmV",
-          "tag_value": "dBmV"
+          "id": "min_hold",
+          "label": "Min hold",
+          "tag_value": "min_hold"
         }
       ],
       "columns": [],
-      "description": "the unit of the level axis; the reference level and the frames follow it.",
+      "description": "what trace 1 holds over the frames.",
       "group": "",
-      "id": "unit.power",
-      "label": "Unit",
+      "id": "trace[1].mode",
+      "label": "Trace mode",
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
-      "tag": "spectrum.level_unit",
+      "tag": "spectrum.trace_mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average"
+        },
+        {
+          "id": "max",
+          "label": "Max",
+          "tag_value": "vendor:max"
+        },
+        {
+          "id": "max_hold",
+          "label": "Max hold",
+          "tag_value": "max_hold"
+        },
+        {
+          "id": "min",
+          "label": "Min",
+          "tag_value": "vendor:min"
+        },
+        {
+          "id": "min_hold",
+          "label": "Min hold",
+          "tag_value": "min_hold"
+        }
+      ],
+      "columns": [],
+      "description": "what trace 2 holds over the frames.",
+      "group": "",
+      "id": "trace[2].mode",
+      "label": "Trace 2 mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average"
+        },
+        {
+          "id": "max",
+          "label": "Max",
+          "tag_value": "vendor:max"
+        },
+        {
+          "id": "max_hold",
+          "label": "Max hold",
+          "tag_value": "max_hold"
+        },
+        {
+          "id": "min",
+          "label": "Min",
+          "tag_value": "vendor:min"
+        },
+        {
+          "id": "min_hold",
+          "label": "Min hold",
+          "tag_value": "min_hold"
+        }
+      ],
+      "columns": [],
+      "description": "what trace 3 holds over the frames.",
+      "group": "",
+      "id": "trace[3].mode",
+      "label": "Trace 3 mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "adds the spectrogram stream.",
+      "group": "",
+      "id": "dpx.spectrogram",
+      "label": "Spectrogram",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the time one line of the spectrogram covers.",
+      "group": "",
+      "id": "dpx.spectrogram.line_time",
+      "label": "Time per line",
+      "log_scale": true,
+      "ranges": [
+        {
+          "max": 10.0,
+          "min": 0.001,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "s"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": ""
+        },
+        {
+          "id": "max",
+          "label": "Max",
+          "tag_value": ""
+        },
+        {
+          "id": "min",
+          "label": "Min",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "how a spectrogram line combines its spectra.",
+      "group": "",
+      "id": "dpx.spectrogram.detector",
+      "label": "Line detector",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
       "type": "choice",
       "unit": ""
     },
@@ -374,36 +477,13 @@
     {
       "access": "read_write",
       "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "the level span from the reference level down.",
-      "group": "",
-      "id": "display.range",
-      "label": "Display range",
-      "log_scale": false,
-      "ranges": [
-        {
-          "max": 200.0,
-          "min": 10.0,
-          "step": 0.0
-        }
-      ],
-      "shapes_data": false,
-      "tag": "spectrum.display_range",
-      "type": "real",
-      "unit": "dB"
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
       "auto_of": "attenuation",
       "choices": [],
       "columns": [],
       "description": "the library picks the input attenuator from the reference level.",
       "group": "",
       "id": "attenuation.auto",
-      "label": "Auto attenuation",
+      "label": "Attenuation auto",
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
@@ -435,6 +515,23 @@
       "unit": "dB"
     },
     {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the maximum safe input power of the data sheet; it follows the attenuation and the center.",
+      "group": "",
+      "id": "max_input_level",
+      "label": "Max input level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.max_input_level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
       "access": "read_write",
       "allowed": [],
       "auto_of": "",
@@ -450,288 +547,6 @@
       "tag": "spectrum.preamp",
       "type": "boolean",
       "unit": ""
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [
-        {
-          "id": "peak",
-          "label": "Positive peak",
-          "tag_value": "peak"
-        },
-        {
-          "id": "neg_peak",
-          "label": "Negative peak",
-          "tag_value": "neg_peak"
-        },
-        {
-          "id": "rms",
-          "label": "RMS",
-          "tag_value": "rms"
-        },
-        {
-          "id": "sample",
-          "label": "Sample",
-          "tag_value": "sample"
-        }
-      ],
-      "columns": [],
-      "description": "what trace 1 holds per point; RMS is the library's AverageVRMS (the RMS of the voltage).",
-      "group": "",
-      "id": "detector",
-      "label": "Detector",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": true,
-      "tag": "spectrum.detector",
-      "type": "choice",
-      "unit": ""
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "adds this trace to the spectrum stream.",
-      "group": "",
-      "id": "trace[2].enabled",
-      "label": "Trace 2",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": true,
-      "tag": "spectrum.trace_enabled",
-      "type": "boolean",
-      "unit": ""
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [
-        {
-          "id": "peak",
-          "label": "Positive peak",
-          "tag_value": "peak"
-        },
-        {
-          "id": "neg_peak",
-          "label": "Negative peak",
-          "tag_value": "neg_peak"
-        },
-        {
-          "id": "rms",
-          "label": "RMS",
-          "tag_value": "rms"
-        },
-        {
-          "id": "sample",
-          "label": "Sample",
-          "tag_value": "sample"
-        }
-      ],
-      "columns": [],
-      "description": "what trace 2 holds per point.",
-      "group": "",
-      "id": "trace[2].detector",
-      "label": "Trace 2 detector",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": true,
-      "tag": "spectrum.detector",
-      "type": "choice",
-      "unit": ""
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "adds this trace to the spectrum stream.",
-      "group": "",
-      "id": "trace[3].enabled",
-      "label": "Trace 3",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": true,
-      "tag": "spectrum.trace_enabled",
-      "type": "boolean",
-      "unit": ""
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [
-        {
-          "id": "peak",
-          "label": "Positive peak",
-          "tag_value": "peak"
-        },
-        {
-          "id": "neg_peak",
-          "label": "Negative peak",
-          "tag_value": "neg_peak"
-        },
-        {
-          "id": "rms",
-          "label": "RMS",
-          "tag_value": "rms"
-        },
-        {
-          "id": "sample",
-          "label": "Sample",
-          "tag_value": "sample"
-        }
-      ],
-      "columns": [],
-      "description": "what trace 3 holds per point.",
-      "group": "",
-      "id": "trace[3].detector",
-      "label": "Trace 3 detector",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": true,
-      "tag": "spectrum.detector",
-      "type": "choice",
-      "unit": ""
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [
-        {
-          "id": "auto",
-          "label": "Auto",
-          "tag_value": "auto"
-        },
-        {
-          "id": "normal",
-          "label": "Normal",
-          "tag_value": "normal"
-        }
-      ],
-      "columns": [],
-      "description": "free-running acquisition or one that waits for its trigger.",
-      "group": "",
-      "id": "trigger.mode",
-      "label": "Trigger mode",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": true,
-      "tag": "spectrum.trigger",
-      "type": "choice",
-      "unit": ""
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [
-        {
-          "id": "external",
-          "label": "External",
-          "tag_value": "external"
-        },
-        {
-          "id": "video",
-          "label": "Video (IF power)",
-          "tag_value": "video"
-        },
-        {
-          "id": "time",
-          "label": "Time",
-          "tag_value": "vendor:time"
-        }
-      ],
-      "columns": [],
-      "description": "what the trigger waits for: the external input, the IF power level or a scheduled time.",
-      "group": "",
-      "id": "trigger.source",
-      "label": "Trigger source",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": true,
-      "tag": "spectrum.trigger",
-      "type": "choice",
-      "unit": ""
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [
-        {
-          "id": "rising",
-          "label": "Rising",
-          "tag_value": "rising"
-        },
-        {
-          "id": "falling",
-          "label": "Falling",
-          "tag_value": "falling"
-        },
-        {
-          "id": "either",
-          "label": "Either",
-          "tag_value": "vendor:either"
-        }
-      ],
-      "columns": [],
-      "description": "the edge the external trigger trips on.",
-      "group": "",
-      "id": "trigger.slope",
-      "label": "Trigger slope",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": true,
-      "tag": "spectrum.trigger",
-      "type": "choice",
-      "unit": ""
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "the IF power the video trigger trips at; the library reports no range.",
-      "group": "",
-      "id": "trigger.level",
-      "label": "Trigger level",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": true,
-      "tag": "spectrum.trigger",
-      "type": "real",
-      "unit": "dBm"
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "where in the acquired record the trigger point sits, in percent.",
-      "group": "",
-      "id": "trigger.position",
-      "label": "Trigger position",
-      "log_scale": false,
-      "ranges": [
-        {
-          "max": 100.0,
-          "min": 0.0,
-          "step": 0.0
-        }
-      ],
-      "shapes_data": true,
-      "tag": "spectrum.trigger",
-      "type": "real",
-      "unit": "%"
     },
     {
       "access": "read_write",
@@ -783,23 +598,6 @@
       "tag": "generator.frequency",
       "type": "real",
       "unit": "Hz"
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "false: the analyzer acquires only after a single sweep is armed.",
-      "group": "",
-      "id": "continuous",
-      "label": "Continuous",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": false,
-      "tag": "spectrum.continuous",
-      "type": "boolean",
-      "unit": ""
     },
     {
       "access": "read",
@@ -1543,12 +1341,24 @@
   "streams": [
     {
       "channels": [
-        "trace[1]"
+        "trace[1]",
+        "trace[2]",
+        "trace[3]"
       ],
       "group": "",
       "id": "spectrum",
       "kind": "trace",
       "label": "Spectrum"
+    },
+    {
+      "channels": [
+        "persistence"
+      ],
+      "group": "",
+      "id": "persistence",
+      "kind": "trace",
+      "label": "Persistence",
+      "y_unit": "dBm"
     }
   ]
 }

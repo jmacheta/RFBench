@@ -1,0 +1,867 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "Arms one sweep; its frame comes from acquire.",
+      "group": "",
+      "id": "single_sweep",
+      "label": "Single sweep",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "spectrum.single_sweep"
+    }
+  ],
+  "device_label": "LibreVNA 1 Rev.B (firmware 1.6.5)",
+  "groups": [],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "analyzer",
+          "label": "Spectrum analyzer",
+          "tag_value": ""
+        },
+        {
+          "id": "network_analyzer",
+          "label": "Network analyzer",
+          "tag_value": ""
+        },
+        {
+          "id": "generator",
+          "label": "Generator",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "The mode of the LibreVNA; changing it changes the schema.",
+      "group": "",
+      "id": "mode",
+      "label": "Mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "device.mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The acquisition of the mode runs; the stimulus is on while a sweep runs.",
+      "group": "",
+      "id": "sweeping",
+      "label": "Sweeping",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The firmware version of the LibreVNA.",
+      "group": "",
+      "id": "firmware",
+      "label": "Firmware",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The hardware revision of the LibreVNA.",
+      "group": "",
+      "id": "hardware",
+      "label": "Hardware",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A PLL of the LibreVNA is not locked.",
+      "group": "",
+      "id": "status.pll_unlocked",
+      "label": "PLL unlocked",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The LibreVNA cannot reach the output level.",
+      "group": "",
+      "id": "status.level_error",
+      "label": "Output level error",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "An input of the LibreVNA is overloaded.",
+      "group": "",
+      "id": "status.adc_overload",
+      "label": "ADC overload",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The maximum safe input level of every port, the user manual's limit; the ports have no input protection.",
+      "group": "",
+      "id": "max_input_level",
+      "label": "Max input level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.max_input_level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The temperature of the source PLL.",
+      "group": "",
+      "id": "temperature.source",
+      "label": "Source temperature",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "°C"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The temperature of LO1.",
+      "group": "",
+      "id": "temperature.lo",
+      "label": "LO temperature",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "°C"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The temperature of the MCU.",
+      "group": "",
+      "id": "temperature.cpu",
+      "label": "CPU temperature",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "°C"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "internal",
+          "label": "Internal",
+          "tag_value": ""
+        },
+        {
+          "id": "external",
+          "label": "External",
+          "tag_value": ""
+        },
+        {
+          "id": "auto",
+          "label": "Auto",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "The frequency reference the LibreVNA runs on.",
+      "group": "",
+      "id": "clock.source",
+      "label": "Clock source",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "0",
+          "label": "Off",
+          "tag_value": ""
+        },
+        {
+          "id": "10",
+          "label": "10 MHz",
+          "tag_value": ""
+        },
+        {
+          "id": "100",
+          "label": "100 MHz",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "The 10 MHz reference output; 0 disables it.",
+      "group": "",
+      "id": "reference.output",
+      "label": "Reference output",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": "MHz"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The stored TCXO correction in ppm; no value until a read fetches it.",
+      "group": "",
+      "id": "frequency.correction",
+      "label": "Frequency correction",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "ppm"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "port1",
+        "port2"
+      ],
+      "description": "The stored source amplitude table; no value until a read fetches it.",
+      "group": "",
+      "id": "calibration.source",
+      "label": "Source calibration",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [
+        "frequency",
+        "port1",
+        "port2"
+      ],
+      "description": "The stored receiver amplitude table; no value until a read fetches it.",
+      "group": "",
+      "id": "calibration.receiver",
+      "label": "Receiver calibration",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "table",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Part of the sweep window, in Hz.",
+      "group": "",
+      "id": "sweep.start",
+      "label": "Start",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.start",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Part of the sweep window, in Hz.",
+      "group": "",
+      "id": "sweep.stop",
+      "label": "Stop",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.stop",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Part of the sweep window, in Hz.",
+      "group": "",
+      "id": "sweep.center",
+      "label": "Center",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.center",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Part of the sweep window, in Hz; zero is the native zero span.",
+      "group": "",
+      "id": "sweep.span",
+      "label": "Span",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.span",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Points per trace.",
+      "group": "",
+      "id": "sweep.points",
+      "label": "Points",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 4501.0,
+          "min": 2.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.points",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Resolution bandwidth; the device rounds it.",
+      "group": "",
+      "id": "rbw",
+      "label": "RBW",
+      "log_scale": true,
+      "ranges": [
+        {
+          "max": 111500.0,
+          "min": 13.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.rbw",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "rbw",
+      "choices": [],
+      "columns": [],
+      "description": "The RBW follows the span: a hundredth of it.",
+      "group": "",
+      "id": "rbw.auto",
+      "label": "RBW auto",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "peak",
+          "label": "+PEAK",
+          "tag_value": "peak"
+        },
+        {
+          "id": "neg_peak",
+          "label": "-PEAK",
+          "tag_value": "neg_peak"
+        },
+        {
+          "id": "normal",
+          "label": "NORMAL",
+          "tag_value": "normal"
+        },
+        {
+          "id": "sample",
+          "label": "SAMPLE",
+          "tag_value": "sample"
+        },
+        {
+          "id": "average",
+          "label": "AVERAGE",
+          "tag_value": "vendor:average"
+        }
+      ],
+      "columns": [],
+      "description": "What each point of the trace holds; the device computes it.",
+      "group": "",
+      "id": "detector",
+      "label": "Detector",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.detector",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "NONE",
+          "tag_value": ""
+        },
+        {
+          "id": "kaiser",
+          "label": "KAISER",
+          "tag_value": ""
+        },
+        {
+          "id": "hann",
+          "label": "HANN",
+          "tag_value": ""
+        },
+        {
+          "id": "flattop",
+          "label": "FLATTOP",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "The window of the analyzer's DFT.",
+      "group": "",
+      "id": "dft_window",
+      "label": "DFT window",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The device samples every point with six to eight LO and prescaler combinations and keeps the smallest.",
+      "group": "",
+      "id": "signal_id",
+      "label": "Signal ID",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The device computes the RBW in the FPGA below 3 kHz with the tracking generator off.",
+      "group": "",
+      "id": "dft_mode",
+      "label": "DFT mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The device multiplies the reported levels by its stored receiver table.",
+      "group": "",
+      "id": "apply_receiver_correction",
+      "label": "Receiver correction",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The device adds its stored source table to the tracking generator's level.",
+      "group": "",
+      "id": "apply_source_correction",
+      "label": "Source correction",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The stream carries the port 2 level of the same results as trace[2].",
+      "group": "",
+      "id": "trace[2].enabled",
+      "label": "Trace 2",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_enabled",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "clear_write",
+          "label": "OVERWRITE",
+          "tag_value": "clear_write"
+        },
+        {
+          "id": "max_hold",
+          "label": "MAXHOLD",
+          "tag_value": "max_hold"
+        },
+        {
+          "id": "min_hold",
+          "label": "MINHOLD",
+          "tag_value": "min_hold"
+        }
+      ],
+      "columns": [],
+      "description": "How the plugin holds the traces across sweeps.",
+      "group": "",
+      "id": "trace[1].mode",
+      "label": "Trace mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Sweeps the plugin averages into one frame; one count for every trace.",
+      "group": "",
+      "id": "trace[1].average_count",
+      "label": "Sweep count",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 65535.0,
+          "min": 1.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.average_count",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The tracking generator is on while an analyzer sweep runs.",
+      "group": "",
+      "id": "generator.output",
+      "label": "Output",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "generator.output",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The tracking generator's output level.",
+      "group": "",
+      "id": "generator.level",
+      "label": "Level",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 0.0,
+          "min": -40.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "generator.level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The tracking generator's frequency offset from the sweep.",
+      "group": "",
+      "id": "generator.offset",
+      "label": "Offset",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 6000000000.0,
+          "min": -6000000000.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "port1",
+          "label": "Port 1",
+          "tag_value": ""
+        },
+        {
+          "id": "port2",
+          "label": "Port 2",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "The port the output uses.",
+      "group": "",
+      "id": "generator.port",
+      "label": "Port",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Sweep continuously; off: sweep only when armed.",
+      "group": "",
+      "id": "continuous",
+      "label": "Continuous",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.continuous",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The frames a continuous run delivers before it stops; 0 is unlimited.",
+      "group": "",
+      "id": "acquisition.limit",
+      "label": "Acquisition limit",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 65535.0,
+          "min": 0.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "integer",
+      "unit": ""
+    }
+  ],
+  "streams": [
+    {
+      "channels": [
+        "trace[1]"
+      ],
+      "group": "",
+      "id": "spectrum",
+      "kind": "trace",
+      "label": "Spectrum"
+    }
+  ]
+}

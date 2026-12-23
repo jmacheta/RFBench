@@ -2,6 +2,7 @@
 #define RFBENCH_SERVER_INTERNAL_HPP
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -15,6 +16,7 @@
 #include <optional>
 #include <ranges>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -90,9 +92,25 @@ inline std::filesystem::path user_data_directory(std::string_view name) {
   return directory;
 }
 
+// The events of the protocol; event() takes no other name.
+inline constexpr std::array<std::string_view, 11> event_names{"device.busy",    "device.closed",   "device.control",    "device.log",
+                                                              "device.opening", "device.progress", "device.schema",     "device.unresponsive",
+                                                              "device.values",  "operation.done",  "operation.progress"};
+
+// An event name, checked against the list at compile time.
+struct EventName {
+  std::string_view name;
+  // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions): event("device.log", ...) reads as before
+  consteval EventName(char const *event_name) : name{event_name} {
+    if(std::ranges::find(event_names, name) == event_names.end()) {
+      throw "not a protocol event";
+    }
+  }
+};
+
 // One event of the protocol: {"event": name, "params": ...}.
-inline nlohmann::json event(std::string_view name, nlohmann::json params) {
-  return nlohmann::json{{"event", std::string(name)}, {"params", std::move(params)}};
+inline nlohmann::json event(EventName event_name, nlohmann::json params) {
+  return nlohmann::json{{"event", std::string(event_name.name)}, {"params", std::move(params)}};
 }
 
 // What one request carries to its answer: the method, its id and when it arrived, so that the log of the answer names
@@ -361,6 +379,23 @@ public:
   [[nodiscard]] ClientId connect();
   [[nodiscard]] std::shared_ptr<SendQueue> queue(ClientId const &client);
   void request(ClientId const &client, nlohmann::json const &message);
+  // One request as a method's handler gets it; device is empty for a method that names none.
+  struct MethodCall {
+    ClientId const &client;
+    std::weak_ptr<Client> const &who;
+    nlohmann::json const &id;
+    std::string const &method;
+    std::string const &device;
+    nlohmann::json const &params;
+    RequestLog const &log;
+  };
+  struct Method {
+    std::string_view name;
+    bool names_device; // the params carry the device, checked before the handler runs
+    void (*handle)(Impl &, MethodCall const &);
+  };
+  // The methods of the protocol, hello first.
+  [[nodiscard]] static std::span<Method const> methods();
   void dispatch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                 nlohmann::json const &params, RequestLog const &log);
   void do_hello(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params,

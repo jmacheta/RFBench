@@ -600,10 +600,13 @@ Schema FshDevice::build_schema() const {
                                       "under the video source in zero span.",
                                       "%", "spectrum.trigger", true);
   trigger_level.ranges = {Range{.min = 0, .max = 100, .step = 0}};
+  trigger_level.applies_when = AppliesWhen{.id = "trigger.source", .values = {"video"}};
   out.push_back(std::move(trigger_level));
-  out.push_back(choice_parameter(
+  auto trigger_slope = choice_parameter(
       "trigger.slope", "Trigger slope", "the edge of the trigger signal a sweep starts on.", "spectrum.trigger",
-      {Choice{.id = "rising", .label = "Rising", .tag_value = "rising"}, Choice{.id = "falling", .label = "Falling", .tag_value = "falling"}}));
+      {Choice{.id = "rising", .label = "Rising", .tag_value = "rising"}, Choice{.id = "falling", .label = "Falling", .tag_value = "falling"}});
+  trigger_slope.applies_when = AppliesWhen{.id = "trigger.source", .values = {"external", "internal", "video"}};
+  out.push_back(std::move(trigger_slope));
 
   // The SETUP key's general settings: the clock source, the options, the power source and the battery.
   auto clock = choice_parameter(

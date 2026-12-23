@@ -3,6 +3,438 @@
  * subscribers.
  */
 
+import type {
+  AclrBand,
+  BurstPeriod,
+  BurstPoint,
+  ExtensionSetting,
+  FixtureSetting,
+  HarmonicEntry,
+  LimitEntry,
+  LimitPoint,
+  LimitSetting,
+  LimitsReport,
+  MarkerSetting,
+  MeasureHeader,
+  MeasurementReadout,
+  MeasurementSetting,
+  PeakEntry,
+  PointFormats,
+  PortExtensionSetting,
+  Readout,
+  RippleBandResult,
+  RippleBandSetting,
+  RippleReport,
+  RippleTableResult,
+  RippleTableSetting,
+  SpectrumSetting,
+  StreamSettings,
+  TimeDomainFault,
+  TimeDomainReadout,
+  TimeDomainSetting,
+  TimeGateSetting,
+  ToiSide,
+  TraceEntry,
+  TraceSetting,
+  TransducerSetting,
+} from "./measure";
+
+// What the server speaks, by name, each with the source file that sends, reads or offers it; null: the UI does not,
+// and coverage_exceptions.ts says why. The coverage test holds these against the names the server's tests write down.
+
+/** The methods of the protocol. */
+export const protocol_methods = {
+  "calibration.clear": "CalibrationDialog.svelte",
+  "calibration.detect": null,
+  "calibration.load": "CalibrationDialog.svelte",
+  "calibration.run": "lib/session.svelte.ts",
+  "calibration.save": "CalibrationDialog.svelte",
+  "device.close": "Devices.svelte",
+  "device.open": "Devices.svelte",
+  "device.read": "lib/session.svelte.ts",
+  "device.release_control": "lib/session.svelte.ts",
+  "device.run": "lib/session.svelte.ts",
+  "device.take_control": "lib/session.svelte.ts",
+  "device.unwatch": null,
+  "device.watch": "lib/session.svelte.ts",
+  "device.write": "lib/session.svelte.ts",
+  "devices.discover": "Devices.svelte",
+  "devices.list": "lib/session.svelte.ts",
+  hello: "lib/protocol.ts",
+  "measure.clear": "lib/measure.svelte.ts",
+  "measure.extension.auto": "lib/measure.svelte.ts",
+  "measure.fixture.import": "lib/measure.svelte.ts",
+  "measure.limit.export": "lib/measure.svelte.ts",
+  "measure.limit.import": "lib/measure.svelte.ts",
+  "measure.load": "lib/measure.svelte.ts",
+  "measure.reset": "lib/measure.svelte.ts",
+  "measure.ripple.export": "lib/measure.svelte.ts",
+  "measure.ripple.import": "lib/measure.svelte.ts",
+  "measure.save": "lib/measure.svelte.ts",
+  "measure.set": "lib/measure.svelte.ts",
+  "measure.store": "lib/measure.svelte.ts",
+  "measure.transducer.export": "lib/measure.svelte.ts",
+  "measure.transducer.import": "lib/measure.svelte.ts",
+  "operation.cancel": "lib/session.svelte.ts",
+} satisfies Record<string, string | null>;
+
+/** The events of the protocol. */
+export const protocol_events = {
+  "device.busy": "lib/session.svelte.ts",
+  "device.closed": "lib/session.svelte.ts",
+  "device.control": "lib/session.svelte.ts",
+  "device.log": null,
+  "device.opening": "Devices.svelte",
+  "device.progress": "lib/session.svelte.ts",
+  "device.schema": "lib/session.svelte.ts",
+  "device.unresponsive": "lib/session.svelte.ts",
+  "device.values": "lib/session.svelte.ts",
+  "operation.done": "lib/session.svelte.ts",
+  "operation.progress": "lib/session.svelte.ts",
+} satisfies Record<string, string | null>;
+
+export type Method = keyof typeof protocol_methods;
+export type ServerEvent = keyof typeof protocol_events;
+
+/** The keys of `T` below the path `P`. */
+type Below<P extends string, T> = `${P}.${Extract<keyof T, string>}`;
+
+type SettingKey =
+  | keyof StreamSettings
+  | Below<"traces", TraceSetting>
+  | Below<"markers", MarkerSetting>
+  | Below<"measurement", MeasurementSetting>
+  | "measurement.adjacent.offset"
+  | "measurement.adjacent.bandwidth"
+  | Below<"limits", LimitSetting>
+  | Below<"limits.points", LimitPoint>
+  | Below<"ripple", RippleTableSetting>
+  | Below<"ripple.bands", RippleBandSetting>
+  | Below<"time_domain", TimeDomainSetting>
+  | Below<"time_domain.gate", TimeGateSetting>
+  | Below<"transducers", TransducerSetting>
+  | Below<"port_extension", ExtensionSetting>
+  | Below<"port_extension.ports", Omit<PortExtensionSetting, "velocity_factor">> // the UI's own, of its length field
+  | Below<"fixtures", FixtureSetting>
+  | Below<"spectrum", SpectrumSetting>;
+
+/** The fields of `measure.set`. */
+export const measure_set_keys: Record<SettingKey, string | null> = {
+  delay_aperture: "TracesControls.svelte",
+  delay_aperture_unit: "TracesControls.svelte",
+  excursion: "MarkersControls.svelte",
+  fixtures: "MeasureControls.svelte",
+  "fixtures.enabled": "MarkersControls.svelte",
+  "fixtures.mode": "MeasureControls.svelte",
+  "fixtures.name": "MeasureControls.svelte",
+  "fixtures.points": "MeasureControls.svelte",
+  "fixtures.port": "MeasureControls.svelte",
+  "fixtures.vna_side": "MeasureControls.svelte",
+  limits: "MeasureControls.svelte",
+  "limits.channel": "MarkersControls.svelte",
+  "limits.format": "MarkersControls.svelte",
+  "limits.id": "MarkersControls.svelte",
+  "limits.interp": "MeasureControls.svelte",
+  "limits.kind": "MarkersControls.svelte",
+  "limits.name": "MeasureControls.svelte",
+  "limits.points": "MeasureControls.svelte",
+  "limits.points.x": "MarkersControls.svelte",
+  "limits.points.y": "MarkersControls.svelte",
+  "limits.reference": "MarkersControls.svelte",
+  "limits.relative": "MarkersControls.svelte",
+  "limits.trace_no": "MarkersControls.svelte",
+  "limits.unit": "MarkersControls.svelte",
+  markers: "MarkersControls.svelte",
+  "markers.channel": "MarkersControls.svelte",
+  "markers.db": "MarkersControls.svelte",
+  "markers.enabled": "MarkersControls.svelte",
+  "markers.id": "MarkersControls.svelte",
+  "markers.kind": "MarkersControls.svelte",
+  "markers.of": "MarkersControls.svelte",
+  "markers.reference": "MarkersControls.svelte",
+  "markers.trace": "MarkersControls.svelte",
+  "markers.trace_no": "MarkersControls.svelte",
+  "markers.track": "MarkersControls.svelte",
+  "markers.x": "MarkersControls.svelte",
+  measurement: "MeasureControls.svelte",
+  "measurement.adjacent": "MeasureControls.svelte",
+  "measurement.adjacent.bandwidth": "MeasureControls.svelte",
+  "measurement.adjacent.offset": "MeasureControls.svelte",
+  "measurement.count": "TracesControls.svelte",
+  "measurement.db": "MarkersControls.svelte",
+  "measurement.db_down": "MeasureControls.svelte",
+  "measurement.fundamental": "lib/measure.ts",
+  "measurement.gate_start": "lib/measure.ts",
+  "measurement.gate_stop": "lib/measure.ts",
+  "measurement.id": "MarkersControls.svelte",
+  "measurement.length": "MarkersControls.svelte",
+  "measurement.mode": "MeasureControls.svelte",
+  "measurement.noise_bandwidth": "lib/measure.ts",
+  "measurement.noise_offset": "lib/measure.ts",
+  "measurement.peaks": "lib/measure.ts",
+  "measurement.percent": "MeasureControls.svelte",
+  "measurement.start": "MarkersControls.svelte",
+  "measurement.stop": "MeasureControls.svelte",
+  "measurement.threshold": "MeasureControls.svelte",
+  "measurement.tone1": "lib/measure.ts",
+  "measurement.tone2": "lib/measure.ts",
+  "measurement.window": "MeasureControls.svelte",
+  memory_math: "TracesControls.svelte",
+  port_extension: "MeasureControls.svelte",
+  "port_extension.on": "MarkersControls.svelte",
+  "port_extension.ports": "MeasureControls.svelte",
+  "port_extension.ports.dc_loss": "MeasureControls.svelte",
+  "port_extension.ports.delay": "MeasureControls.svelte",
+  "port_extension.ports.loss": "MeasureControls.svelte",
+  "port_extension.ports.loss_hz": "MeasureControls.svelte",
+  ripple: "MeasureControls.svelte",
+  "ripple.bands": "MeasureControls.svelte",
+  "ripple.bands.f1": "MeasureControls.svelte",
+  "ripple.bands.f2": "MeasureControls.svelte",
+  "ripple.bands.max": "MeasureControls.svelte",
+  "ripple.format": "MarkersControls.svelte",
+  "ripple.id": "MarkersControls.svelte",
+  "ripple.name": "MeasureControls.svelte",
+  "ripple.trace_no": "MarkersControls.svelte",
+  smoothing: "TracesControls.svelte",
+  spectrum: "MarkersControls.svelte",
+  "spectrum.detector": "TracesControls.svelte",
+  "spectrum.rbw": "TracesControls.svelte",
+  "spectrum.window": "MeasureControls.svelte",
+  stop_on_fail: "MeasureControls.svelte",
+  time_domain: "TracesControls.svelte",
+  "time_domain.dtf_threshold": "TracesControls.svelte",
+  "time_domain.gate": "TracesControls.svelte",
+  "time_domain.gate.on": "MarkersControls.svelte",
+  "time_domain.gate.shape": "TracesControls.svelte",
+  "time_domain.gate.start": "MarkersControls.svelte",
+  "time_domain.gate.stop": "MeasureControls.svelte",
+  "time_domain.gate.type": "MarkersControls.svelte",
+  "time_domain.kaiser_beta": "TracesControls.svelte",
+  "time_domain.mode": "MeasureControls.svelte",
+  "time_domain.points": "MeasureControls.svelte",
+  "time_domain.start": "MarkersControls.svelte",
+  "time_domain.stop": "MeasureControls.svelte",
+  "time_domain.velocity_factor": "MeasureControls.svelte",
+  "time_domain.window": "MeasureControls.svelte",
+  traces: "TracesControls.svelte",
+  "traces.count": "TracesControls.svelte",
+  "traces.id": "MarkersControls.svelte",
+  "traces.math": "TracesControls.svelte",
+  "traces.mode": "MeasureControls.svelte",
+  "traces.source": "TracesControls.svelte",
+  transducers: "MeasureControls.svelte",
+  "transducers.enabled": "MarkersControls.svelte",
+  "transducers.kind": "MarkersControls.svelte",
+  "transducers.name": "MeasureControls.svelte",
+  "transducers.points": "MeasureControls.svelte",
+};
+
+type ResultKey =
+  | keyof MeasureHeader
+  | Below<"traces", TraceEntry>
+  | Below<"markers", Readout>
+  | "markers.y.re"
+  | "markers.y.im"
+  | Below<"markers.formats", PointFormats>
+  | "memory_math.slot"
+  | "memory_math.reason"
+  | Below<"measurement", MeasurementReadout>
+  | Below<"measurement.adjacent", AclrBand>
+  | Below<"measurement.harmonics", HarmonicEntry>
+  | Below<"measurement.im3_lower", ToiSide>
+  | Below<"measurement.im3_upper", ToiSide>
+  | Below<"measurement.peaks", PeakEntry>
+  | Below<"measurement.on_periods", BurstPeriod>
+  | Below<"measurement.rise_points", BurstPoint>
+  | Below<"measurement.fall_points", BurstPoint>
+  | Below<"limits", LimitsReport>
+  | Below<"limits.lines", LimitEntry>
+  | Below<"ripple", RippleReport>
+  | Below<"ripple.tables", RippleTableResult>
+  | Below<"ripple.tables.bands", RippleBandResult>
+  | Below<"time_domain", TimeDomainReadout>
+  | Below<"time_domain.faults.*", TimeDomainFault>
+  | "time_gate.start"
+  | "time_gate.stop"
+  | "transducers.factors"
+  | "transducers.factors.name"
+  | "transducers.factors.kind"
+  | "transducers.revision"
+  | "transducers.warnings"
+  | "deembed.warnings";
+
+/** The fields of a frame's `measure` header. */
+export const measure_result_keys: Record<ResultKey, string | null> = {
+  average_count: "lib/measure.ts",
+  count: "TracesControls.svelte",
+  deembed: "MeasureControls.svelte",
+  "deembed.warnings": "MeasureControls.svelte",
+  delay: "MeasureControls.svelte",
+  device_trace_mode: "lib/measure.ts",
+  limits: "MeasureControls.svelte",
+  "limits.lines": "MeasureControls.svelte",
+  "limits.lines.id": "MarkersControls.svelte",
+  "limits.lines.name": "MeasureControls.svelte",
+  "limits.lines.passed": "MeasureControls.svelte",
+  "limits.lines.ranges": null,
+  "limits.lines.reason": "MarkersControls.svelte",
+  "limits.lines.unit": "MarkersControls.svelte",
+  "limits.lines.worst_margin": "lib/measure.ts",
+  "limits.lines.worst_x": null,
+  "limits.passed": "MeasureControls.svelte",
+  markers: "MarkersControls.svelte",
+  "markers.bandwidth": "MeasureControls.svelte",
+  "markers.channel": "MarkersControls.svelte",
+  "markers.dx": "lib/measure.ts",
+  "markers.dy": "lib/measure.ts",
+  "markers.formats": "lib/measure.ts",
+  "markers.formats.b": null,
+  "markers.formats.delay": "MeasureControls.svelte",
+  "markers.formats.g": null,
+  "markers.formats.im": "lib/measure.ts",
+  "markers.formats.logmag": "MeasureControls.svelte",
+  "markers.formats.mag": "lib/measure.ts",
+  "markers.formats.phase": "VnaPlot.svelte",
+  "markers.formats.re": "TracesControls.svelte",
+  "markers.formats.rl": "lib/measure.ts",
+  "markers.formats.swr": "VnaPlot.svelte",
+  "markers.formats.unwrap": "VnaPlot.svelte",
+  "markers.formats.y_mag": null,
+  "markers.formats.z_mag": null,
+  "markers.formats.z_r": "lib/measure.ts",
+  "markers.formats.z_x": "lib/measure.ts",
+  "markers.found": "MarkersControls.svelte",
+  "markers.id": "MarkersControls.svelte",
+  "markers.left": "MarkersControls.svelte",
+  "markers.noise": "MarkersControls.svelte",
+  "markers.right": "MarkersControls.svelte",
+  "markers.trace": "MarkersControls.svelte",
+  "markers.unit": "MarkersControls.svelte",
+  "markers.warnings": "MeasureControls.svelte",
+  "markers.x": "MarkersControls.svelte",
+  "markers.y": "MarkersControls.svelte",
+  "markers.y.im": "lib/measure.ts",
+  "markers.y.re": "TracesControls.svelte",
+  measurement: "MeasureControls.svelte",
+  "measurement.adjacent": "MeasureControls.svelte",
+  "measurement.adjacent.bandwidth": "MeasureControls.svelte",
+  "measurement.adjacent.lower_power": "lib/measure.ts",
+  "measurement.adjacent.lower_ratio": "lib/measure.ts",
+  "measurement.adjacent.offset": "MeasureControls.svelte",
+  "measurement.adjacent.upper_power": "lib/measure.ts",
+  "measurement.adjacent.upper_ratio": "lib/measure.ts",
+  "measurement.carrier": "lib/measure.ts",
+  "measurement.centre": "MarkersControls.svelte",
+  "measurement.cn0": "lib/measure.ts",
+  "measurement.density": "lib/measure.ts",
+  "measurement.duty_cycle": "lib/measure.ts",
+  "measurement.fall_points": "lib/measure.ts",
+  "measurement.fall_points.level": "MarkersControls.svelte",
+  "measurement.fall_points.x": "MarkersControls.svelte",
+  "measurement.fall_time": "lib/measure.ts",
+  "measurement.frequency": "MarkersControls.svelte",
+  "measurement.fundamental_x": "lib/measure.ts",
+  "measurement.harmonics": "lib/measure.ts",
+  "measurement.harmonics.level": "MarkersControls.svelte",
+  "measurement.harmonics.n": "lib/measure.ts",
+  "measurement.harmonics.reason": "MarkersControls.svelte",
+  "measurement.harmonics.x": "MarkersControls.svelte",
+  "measurement.id": "MarkersControls.svelte",
+  "measurement.im3_lower": "lib/measure.ts",
+  "measurement.im3_lower.power": "MeasureControls.svelte",
+  "measurement.im3_lower.reason": "MarkersControls.svelte",
+  "measurement.im3_lower.toi": "lib/measure.ts",
+  "measurement.im3_lower.x": "MarkersControls.svelte",
+  "measurement.im3_upper": "lib/measure.ts",
+  "measurement.im3_upper.power": "MeasureControls.svelte",
+  "measurement.im3_upper.reason": "MarkersControls.svelte",
+  "measurement.im3_upper.toi": "lib/measure.ts",
+  "measurement.im3_upper.x": "MarkersControls.svelte",
+  "measurement.lower": "MeasureControls.svelte",
+  "measurement.min": "MarkersControls.svelte",
+  "measurement.noise": "MarkersControls.svelte",
+  "measurement.off_level": "lib/measure.ts",
+  "measurement.offset": "MeasureControls.svelte",
+  "measurement.on_periods": "lib/measure.ts",
+  "measurement.on_periods.end": "MeasureControls.svelte",
+  "measurement.on_periods.start": "MarkersControls.svelte",
+  "measurement.peak": "MarkersControls.svelte",
+  "measurement.peaks": "lib/measure.ts",
+  "measurement.peaks.x": "MarkersControls.svelte",
+  "measurement.peaks.y": "MarkersControls.svelte",
+  "measurement.per_metre": "lib/measure.ts",
+  "measurement.period": "lib/measure.ts",
+  "measurement.rise_points": "lib/measure.ts",
+  "measurement.rise_points.level": "MarkersControls.svelte",
+  "measurement.rise_points.x": "MarkersControls.svelte",
+  "measurement.rise_time": "lib/measure.ts",
+  "measurement.start_loss": "lib/measure.ts",
+  "measurement.stop_loss": "lib/measure.ts",
+  "measurement.thd_db": "lib/measure.ts",
+  "measurement.thd_percent": "lib/measure.ts",
+  "measurement.threshold": "MeasureControls.svelte",
+  "measurement.tone1_power": "lib/measure.ts",
+  "measurement.tone1_x": "lib/measure.ts",
+  "measurement.tone2_power": "lib/measure.ts",
+  "measurement.tone2_x": "lib/measure.ts",
+  "measurement.unit": "MarkersControls.svelte",
+  "measurement.upper": "MeasureControls.svelte",
+  "measurement.value": "MarkersControls.svelte",
+  "measurement.vmax": "lib/measure.ts",
+  "measurement.vmin": "lib/measure.ts",
+  "measurement.warnings": "MeasureControls.svelte",
+  "measurement.width": "MarkersControls.svelte",
+  memory_math: "TracesControls.svelte",
+  "memory_math.reason": "MarkersControls.svelte",
+  "memory_math.slot": "MarkersControls.svelte",
+  ripple: "MeasureControls.svelte",
+  "ripple.passed": "MeasureControls.svelte",
+  "ripple.tables": "MeasureControls.svelte",
+  "ripple.tables.bands": "MeasureControls.svelte",
+  "ripple.tables.bands.f1": "MeasureControls.svelte",
+  "ripple.tables.bands.f2": "MeasureControls.svelte",
+  "ripple.tables.bands.max": "MeasureControls.svelte",
+  "ripple.tables.bands.measured": "lib/measure.ts",
+  "ripple.tables.bands.passed": "MeasureControls.svelte",
+  "ripple.tables.bands.reason": "MarkersControls.svelte",
+  "ripple.tables.id": "MarkersControls.svelte",
+  "ripple.tables.name": "MeasureControls.svelte",
+  "ripple.tables.passed": "MeasureControls.svelte",
+  "ripple.tables.reason": "MarkersControls.svelte",
+  "ripple.tables.unit": "MarkersControls.svelte",
+  sweeps: "lib/measure.ts",
+  time_domain: "TracesControls.svelte",
+  "time_domain.channels": "MarkersControls.svelte",
+  "time_domain.distance": "TracesControls.svelte",
+  "time_domain.faults": "VnaPlot.svelte",
+  "time_domain.faults.*.distance": "TracesControls.svelte",
+  "time_domain.faults.*.level_db": "lib/measure.ts",
+  "time_domain.mode": "MeasureControls.svelte",
+  "time_domain.reason": "MarkersControls.svelte",
+  "time_domain.time": "TracesControls.svelte",
+  "time_domain.warnings": "MeasureControls.svelte",
+  time_gate: "VnaPlot.svelte",
+  "time_gate.start": "MarkersControls.svelte",
+  "time_gate.stop": "MeasureControls.svelte",
+  trace_mode: "lib/measure.ts",
+  traces: "TracesControls.svelte",
+  "traces.average_count": "lib/measure.ts",
+  "traces.count": "TracesControls.svelte",
+  "traces.id": "MarkersControls.svelte",
+  "traces.math_reason": "TracesControls.svelte",
+  "traces.mode": "MeasureControls.svelte",
+  "traces.source": "TracesControls.svelte",
+  "traces.sweeps": "lib/measure.ts",
+  transducers: "MeasureControls.svelte",
+  "transducers.factors": "MeasureControls.svelte",
+  "transducers.factors.kind": "MarkersControls.svelte",
+  "transducers.factors.name": "MeasureControls.svelte",
+  "transducers.revision": "TraceView.svelte",
+  "transducers.warnings": "MeasureControls.svelte",
+  unwrap: "VnaPlot.svelte",
+};
+
 /** The result of `hello`. */
 export interface HelloResult {
   server: string;
@@ -87,6 +519,45 @@ export interface DecodedChannel {
   complex: boolean;
   values: Float32Array;
 }
+
+type HeaderKey = keyof FrameHeader | Below<"x", Axis> | Below<"y", Axis> | Below<"channels", ChannelSpec> | Below<"input_warning", InputWarning>;
+
+/** The fields of a binary frame's JSON header. */
+export const frame_header_keys: Record<HeaderKey, string | null> = {
+  channels: "TraceView.svelte",
+  "channels.complex": "lib/measure.ts",
+  "channels.id": "lib/badges.ts",
+  "channels.unit": "lib/badges.ts",
+  complete: "lib/badges.ts",
+  device: "TraceView.svelte",
+  device_sweep_count: null,
+  gap: "lib/badges.ts",
+  info: null,
+  input_warning: "lib/badges.ts",
+  "input_warning.level": "lib/badges.ts",
+  "input_warning.max": "lib/badges.ts",
+  "input_warning.state": "lib/badges.ts",
+  overload: "lib/badges.ts",
+  provenance: "TraceView.svelte",
+  sequence: "lib/session.svelte.ts",
+  settings_sequence: "TraceView.svelte",
+  stream: "TraceView.svelte",
+  time: "WaterfallView.svelte",
+  time_start: null,
+  uncalibrated: "DeviceCard.svelte",
+  x: "TraceView.svelte",
+  "x.count": "lib/session.svelte.ts",
+  "x.points": "lib/plot.ts",
+  "x.start": "lib/badges.ts",
+  "x.stop": "lib/badges.ts",
+  "x.unit": "lib/badges.ts",
+  y: "TraceView.svelte",
+  "y.count": "lib/plot.ts",
+  "y.points": "TraceView.svelte",
+  "y.start": "lib/plot.ts",
+  "y.stop": "lib/plot.ts",
+  "y.unit": "lib/badges.ts",
+};
 
 /** A decoded binary frame message. */
 export interface DecodedFrame {
@@ -291,7 +762,7 @@ export class ProtocolClient {
    *
    * @return the promise of the result; an error response rejects with a {@link ProtocolError}
    */
-  request<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  request<T = unknown>(method: Method, params: Record<string, unknown> = {}): Promise<T> {
     const socket = this.#socket;
     if (socket === null) {
       return Promise.reject(new Error("the client is not connected"));
@@ -311,7 +782,7 @@ export class ProtocolClient {
    *
    * @return the function that removes the handler again
    */
-  on(event: string, handler: (params: unknown) => void): () => void {
+  on(event: ServerEvent | "frame" | "connection.lost", handler: (params: unknown) => void): () => void {
     let handlers = this.#handlers.get(event);
     if (handlers === undefined) {
       handlers = new Set();

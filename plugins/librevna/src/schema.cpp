@@ -27,6 +27,14 @@ std::vector<Choice> choices_of(std::span<Option const> options) {
   return choices;
 }
 
+/** The condition of the sweep window's parameters: only a network analyzer has a sweep that ignores them. */
+std::optional<AppliesWhen> window_applies(bool network_analyzer) {
+  if(!network_analyzer) {
+    return std::nullopt;
+  }
+  return AppliesWhen{.id = "sweep.type", .values = {"frequency"}};
+}
+
 } // namespace
 
 std::string_view mode_id(Mode mode) {
@@ -111,15 +119,19 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
   }
 
   if(target != Mode::gen) {
+    // A power sweep holds one frequency, so the network analyzer's window is out of force in it.
+    auto const window_condition = window_applies(target == Mode::vna);
     for(auto const &[id, label, tag] : {std::tuple{"sweep.start", "Start", "spectrum.start"}, std::tuple{"sweep.stop", "Stop", "spectrum.stop"},
                                         std::tuple{"sweep.center", "Center", "spectrum.center"}}) {
       Parameter parameter = described(param(id, label, Type::real, "Hz", tag, true), "Part of the sweep window, in Hz.");
       parameter.ranges = {frequency_range};
+      parameter.applies_when = window_condition;
       add(parameter);
     }
     Parameter span = described(param("sweep.span", "Span", Type::real, "Hz", "spectrum.span", true),
                                "Part of the sweep window, in Hz; zero is the native zero span.");
     span.ranges = {Range{.min = 0, .max = static_cast<double>(info.max_freq_hz) - static_cast<double>(info.min_freq_hz), .step = 0}};
+    span.applies_when = window_condition;
     add(span);
     Parameter points = described(param("sweep.points", "Points", Type::integer, "", "spectrum.points", true), "Points per trace.");
     points.ranges = {Range{.min = 2, .max = static_cast<double>(info.max_points), .step = 1}};
@@ -135,6 +147,7 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     // are the GUI's startup ones.
     Parameter spacing = described(param("sweep.spacing", "Spacing", Type::choice, "", "", true), "How the point frequencies run.");
     spacing.choices = {Choice{.id = "linear", .label = "Linear", .tag_value = ""}, Choice{.id = "log", .label = "Log", .tag_value = ""}};
+    spacing.applies_when = AppliesWhen{.id = "sweep.type", .values = {"frequency"}};
     add(spacing);
     Parameter sweep_type = described(param("sweep.type", "Sweep type", Type::choice, "", "", true),
                                      "Frequency: the S-parameters against the window; power: against the stimulus power.");
@@ -143,12 +156,14 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     Parameter stimulus = described(param("sweep.stimulus_frequency", "Stimulus frequency", Type::real, "Hz", "", true),
                                    "The power sweep's fixed stimulus frequency; inert in a frequency sweep.");
     stimulus.ranges = {frequency_range};
+    stimulus.applies_when = AppliesWhen{.id = "sweep.type", .values = {"power"}};
     add(stimulus);
     for(auto const &[id, label, description] :
         {std::tuple{"sweep.power_start", "Power start", "The power sweep's first excitation; inert in a frequency sweep."},
          std::tuple{"sweep.power_stop", "Power stop", "The power sweep's last excitation; inert in a frequency sweep."}}) {
       Parameter power = described(param(id, label, Type::real, "dBm", "", true), description);
       power.ranges = {level_range};
+      power.applies_when = AppliesWhen{.id = "sweep.type", .values = {"power"}};
       add(power);
     }
     add(described(param("sweep.fixed_power", "Fixed power", Type::boolean, "", "", true), "The attenuator and source power stay across the sweep."));

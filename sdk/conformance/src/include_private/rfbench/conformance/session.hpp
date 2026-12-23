@@ -91,8 +91,9 @@ public:
    *
    * @param fixture the offline device; the fixture outlives the session
    * @param check the check the device is opened for
+   * @param mode when set, a fixture with an `open_mode` opens the device in this mode
    */
-  Session(Fixture const &fixture, Check check);
+  Session(Fixture const &fixture, Check check, std::string const &mode = {});
 
   /** @return true when the device opened */
   [[nodiscard]] bool opened() const { return instance != nullptr; }

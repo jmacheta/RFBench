@@ -29,6 +29,11 @@
       "id": "setup",
       "label": "Setup",
       "parent": ""
+    },
+    {
+      "id": "generator",
+      "label": "Generator",
+      "parent": ""
     }
   ],
   "parameters": [
@@ -64,64 +69,185 @@
       "access": "read_write",
       "allowed": [],
       "auto_of": "",
+      "choices": [
+        {
+          "id": "off",
+          "label": "off",
+          "tag_value": ""
+        },
+        {
+          "id": "30",
+          "label": "30",
+          "tag_value": ""
+        },
+        {
+          "id": "15",
+          "label": "15",
+          "tag_value": ""
+        },
+        {
+          "id": "10",
+          "label": "10",
+          "tag_value": ""
+        },
+        {
+          "id": "4",
+          "label": "4",
+          "tag_value": ""
+        },
+        {
+          "id": "3",
+          "label": "3",
+          "tag_value": ""
+        },
+        {
+          "id": "2",
+          "label": "2",
+          "tag_value": ""
+        },
+        {
+          "id": "1",
+          "label": "1",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "an RF output: the calibration signal at this frequency, or off; the device prints no state.",
+      "group": "generator",
+      "id": "calibration.output",
+      "label": "Calibration output",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": "MHz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "off",
+          "label": "Off",
+          "tag_value": ""
+        },
+        {
+          "id": "channel_power",
+          "label": "Channel power",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "channel power measured by the device on its own sweep of three channels around the window's middle; switching it on changes the device's RBW, attenuation, sweep time and reference level, and off keeps them.",
+      "group": "setup",
+      "id": "measurement",
+      "label": "Device measurement",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "measurement",
+        "values": [
+          "channel_power"
+        ]
+      },
+      "auto_of": "",
       "choices": [],
       "columns": [],
-      "description": "the generator's output frequency.",
-      "group": "",
-      "id": "generator.frequency",
-      "label": "Frequency",
+      "description": "the width of each of the three channels.",
+      "group": "setup",
+      "id": "measurement.channel_width",
+      "label": "Channel width",
       "log_scale": false,
       "ranges": [
         {
-          "max": 900000000.0,
-          "min": 100000.0,
+          "max": 2433333333.33,
+          "min": 100.0,
           "step": 0.0
         }
       ],
-      "shapes_data": true,
-      "tag": "generator.frequency",
+      "shapes_data": false,
+      "tag": "",
       "type": "real",
       "unit": "Hz"
     },
     {
-      "access": "read_write",
+      "access": "read",
       "allowed": [],
+      "applies_when": {
+        "id": "measurement",
+        "values": [
+          "channel_power"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
-      "description": "the generator's output level.",
-      "group": "",
-      "id": "generator.level",
-      "label": "Level",
+      "description": "as the device measured it; a read waits for one sweep of the device.",
+      "group": "setup",
+      "id": "measurement.lower_power",
+      "label": "Lower channel power",
       "log_scale": false,
-      "ranges": [
-        {
-          "max": -19.0,
-          "min": -115.0,
-          "step": 0.0
-        }
-      ],
-      "shapes_data": true,
-      "tag": "generator.level",
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
       "type": "real",
       "unit": "dBm"
     },
     {
-      "access": "read_write",
+      "access": "read",
       "allowed": [],
+      "applies_when": {
+        "id": "measurement",
+        "values": [
+          "channel_power"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
-      "description": "the generator's RF output; the device prints no state, so the plugin answers what it wrote.",
-      "group": "",
-      "id": "generator.output",
-      "label": "Output",
+      "description": "as the device measured it; a read waits for one sweep of the device.",
+      "group": "setup",
+      "id": "measurement.channel_power",
+      "label": "Channel power",
       "log_scale": false,
       "ranges": [],
-      "shapes_data": true,
-      "tag": "generator.output",
-      "type": "boolean",
-      "unit": ""
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "applies_when": {
+        "id": "measurement",
+        "values": [
+          "channel_power"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "as the device measured it; a read waits for one sweep of the device.",
+      "group": "setup",
+      "id": "measurement.upper_power",
+      "label": "Upper channel power",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "dBm"
     },
     {
       "access": "read_write",
@@ -443,52 +569,52 @@
         {
           "id": "off",
           "label": "Off",
-          "tag_value": "clear_write"
+          "tag_value": ""
         },
         {
           "id": "minh",
           "label": "Min hold",
-          "tag_value": "min_hold"
+          "tag_value": ""
         },
         {
           "id": "maxh",
           "label": "Max hold",
-          "tag_value": "max_hold"
+          "tag_value": ""
         },
         {
           "id": "maxd",
           "label": "Max deviation",
-          "tag_value": "vendor:maxd"
+          "tag_value": ""
         },
         {
           "id": "aver4",
           "label": "Average 4",
-          "tag_value": "average"
+          "tag_value": ""
         },
         {
           "id": "aver16",
           "label": "Average 16",
-          "tag_value": "average"
+          "tag_value": ""
         },
         {
           "id": "aver",
           "label": "Average",
-          "tag_value": "average"
+          "tag_value": ""
         },
         {
           "id": "quasi",
           "label": "Quasi peak",
-          "tag_value": "vendor:quasi"
+          "tag_value": ""
         },
         {
           "id": "log",
           "label": "Log",
-          "tag_value": "vendor:log"
+          "tag_value": ""
         },
         {
           "id": "lin",
           "label": "Lin",
-          "tag_value": "vendor:lin"
+          "tag_value": ""
         }
       ],
       "columns": [],
@@ -499,7 +625,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": true,
-      "tag": "spectrum.trace_mode",
+      "tag": "",
       "type": "choice",
       "unit": ""
     },
@@ -521,6 +647,23 @@
       "tag": "spectrum.enbw_ratio",
       "type": "real",
       "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the maximum safe input level of the model, its data sheet's absolute maximum.",
+      "group": "",
+      "id": "max_input_level",
+      "label": "Max input level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.max_input_level",
+      "type": "real",
+      "unit": "dBm"
     },
     {
       "access": "read",
@@ -824,10 +967,17 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "trigger.mode",
+        "values": [
+          "normal",
+          "single"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
-      "description": "the threshold the zero-span trigger waits for.",
+      "description": "the zero-span trigger fires when the level crosses this threshold; a level that stays on one side never fires it.",
       "group": "",
       "id": "trigger.level",
       "label": "Trigger level",

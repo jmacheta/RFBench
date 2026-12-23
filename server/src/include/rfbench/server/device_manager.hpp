@@ -139,6 +139,12 @@ public:
   DeviceManager(DeviceManager const &) = delete;
   DeviceManager &operator=(DeviceManager const &) = delete;
 
+  /** @return the names of the protocol's methods, as request() dispatches them */
+  [[nodiscard]] static std::vector<std::string> methods();
+
+  /** @return the names of the protocol's events */
+  [[nodiscard]] static std::vector<std::string> events();
+
   /**
    * The names of the loaded plugins, in the order their modules were loaded.
    *

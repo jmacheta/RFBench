@@ -1,0 +1,1186 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "runs the analyzer's internal alignment.",
+      "group": "",
+      "id": "align",
+      "label": "Align",
+      "long_running": false,
+      "prompt": "Runs the internal alignment (about 2 s); the acquisition stops while it runs.",
+      "results": [],
+      "tag": ""
+    }
+  ],
+  "device_label": "Tektronix RSA507A B010676 (firmware FW 3.4)",
+  "groups": [],
+  "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "analyzer",
+          "label": "Spectrum analyzer",
+          "tag_value": ""
+        },
+        {
+          "id": "iq",
+          "label": "IQ",
+          "tag_value": ""
+        },
+        {
+          "id": "dpx",
+          "label": "DPX",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the analyzer sweeps the spectrum, the IQ mode streams samples, DPX shows the real-time persistence spectrum.",
+      "group": "",
+      "id": "mode",
+      "label": "Mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "device.mode",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the center frequency of the IQ stream.",
+      "group": "",
+      "id": "iq.center",
+      "label": "Center",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 7500000000.0,
+          "min": 9000.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "iq.center",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [
+        13671.875,
+        27343.75,
+        54687.5,
+        109375.0,
+        218750.0,
+        437500.0,
+        875000.0,
+        1750000.0,
+        3500000.0,
+        7000000.0,
+        14000000.0,
+        28000000.0,
+        56000000.0
+      ],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the sample rate, 56 MS/s / 2^N; a write sets the widest bandwidth of the rate.",
+      "group": "",
+      "id": "iq.sample_rate",
+      "label": "Sample rate",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "iq.sample_rate",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the IQ bandwidth; the library picks the lowest rate that holds it.",
+      "group": "",
+      "id": "iq.bandwidth",
+      "label": "Bandwidth",
+      "log_scale": true,
+      "ranges": [
+        {
+          "max": 40000000.0,
+          "min": 9765.625,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the top of the input range; alone it barely moves the noise floor.",
+      "group": "",
+      "id": "ref_level",
+      "label": "Reference level",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 30.0,
+          "min": -130.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.ref_level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "attenuation",
+      "choices": [],
+      "columns": [],
+      "description": "the library picks the input attenuator from the reference level.",
+      "group": "",
+      "id": "attenuation.auto",
+      "label": "Attenuation auto",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the input attenuator in whole dB; it changes the noise floor by 1 to 2 dB.",
+      "group": "",
+      "id": "attenuation",
+      "label": "Attenuation",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 51.0,
+          "min": 0.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.attenuation",
+      "type": "real",
+      "unit": "dB"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the maximum safe input power of the data sheet; it follows the attenuation and the center.",
+      "group": "",
+      "id": "max_input_level",
+      "label": "Max input level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.max_input_level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the RF preamplifier; it lowers the noise floor by about 20 dB (not below a reference level of -50 dBm).",
+      "group": "",
+      "id": "preamp",
+      "label": "Preamp",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.preamp",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "auto",
+          "label": "Auto",
+          "tag_value": "auto"
+        },
+        {
+          "id": "normal",
+          "label": "Normal",
+          "tag_value": "normal"
+        }
+      ],
+      "columns": [],
+      "description": "free-running acquisition or one that waits for its trigger.",
+      "group": "",
+      "id": "trigger.mode",
+      "label": "Trigger mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trigger",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "trigger.mode",
+        "values": [
+          "normal"
+        ]
+      },
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "external",
+          "label": "External",
+          "tag_value": "external"
+        },
+        {
+          "id": "video",
+          "label": "Video (IF power)",
+          "tag_value": "video"
+        },
+        {
+          "id": "time",
+          "label": "Time",
+          "tag_value": "vendor:time"
+        }
+      ],
+      "columns": [],
+      "description": "what the trigger waits for: the external input, the IF power level or a scheduled time.",
+      "group": "",
+      "id": "trigger.source",
+      "label": "Trigger source",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trigger",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "trigger.source",
+        "values": [
+          "external",
+          "video"
+        ]
+      },
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "rising",
+          "label": "Rising",
+          "tag_value": "rising"
+        },
+        {
+          "id": "falling",
+          "label": "Falling",
+          "tag_value": "falling"
+        },
+        {
+          "id": "either",
+          "label": "Either",
+          "tag_value": "vendor:either"
+        }
+      ],
+      "columns": [],
+      "description": "the edge the external trigger trips on.",
+      "group": "",
+      "id": "trigger.slope",
+      "label": "Trigger slope",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trigger",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "trigger.source",
+        "values": [
+          "video"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the IF power the video trigger trips at; the library reports no range.",
+      "group": "",
+      "id": "trigger.level",
+      "label": "Trigger level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trigger",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "trigger.mode",
+        "values": [
+          "normal"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "where in the acquired record the trigger point sits, in percent.",
+      "group": "",
+      "id": "trigger.position",
+      "label": "Trigger position",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "spectrum.trigger",
+      "type": "real",
+      "unit": "%"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the tracking generator output.",
+      "group": "",
+      "id": "generator.output",
+      "label": "Output",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "generator.output",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the output level; the library clamps levels below -43 dBm.",
+      "group": "",
+      "id": "generator.level",
+      "label": "Level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "generator.level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the generator carrier; it follows the center frequency.",
+      "group": "",
+      "id": "generator.frequency",
+      "label": "Frequency",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "generator.frequency",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the Model the analyzer reports at open.",
+      "group": "",
+      "id": "info.model",
+      "label": "Model",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the Serial number the analyzer reports at open.",
+      "group": "",
+      "id": "info.serial",
+      "label": "Serial number",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the Firmware the analyzer reports at open.",
+      "group": "",
+      "id": "info.firmware",
+      "label": "Firmware",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the FPGA the analyzer reports at open.",
+      "group": "",
+      "id": "info.fpga",
+      "label": "FPGA",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the Hardware the analyzer reports at open.",
+      "group": "",
+      "id": "info.hardware",
+      "label": "Hardware",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the API version the analyzer reports at open.",
+      "group": "",
+      "id": "info.api_version",
+      "label": "API version",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the analyzer reports it is too hot; the library gives no degrees.",
+      "group": "",
+      "id": "status.over_temperature",
+      "label": "Over temperature",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the analyzer has reached its operating temperature.",
+      "group": "",
+      "id": "status.warmed_up",
+      "label": "Warmed up",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the library asks for an alignment (always true after the preset).",
+      "group": "",
+      "id": "status.alignment_needed",
+      "label": "Alignment needed",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "internal",
+          "label": "Internal",
+          "tag_value": "internal"
+        },
+        {
+          "id": "external",
+          "label": "External (10 MHz input)",
+          "tag_value": "external"
+        },
+        {
+          "id": "gnss",
+          "label": "GNSS",
+          "tag_value": "vendor:gnss"
+        },
+        {
+          "id": "user",
+          "label": "User setting",
+          "tag_value": "vendor:user"
+        }
+      ],
+      "columns": [],
+      "description": "the frequency reference the analyzer locks to; a source the device cannot lock to reads back as it was.",
+      "group": "",
+      "id": "clock.source",
+      "label": "Clock source",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the frequency of the external reference; no value while the source is not external.",
+      "group": "",
+      "id": "clock.reference_rate",
+      "label": "Reference rate",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "None",
+          "tag_value": ""
+        },
+        {
+          "id": "system",
+          "label": "System clock",
+          "tag_value": ""
+        },
+        {
+          "id": "gnss",
+          "label": "GNSS",
+          "tag_value": ""
+        },
+        {
+          "id": "user",
+          "label": "User",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "where the analyzer's reference time comes from.",
+      "group": "",
+      "id": "status.reference_time_source",
+      "label": "Reference time source",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the bias voltage at the GNSS antenna input.",
+      "group": "",
+      "id": "gnss.antenna_power",
+      "label": "GNSS antenna power",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the GNSS receiver is on; the position and the corrections need it.",
+      "group": "",
+      "id": "gps.receiver",
+      "label": "GPS receiver",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "gps_glonass",
+          "label": "GPS and GLONASS",
+          "tag_value": ""
+        },
+        {
+          "id": "gps_beidou",
+          "label": "GPS and BeiDou",
+          "tag_value": ""
+        },
+        {
+          "id": "gps",
+          "label": "GPS",
+          "tag_value": ""
+        },
+        {
+          "id": "glonass",
+          "label": "GLONASS",
+          "tag_value": ""
+        },
+        {
+          "id": "beidou",
+          "label": "BeiDou",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the satellite systems the receiver uses; no value while the receiver is off.",
+      "group": "",
+      "id": "gnss.system",
+      "label": "GNSS system",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "off",
+          "label": "Off",
+          "tag_value": ""
+        },
+        {
+          "id": "freq_track",
+          "label": "Frequency tracking",
+          "tag_value": ""
+        },
+        {
+          "id": "phase_track",
+          "label": "Phase tracking",
+          "tag_value": ""
+        },
+        {
+          "id": "hold",
+          "label": "Hold",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "how the GNSS receiver corrects the reference frequency.",
+      "group": "",
+      "id": "gnss.freq_correction",
+      "label": "GNSS frequency correction",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "off",
+          "label": "Off",
+          "tag_value": ""
+        },
+        {
+          "id": "acquiring",
+          "label": "Acquiring",
+          "tag_value": ""
+        },
+        {
+          "id": "freq_tracking",
+          "label": "Frequency tracking",
+          "tag_value": ""
+        },
+        {
+          "id": "phase_tracking",
+          "label": "Phase tracking",
+          "tag_value": ""
+        },
+        {
+          "id": "holding",
+          "label": "Holding",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "what the frequency correction is doing.",
+      "group": "",
+      "id": "status.gnss_freq_correction",
+      "label": "GNSS correction state",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "invalid",
+          "label": "Invalid",
+          "tag_value": ""
+        },
+        {
+          "id": "low",
+          "label": "Low",
+          "tag_value": ""
+        },
+        {
+          "id": "medium",
+          "label": "Medium",
+          "tag_value": ""
+        },
+        {
+          "id": "high",
+          "label": "High",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the quality of the frequency correction.",
+      "group": "",
+      "id": "status.gnss_freq_quality",
+      "label": "GNSS correction quality",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "aligns the reference time to the GNSS time.",
+      "group": "",
+      "id": "gnss.time_align",
+      "label": "GNSS time alignment",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the reference time is aligned to the GNSS time.",
+      "group": "",
+      "id": "status.gnss_time_aligned",
+      "label": "GNSS time aligned",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the latitude the GNSS receiver reports; no value while there is no fix.",
+      "group": "",
+      "id": "position.latitude",
+      "label": "Latitude",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 90.0,
+          "min": -90.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "device.position",
+      "type": "real",
+      "unit": "°"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the longitude the GNSS receiver reports; no value while there is no fix.",
+      "group": "",
+      "id": "position.longitude",
+      "label": "Longitude",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 180.0,
+          "min": -180.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "device.position",
+      "type": "real",
+      "unit": "°"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the altitude in m above sea level; no value while there is no fix.",
+      "group": "",
+      "id": "position.altitude",
+      "label": "Altitude",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.position",
+      "type": "real",
+      "unit": "m"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "No fix",
+          "tag_value": "none"
+        },
+        {
+          "id": "gps",
+          "label": "GPS",
+          "tag_value": "vendor:gps"
+        },
+        {
+          "id": "dgps",
+          "label": "DGPS",
+          "tag_value": "vendor:dgps"
+        },
+        {
+          "id": "pps",
+          "label": "PPS",
+          "tag_value": "vendor:pps"
+        },
+        {
+          "id": "rtk",
+          "label": "RTK",
+          "tag_value": "vendor:rtk"
+        },
+        {
+          "id": "float_rtk",
+          "label": "Float RTK",
+          "tag_value": "vendor:float_rtk"
+        },
+        {
+          "id": "estimated",
+          "label": "Estimated",
+          "tag_value": "vendor:estimated"
+        },
+        {
+          "id": "manual",
+          "label": "Manual",
+          "tag_value": "vendor:manual"
+        },
+        {
+          "id": "simulation",
+          "label": "Simulation",
+          "tag_value": "vendor:simulation"
+        }
+      ],
+      "columns": [],
+      "description": "the fix state: `none` while no GGA sentence reports a fix, else the NMEA fix quality.",
+      "group": "",
+      "id": "position.fix",
+      "label": "Fix",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.position",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the satellites in use; no value while there is no fix.",
+      "group": "",
+      "id": "position.satellites",
+      "label": "Satellites",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.position",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the last frame's ADC overranged.",
+      "group": "",
+      "id": "status.adc_overrange",
+      "label": "ADC overrange",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the reference oscillator was not locked during the last frame.",
+      "group": "",
+      "id": "status.ref_osc_unlock",
+      "label": "Reference oscillator unlocked",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the supply voltage was low during the last frame.",
+      "group": "",
+      "id": "status.low_supply",
+      "label": "Low supply voltage",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the last frame lost ADC data.",
+      "group": "",
+      "id": "status.data_lost",
+      "label": "Data lost",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the device's overrange event after the last frame.",
+      "group": "",
+      "id": "status.event_overrange",
+      "label": "Overrange event",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the device's trigger event after the last frame.",
+      "group": "",
+      "id": "status.event_trigger",
+      "label": "Trigger event",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the device's 1PPS event after the last frame.",
+      "group": "",
+      "id": "status.event_1pps",
+      "label": "1PPS event",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    }
+  ],
+  "streams": [
+    {
+      "channels": [
+        "rx[1]"
+      ],
+      "group": "",
+      "id": "rx",
+      "kind": "iq",
+      "label": "IQ"
+    }
+  ]
+}

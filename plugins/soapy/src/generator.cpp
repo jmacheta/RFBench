@@ -211,10 +211,14 @@ void Generator::add_to_schema(Schema &schema) const {
   add("generator.digital_level", "Digital level", "the waveform's peak against the converter's full scale.", Type::real, "dBFS", level_floor_dbfs, 0);
   choices(add("generator.waveform", "Waveform", "what the carrier is modulated with.", Type::choice, "", 0, 0),
           {std::string{"cw"}, "am", "fm", "two_tone"}, {std::string{"CW"}, "AM", "FM", "Two tones"});
-  add("generator.mod_rate", "Modulation rate", "the modulating sine of AM and FM.", Type::real, "Hz", 1, modulation_limit_hz);
-  add("generator.depth", "AM depth", "the depth of the amplitude modulation.", Type::real, "%", 0, 100);
-  add("generator.deviation", "FM deviation", "the peak frequency deviation of FM.", Type::real, "Hz", 0, modulation_limit_hz);
-  add("generator.spacing", "Tone spacing", "the distance between the two tones.", Type::real, "Hz", 1, modulation_limit_hz);
+  add("generator.mod_rate", "Modulation rate", "the modulating sine of AM and FM.", Type::real, "Hz", 1, modulation_limit_hz).applies_when =
+      AppliesWhen{.id = "generator.waveform", .values = {"am", "fm"}};
+  add("generator.depth", "AM depth", "the depth of the amplitude modulation.", Type::real, "%", 0, 100).applies_when =
+      AppliesWhen{.id = "generator.waveform", .values = {"am"}};
+  add("generator.deviation", "FM deviation", "the peak frequency deviation of FM.", Type::real, "Hz", 0, modulation_limit_hz).applies_when =
+      AppliesWhen{.id = "generator.waveform", .values = {"fm"}};
+  add("generator.spacing", "Tone spacing", "the distance between the two tones.", Type::real, "Hz", 1, modulation_limit_hz).applies_when =
+      AppliesWhen{.id = "generator.waveform", .values = {"two_tone"}};
   for(std::size_t index = 0; index < elements.size(); ++index) {
     add("generator.gain." + element_ids[index], elements[index] + " gain", "the transmit gain; more is stronger.", Type::real, "dB",
         element_ranges[index].min, element_ranges[index].max);

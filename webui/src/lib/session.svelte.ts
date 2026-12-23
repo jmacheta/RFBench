@@ -4,6 +4,7 @@
  * tiles show it. `SessionPool` counts the panels that hold a session.
  */
 
+import { layer_chips } from "./rendered";
 import { errorMessage, formatValue } from "./format";
 import { displayName } from "./name";
 import type { ActionModel, JsonValue, SchemaJson } from "./panel";
@@ -82,9 +83,6 @@ function formatResult(result: Record<string, JsonValue>): string {
   return entries.length === 0 ? "done" : entries.map(([id, value]) => `${id} = ${formatValue(value)}`).join(", ");
 }
 
-/** The keys of a card that are not schema chips. */
-const layerKeys = ["measure", "traces", "markers"];
-
 /** One open device as the screen sees it. */
 export class DeviceSession {
   readonly client: ProtocolClient;
@@ -107,13 +105,15 @@ export class DeviceSession {
   takeError = $state<string | null>(null);
   // The open keys of the device's card in the order they were opened, none by default: chip ids, measure, traces, markers.
   openKeys = $state<string[]>([]);
-  readonly openGroups = $derived(this.openKeys.filter((key) => !layerKeys.includes(key)));
+  readonly openGroups = $derived(this.openKeys.filter((key) => !layer_chips.includes(key)));
   readonly measureOpen = $derived(this.openKeys.includes("measure"));
   readonly tracesOpen = $derived(this.openKeys.includes("traces"));
   readonly markersOpen = $derived(this.openKeys.includes("markers"));
   // The running sweep's progress (`device.progress`); a frame ends it.
   progress = $state<{ fraction: number | null; note: string } | null>(null);
   running = $state<Record<string, Running>>({});
+  // Since when the device has not answered (`device.unresponsive`); null while it answers.
+  unresponsive = $state<string | null>(null);
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
   // The calibration this window started on this VNA: the module it uses, and its `operation.done` once it ended. It
   // lives here so the dialog finds it again after it was closed.
@@ -333,12 +333,19 @@ export class DeviceSession {
         this.progress = { fraction: event.fraction ?? null, note: event.note ?? "" };
       }
     });
+    client.on("device.unresponsive", (params) => {
+      const event = params as { device: string; since: string | null };
+      if (event.device === deviceId) {
+        this.unresponsive = event.since;
+      }
+    });
     client.on("operation.done", (params) => this.onDone(params as DoneEvent));
     // Without a connection nothing is held, busy or running; the values and frames stay as last received.
     client.on("connection.lost", () => {
       this.controller = null;
       this.setBusy(null);
       this.progress = null;
+      this.unresponsive = null;
       this.running = {};
       if (this.calibrating) {
         this.calibration = null;

@@ -32,10 +32,6 @@ constexpr std::uint32_t max_harmonics = 10;
 constexpr std::uint32_t min_peaks = 1;
 constexpr std::uint32_t max_peaks = 100;
 
-// The measurement ids.
-constexpr std::array<std::string_view, 11> measurement_ids{"channel_power", "aclr",  "obw",  "cnr", "harmonics", "toi",
-                                                           "peak_table",    "burst", "gate", "am",  "cable_loss"};
-
 // The caveat a burst result carries when its rise or fall is faster than about 1/RBW.
 constexpr std::string_view zero_span_caveat = "the envelope is the level filtered by the RBW and read by the channel's detector;"
                                               " rise and fall faster than about 1/RBW are not resolved";

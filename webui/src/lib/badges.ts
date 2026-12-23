@@ -18,6 +18,8 @@ export interface InputBadge {
 /** What a plot shows in its top-left corner. */
 export interface BadgeState {
   overload: boolean;
+  partial: boolean; // a frame that does not hold the whole sweep
+  gap: boolean; // data was lost before a frame
   input: InputBadge | null;
   limits: LimitsReport | null; // the newest frame's limit verdict, null when no frame carried one
   ripple: RippleReport | null; // the newest frame's ripple verdict, null when no frame carried one
@@ -25,7 +27,7 @@ export interface BadgeState {
 }
 
 /** No badges at all. */
-export const no_badges: BadgeState = { overload: false, input: null, limits: null, ripple: null, gated: null };
+export const no_badges: BadgeState = { overload: false, partial: false, gap: false, input: null, limits: null, ripple: null, gated: null };
 
 /** The hold of a badge: it stays this long after the last frame that carried its flag. */
 export const badge_hold_ms = 1000;
@@ -83,6 +85,8 @@ function sameGate(a: { start: number; stop: number } | null, b: { start: number;
  */
 export class BadgeHold {
   #overloadUntil = 0;
+  #partialUntil = 0;
+  #gapUntil = 0;
   #inputUntil = 0;
   #input: InputBadge | null = null;
   #limits: LimitsReport | null = null;
@@ -108,6 +112,12 @@ export class BadgeHold {
     const now = Date.now();
     if (header.overload === true) {
       this.#overloadUntil = now + badge_hold_ms;
+    }
+    if (header.complete === false) {
+      this.#partialUntil = now + badge_hold_ms;
+    }
+    if (header.gap === true) {
+      this.#gapUntil = now + badge_hold_ms;
     }
     const warning = header.input_warning ?? null;
     if (warning !== null) {
@@ -140,6 +150,8 @@ export class BadgeHold {
   state(now = Date.now()): BadgeState {
     return {
       overload: now < this.#overloadUntil,
+      partial: now < this.#partialUntil,
+      gap: now < this.#gapUntil,
       input: now < this.#inputUntil ? this.#input : null,
       limits: this.#limits,
       ripple: this.#ripple,
@@ -152,6 +164,8 @@ export class BadgeHold {
     const next = this.state();
     if (
       next.overload !== this.#emitted.overload ||
+      next.partial !== this.#emitted.partial ||
+      next.gap !== this.#emitted.gap ||
       !sameInput(next.input, this.#emitted.input) ||
       !sameLimits(next.limits, this.#emitted.limits) ||
       !sameRipple(next.ripple, this.#emitted.ripple) ||
@@ -165,7 +179,7 @@ export class BadgeHold {
       this.#timer = null;
     }
     const now = Date.now();
-    const ahead = [this.#overloadUntil, this.#inputUntil].filter((until) => until > now);
+    const ahead = [this.#overloadUntil, this.#partialUntil, this.#gapUntil, this.#inputUntil].filter((until) => until > now);
     if (ahead.length > 0) {
       const deadline = Math.min(...ahead);
       this.#timer = setTimeout(() => {

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { isImage } from "./lib/spectral2d";
   import {
     deleteMarker,
     markerKindLabel,
+    marker_kinds,
     markerPlace,
     markerSummary,
     mayWrite,
@@ -23,6 +23,7 @@
   import { commaNumber, parseQuantity } from "./lib/format";
   import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
+  import { markerActions as actionsOf, markerArguments, traceStreams } from "./lib/rendered";
   import type { JsonValue, SchemaAction, SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
@@ -33,7 +34,8 @@
 
   const measure = $derived(measureOf(session));
   const schema = $derived(session.schema);
-  const streams = $derived((schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0 && !isImage(stream)));
+  const streams = $derived(traceStreams(schema));
+  const channels = $derived(streams.find((candidate) => candidate.id === stream)?.channels ?? []);
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
   const active = $derived(measure.active(stream));
@@ -57,7 +59,7 @@
   // What the stream delivers decides the marker kinds and functions (lib/data_kind.ts).
   const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), frameXUnit));
   // The marker actions of the schema's `markers` group, run with the marker's position.
-  const markerActions = $derived(applies.marker_actions.includes(kind) ? (schema?.actions ?? []).filter((action) => action.group === "markers") : []);
+  const markerActions = $derived(applies.marker_actions.includes(kind) ? actionsOf(schema) : []);
   const activeReadout = $derived(header?.markers.find((marker) => marker.id === active) ?? null);
   const centerParameter = $derived(writableParameter(schema, "spectrum.center"));
   const refLevelParameter = $derived(writableParameter(schema, "spectrum.ref_level"));
@@ -76,10 +78,7 @@
     }
   }
 
-  /** The marker kinds the section's kind select offers. */
-  const kinds: MarkerKind[] = ["peak", "min", "next_peak", "peak_left", "peak_right", "x", "noise", "ndb"];
-
-  const offered = $derived(kinds.filter((entry) => entry !== "noise" || applies.noise_marker.includes(kind)));
+  const offered = $derived(marker_kinds.filter((entry) => entry !== "noise" || applies.noise_marker.includes(kind)));
 
   /** The searching kinds: the ones a track switch applies to. */
   function tracks(marker: MarkerSetting): boolean {
@@ -145,10 +144,7 @@
 
   /** Runs one of the schema's marker actions with the marker's position; the N dB down action takes its distance. */
   async function runMarkerAction(action: SchemaAction, marker: MarkerSetting): Promise<void> {
-    const arguments_: Record<string, JsonValue> = { frequency: readoutX(marker) ?? windowCentre(schema ?? { parameters: [] }, session.values) };
-    if (action.id === "ndb_down") {
-      arguments_.db = marker.db ?? 3;
-    }
+    const arguments_ = markerArguments(action, readoutX(marker) ?? windowCentre(schema ?? { parameters: [] }, session.values) ?? 0, marker.db ?? 3);
     await session.runAction(
       {
         id: action.id,
@@ -276,6 +272,38 @@
               {/each}
             </select>
             <span class="unitcol"></span>
+            {#if channels.length > 1}
+              <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-channel`}>Channel</label></div>
+              <select
+                class="box wide"
+                id={`${session.deviceId}-marker-${marker.id}-channel`}
+                aria-label={`Channel of ${marker.id}`}
+                value={marker.channel ?? ""}
+                onchange={(event) => patchMarker(marker.id, { channel: event.currentTarget.value === "" ? undefined : event.currentTarget.value })}
+              >
+                <option value="">The trace's</option>
+                {#each channels as channel (channel)}
+                  <option value={channel}>{channel}</option>
+                {/each}
+              </select>
+              <span class="unitcol"></span>
+            {/if}
+            {#if marker.kind === "next_peak" || marker.kind === "peak_left" || marker.kind === "peak_right" || marker.kind === "ndb"}
+              <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-of`}>Searches from</label></div>
+              <select
+                class="box wide"
+                id={`${session.deviceId}-marker-${marker.id}-of`}
+                aria-label={`Search base of ${marker.id}`}
+                value={marker.of ?? ""}
+                onchange={(event) => patchMarker(marker.id, { of: event.currentTarget.value === "" ? undefined : event.currentTarget.value })}
+              >
+                <option value="">none</option>
+                {#each settings.markers.filter((candidate) => candidate.id !== marker.id) as other (other.id)}
+                  <option value={other.id}>{other.id}</option>
+                {/each}
+              </select>
+              <span class="unitcol"></span>
+            {/if}
             <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-ref`}>Delta reference</label></div>
             <select
               class="box wide"

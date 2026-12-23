@@ -145,6 +145,9 @@ RFBENCH_CONFORMANCE_SUITE(fixtures)
 | --- | --- |
 | `label`, `name`, `module` | the device's label (its gtest name: `sim_analyzer`), the plugin name, the built module (`RFBENCH_UT_MODULE_<P>`) |
 | `open(Check)` | opens the device for that check, with the suite's `Host` and `Progress` |
+| `golden` | the name of the schema's golden file in `webui/src/lib/fixtures/` (`<golden>.json`, or `<golden>_<mode>.json` per value of the `device.mode` parameter); empty when another fixture of the plugin writes that schema. Check 1 compares the schema with the file |
+| `open_mode(mode)` | opens a device that can enter this mode, when the one of `open` cannot (a replay holds one mode's commands) |
+| `unreachable_modes` | `{mode, reason}`: modes no offline device enters, which get no golden file |
 | `sent` | `std::function<std::vector<std::string>()>`: the commands sent, with their arguments; absent for a device without a call log, which opts out of check 2 |
 | `read_only` | `{command, doc}` pairs: the commands that only read or change no user-visible state |
 | `safe_writes` | per id: the value to write and an out-of-range value if the type has one; one plugin-document reference per entry |
@@ -158,6 +161,13 @@ RFBENCH_CONFORMANCE_SUITE(fixtures)
 | `stop_limit` | default 500 ms, from the stop request to the return; a larger value states the number and its protocol fact |
 | `first_frame_limit` | default 30 s: the time a stop waits for its first frame or progress report |
 | `opt_outs` | `{check, part, reason}`: `part` is `""` for the whole check, or `"cancel"` for the cancel part of check 6 |
+
+The golden files are the same on every platform: build a schema from values, not from anything the compiler or the
+platform orders or formats. After a schema change rewrite them ([conventions](development/conventions.md#the-core-and-the-web-ui)).
+
+A parameter that has an effect only while another parameter holds certain values says so in `applies_when`
+([device model §3](device_model.md#3-schema)); the web UI hides it otherwise. Check 1 fails when the named parameter or
+a value does not exist.
 
 ### Opting out
 

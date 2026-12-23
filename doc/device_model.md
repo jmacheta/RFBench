@@ -73,6 +73,12 @@ struct Parameter {
   std::string group;                 // id of the Group it is shown in, "" = top level
   std::string auto_of;               // for a boolean "auto" switch: the id of the value it automates (rbw.auto -> rbw)
   bool log_scale = false;            // UI hint for sliders and axes
+  std::optional<AppliesWhen> applies_when; // in force only while another parameter holds one of these values
+};
+
+struct AppliesWhen {
+  Id id;                             // a choice or boolean parameter of the same schema
+  std::vector<std::string> values;   // its choice ids, or "true" / "false"
 };
 
 struct Action {
@@ -121,6 +127,9 @@ Rules:
 - Ranges and allowed values are the device's, read from the device where it reports them. A range with gaps (SDR sample
   rates 0.225–0.3 MHz and 0.9–3.2 MHz) is several `Range`s.
 - A complex setting (an SDR's DC offset) is two `real` parameters `<id>.re` and `<id>.im`.
+- A parameter the current mode has, but which has an effect only with some value of another one (FM deviation with the
+  FM waveform), stays in the schema and names that value in `applies_when`. A UI hides it otherwise, and hides it too
+  when the parameter it names is out of force. It can still be read and written.
 
 ## 4. Device and driver interfaces
 
@@ -724,7 +733,7 @@ Plugins are shared libraries (`rfbench_plugin_<name>.so`) loaded into the server
 with the same toolchain family as the server.
 
 ```cpp
-inline constexpr std::uint32_t abi_version = 2;
+inline constexpr std::uint32_t abi_version = 3;
 
 struct PluginRecord {                 // returned by rfbench_plugin_entry(); fields only appended, abi_version first
   std::uint32_t abi_version;          // rfbench::device::abi_version

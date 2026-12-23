@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -24,9 +25,12 @@
 
 #include <nlohmann/json.hpp>
 
+#include "measure_json.hpp"
+#include "rfbench/conformance/golden.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/logging.hpp"
+#include "server_internal.hpp"
 #include "spectrum_job.hpp"
 
 namespace {
@@ -3606,9 +3610,12 @@ TEST_F(EvTest, AWatcherSeesTheOutputOnWhenItsSwitchOnLostItsReply) {
   auto const answer = wait_answer(*manager, controller, next_id);
   ASSERT_TRUE(answer.has_value());
   EXPECT_EQ((*answer)["error"]["code"], "timeout") << answer->dump();
-  auto const after = wait_values_of(*manager, watcher, "generator.output");
-  ASSERT_TRUE(after.has_value());
-  EXPECT_EQ((*after)["values"]["generator.output"], true);
+  // The open's own values may still come after the watch's; the last word is the re-read after the failed write.
+  auto after = wait_values_of(*manager, watcher, "generator.output");
+  while(after.has_value() && (*after)["values"]["generator.output"] == false) {
+    after = wait_values_of(*manager, watcher, "generator.output");
+  }
+  ASSERT_TRUE(after.has_value()) << "the watcher never saw the output on";
 }
 
 TEST_F(EvTest, AnOpenSanitisesTheSerialOfItsId) {
@@ -3847,27 +3854,6 @@ std::string read_whole_file(std::filesystem::path const &path) {
 }
 
 /**
- * Collects every name that follows a needle up to the next double quote.
- *
- * @param text the source text
- * @param needle the literal to search for, e.g. `method == "`
- *
- * @return the set of names found after it
- */
-std::set<std::string> collect_quoted_after(std::string const &text, std::string const &needle) {
-  std::set<std::string> names;
-  for(std::size_t pos = text.find(needle); pos != std::string::npos; pos = text.find(needle, pos + needle.size())) {
-    auto const start = pos + needle.size();
-    auto const end = text.find('"', start);
-    if(end == std::string::npos) {
-      break;
-    }
-    names.insert(text.substr(start, end - start));
-  }
-  return names;
-}
-
-/**
  * The names of one `### <heading>` table of doc/protocol.md: the first backticked token of every `| ` row.
  *
  * @param text the document
@@ -3901,31 +3887,161 @@ std::set<std::string> doc_table_names(std::string const &text, std::string const
 // The drift check: the names the server dispatches and emits equal the names protocol.md lists, so a message added
 // without a doc entry fails here.
 TEST(ProtocolDoc, EveryDispatchedMethodAndEventIsDocumented) {
-  std::string code;
-  for(auto const &entry : std::filesystem::directory_iterator{RFBENCH_SERVER_SRC}) {
-    if(entry.path().extension() == ".cpp") {
-      code += read_whole_file(entry.path());
+  auto const methods_list = DeviceManager::methods();
+  auto const events_list = DeviceManager::events();
+  std::set<std::string> const methods(methods_list.begin(), methods_list.end());
+  std::set<std::string> const events(events_list.begin(), events_list.end());
+  auto const doc = read_whole_file(std::filesystem::path{RFBENCH_PROJECT_DOC} / "protocol.md");
+  ASSERT_FALSE(doc.empty()) << "doc/protocol.md is empty or missing";
+  EXPECT_EQ(methods, doc_table_names(doc, "Methods"));
+  EXPECT_EQ(events, doc_table_names(doc, "Events"));
+}
+
+// The dotted paths of every object key of a JSON value; the entries of an array share their array's path.
+void key_paths(nlohmann::json const &json, std::string const &prefix, std::set<std::string> &out) { // NOLINT(misc-no-recursion): as deep as the value
+  if(json.is_object()) {
+    for(auto const &[key, value] : json.items()) {
+      out.insert(prefix + key);
+      key_paths(value, prefix + key + ".", out);
+    }
+  } else if(json.is_array()) {
+    for(auto const &value : json) {
+      key_paths(value, prefix, out);
     }
   }
-  auto const methods = collect_quoted_after(code, "method == \"");
-  auto const events = collect_quoted_after(code, "event(\"");
-  auto const doc = read_whole_file(std::filesystem::path{RFBENCH_PROJECT_DOC} / "protocol.md");
-  ASSERT_FALSE(code.empty()) << "no server source found under RFBENCH_SERVER_SRC";
-  ASSERT_FALSE(doc.empty()) << "doc/protocol.md is empty or missing";
-  auto const doc_methods = doc_table_names(doc, "Methods");
-  auto const doc_events = doc_table_names(doc, "Events");
-  for(auto const &method : methods) {
-    EXPECT_TRUE(doc_methods.contains(method)) << "method " << method << " is dispatched but not in doc/protocol.md";
+}
+
+// A measure.set that names every key the server reads; a new key goes here.
+nlohmann::json full_settings() {
+  return nlohmann::json::parse(R"json({
+    "traces": [{"id": 1, "source": "s11", "mode": "average", "count": 4, "math": "MEM1"}],
+    "trace_mode": "average",
+    "average_count": 4,
+    "excursion": 6,
+    "memory_math": "MEM1",
+    "smoothing": 1,
+    "delay_aperture": 2,
+    "delay_aperture_unit": "pts",
+    "stop_on_fail": true,
+    "measurement": {"id": "obw", "mode": "percent", "start": 1, "stop": 2, "percent": 99, "db_down": 3, "db": 3, "noise_offset": 1,
+                    "noise_bandwidth": 1, "window": 1, "gate_start": 0, "gate_stop": 1, "fundamental": 1, "tone1": 1, "tone2": 2,
+                    "threshold": -30, "length": 1, "count": 5, "peaks": 5, "adjacent": [{"offset": 1, "bandwidth": 1}]},
+    "markers": [{"id": "M1", "kind": "x", "channel": "s11", "trace": "MEM1", "of": "M1", "reference": "M1", "x": 1, "db": 3,
+                 "track": true, "enabled": true, "trace_no": 1}],
+    "limits": [{"id": "L1", "kind": "upper", "interp": "lin", "format": "logmag", "name": "l", "unit": "dB", "channel": "s11",
+                "reference": "M1", "relative": true, "points": [{"x": 1, "y": 1}], "trace_no": 1}],
+    "ripple": [{"id": "R1", "name": "r", "format": "logmag", "trace_no": 1, "bands": [{"f1": 1, "f2": 2, "max": 1}]}],
+    "time_domain": {"mode": "bandpass", "window": "hann", "kaiser_beta": 6, "velocity_factor": 1, "dtf_threshold": -30, "start": 0,
+                    "stop": 1, "points": 101, "gate": {"on": true, "start": 0, "stop": 1, "shape": "rect", "type": "bandpass"}},
+    "transducers": [{"name": "t", "kind": "loss", "enabled": true, "points": [[1, 1], [2, 1]]}],
+    "port_extension": {"on": true, "ports": [{"delay": 0, "loss": 0, "loss_hz": 1, "dc_loss": 0},
+                                            {"delay": 0, "loss": 0, "loss_hz": 1, "dc_loss": 0}]},
+    "fixtures": [{"name": "f", "mode": "deembed", "port": 1, "vna_side": 1, "enabled": true,
+                  "points": [[1, 0, 0, 1, 0, 1, 0, 0, 0], [2, 0, 0, 1, 0, 1, 0, 0, 0]]}],
+    "spectrum": {"rbw": 0, "window": "hann", "detector": "peak"}
+  })json");
+}
+
+// A processor's result with every optional field set, one per measurement, so that the header shows every key.
+std::set<std::string> result_keys() {
+  namespace measure = rfbench::measure;
+  std::set<std::string> keys;
+  for(auto const id : measure::measurement_ids) {
+    measure::MeasurementResult one{};
+    one.id = std::string{id};
+    for(auto *field :
+        {&one.value,     &one.density,       &one.lower,       &one.upper,     &one.centre,     &one.offset,      &one.carrier,   &one.noise,
+         &one.cn0,       &one.fundamental_x, &one.thd_percent, &one.thd_db,    &one.tone1_x,    &one.tone1_power, &one.tone2_x,   &one.tone2_power,
+         &one.off_level, &one.threshold,     &one.rise_time,   &one.fall_time, &one.width,      &one.period,      &one.frequency, &one.duty_cycle,
+         &one.peak,      &one.min,           &one.vmax,        &one.vmin,      &one.start_loss, &one.stop_loss,   &one.per_metre}) {
+      *field = 1.0;
+    }
+    one.adjacent = {{.offset = 1, .bandwidth = 1, .lower_power = 1, .lower_ratio = 1, .upper_power = 1, .upper_ratio = 1}};
+    one.harmonics = {{.n = 2, .x = 1, .level = 1}};
+    one.im3_lower = {.x = 1, .power = 1, .toi = 1};
+    one.im3_upper = one.im3_lower;
+    one.peaks = {{.x = 1, .y = 1}};
+    one.on_periods = {{.start = 0, .end = 1}};
+    one.rise_points = {{.x = 1, .level = 1}};
+    one.fall_points = one.rise_points;
+
+    measure::Result result{};
+    result.measurement = one;
+    result.traces = {{.id = 1, .source = "s11", .math_reason = "why"}};
+    result.device_trace_mode = "max_hold";
+    result.memory_math = "MEM1";
+    // NOLINTBEGIN(clang-diagnostic-missing-designated-field-initializers): the rest keep their defaults
+    measure::Readout marker{.id = "M1", .channel = "s11", .trace = "MEM1", .unit = "dB", .found = true, .y = {}};
+    marker.y = 1.0;
+    marker.formats = measure::PointFormats{};
+    marker.dx = marker.dy = marker.left = marker.right = marker.noise = 1.0;
+    result.markers = {marker};
+    marker.y.reset();
+    marker.value = std::complex<double>{1, 1};
+    result.markers.push_back(marker);
+    result.limits = measure::LimitsReport{
+        .passed = true, .lines = {{.id = "L1", .name = {}, .evaluated = true, .worst_margin = 1, .ranges = {{.start = 0, .end = 1}}}}};
+    result.ripple = measure::RippleReport{.passed = true, .tables = {{.id = "R1", .name = {}, .evaluated = true, .bands = {{.measured = 1}}}}};
+    // NOLINTEND(clang-diagnostic-missing-designated-field-initializers)
+    result.delay = {{"*", {1}}};
+    result.unwrap = {{"*", {1}}};
+    measure::TimeDomainResult time_domain{.mode = "bandpass"};
+    time_domain.time = {0};
+    time_domain.distance = {{"*", {1}}};
+    time_domain.values = {{"*", {1}}};
+    time_domain.faults = {{"*", {{.distance = 1, .level_db = 1}}}};
+    time_domain.gate = measure::TimeGateSpec{.on = true};
+    result.time_domain = time_domain;
+    result.corrected = true;
+    result.correction_warnings = {"why"};
+    key_paths(rfbench::server::measure_result_json(result).at("measure"), "", keys);
   }
-  for(auto const &method : doc_methods) {
-    EXPECT_TRUE(methods.contains(method)) << "method " << method << " is in doc/protocol.md but not dispatched";
+  return keys;
+}
+
+// The keys of a binary frame's JSON header, with the x axis as a grid and as points.
+std::set<std::string> frame_header_keys() {
+  std::set<std::string> keys;
+  rfbench::device::Frame frame;
+  frame.stream = "s";
+  frame.x = {.points = rfbench::device::Grid{.start = 0, .stop = 1, .count = 2}, .unit = "Hz"};
+  frame.y = rfbench::device::Axis{.points = std::vector<double>{0, 1}, .unit = "s"};
+  frame.device_sweep_count = 1;
+  frame.channels = {{.id = "c", .unit = "dB", .data = std::vector<float>{0, 1}}};
+  auto const extra = rfbench::server::input_warning_json({.state = rfbench::measure::InputState::over, .level = 1, .max = 0});
+  auto const message = rfbench::device::encode_frame(frame, "d", extra);
+  // The other forms of the two axes.
+  std::swap(frame.x.points, frame.y->points);
+  auto const swapped = rfbench::device::encode_frame(frame, "d", extra);
+  for(auto const &one : {message, swapped}) {
+    std::uint32_t length = 0;
+    std::memcpy(&length, one.data(), sizeof(length));
+    key_paths(nlohmann::json::parse(one.substr(sizeof(length), length)), "", keys);
   }
-  for(auto const &event : events) {
-    EXPECT_TRUE(doc_events.contains(event)) << "event " << event << " is emitted but not in doc/protocol.md";
+  return keys;
+}
+
+// The golden file of the protocol's names, which the web UI's coverage test reads: a new method, event, setting, frame or
+// result key, or enum name fails here and then there.
+TEST(ProtocolGolden, TheNamesTheServerSpeaksAreTheOnesTheWebUiKnows) {
+  auto const request = full_settings();
+  std::string why;
+  auto const settings = rfbench::server::settings_keys_read(request, why);
+  EXPECT_EQ(why, "");
+  std::set<std::string> given;
+  key_paths(request, "", given);
+  for(auto const &key : settings) {
+    EXPECT_TRUE(given.contains(key)) << "full_settings() lacks the key the server reads: " << key;
   }
-  for(auto const &event : doc_events) {
-    EXPECT_TRUE(events.contains(event)) << "event " << event << " is in doc/protocol.md but not emitted";
-  }
+  auto golden = rfbench::server::protocol_names();
+  auto methods = DeviceManager::methods();
+  std::ranges::sort(methods);
+  golden["methods"] = methods;
+  golden["events"] = DeviceManager::events();
+  golden["measure_set"] = settings;
+  golden["measure_result"] = result_keys();
+  golden["frame_header"] = frame_header_keys();
+  rfbench::conformance::expect_golden("protocol.json", golden);
 }
 
 // The levels of a computed spectrum frame: the floats after the header.

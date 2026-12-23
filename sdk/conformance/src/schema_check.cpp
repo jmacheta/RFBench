@@ -10,7 +10,10 @@
 #include <gtest/gtest.h>
 
 #include "rfbench/conformance/checks.hpp"
+#include "rfbench/conformance/golden.hpp"
 #include "rfbench/conformance/session.hpp"
+#include "rfbench/device/helpers.hpp"
+#include "rfbench/device/json.hpp"
 
 namespace rfbench::conformance {
 
@@ -169,6 +172,78 @@ void check_fields_fit_type(Parameter const &parameter) {
 }
 
 /**
+ * Checks that a parameter's applies_when names another choice or boolean parameter and values it can hold.
+ *
+ * @param parameter the parameter to check
+ * @param all the parameters it may name
+ */
+void check_applies_when(Parameter const &parameter, std::vector<Parameter> const &all) {
+  if(!parameter.applies_when.has_value()) {
+    return;
+  }
+  auto const &condition = *parameter.applies_when;
+  Parameter const *const other = device::find_parameter(all, condition.id);
+  if(other == nullptr || other == &parameter) {
+    ADD_FAILURE() << parameter.id << ": applies_when names no other parameter: " << condition.id;
+    return;
+  }
+  EXPECT_FALSE(condition.values.empty()) << parameter.id << ": applies_when without values";
+  for(auto const &value : condition.values) {
+    bool const known =
+        other->type == Type::boolean ? value == "true" || value == "false" : std::ranges::contains(other->choices, value, &device::Choice::id);
+    EXPECT_TRUE(known) << parameter.id << ": applies_when value " << value << " is not one " << other->id << " can hold";
+  }
+}
+
+/**
+ * The schema of the device in one value of its mode parameter.
+ *
+ * @param fixture the offline device
+ * @param mode the mode to enter
+ *
+ * @return the schema, or nothing when the device did not enter the mode, which is a failure
+ */
+std::optional<Schema> schema_in_mode(Fixture const &fixture, std::string const &mode) {
+  Session session{fixture, Check::schema, mode};
+  if(!session.opened()) {
+    return std::nullopt;
+  }
+  if(!fixture.open_mode) {
+    auto const report = session.write({{"mode", device::Value{mode}}});
+    if(!report.has_value() || report->results.empty() || report->results.front().outcome == device::Outcome::rejected) {
+      ADD_FAILURE() << "the fixture " << fixture.label << " cannot enter the mode " << mode;
+      return std::nullopt;
+    }
+  }
+  return session.schema();
+}
+
+/**
+ * Compares the schema of every mode with its golden file.
+ *
+ * @param fixture the offline device
+ * @param schema its schema after open
+ */
+void check_golden_schemas(Fixture const &fixture, Schema const &schema) {
+  if(fixture.golden.empty()) {
+    return;
+  }
+  Parameter const *const mode = device::find_parameter(schema.parameters, "mode");
+  if(mode == nullptr) {
+    expect_golden(fixture.golden + ".json", device::to_json(schema));
+    return;
+  }
+  for(auto const &choice : mode->choices) {
+    if(std::ranges::contains(fixture.unreachable_modes, choice.id, &UnreachableMode::mode)) {
+      continue;
+    }
+    if(auto const entered = schema_in_mode(fixture, choice.id); entered.has_value()) {
+      expect_golden(fixture.golden + "_" + choice.id + ".json", device::to_json(*entered));
+    }
+  }
+}
+
+/**
  * The unit of ref_level: the tag_value of the choice the device reports for unit.power, else the fixture's level unit.
  *
  * @param session the session of the check, which reads unit.power
@@ -215,6 +290,7 @@ void check_schema(Fixture const &fixture) {
   for(auto const &parameter : schema.parameters) {
     EXPECT_TRUE(ids.insert(parameter.id).second) << "parameter id " << parameter.id << " is not unique";
     check_fields_fit_type(parameter);
+    check_applies_when(parameter, schema.parameters);
   }
   std::set<std::string> groups;
   for(auto const &group : schema.groups) {
@@ -299,6 +375,8 @@ void check_schema(Fixture const &fixture) {
   for(auto const &stream : schema.streams) {
     EXPECT_TRUE(stream_ids.insert(stream.id).second) << "stream id " << stream.id << " is not unique";
   }
+  session.close(); // a device may allow one instance per process, and each mode opens its own
+  check_golden_schemas(fixture, schema);
 }
 
 } // namespace rfbench::conformance

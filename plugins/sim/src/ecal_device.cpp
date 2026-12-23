@@ -103,16 +103,16 @@ public:
   using Device::read;
   Result<Values> read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) override {
     std::vector<Id> wanted{ids.begin(), ids.end()};
-    if(wanted.empty()) { // the tables are read by id only
+    bool const everything = wanted.empty();
+    if(everything) {
       for(auto const &parameter : schema().parameters) {
-        if(parameter.type != Type::table) {
-          wanted.push_back(parameter.id);
-        }
+        wanted.push_back(parameter.id);
       }
     }
     Values values;
     for(Id const &id : wanted) {
-      values.emplace_back(id, value_of(id));
+      // As on a LibreCAL, a read of every value carries no table: a table is read by its id.
+      values.emplace_back(id, everything && id.starts_with("coefficients.") && id != "coefficients.set" ? Value{} : value_of(id));
     }
     return values;
   }

@@ -548,15 +548,19 @@ Schema RsaDevice::build_schema() const {
   add_choices(trigger_mode, trigger_modes);
   add_choices(trigger_source, trigger_sources);
   add_choices(trigger_slope, trigger_transitions);
+  trigger_source.applies_when = AppliesWhen{.id = "trigger.mode", .values = {"normal"}};
+  trigger_slope.applies_when = AppliesWhen{.id = "trigger.source", .values = {"external", "video"}};
   list.push_back(std::move(trigger_mode));
   list.push_back(std::move(trigger_source));
   list.push_back(std::move(trigger_slope));
   auto trigger_level = make("trigger.level", "Trigger level", "the IF power the video trigger trips at; the library reports no range.", Type::real,
                             Access::read_write, "dBm", true, "spectrum.trigger");
+  trigger_level.applies_when = AppliesWhen{.id = "trigger.source", .values = {"video"}};
   list.push_back(std::move(trigger_level));
   auto trigger_position = make("trigger.position", "Trigger position", "where in the acquired record the trigger point sits, in percent.", Type::real,
                                Access::read_write, "%", true, "spectrum.trigger");
   trigger_position.ranges = {Range{.min = 0, .max = 100, .step = 0}}; // the plugin's range
+  trigger_position.applies_when = AppliesWhen{.id = "trigger.mode", .values = {"normal"}};
   list.push_back(std::move(trigger_position));
   if(generator_installed) {
     list.push_back(

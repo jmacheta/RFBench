@@ -17,11 +17,10 @@ using namespace rfbench::device;
 
 namespace {
 
-constexpr auto vbat_every = std::chrono::seconds(10); // the battery poll while stopped
-constexpr double busy_report_s = 2.0;                 // an estimate above this announces busy before the scan
-constexpr double busy_growth = 1.5;                   // a scan past its announced end grows the wait by 50 %
-constexpr double estimate_factor = 1.2;               // the estimate is the scan's duration plus 20 %
-constexpr double estimate_margin_s = 0.5;             // the estimate adds this to the device's sweeptime
+constexpr double busy_report_s = 2.0;     // an estimate above this announces busy before the scan
+constexpr double busy_growth = 1.5;       // a scan past its announced end grows the wait by 50 %
+constexpr double estimate_factor = 1.2;   // the estimate is the scan's duration plus 20 %
+constexpr double estimate_margin_s = 0.5; // the estimate adds this to the device's sweeptime
 
 // A duration in seconds as the steady clock's duration.
 std::chrono::steady_clock::duration seconds_duration(double seconds) {
@@ -192,7 +191,7 @@ Result<void> TinySaDevice::start_scan(Progress &progress) {
   scan.wall_start = std::chrono::system_clock::now();
   scan.wait_s = std::max(estimate, busy_report_s);
   scan.announced_end = scan.scan_start + seconds_duration(scan.wait_s);
-  scan.give_up = scan.scan_start + std::max(scan_limit, seconds_duration(estimate * scan_limit_factor));
+  scan.give_up = scan.scan_start + std::max(options.scan_limit, seconds_duration(estimate * scan_limit_factor));
   if(estimate > busy_report_s) { // the device will be deaf for a known long time
     set_busy(progress, scan.scan_start + seconds_duration(estimate));
   }
@@ -265,7 +264,7 @@ Result<bool> TinySaDevice::finish_running_scan(Sink &sink) {
 
 // The battery and display poll of a stopped acquire, when due; the values that differ are reported with changed.
 Result<void> TinySaDevice::poll_stopped_values(Sink &sink) {
-  if(std::chrono::steady_clock::now() < last_vbat + vbat_every) {
+  if(std::chrono::steady_clock::now() < last_vbat + options.vbat_every) {
     return Result<void>{};
   }
   auto const body = ask("vbat", sink);
@@ -278,17 +277,19 @@ Result<void> TinySaDevice::poll_stopped_values(Sink &sink) {
     battery_v = *volts;
     changed.emplace_back(Id{"battery"}, Value{battery_v});
   }
-  auto const trace = ask("trace", sink); // the display values ride the same poll
-  if(!trace.has_value()) {
-    return std::unexpected(trace.error());
-  }
-  if(auto const parsed = parse_trace(first_line(*trace)); parsed.has_value()) { // trace 1's line, the first
-    double const new_range = (*parsed)[1] * display_divisions;
-    if((*parsed)[0] != ref_level_dbm || new_range != scale_db_per_div * display_divisions) {
-      ref_level_dbm = (*parsed)[0];
-      scale_db_per_div = (*parsed)[1];
-      changed.emplace_back(Id{"ref_level"}, Value{ref_level_dbm});
-      changed.emplace_back(Id{"display.range"}, Value{new_range});
+  if(!in_generator_mode()) { // the display values ride the same poll; the generator mode has none
+    auto const trace = ask("trace", sink);
+    if(!trace.has_value()) {
+      return std::unexpected(trace.error());
+    }
+    if(auto const parsed = parse_trace(first_line(*trace)); parsed.has_value()) { // trace 1's line, the first
+      double const new_range = (*parsed)[1] * display_divisions;
+      if((*parsed)[0] != ref_level_dbm || new_range != scale_db_per_div * display_divisions) {
+        ref_level_dbm = (*parsed)[0];
+        scale_db_per_div = (*parsed)[1];
+        changed.emplace_back(Id{"ref_level"}, Value{ref_level_dbm});
+        changed.emplace_back(Id{"display.range"}, Value{new_range});
+      }
     }
   }
   if(!changed.empty()) {

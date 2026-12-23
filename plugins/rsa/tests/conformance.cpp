@@ -98,6 +98,7 @@ std::vector<Fixture> fixtures() {
   Fixture fixture;
   fixture.label = "rsa";
   fixture.name = "rsa";
+  fixture.golden = "rsa";
   fixture.module = RFBENCH_UT_MODULE_RSA;
   fixture.open = [](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
     settle();
@@ -122,6 +123,7 @@ std::vector<Fixture> fixtures() {
   // The same fake switched to its IQ mode, so that the checks of an iq stream and its frames run on the plugin.
   Fixture iq_mode = fixture;
   iq_mode.label = "rsa_iq";
+  iq_mode.golden = "";
   iq_mode.open = [open = fixture.open](Check check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
     auto device = open(check, host, progress);
     if(device.has_value()) {
@@ -138,6 +140,7 @@ std::vector<Fixture> fixtures() {
   // And in its DPX mode, with the spectrogram, so that the three streams and their 2-D frames run through the checks.
   Fixture dpx_mode = fixture;
   dpx_mode.label = "rsa_dpx";
+  dpx_mode.golden = "";
   dpx_mode.open = [open = fixture.open](Check check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
     auto device = open(check, host, progress);
     if(device.has_value()) {

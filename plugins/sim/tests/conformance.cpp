@@ -13,6 +13,7 @@ namespace {
 using rfbench::conformance::Check;
 using rfbench::conformance::Fixture;
 using rfbench::plugins::sim::make_sim_analyzer;
+using rfbench::plugins::sim::make_sim_ecal;
 using rfbench::plugins::sim::make_sim_vna;
 using rfbench::plugins::sim::SimOptions;
 
@@ -29,6 +30,7 @@ std::vector<Fixture> fixtures() {
   Fixture analyzer;
   analyzer.label = "sim_analyzer";
   analyzer.name = "sim";
+  analyzer.golden = "sim";
   analyzer.module = RFBENCH_UT_MODULE_SIM;
   analyzer.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &) { return make_sim_analyzer(clock(), options); };
   analyzer.x_units = {{"spectrum", "Hz"}};
@@ -49,6 +51,7 @@ std::vector<Fixture> fixtures() {
   Fixture vna;
   vna.label = "sim_vna";
   vna.name = "sim";
+  vna.golden = "sim_vna";
   vna.module = RFBENCH_UT_MODULE_SIM;
   vna.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &) { return make_sim_vna(clock(), options); };
   vna.x_units = {{"s_parameters", "Hz"}};
@@ -83,7 +86,17 @@ std::vector<Fixture> fixtures() {
   dpx_mode.x_units = {{"spectrum", "Hz"}, {"persistence", "Hz"}, {"spectrogram", "Hz"}};
   dpx_mode.safe_writes = {{"sweep.span", rfbench::device::Value{10.0e6}, std::nullopt, "an in-range write the device accepts"}};
 
-  return {analyzer, vna, iq_mode, dpx_mode};
+  Fixture ecal;
+  ecal.label = "sim_ecal";
+  ecal.name = "sim";
+  ecal.golden = "sim_ecal";
+  ecal.module = RFBENCH_UT_MODULE_SIM;
+  ecal.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &) { return make_sim_ecal(options); };
+  ecal.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"},
+                   {Check::acquire, "", "the module measures nothing: it has no stream"},
+                   {Check::stop, "", "the module measures nothing: it has no stream"}};
+
+  return {analyzer, vna, iq_mode, dpx_mode, ecal};
 }
 
 } // namespace

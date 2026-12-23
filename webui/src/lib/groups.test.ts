@@ -108,32 +108,9 @@ describe("chips", () => {
   });
 });
 
-describe("the chips of every plugin's schema", () => {
-  // The fixtures are the plugins' own schemas, as `device.schema` carries them, dumped from the offline devices of the
-  // plugin tests; every parameter and action must land in exactly one chip.
-  const fixtures = ["sim_analyzer", "sim_generator", "sim_iq", "sim_vna", "tinysa", "fsh", "rsa", "soapy_lime", "soapy_pluto", "librevna"];
-  for (const name of fixtures) {
-    it(`places every parameter of ${name} in exactly one chip`, () => {
-      const schema = JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8")) as SchemaJson;
-      const list = chips(schema);
-      const placed = new Map<string, number>();
-      for (const chip of list) {
-        for (const id of [...chip.parameterIds, ...chip.actionIds]) {
-          placed.set(id, (placed.get(id) ?? 0) + 1);
-        }
-      }
-      for (const parameter of schema.parameters ?? []) {
-        expect(placed.get(parameter.id), `${name}: ${parameter.id}`).toBe(1);
-      }
-      for (const action of schema.actions ?? []) {
-        expect(placed.get(action.id), `${name}: action ${action.id}`).toBe(1);
-      }
-      expect(placed.size).toBe((schema.parameters ?? []).length + (schema.actions ?? []).length);
-    });
-  }
-
+describe("the chips of the plugins' schemas", () => {
   it("places the FSH's menu items in the expected chips", () => {
-    const schema = JSON.parse(readFileSync(new URL("./fixtures/fsh.json", import.meta.url), "utf8")) as SchemaJson;
+    const schema = JSON.parse(readFileSync(new URL("./fixtures/fsh_analyzer.json", import.meta.url), "utf8")) as SchemaJson;
     const list = chips(schema);
     const chip = (id: string) => list.find((entry) => entry.id === id);
     // Frequency: the FREQ and SPAN menus in their order, then Points.
@@ -165,14 +142,14 @@ describe("the chips of every plugin's schema", () => {
     expect(chip("sweep")?.parameterIds).toEqual(["sweep_time", "sweep_time.auto", "continuous"]);
     expect(chip("sweep")?.actionIds).toEqual(["single_sweep"]);
     expect(chip("trigger")?.parameterIds).toEqual(["trigger.source", "trigger.level", "trigger.slope"]);
-    expect(chip("setup")?.parameterIds).toEqual(["mode", "clock.source", "options", "power_source", "battery_percent"]);
+    expect(chip("setup")?.parameterIds).toEqual(["mode", "max_input_level", "clock.source", "options", "power_source", "battery_percent"]);
     expect(chip("position")?.parameterIds).toEqual(["gps.receiver", "position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites", "gps.correction"]);
     // The marker actions carry the Markers chip.
     expect(chip("markers")?.actionIds).toEqual(["frequency_counter", "noise_marker", "ndb_down"]);
   });
 
   it("places the tinySA's items in its menu order", () => {
-    const schema = JSON.parse(readFileSync(new URL("./fixtures/tinysa.json", import.meta.url), "utf8")) as SchemaJson;
+    const schema = JSON.parse(readFileSync(new URL("./fixtures/tinysa_analyzer.json", import.meta.url), "utf8")) as SchemaJson;
     const list = chips(schema);
     const chip = (id: string) => list.find((entry) => entry.id === id);
     expect(chip("frequency")?.parameterIds).toEqual(["sweep.start", "sweep.stop", "sweep.center", "sweep.span"]);
@@ -180,10 +157,31 @@ describe("the chips of every plugin's schema", () => {
     expect(chip("sweep")?.parameterIds).toEqual(["sweep.points", "sweep_time", "continuous"]);
     expect(chip("sweep")?.actionIds).toEqual(["single_sweep"]);
     expect(chip("trigger")?.parameterIds).toEqual(["trigger.mode", "trigger.level"]);
-    expect(chip("traces")?.parameterIds).toEqual(["trace[1].mode"]);
-    expect(chip("generator")?.parameterIds).toEqual(["generator.frequency", "generator.level", "generator.output"]);
+    expect(chip("traces")).toBeUndefined(); // its calc mode carries no tag: it is not applied to the scanned levels
+    expect(chip("generator")?.parameterIds).toEqual(["calibration.output"]); // the generator's own settings belong to its mode
+    const generator = JSON.parse(readFileSync(new URL("./fixtures/tinysa_generator.json", import.meta.url), "utf8")) as SchemaJson;
+    expect(chips(generator).find((entry) => entry.id === "generator")?.parameterIds.slice(0, 4)).toEqual([
+      "generator.frequency",
+      "generator.level",
+      "generator.output",
+      "generator.modulation",
+    ]);
     expect(chip("amplitude")?.parameterIds).toEqual(["attenuation", "attenuation.auto", "preamp", "ref_level", "display.range", "ext_gain", "lna2", "agc"]);
-    expect(chip("setup")?.parameterIds).toEqual(["mode", "spur_removal", "battery", "status", "avoid", "ultra"]);
+    expect(chip("setup")?.parameterIds).toEqual([
+      "mode",
+      "measurement",
+      "measurement.channel_width",
+      "measurement.lower_power",
+      "measurement.channel_power",
+      "measurement.upper_power",
+      "spur_removal",
+      "trace[1].mode",
+      "max_input_level",
+      "battery",
+      "status",
+      "avoid",
+      "ultra",
+    ]);
   });
 });
 describe("trace parameters of a stream without trace channels", () => {

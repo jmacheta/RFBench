@@ -1691,6 +1691,9 @@ export function mathLabel(math: string): string {
   return `Ta − ${math}`;
 }
 
+/** The marker kinds a marker section's kind select offers. */
+export const marker_kinds: MarkerKind[] = ["peak", "min", "next_peak", "peak_left", "peak_right", "x", "noise", "ndb"];
+
 /** The readable label of a marker kind. */
 export function markerKindLabel(kind: MarkerKind): string {
   switch (kind) {

@@ -88,6 +88,12 @@ struct OptOut {
   std::string reason;
 };
 
+/** A mode the offline device cannot enter, so it has no golden schema. */
+struct UnreachableMode {
+  std::string mode;
+  std::string reason;
+};
+
 /** One offline device of a plugin and what the checks need to drive it. */
 struct Fixture {
   std::string label;            // the device's gtest name, e.g. sim_analyzer
@@ -110,6 +116,11 @@ struct Fixture {
   std::chrono::milliseconds stop_limit{500};
   std::chrono::milliseconds first_frame_limit{30000};
   std::vector<OptOut> opt_outs;
+  /** The name of the golden schema files, `<golden>[_<mode>].json`; empty when another fixture holds them. */
+  std::string golden = {};
+  /** Opens the device in a mode, for one that a write cannot reach after `open`; unset: the suite writes `mode`. */
+  std::function<device::Result<std::unique_ptr<device::Device>>(std::string const &, device::Host &, device::Progress &)> open_mode = {};
+  std::vector<UnreachableMode> unreachable_modes = {};
 };
 
 /**

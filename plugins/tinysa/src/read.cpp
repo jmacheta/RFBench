@@ -11,6 +11,8 @@
 #include <string_view>
 #include <vector>
 
+#include "rfbench/device/helpers.hpp"
+
 namespace rfbench::plugins::tinysa {
 
 using namespace rfbench::device;
@@ -79,7 +81,8 @@ Result<void> TinySaDevice::refresh_calc(Progress &progress) {
   }
   std::string mode{value_line(*body)}; // the device prints the current mode in caps
   std::ranges::transform(mode, mode.begin(), [](unsigned char byte) { return static_cast<char>(std::tolower(byte)); });
-  if(std::ranges::find(calc_modes, std::string_view{mode}) != calc_modes.end()) {
+  Parameter const *const trace_mode = find_parameter(current_schema.parameters, "trace[1].mode");
+  if(trace_mode != nullptr && std::ranges::contains(trace_mode->choices, mode, &Choice::id)) {
     calc_mode = mode;
   }
   return Result<void>{}; // text the plugin cannot parse keeps the last copy
@@ -106,33 +109,25 @@ Result<void> TinySaDevice::refresh_channel_power(Progress &progress) {
 // The device queries a read triggers: the shaping values the plugin re-reads, the battery and the status line.
 Result<void> TinySaDevice::refresh_for_read(Id const &id, Progress &progress, bool &trace_refreshed) {
   if(id == "rbw") {
-    if(auto const error = refresh_rbw(progress); !error.has_value()) {
-      return std::unexpected(error.error());
-    }
-  } else if(id == "attenuation") {
-    if(auto const error = refresh_attenuation(progress); !error.has_value()) {
-      return std::unexpected(error.error());
-    }
-  } else if(id == "sweep_time") {
-    if(auto const error = refresh_sweep_time(progress); !error.has_value()) {
-      return std::unexpected(error.error());
-    }
-  } else if(id == "ref_level" || id == "display.range") {
-    if(!trace_refreshed) {
-      if(auto const error = refresh_trace(progress); !error.has_value()) {
-        return std::unexpected(error.error());
-      }
-      trace_refreshed = true;
-    }
-  } else if(id == "ext_gain") {
-    if(auto const error = refresh_ext_gain(progress); !error.has_value()) {
-      return std::unexpected(error.error());
-    }
-  } else if(id == "trace[1].mode") {
-    if(auto const error = refresh_calc(progress); !error.has_value()) {
-      return std::unexpected(error.error());
-    }
-  } else if(id == "battery") {
+    return refresh_rbw(progress);
+  }
+  if(id == "attenuation") {
+    return refresh_attenuation(progress);
+  }
+  if(id == "sweep_time" || id == "generator.sweep.time") {
+    return refresh_sweep_time(progress);
+  }
+  if((id == "ref_level" || id == "display.range") && !trace_refreshed) {
+    trace_refreshed = true;
+    return refresh_trace(progress);
+  }
+  if(id == "ext_gain") {
+    return refresh_ext_gain(progress);
+  }
+  if(id == "trace[1].mode") {
+    return refresh_calc(progress);
+  }
+  if(id == "battery") {
     auto const body = ask("vbat", progress);
     if(!body.has_value()) {
       return std::unexpected(body.error());
@@ -167,7 +162,7 @@ Result<Values> TinySaDevice::read(std::span<Id const> ids, Progress &progress) {
   bool trace_refreshed = false; // the two display ids share one `trace` read
   Values out;
   for(Id const &id : wanted) {
-    Parameter const *parameter = find_parameter(current_schema, id);
+    Parameter const *parameter = find_parameter(current_schema.parameters, id);
     if(parameter == nullptr || parameter->access == Access::write) {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "tinysa: not a readable parameter", .id = id});
     }

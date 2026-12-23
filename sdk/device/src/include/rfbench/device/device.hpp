@@ -114,6 +114,12 @@ struct Choice {
   std::string tag_value;
 };
 
+// When a parameter is in force: only while the parameter `id` holds one of `values`, a choice id or "true" or "false".
+struct AppliesWhen {
+  Id id;
+  std::vector<std::string> values;
+};
+
 // One setting or value of the device, as the panel shows it.
 struct Parameter {
   Id id;
@@ -121,16 +127,17 @@ struct Parameter {
   std::string description; // one sentence: what the device does with it
   Type type = Type::real;
   Access access = Access::read_write;
-  std::string unit;                 // SI symbol: "Hz", "s", "dB", "dBm", "V", "%", "" for none
-  std::vector<Range> ranges;        // integer and real: the values lie in one of these; empty = unbounded
-  std::vector<double> allowed;      // integer and real: the only values the device takes; empty = range
-  std::vector<Choice> choices;      // choice
-  std::vector<std::string> columns; // table: column ids
-  bool shapes_data = false;         // a change alters measured data: frames carry it as provenance
-  std::string tag;                  // semantic tag, "" when none
-  std::string group;                // id of the Group it is shown in, "" = top level
-  std::string auto_of;              // for a boolean "auto" switch: the id of the value it automates (rbw.auto -> rbw)
-  bool log_scale = false;           // UI hint for sliders and axes
+  std::string unit;                             // SI symbol: "Hz", "s", "dB", "dBm", "V", "%", "" for none
+  std::vector<Range> ranges;                    // integer and real: the values lie in one of these; empty = unbounded
+  std::vector<double> allowed;                  // integer and real: the only values the device takes; empty = range
+  std::vector<Choice> choices;                  // choice
+  std::vector<std::string> columns;             // table: column ids
+  bool shapes_data = false;                     // a change alters measured data: frames carry it as provenance
+  std::string tag;                              // semantic tag, "" when none
+  std::string group;                            // id of the Group it is shown in, "" = top level
+  std::string auto_of;                          // for a boolean "auto" switch: the id of the value it automates (rbw.auto -> rbw)
+  bool log_scale = false;                       // UI hint for sliders and axes
+  std::optional<AppliesWhen> applies_when = {}; // unset: always in force; else the UI shows it only while this holds
 };
 
 // An operation the device runs; argument and result ids are local to the action.

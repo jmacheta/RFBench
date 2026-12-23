@@ -1,6 +1,7 @@
 <script lang="ts">
   import Parameter from "./Parameter.svelte";
   import { chips } from "./lib/groups";
+  import { inForce } from "./lib/rendered";
   import { buildPanel, type ActionModel, type JsonValue, type ParameterModel, type SchemaJson, type SectionModel } from "./lib/panel";
   import type { ProtocolClient } from "./lib/protocol";
 
@@ -85,7 +86,7 @@
     {#each open.parameterIds as id (id)}
       <!-- An auto switch has no model of its own: its target draws it. -->
       {@const parameter = models.parameters.get(id)}
-      {#if parameter !== undefined}
+      {#if parameter !== undefined && inForce(schemaParams.get(id), values, schema?.parameters ?? [])}
         {#if id === transducerSubhead}
           <div class="subhead">Transducers</div>
         {/if}

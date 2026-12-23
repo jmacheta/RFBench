@@ -157,6 +157,23 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "description": "The maximum safe input level of every port, the user manual's limit; the ports have no input protection.",
+      "group": "",
+      "id": "max_input_level",
+      "label": "Max input level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.max_input_level",
+      "type": "real",
+      "unit": "dBm"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
       "description": "The temperature of the source PLL.",
       "group": "",
       "id": "temperature.source",
@@ -330,6 +347,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "frequency"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -353,6 +376,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "frequency"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -376,6 +405,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "frequency"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -399,6 +434,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "frequency"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -468,6 +509,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "frequency"
+        ]
+      },
       "auto_of": "",
       "choices": [
         {
@@ -524,6 +571,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "power"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -547,6 +600,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "power"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -570,6 +629,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "sweep.type",
+        "values": [
+          "power"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -646,6 +711,39 @@
       "tag": "",
       "type": "real",
       "unit": "s"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "clear_write",
+          "label": "OVERWRITE",
+          "tag_value": "clear_write"
+        },
+        {
+          "id": "max_hold",
+          "label": "MAXHOLD",
+          "tag_value": "max_hold"
+        },
+        {
+          "id": "min_hold",
+          "label": "MINHOLD",
+          "tag_value": "min_hold"
+        }
+      ],
+      "columns": [],
+      "description": "How the plugin holds the traces across sweeps.",
+      "group": "",
+      "id": "trace[1].mode",
+      "label": "Trace mode",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.trace_mode",
+      "type": "choice",
+      "unit": ""
     },
     {
       "access": "read_write",

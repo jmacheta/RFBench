@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -19,7 +20,6 @@ using namespace rfbench::device;
 
 namespace {
 
-constexpr auto command_timeout = std::chrono::milliseconds(2000);      // the prompt wait after a command
 constexpr auto first_reply_timeout = std::chrono::milliseconds(10000); // the first reply after a discarded trigger wait
 constexpr auto sync_deaf_after = std::chrono::milliseconds(2000);      // open: no prompt this long means a scan runs
 constexpr auto drain_gap = std::chrono::milliseconds(300);             // the drain ends when this long passes without input
@@ -178,21 +178,11 @@ std::string format_khz(double rbw_hz) {
   return std::format("{:.1f}", khz);
 }
 
-// Seconds with at most three decimals, trailing zeros cut: `0.003`, `2.5`.
-std::string format_seconds(double seconds) {
-  std::string text = std::format("{:.3f}", seconds);
-  while(text.ends_with('0')) {
-    text.pop_back();
-  }
-  if(text.ends_with('.')) {
-    text.pop_back();
-  }
-  return text;
-}
-
-// A number as the trace commands take it: a plain decimal with at most six decimals, never `e` notation.
-std::string format_plain(double value) {
-  std::string text = std::format("{:.6f}", value);
+// A plain decimal with trailing zeros cut: `0.003`, `2.5`, `-20`.
+std::string format_plain(double value, int decimals) {
+  std::array<char, std::numeric_limits<double>::max_exponent10 + 16> buffer{};
+  auto const written = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::fixed, decimals);
+  std::string text{buffer.data(), written.ptr};
   while(text.ends_with('0')) {
     text.pop_back();
   }
@@ -237,7 +227,7 @@ Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progre
   }
   // The first reply after a discarded trigger wait may take the firmware's seconds to come: it ends the wait and its
   // reply carries the flushed `{}`.
-  auto const timeout = std::max(slow_reply ? first_reply_timeout : command_timeout, at_least);
+  auto const timeout = std::max(slow_reply ? first_reply_timeout : options.command_timeout, at_least);
   slow_reply = false;
   auto const output = read_reply(command, progress, timeout);
   if(!output.has_value()) {

@@ -26,7 +26,7 @@ import {
   type TraceSetting,
   type TransducerSetting,
 } from "./measure";
-import type { DecodedFrame } from "./protocol";
+import type { DecodedFrame, Method } from "./protocol";
 import type { DeviceSession } from "./session.svelte";
 
 /** The memory files of one stream, per slot; a slot without a file holds none. */
@@ -228,7 +228,7 @@ export class MeasureState {
   }
 
   /** Imports a file of limit lines, ripple tables or transducer factors; the answer's list replaces the stored one. */
-  private async importList(method: string, stream: string, key: "limits" | "ripple" | "transducers" | "fixtures", file: File, params: Record<string, unknown> = {}): Promise<void> {
+  private async importList(method: Method, stream: string, key: "limits" | "ripple" | "transducers" | "fixtures", file: File, params: Record<string, unknown> = {}): Promise<void> {
     const base64 = await encodeFile(file);
     let sent: number;
     let answer: Partial<StreamSettings> | null;
@@ -567,7 +567,7 @@ export class MeasureState {
   }
 
   /** Sends one layer-2 request and answers with its result; a refusal is shown on the card and answers null. */
-  private async ask<T>(method: string, params: Record<string, unknown>): Promise<T | null> {
+  private async ask<T>(method: Method, params: Record<string, unknown>): Promise<T | null> {
     this.error = null;
     try {
       return (await this.session.client.request<T>(method, { device: this.session.deviceId, ...params })) ?? null;
@@ -578,7 +578,7 @@ export class MeasureState {
   }
 
   /** Sends one layer-2 request; a refusal is shown on the card. */
-  private async send(method: string, params: Record<string, unknown>): Promise<void> {
+  private async send(method: Method, params: Record<string, unknown>): Promise<void> {
     await this.ask(method, params);
   }
 }

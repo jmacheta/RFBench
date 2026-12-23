@@ -4,7 +4,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -23,29 +22,6 @@ using rfbench::server::ClientId;
 using rfbench::server::DeviceManager;
 
 constexpr int inputs_per_manager = 2000;
-
-// The protocol's methods, with the device and measure requests the layer-2 parsers read.
-constexpr std::array<std::string_view, 21> methods{"hello",
-                                                   "devices.discover",
-                                                   "devices.list",
-                                                   "device.open",
-                                                   "device.close",
-                                                   "device.watch",
-                                                   "device.unwatch",
-                                                   "device.take_control",
-                                                   "device.release_control",
-                                                   "device.read",
-                                                   "device.write",
-                                                   "device.run",
-                                                   "operation.cancel",
-                                                   "measure.set",
-                                                   "measure.reset",
-                                                   "measure.store",
-                                                   "measure.clear",
-                                                   "measure.save",
-                                                   "measure.load",
-                                                   "device.wait",
-                                                   "device.unknown"};
 
 std::unique_ptr<DeviceManager> make_manager() {
   auto manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_FUZZ_PLUGINS}, std::vector<std::string>{});
@@ -73,6 +49,13 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   if(!params.is_object()) {
     params = nlohmann::json::object();
   }
+  // The protocol's methods, one that is none, and one of them without a device
+  static std::vector<std::string> const methods = [] {
+    auto names = DeviceManager::methods();
+    names.emplace_back("device.wait");
+    names.emplace_back("device.unknown");
+    return names;
+  }();
   ClientId const client = manager->connect();
   manager->request(client, nlohmann::json{{"id", 0}, {"method", "hello"}, {"params", {{"client", "fuzz"}, {"protocol", 1}}}});
   manager->request(client, nlohmann::json{{"id", 1}, {"method", methods[data[0] % methods.size()]}, {"params", params}});

@@ -198,6 +198,22 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
   if(!log_scale.has_value()) {
     return std::unexpected(log_scale.error());
   }
+  auto const applies_when = field(json, "applies_when");
+  if(!applies_when.has_value()) {
+    return std::unexpected(applies_when.error());
+  }
+  if(*applies_when != nullptr) {
+    auto const other = field_string(**applies_when, "id");
+    if(!other.has_value()) {
+      return std::unexpected(other.error());
+    }
+    auto values = field_array_of<std::string>(**applies_when, "values",
+                                              [](nlohmann::json const &item) { return string_element(item, "a value of applies_when"); });
+    if(!values.has_value()) {
+      return std::unexpected(values.error());
+    }
+    parameter.applies_when = AppliesWhen{.id = *other, .values = std::move(*values)};
+  }
   parameter.id = *id;
   parameter.label = *label;
   parameter.description = *description;
@@ -340,7 +356,7 @@ nlohmann::json parameter_to_json(Parameter const &parameter) {
   for(auto const &choice : parameter.choices) {
     choices.push_back(nlohmann::json{{"id", choice.id}, {"label", choice.label}, {"tag_value", choice.tag_value}});
   }
-  return nlohmann::json{
+  nlohmann::json out{
       {"id", parameter.id},
       {"label", parameter.label},
       {"description", parameter.description},
@@ -357,6 +373,10 @@ nlohmann::json parameter_to_json(Parameter const &parameter) {
       {"auto_of", parameter.auto_of},
       {"log_scale", parameter.log_scale},
   };
+  if(parameter.applies_when.has_value()) {
+    out["applies_when"] = nlohmann::json{{"id", parameter.applies_when->id}, {"values", parameter.applies_when->values}};
+  }
+  return out;
 }
 
 } // namespace
