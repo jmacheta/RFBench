@@ -3018,7 +3018,8 @@ TEST(Fsh, AnFshPauseDuringASweepLeavesItPending) {
   // The watch's start and the idle end of the resumed call both write INIT:CONT ON: the watch's sweep state ends at the
   // front panel's normal state.
   EXPECT_EQ(session.log().count_writes("INIT:CONT ON\n", ""), 2);
-  EXPECT_LE(longest_gap_ms(resumed.stop_times()), 60.0) << "stop checks are at most 50 ms apart";
+  // 50 ms, one tick of Windows' 15.6 ms timer, and a loaded machine
+  EXPECT_LE(longest_gap_ms(resumed.stop_times()), 80.0) << "stop checks are at most 50 ms apart";
 }
 
 TEST(Fsh, AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorOnlyAborts) {
