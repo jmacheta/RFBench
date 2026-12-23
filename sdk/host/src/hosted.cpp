@@ -348,7 +348,8 @@ std::vector<device::Found> HostedDriver::discover(device::DiscoveryContext const
     found.push_back({.address = item.at("address").get<std::string>(),
                      .label = item.at("label").get<std::string>(),
                      .serial = item.at("serial").get<std::string>(),
-                     .in_use = item.at("in_use").get<bool>()});
+                     .in_use = item.at("in_use").get<bool>(),
+                     .role = item.value("role", "")});
   }
   return found;
 }

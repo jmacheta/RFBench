@@ -763,7 +763,10 @@ struct DiscoveryContext {
   std::chrono::steady_clock::time_point deadline;   // discover returns by then with what it has
 };
 
-struct Found { std::string address; std::string label; std::string serial; bool in_use = false; };
+struct Found {
+  std::string address; std::string label; std::string serial; bool in_use = false;
+  std::string role = {}; // "calibration_module" for a module a VNA is calibrated with, "" otherwise
+};
 ```
 
 - The server creates the `Host` before `Driver::open` and hands it to the `DeviceRunner` with the device. The `Progress`

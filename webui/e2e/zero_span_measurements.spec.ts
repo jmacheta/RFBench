@@ -52,7 +52,7 @@ async function openZeroSpan(page: Page): Promise<void> {
   await expect(auto).toBeChecked();
   await auto.click();
   const sweepTime = page.getByLabel("Sweep time", { exact: true });
-  await sweepTime.fill("0.1");
+  await sweepTime.fill("0.1 s");
   await sweepTime.press("Enter");
   const plot = page.locator('[data-stream="spectrum"]');
   await expect(plot).toBeVisible({ timeout: 10_000 });

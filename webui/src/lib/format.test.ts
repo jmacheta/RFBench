@@ -215,3 +215,13 @@ describe("outcomeText", () => {
     expect(outcomeText("rejected", null, "", "dB")).toBe("rejected");
   });
 });
+describe("a bare number takes the shown unit", () => {
+  it("is in the box's unit, and an explicit unit or prefix wins", () => {
+    expect(parseQuantity("110", "Hz", "MHz")).toEqual({ ok: true, value: 110e6 });
+    expect(parseQuantity("1,5", "s", "ms")).toEqual({ ok: true, value: 1.5e-3 });
+    expect(parseQuantity("1.5", "V", "mV")).toEqual({ ok: true, value: 1.5e-3 });
+    expect(parseQuantity("110 Hz", "Hz", "MHz")).toEqual({ ok: true, value: 110 });
+    expect(parseQuantity("2k", "Hz", "MHz")).toEqual({ ok: true, value: 2000 });
+    expect(parseQuantity("5m", "m")).toEqual({ ok: true, value: 5 });
+  });
+});

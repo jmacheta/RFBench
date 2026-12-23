@@ -43,20 +43,40 @@ export function controllerName(controller: string | null | undefined, own: strin
   return controller === own ? "this window" : "another client";
 }
 
-/** The colours of the device dots; a device keeps one for as long as it keeps its id. */
+/** The colours of the device dots; a device keeps one for as long as it is open. */
 const dot_colors = ["#0f62fe", "#d12771", "#198038", "#b28600", "#8a3ffc", "#007d79"];
 
+/** The colour index each device holds. */
+const held_colors = new Map<string, number>();
+
 /**
- * The colour of a device's dot and of its rail card's edge and ring, shown by its tiles and its card.
+ * The colour of a device's dot and of its rail card's edge and ring, shown by its tiles and its card: the first one no
+ * other device holds, so open devices differ while there are no more of them than colours.
  *
  * @param deviceId the device id the server assigns
  *
  * @return a CSS colour
  */
 export function deviceColor(deviceId: string): string {
-  let sum = 0;
-  for (const char of deviceId) {
-    sum += char.charCodeAt(0);
+  let index = held_colors.get(deviceId);
+  if (index === undefined) {
+    const used = new Set(held_colors.values());
+    index = dot_colors.findIndex((_color, at) => !used.has(at));
+    index = index < 0 ? held_colors.size % dot_colors.length : index;
+    held_colors.set(deviceId, index);
   }
-  return dot_colors[sum % dot_colors.length];
+  return dot_colors[index];
+}
+
+/**
+ * Gives back the colours of the devices that are no longer open.
+ *
+ * @param open the ids of the open devices
+ */
+export function keepColors(open: string[]): void {
+  for (const id of held_colors.keys()) {
+    if (!open.includes(id)) {
+      held_colors.delete(id);
+    }
+  }
 }

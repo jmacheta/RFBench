@@ -66,23 +66,25 @@
     {#if badges.limits !== null && hasLines}
       <span
         class="badge limits"
-        class:pass={badges.limits.passed}
+        class:pass={badges.limits.passed === true}
+        class:skipped={badges.limits.passed === undefined}
         data-testid="limit-badge"
-        data-passed={badges.limits.passed ? "true" : "false"}
+        data-passed={badges.limits.passed === undefined ? "none" : String(badges.limits.passed)}
         title={limitTooltip(badges.limits)}
       >
-        {badges.limits.passed ? "PASS" : "FAIL"}
+        {badges.limits.passed === undefined ? "NOT EVALUATED" : badges.limits.passed ? "PASS" : "FAIL"}
       </span>
     {/if}
     {#if badges.ripple !== null && hasRipple}
       <span
         class="badge limits"
-        class:pass={badges.ripple.passed}
+        class:pass={badges.ripple.passed === true}
+        class:skipped={badges.ripple.passed === undefined}
         data-testid="ripple-badge"
-        data-passed={badges.ripple.passed ? "true" : "false"}
+        data-passed={badges.ripple.passed === undefined ? "none" : String(badges.ripple.passed)}
         title={rippleTooltip(badges.ripple)}
       >
-        {badges.ripple.passed ? "PASS" : "FAIL"}
+        {badges.ripple.passed === undefined ? "NOT EVALUATED" : badges.ripple.passed ? "PASS" : "FAIL"}
       </span>
     {/if}
     {#if badges.gated !== null}
@@ -129,6 +131,9 @@
   }
   .limits.pass {
     background: #2f9e44;
+  }
+  .limits.skipped {
+    background: #5a6068;
   }
   .gated {
     background: #b28600;

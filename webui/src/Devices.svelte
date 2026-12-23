@@ -39,6 +39,10 @@
   let opening = $state(false);
   let updatedAt = $state<string | null>(null);
   let lost = $state(false);
+  // Why the server closed a device; it stays, unlike the error of a discovery round.
+  let closedNotice = $state("");
+  // An address typed by hand: discovery cannot list every device (a LAN instrument, a simulator's options).
+  let address = $state("");
 
   /** Loads the open devices and with them who controls each. */
   const listOpen = async (): Promise<void> => {
@@ -111,6 +115,10 @@
     );
     const offClosed = client.on("device.closed", (params) => {
       const event = params as ClosedEvent;
+      const lost = openDevices.find((entry) => entry.device === event.device);
+      if (lost !== undefined && event.reason != null) {
+        closedNotice = `${nameOf(lost)} closed: ${event.reason.message}`;
+      }
       openDevices = openDevices.filter((entry) => entry.device !== event.device);
     });
     const offLost = client.on("connection.lost", () => {
@@ -131,6 +139,22 @@
   {#if error !== null}
     <p role="alert">{error}</p>
   {/if}
+  {#if closedNotice !== ""}
+    <p role="alert">{closedNotice}</p>
+  {/if}
+  <form
+    class="address"
+    onsubmit={(event) => {
+      event.preventDefault();
+      if (address.trim() !== "") {
+        void open(address.trim());
+      }
+    }}
+  >
+    <label for="device-address">Address</label>
+    <input id="device-address" type="text" bind:value={address} placeholder="plugin:address" />
+    <button type="submit" disabled={opening || address.trim() === ""}>Open address</button>
+  </form>
   <p class="discovery-state" role="status">
     {#if busy}
       <span class="discovery-busy" aria-label="Discovering devices">Discovering…</span>
@@ -220,6 +244,16 @@
   }
   td a {
     font-weight: 600;
+  }
+  .address {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    margin-bottom: var(--gap);
+  }
+  .address input {
+    width: 24rem;
+    max-width: 100%;
   }
   .discovery-state {
     display: flex;

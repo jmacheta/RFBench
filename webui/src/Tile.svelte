@@ -3,6 +3,7 @@
   import type { JsonValue } from "./lib/panel";
   import type { Tile } from "./lib/layout";
   import type { TileExports, TileOps } from "./tile_ops";
+  import { outputOn } from "./lib/rail";
   import { deviceColor } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import DeviceCard from "./DeviceCard.svelte";
@@ -37,6 +38,8 @@
   const deviceId = sessionId;
   const session = pool.acquire(deviceId);
   onDestroy(() => pool.release(deviceId));
+  // Only a tile draws frames; a card without one needs the values alone.
+  onDestroy(session.showFrames());
 
   const schema = $derived(session.schema);
   const stream = $derived((schema?.streams ?? []).find((candidate) => candidate.id === tile.stream));
@@ -262,6 +265,9 @@
   <header class="thead">
     <span class="index">{ops.index}</span>
     <span class="dot" title={session.deviceName} style:background={deviceColor(session.deviceId)}></span>
+    {#if outputOn(schema, session.values)}
+      <span class="outmark" title="The generator output is on">output on</span>
+    {/if}
     <span class="devlist">
       <button
         class="devbtn"
@@ -445,6 +451,14 @@
   .tile.focused {
     border-color: var(--accent);
     box-shadow: inset 0 0 0 2px var(--accent);
+  }
+  .outmark {
+    background: #b3261e;
+    color: #fff;
+    font-weight: 700;
+    border-radius: var(--radius);
+    padding: 0 0.3rem;
+    white-space: nowrap;
   }
   .dot {
     flex: none;

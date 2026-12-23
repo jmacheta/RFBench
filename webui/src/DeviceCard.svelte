@@ -125,7 +125,7 @@
           {session.calibrating ? "calibrating…" : chip.label}
         </button>
       {:else}
-        <span class="chip" class:cal={chip.cal} title={chip.title}>{chip.label}</span>
+        <span class="chip" class:cal={chip.cal} class:warn={chip.warn} title={chip.title}>{chip.label}</span>
       {/if}
     {/each}
     <span class="spacer"></span>
@@ -310,6 +310,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 100%;
+  }
+  .chip.warn {
+    background: #b3261e;
+    color: #fff;
   }
   .chip.cal {
     background: var(--accent);

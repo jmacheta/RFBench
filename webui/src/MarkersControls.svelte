@@ -19,7 +19,7 @@
     type MarkerSetting,
     type MeasureHeader,
   } from "./lib/measure";
-  import { commaNumber } from "./lib/format";
+  import { commaNumber, parseQuantity } from "./lib/format";
   import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
   import type { JsonValue, SchemaAction, SchemaParameter } from "./lib/panel";
@@ -185,7 +185,6 @@
         inputmode="decimal"
         aria-label="Peak excursion"
         value={commaNumber(settings.excursion)}
-        onkeydown={(event) => event.key === "Enter" && setExcursion(event.currentTarget.value)}
         onchange={(event) => setExcursion(event.currentTarget.value)}
       />
       dB
@@ -310,12 +309,13 @@
                 inputmode="decimal"
                 id={`${session.deviceId}-marker-${marker.id}-db`}
                 aria-label={`Distance of ${marker.id}`}
-                value={String(marker.db ?? 3)}
-                onkeydown={(event) => {
-                  if (event.key === "Enter") {
-                    patchMarker(marker.id, { db: Number(event.currentTarget.value) });
+                value={commaNumber(marker.db ?? 3)}
+                onchange={(event) => {
+                  const parsed = parseQuantity(event.currentTarget.value, "dB");
+                  if (parsed.ok) {
+                    patchMarker(marker.id, { db: parsed.value });
                   }
-                }}
+                  }}
               />
               <span class="unitcol">dB</span>
             {/if}

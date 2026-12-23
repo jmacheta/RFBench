@@ -161,7 +161,7 @@ export class DeviceSession {
   private readonly shownSpectra = new Map<string, number>(); // computed stream id → tiles showing it
   private readonly finished = new Set<string>();
   private readonly frameListeners = new Map<string, Set<(frame: DecodedFrame) => void>>();
-  private subscriptions: (() => void)[] = [];
+  private viewers = 0; // the tiles drawing this device; without one it sends values only
   private ticker: ReturnType<typeof setInterval> | null = null;
 
   /**
@@ -227,12 +227,30 @@ export class DeviceSession {
     }
     const streams: Record<string, string> = {};
     for (const stream of this.schema.streams ?? []) {
-      const wanted = stream.source === undefined || (this.shownSpectra.get(stream.id) ?? 0) > 0;
+      const wanted = this.viewers > 0 && (stream.source === undefined || (this.shownSpectra.get(stream.id) ?? 0) > 0);
       streams[stream.id] = (stream.kind ?? "trace") === "trace" && wanted ? "latest" : "none";
     }
     this.client.request("device.watch", { device: this.deviceId, streams }).catch((reason: unknown) => {
       console.error("device.watch failed", reason);
     });
+  }
+
+  /**
+   * Asks for the device's frames while a tile draws it.
+   *
+   * @return gives the request up again
+   */
+  showFrames(): () => void {
+    this.viewers += 1;
+    if (this.viewers === 1) {
+      this.watchStreams();
+    }
+    return () => {
+      this.viewers -= 1;
+      if (this.viewers === 0) {
+        this.watchStreams();
+      }
+    };
   }
 
   /**
@@ -261,81 +279,80 @@ export class DeviceSession {
   start(): void {
     const client = this.client;
     const deviceId = this.deviceId;
-    this.subscriptions = [
-      client.on("device.schema", (params) => {
-        const event = params as SchemaEvent;
-        if (event.device !== deviceId) {
-          return;
-        }
-        this.schema = event.schema;
-        const next: Record<string, string> = {};
-        for (const parameter of event.schema.parameters ?? []) {
-          next[parameter.id] = parameter.unit ?? "";
-        }
-        this.units = next;
-        this.values = Object.fromEntries(Object.entries(this.values).filter(([valueId]) => valueId in next));
-        this.watchStreams();
-      }),
-      client.on("device.values", (params) => {
-        const event = params as ValuesEvent;
-        if (event.device === deviceId) {
-          this.values = { ...this.values, ...event.values };
-        }
-      }),
-      client.on("device.closed", (params) => {
-        if ((params as { device: string }).device === deviceId) {
-          this.closed = true;
-          this.reviveIfOpen();
-        }
-      }),
-      client.on("device.busy", (params) => {
-        const event = params as BusyEvent;
-        if (event.device === deviceId) {
-          this.setBusy(event.busy ? { until: event.until ?? null, note: event.note ?? "" } : null);
-        }
-      }),
-      client.on("device.control", (params) => {
-        const event = params as ControlEvent;
-        if (event.device === deviceId) {
-          this.sawControlEvent = true;
-          this.controller = event.controller ?? null;
-        }
-      }),
-      client.on("operation.progress", (params) => {
-        const event = params as ProgressEvent;
-        const held = this.running[event.operation];
-        if (held !== undefined) {
-          held.fraction = event.fraction ?? null;
-          held.note = event.note ?? "";
-        }
-      }),
-      client.on("device.progress", (params) => {
-        const event = params as { device: string; fraction: number | null; note?: string };
-        if (event.device === deviceId) {
-          this.progress = { fraction: event.fraction ?? null, note: event.note ?? "" };
-        }
-      }),
-      client.on("operation.done", (params) => this.onDone(params as DoneEvent)),
-      // Without a connection nothing is held, busy or running; the values and frames stay as last received.
-      client.on("connection.lost", () => {
-        this.controller = null;
-        this.setBusy(null);
+    // The subscriptions live as long as the session, which lives as long as the page.
+    client.on("device.schema", (params) => {
+      const event = params as SchemaEvent;
+      if (event.device !== deviceId) {
+        return;
+      }
+      this.schema = event.schema;
+      const next: Record<string, string> = {};
+      for (const parameter of event.schema.parameters ?? []) {
+        next[parameter.id] = parameter.unit ?? "";
+      }
+      this.units = next;
+      this.values = Object.fromEntries(Object.entries(this.values).filter(([valueId]) => valueId in next));
+      this.watchStreams();
+    });
+    client.on("device.values", (params) => {
+      const event = params as ValuesEvent;
+      if (event.device === deviceId) {
+        this.values = { ...this.values, ...event.values };
+      }
+    });
+    client.on("device.closed", (params) => {
+      if ((params as { device: string }).device === deviceId) {
+        this.closed = true;
+        this.reviveIfOpen();
+      }
+    });
+    client.on("device.busy", (params) => {
+      const event = params as BusyEvent;
+      if (event.device === deviceId) {
+        this.setBusy(event.busy ? { until: event.until ?? null, note: event.note ?? "" } : null);
+      }
+    });
+    client.on("device.control", (params) => {
+      const event = params as ControlEvent;
+      if (event.device === deviceId) {
+        this.sawControlEvent = true;
+        this.controller = event.controller ?? null;
+      }
+    });
+    client.on("operation.progress", (params) => {
+      const event = params as ProgressEvent;
+      const held = this.running[event.operation];
+      if (held !== undefined) {
+        held.fraction = event.fraction ?? null;
+        held.note = event.note ?? "";
+      }
+    });
+    client.on("device.progress", (params) => {
+      const event = params as { device: string; fraction: number | null; note?: string };
+      if (event.device === deviceId) {
+        this.progress = { fraction: event.fraction ?? null, note: event.note ?? "" };
+      }
+    });
+    client.on("operation.done", (params) => this.onDone(params as DoneEvent));
+    // Without a connection nothing is held, busy or running; the values and frames stay as last received.
+    client.on("connection.lost", () => {
+      this.controller = null;
+      this.setBusy(null);
+      this.progress = null;
+      this.running = {};
+      if (this.calibrating) {
+        this.calibration = null;
+      }
+    });
+    client.on("frame", (params) => {
+      const event = params as DecodedFrame;
+      if (event.header.device === deviceId) {
         this.progress = null;
-        this.running = {};
-        if (this.calibrating) {
-          this.calibration = null;
+        for (const listener of this.frameListeners.get(event.header.stream) ?? []) {
+          listener(event);
         }
-      }),
-      client.on("frame", (params) => {
-        const event = params as DecodedFrame;
-        if (event.header.device === deviceId) {
-          this.progress = null;
-          for (const listener of this.frameListeners.get(event.header.stream) ?? []) {
-            listener(event);
-          }
-        }
-      }),
-    ];
+      }
+    });
     this.bootstrap();
   }
 
@@ -411,23 +428,6 @@ export class DeviceSession {
       .catch(() => {
         // Best effort: a later acquire of the session revives it.
       });
-  }
-
-  /** Stops watching: removes the subscriptions and tells the server; an error means the device closed already. */
-  stop(): void {
-    for (const off of this.subscriptions) {
-      off();
-    }
-    this.subscriptions = [];
-    this.setBusy(null);
-    if (this.closed) {
-      return;
-    }
-    void this.client.request("device.unwatch", { device: this.deviceId }).catch((reason: unknown) => {
-      if (!this.closed) {
-        console.error("device.unwatch failed", reason);
-      }
-    });
   }
 
   /** Sets the busy state; the countdown ticks every second while an end is in sight. */
@@ -608,9 +608,12 @@ export class DeviceSession {
   }
 }
 
-/** The sessions of one page: a panel acquires the session of its device and releases it when it goes away. */
+/**
+ * The sessions of one page, one per device. A session stays when its last panel goes: unwatching would make the server
+ * drop this client's traces, markers, limits and memories.
+ */
 export class SessionPool {
-  private readonly entries = new Map<string, { session: DeviceSession; refs: number; drop: ReturnType<typeof setTimeout> | null; dispose: () => void }>();
+  private readonly entries = new Map<string, DeviceSession>();
   private readonly client: ProtocolClient;
   private readonly clientId: string;
 
@@ -631,60 +634,41 @@ export class SessionPool {
    * @return the shared session
    */
   acquire(deviceId: string): DeviceSession {
-    let entry = this.entries.get(deviceId);
-    if (entry === undefined) {
+    let session = this.entries.get(deviceId);
+    if (session === undefined) {
       // The session's deriveds must not belong to whichever effect or component asks first: that owner's teardown would
-      // freeze them (a stale `hasControl`), so they get a root of their own that lives until the last holder lets go.
-      let session: DeviceSession | undefined;
-      const dispose = $effect.root(() => {
-        session = new DeviceSession(this.client, deviceId, this.clientId);
+      // freeze them (a stale `hasControl`), so they get a root of their own.
+      let made: DeviceSession | undefined;
+      $effect.root(() => {
+        made = new DeviceSession(this.client, deviceId, this.clientId);
       });
       // Vitest compiles for the server, where `$effect.root` runs nothing and deriveds are plain getters.
-      session ??= new DeviceSession(this.client, deviceId, this.clientId);
-      entry = { session, refs: 0, drop: null, dispose };
-      this.entries.set(deviceId, entry);
+      session = made ?? new DeviceSession(this.client, deviceId, this.clientId);
+      this.entries.set(deviceId, session);
       session.start();
     }
-    if (entry.drop !== null) {
-      clearTimeout(entry.drop);
-      entry.drop = null;
-    }
-    entry.session.revive(); // a panel that mounts for an id that opened again finds its session closed
-    entry.refs += 1;
-    return entry.session;
+    session.revive(); // a panel that mounts for an id that opened again finds its session closed
+    return session;
   }
 
   /**
-   * Gives a session back; the last panel to do so stops it after a tick, so panels that are replaced in one update
-   * (a tab switch) do not unwatch and watch the same device.
+   * A panel lets go of a session. Nothing to do: the session stays for the next one.
    *
    * @param deviceId the device id
    */
   release(deviceId: string): void {
-    const entry = this.entries.get(deviceId);
-    if (entry === undefined) {
-      return;
-    }
-    entry.refs -= 1;
-    if (entry.refs > 0) {
-      return;
-    }
-    entry.drop = setTimeout(() => {
-      entry.session.stop();
-      entry.dispose();
-      this.entries.delete(deviceId);
-    }, 0);
+    void deviceId;
   }
 
   /**
-   * The session of a device when a panel holds it, without taking a share of it.
+   * The session of a device when one was made.
    *
    * @param deviceId the device id
    *
    * @return the session, or undefined
    */
   peek(deviceId: string): DeviceSession | undefined {
-    return this.entries.get(deviceId)?.session;
+    return this.entries.get(deviceId);
   }
 
   /**

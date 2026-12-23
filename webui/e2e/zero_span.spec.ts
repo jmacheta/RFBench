@@ -53,7 +53,7 @@ test("the sim analyzer in zero span shows a time axis and a marker reads seconds
   await expect(auto).toBeChecked();
   await auto.click();
   const sweepTime = page.getByLabel("Sweep time", { exact: true });
-  await sweepTime.fill("0.1");
+  await sweepTime.fill("0.1 s");
   await sweepTime.press("Enter");
   // The plot's x axis is time from 0 to the sweep time, through the frame's unit only.
   const plot = page.locator('[data-stream="spectrum"]');

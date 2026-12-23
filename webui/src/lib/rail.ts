@@ -47,8 +47,22 @@ export interface StateChip {
   id: string;
   label: string;
   cal: boolean;
+  /** The device transmits: the warning colour. */
+  warn?: boolean;
   /** The tooltip, where the label is short of it. */
   title?: string;
+}
+
+/**
+ * Whether a generator or transmitter output of the device is on.
+ *
+ * @param schema the schema as `device.schema` carries it
+ * @param values the current device values
+ *
+ * @return true when a parameter tagged `generator.output` is true
+ */
+export function outputOn(schema: SchemaJson | null, values: Record<string, JsonValue>): boolean {
+  return (schema?.parameters ?? []).some((parameter) => parameter.tag === "generator.output" && values[parameter.id] === true);
 }
 
 /**
@@ -68,6 +82,9 @@ export function stateChips(schema: SchemaJson | null, values: Record<string, Jso
   }
   const chips: StateChip[] = [];
   const parameters = schema.parameters ?? [];
+  if (outputOn(schema, values)) {
+    chips.push({ id: "output", label: "output on", cal: false, warn: true, title: "The generator output is on" });
+  }
   const calibration = parameters.find((parameter: SchemaParameter) => parameter.tag === "vna.calibration");
   const transducerState = parameters.find((parameter: SchemaParameter) => parameter.tag === "correction.transducer" && parameter.id.endsWith(".state"));
   if (calibration !== undefined) {

@@ -55,7 +55,8 @@ std::vector<Found> LibreCalDriver::discover(DiscoveryContext const &context) {
       auto const parsed = parse_address(address);
       return parsed.has_value() && parsed->plugin == "librecal" && parsed->locator == port.serial;
     });
-    found.push_back(Found{.address = "librecal:" + port.serial, .label = port.product, .serial = port.serial, .in_use = in_use});
+    found.push_back(
+        Found{.address = "librecal:" + port.serial, .label = port.product, .serial = port.serial, .in_use = in_use, .role = "calibration_module"});
   }
   return found;
 }

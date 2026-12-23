@@ -288,6 +288,20 @@ TEST_F(Server, DiscoverListsTheSimAnalyzer) {
   EXPECT_TRUE(found);
 }
 
+TEST_F(Server, DiscoverGivesACalibrationModuleItsRole) {
+  ClientId const client = hello();
+  ASSERT_FALSE(open_device(client, "sim:ecal").empty()); // the sim lists the module while it is open
+  manager->request(client, request(2, "devices.discover"));
+  auto const answer = wait_answer(*manager, client, 2);
+  ASSERT_TRUE(answer.has_value());
+  std::map<std::string, std::string> roles;
+  for(auto const &device : (*answer)["result"]["devices"]) {
+    roles[device["address"].get<std::string>()] = device.value("role", "");
+  }
+  EXPECT_EQ(roles["sim:ecal"], "calibration_module");
+  EXPECT_EQ(roles["sim:analyzer"], "");
+}
+
 TEST_F(Server, DiscoverOrderIsSortedAndStable) {
   ClientId const client = hello();
   std::vector<std::vector<std::string>> rounds;
@@ -1401,6 +1415,17 @@ TEST_F(Server, LimitLinesReachTheFrameHeaderWithTheirVerdicts) {
   });
   ASSERT_TRUE(passing.has_value());
   EXPECT_NEAR((*passing)["measure"]["limits"]["lines"][0]["worst_margin"].get<double>(), 10.0, 3.0);
+  // A line in a unit the trace does not have is skipped: the report is neither passed nor failed.
+  auto other = limit_params(-30.0);
+  other["unit"] = "dBuV";
+  manager->request(client, request(52, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"limits", nlohmann::json::array({other})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 52).has_value());
+  auto const skipped = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("limits") &&
+           !head["measure"]["limits"]["lines"][0]["reason"].get<std::string>().empty();
+  });
+  ASSERT_TRUE(skipped.has_value());
+  EXPECT_FALSE((*skipped)["measure"]["limits"].contains("passed"));
 }
 
 TEST_F(Server, LimitImportParsesCsvAndExportReturnsTheLine) {

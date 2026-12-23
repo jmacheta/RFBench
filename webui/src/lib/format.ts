@@ -59,10 +59,11 @@ export type QuantityResult = { ok: true; value: number } | { ok: false; reason: 
  *
  * @param text the text of the field
  * @param unit the parameter's unit
+ * @param shown the unit the field shows beside the number, such as `MHz`; a bare number is in it
  *
  * @return the value, or the reason the text is no quantity of this unit
  */
-export function parseQuantity(text: string, unit: string): QuantityResult {
+export function parseQuantity(text: string, unit: string, shown = unit): QuantityResult {
   // U+2212 as well: the UI renders a minus as U+2212 (commaNumber), so a rendered value re-commits.
   const trimmed = text.trim().replaceAll(",", ".").replaceAll("−", "-");
   const match = quantity_number.exec(trimmed);
@@ -73,7 +74,9 @@ export function parseQuantity(text: string, unit: string): QuantityResult {
   let rest = trimmed.slice(match[0].length).trim();
   const lower = unit.toLowerCase();
   let factor = 1;
-  if (rest !== "" && rest[0] in input_prefixes) {
+  if (rest === "") {
+    factor = display_prefixes.find((prefix) => prefix.symbol + unit === shown)?.factor ?? 1;
+  } else if (rest.toLowerCase() !== lower && rest[0] in input_prefixes) {
     if (lower.includes("db")) {
       return { ok: false, reason: `unknown unit \`${rest}\`` }; // a unit with dB in it takes no prefix
     }

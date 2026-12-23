@@ -1287,12 +1287,15 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
     out.warnings.emplace_back("no RBW in the provenance");
     return out;
   }
-  // The zero-span measurements read a zero-span frame (x in s).
+  // The zero-span measurements read a zero-span frame (x in s), every other one a spectrum.
   if(spec.id == "burst" || spec.id == "gate" || spec.id == "am") {
     if(frame.x.unit != "s") {
       out.warnings.emplace_back("not a zero span");
       return out;
     }
+  } else if(frame.x.unit == "s") {
+    out.warnings.emplace_back("not a spectrum");
+    return out;
   }
   if(spec.id == "channel_power") {
     run_channel_power(out, prepared, spec);

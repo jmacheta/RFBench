@@ -45,6 +45,9 @@
   </header>
   <div class="tile-body not-open">
     <p role="status">Device {tile.device} is not open.</p>
+    {#if ops.closedReason !== ""}
+      <p role="alert">{ops.closedReason}</p>
+    {/if}
     <button onclick={open} disabled={opening}>Open</button>
     {#if failure !== null}
       <p role="alert">{failure}</p>

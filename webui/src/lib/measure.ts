@@ -1027,7 +1027,7 @@ export interface LimitEntry {
 
 /** The limit lines' result in the `measure` header. */
 export interface LimitsReport {
-  passed: boolean; // every evaluated line passed
+  passed?: boolean; // absent: a line was skipped and none failed
   lines: LimitEntry[];
 }
 
@@ -1053,7 +1053,7 @@ export interface RippleTableResult {
 
 /** The ripple tables' result in the `measure` header. */
 export interface RippleReport {
-  passed: boolean; // every evaluated band passed
+  passed?: boolean; // absent: a table was skipped and none failed
   tables: RippleTableResult[];
 }
 
@@ -1467,10 +1467,18 @@ export function worstLimit(report: LimitsReport | null | undefined): LimitCorner
       continue;
     }
     if (worst === null || margin < worst.worst) {
-      worst = { passed: report.passed, worst: margin, unit: line.unit ?? "" };
+      worst = { passed: report.passed !== false, worst: margin, unit: line.unit ?? "" };
     }
   }
   return worst;
+}
+
+/** Why each skipped limit line or ripple table gives no verdict. */
+function skippedText(entries: { id: string; name: string; passed?: boolean; reason: string }[]): string {
+  return entries
+    .filter((entry) => entry.passed === undefined)
+    .map((entry) => `${entry.name === "" ? entry.id : entry.name} not evaluated: ${entry.reason}`)
+    .join("; ");
 }
 
 /**
@@ -1483,7 +1491,7 @@ export function worstLimit(report: LimitsReport | null | undefined): LimitCorner
 export function limitTooltip(report: LimitsReport): string {
   const failed = report.lines.filter((line) => line.passed === false);
   if (failed.length === 0) {
-    return "limit lines pass";
+    return report.passed === undefined ? skippedText(report.lines) : "limit lines pass";
   }
   return failed
     .map((line) => {
@@ -1514,7 +1522,10 @@ export function rippleTooltip(report: RippleReport): string {
       failed.push(`band ${index + 1} of ${name} fails${measuredText(band.measured, table.unit)}`);
     });
   });
-  return failed.length === 0 ? "ripple bands pass" : failed.join("; ");
+  if (failed.length === 0) {
+    return report.passed === undefined ? skippedText(report.tables) : "ripple bands pass";
+  }
+  return failed.join("; ");
 }
 
 /**
@@ -1571,6 +1582,24 @@ export function devTraces(schema: SchemaJson | null, channels: string[]): DevTra
     }
   }
   return out;
+}
+
+/**
+ * The enable switches of the device traces that are off: such a trace delivers no channel, so it has no section.
+ *
+ * @param schema the device schema
+ * @param channels the stream's channel ids
+ *
+ * @return the `trace[n].enabled` parameters without their channel; none for a stream without trace channels
+ */
+export function offTraceSwitches(schema: SchemaJson | null, channels: string[]): SchemaParameter[] {
+  if (!channels.some((channel) => /^trace\[\d+\]$/.test(channel))) {
+    return [];
+  }
+  return (schema?.parameters ?? []).filter((parameter) => {
+    const match = /^(trace\[\d+\])\.enabled$/.exec(parameter.id);
+    return match !== null && !channels.includes(match[1]);
+  });
 }
 
 /**

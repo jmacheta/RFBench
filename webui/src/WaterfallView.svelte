@@ -11,7 +11,7 @@
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { formatQuantity } from "./lib/format";
+  import { formatQuantity, parseQuantity } from "./lib/format";
   import {
     colorRow,
     cursorCell,
@@ -367,9 +367,9 @@
 
   /** Reads a number field and passes it on; a field that is not a number is ignored. */
   function numberField(name: string, text: string): void {
-    const value = Number(text);
-    if (text.trim() !== "" && Number.isFinite(value)) {
-      onSettings({ [name]: value });
+    const parsed = parseQuantity(text, "dB");
+    if (parsed.ok) {
+      onSettings({ [name]: parsed.value });
     }
   }
 </script>

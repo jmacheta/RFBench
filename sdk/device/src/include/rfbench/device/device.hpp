@@ -387,6 +387,7 @@ struct Found {
   std::string label;
   std::string serial;
   bool in_use = false;
+  std::string role = {}; // "calibration_module" for a module a VNA is calibrated with, "" for any other device
 };
 
 // One device family. Its methods run on the server's worker threads; opens of one driver run one at a time, discovers may

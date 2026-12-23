@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepColors } from "./lib/name";
   import { onDestroy, onMount, setContext, untrack } from "svelte";
   import Rail from "./Rail.svelte";
   import Tree from "./Tree.svelte";
@@ -88,6 +89,8 @@
   // The open devices of this server run; a layout names a device by its address and the session id is looked up here.
   let devices = $state<OpenDevice[]>([]);
   let listed = $state(false);
+  // Why a device was lost, by its address: the tiles and cards say it until the device opens again.
+  let closedReasons = $state<Record<string, string>>({});
   // The address of the device the page was opened for, known once `devices.list` has it.
   let routeKey = $state<string | null>(null);
   let routeSession = $state<DeviceSession | null>(null);
@@ -213,6 +216,7 @@
     try {
       const result = await client.request<{ devices: ListedDevice[] }>("devices.list");
       devices = openDevicesOf(result.devices);
+      keepColors(devices.map((entry) => entry.id));
       listed = true;
     } catch {
       // the selects keep the devices they have
@@ -222,7 +226,14 @@
   onMount(() => {
     void listDevices();
     // A device that closes turns its tiles into "not open" tiles.
-    return client.on("device.closed", () => void listDevices());
+    return client.on("device.closed", (params) => {
+      const { device, reason } = params as { device: string; reason?: { message: string } | null };
+      const lost = devices.find((entry) => entry.id === device);
+      if (lost !== undefined) {
+        closedReasons[lost.address] = reason?.message ?? "";
+      }
+      void listDevices();
+    });
   });
 
   /** The tab titles: the tab's name or the display names of its devices. */
@@ -320,6 +331,7 @@
     return {
       index: index + 1,
       sessionId: index < 0 ? null : idOf(devices, tiles[index].device),
+      closedReason: index < 0 ? "" : (closedReasons[tiles[index].device] ?? ""),
       onOpen: () => openTileDevice(id),
       focused: focused?.id === id,
       maximized: maximizedId === id,

@@ -305,8 +305,9 @@ test("each measurement selected shows a value", async ({ page }) => {
   await select.selectOption("cnr");
   await setField(page, "Start", "99.9M");
   await setField(page, "Stop", "100.1M");
-  await setField(page, "Noise offset", "2M");
+  // The bandwidth first: the default one reaches the carrier at this offset, and the server refuses that.
   await setField(page, "Noise bandwidth", "1M");
+  await setField(page, "Noise offset", "2M");
   await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
   // The TOI finds its two tones in a span around the tone, where the product on the tone's side is inside it.
   await controlWrite(server, device, [["sweep.start", 95e6], ["sweep.stop", 105e6]]);

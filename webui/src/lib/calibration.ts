@@ -106,14 +106,12 @@ export function detectedPorts(result: Record<string, JsonValue> | undefined): st
 }
 
 /**
- * Whether a discovered, unopened device is a calibration module.
- * ponytail: discovery reports no device role, so the module plugins' addresses are listed here; a `role` field in
- * `devices.discover` would replace this.
+ * Whether a discovered device is a calibration module.
  *
- * @param address the discovered address
+ * @param found the `devices.discover` entry
  *
- * @return true for a module's address
+ * @return true for a module
  */
-export function isModuleAddress(address: string): boolean {
-  return address.startsWith("librecal:") || address.startsWith("sim:ecal");
+export function isModule(found: { role?: string }): boolean {
+  return found.role === "calibration_module";
 }

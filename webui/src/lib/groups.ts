@@ -75,8 +75,12 @@ export function chips(schema: SchemaJson): Chip[] {
     }
     return "setup";
   };
+  // The Traces chip draws the device's traces only; where no stream has one (a VNA's s11...), its parameters are the sweep's.
+  const streams = schema.streams ?? [];
+  const traced = streams.length === 0 || streams.some((stream) => (stream.channels ?? []).some((channel) => channel.startsWith("trace[")));
   for (const parameter of schema.parameters ?? []) {
-    result.get(group_of(parameter.tag, parameter.group, parameter.id))?.parameterIds.push(parameter.id);
+    const chip = group_of(parameter.tag, parameter.group, parameter.id);
+    result.get(chip === "traces" && !traced ? "sweep" : chip)?.parameterIds.push(parameter.id);
   }
   // An action is a key inside its chip; its tag or its group places it like a parameter's.
   for (const action of schema.actions ?? []) {

@@ -442,10 +442,11 @@ function nearest(allowed: number[], value: number): number {
  *
  * @param parameter the parameter whose field was edited
  * @param text the text of the field
+ * @param shown the unit the field shows, see {@link parseQuantity}
  *
  * @return the JSON value, or the reason the text is no value of the type: no write, the field shows the reason
  */
-export function convertText(parameter: ParameterModel, text: string): TextResult {
+export function convertText(parameter: ParameterModel, text: string, shown?: string): TextResult {
   const trimmed = text.trim();
   switch (parameter.kind) {
     case "switch":
@@ -454,7 +455,7 @@ export function convertText(parameter: ParameterModel, text: string): TextResult
       }
       return trimmed === "false" ? { ok: true, value: false } : { ok: false, reason: "not true or false" };
     case "number": {
-      const parsed = parseQuantity(trimmed, parameter.unit);
+      const parsed = parseQuantity(trimmed, parameter.unit, shown);
       if (!parsed.ok) {
         return parsed;
       }

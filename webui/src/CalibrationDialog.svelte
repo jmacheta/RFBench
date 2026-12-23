@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getContext, onDestroy } from "svelte";
-  import { assignmentProblem, detectedPorts, isModuleAddress, moduleOf, requestPorts, temperatureText, vnaPorts } from "./lib/calibration";
+  import { assignmentProblem, detectedPorts, isModule, moduleOf, requestPorts, temperatureText, vnaPorts } from "./lib/calibration";
   import { downloadBlob } from "./lib/download";
   import { errorMessage, formatQuantity } from "./lib/format";
   import { decodeBytes, encodeFile } from "./lib/measure";
@@ -47,7 +47,7 @@
     const value = tagged("vna.calibration");
     return typeof value === "string" && value !== "None" ? value : "";
   });
-  const stimulusProblem = $derived(stimulus.trim() !== "" && !Number.isFinite(Number(stimulus)) ? "The stimulus level is not a number." : null);
+  const stimulusProblem = $derived(stimulus.trim() !== "" && !Number.isFinite(Number(stimulus.replace(",", "."))) ? "The stimulus level is not a number." : null);
   const controlled = $derived(module === null ? [session] : [session, module]);
   const held = $derived(controlled.every((entry) => entry.hasControl));
   const idle = $derived(!session.calibrating);
@@ -70,8 +70,8 @@
     dialog?.showModal();
     try {
       await listOpen();
-      const { devices } = await session.client.request<{ devices: { address: string; label: string; open: boolean }[] }>("devices.discover");
-      unopened = devices.filter((entry) => !entry.open && isModuleAddress(entry.address));
+      const { devices } = await session.client.request<{ devices: { address: string; label: string; open: boolean; role?: string }[] }>("devices.discover");
+      unopened = devices.filter((entry) => !entry.open && isModule(entry));
     } catch (reason) {
       error = errorMessage(reason);
     }
@@ -132,7 +132,7 @@
       session.startCalibration(module.deviceId, {
         ports: requestPorts(choices),
         ...(typeof set === "string" ? { set } : {}),
-        ...(stimulus.trim() === "" ? {} : { stimulus_dbm: Number(stimulus) }),
+        ...(stimulus.trim() === "" ? {} : { stimulus_dbm: Number(stimulus.replace(",", ".")) }),
         ...(unstable ? { allow_unstable: allowUnstable } : {}),
       }),
     );

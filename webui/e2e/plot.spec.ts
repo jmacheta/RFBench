@@ -25,7 +25,7 @@ test("a span write moves the x axis to the new window and the plot ends fresh", 
   await expect(plot).toHaveAttribute("data-x-min", "88", { timeout: 10_000 });
   await expect(plot).toHaveAttribute("data-x-max", "108", { timeout: 10_000 });
   const span = page.getByLabel("Span", { exact: true });
-  await span.fill("40000000");
+  await span.fill("40000000 Hz");
   await span.press("Enter");
   // The write changes the window to 78–118 MHz; the next frame carries the new span on the axis.
   await expect(plot).toHaveAttribute("data-x-min", "78", { timeout: 10_000 });
@@ -42,7 +42,7 @@ test("an 8 s sweep shows the busy countdown and it decreases", async ({ page }) 
   await expect(auto).toBeChecked();
   await auto.click();
   const sweepTime = page.getByLabel("Sweep time", { exact: true });
-  await sweepTime.fill("8");
+  await sweepTime.fill("8 s");
   await sweepTime.press("Enter");
   // A sweep over 2 s makes the sim report busy until its end; the card's status strip shows it.
   const status = page.getByRole("status", { name: "Operation status" });
