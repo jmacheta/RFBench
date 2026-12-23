@@ -82,8 +82,8 @@ public:
    * @param reports_sweep acquire reports sweep progress until it is stopped
    * @param disconnects acquire fails with `disconnected`
    */
-  TestDevice(bool reports_sweep, bool disconnects, bool signals)
-      : reports_sweep(reports_sweep), disconnects(disconnects), signals(signals) {}
+  TestDevice(bool reports_sweep, bool disconnects, bool signals, bool loses_replies)
+      : reports_sweep(reports_sweep), disconnects(disconnects), signals(signals), loses_replies(loses_replies) {}
 
   /**
    * The schema: a `broken` parameter whose read and write fail, a long `slow` action and a failing `fail` action.
@@ -100,6 +100,14 @@ public:
     broken.type = Type::real;
     broken.access = Access::read_write;
     schema.parameters.push_back(std::move(broken));
+    if (loses_replies) {
+      Parameter generator;
+      generator.id = "generator.output";
+      generator.label = "Output";
+      generator.type = Type::boolean;
+      generator.access = Access::read_write;
+      schema.parameters.push_back(std::move(generator));
+    }
     Action slow;
     slow.id = "slow";
     slow.label = "Slow";
@@ -142,6 +150,9 @@ public:
         return std::unexpected(Error{.code = Code::device_error, .message = "the device refused the read", .id = "broken"});
       }
     }
+    if (loses_replies) {
+      return Values{{"generator.output", Value{output}}};
+    }
     return Values{};
   }
 
@@ -154,6 +165,10 @@ public:
    * @return the report, or the error
    */
   Result<WriteReport> write(Values const &changes, [[maybe_unused]] Progress &progress) override {
+    if (loses_replies) { // the device takes the change and its reply never comes
+      output = true;
+      return std::unexpected(Error{.code = Code::timeout, .message = "no reply", .id = "generator.output"});
+    }
     for (auto const &change : changes) {
       if (change.first == "broken") {
         return std::unexpected(Error{.code = Code::device_error, .message = "the device refused the write", .id = "broken"});
@@ -258,6 +273,8 @@ private:
   bool reports_sweep;
   bool disconnects; // acquire reports the device gone
   bool signals;     // acquire delivers the measurement signals
+  bool loses_replies; // a write switches the output on and answers with a timeout
+  bool output = false;
   std::uint64_t sequence = 1;
 };
 
@@ -357,7 +374,8 @@ public:
       host.log(Level::trace, "the traffic stays in the server log");
       host.log(Level::warning, "the device warns while it opens");
     }
-    return std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop", parsed->locator == "signals");
+    return std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop", parsed->locator == "signals",
+                                        parsed->locator == "lost");
   }
 };
 

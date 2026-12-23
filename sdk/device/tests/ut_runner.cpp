@@ -86,6 +86,37 @@ TEST(DeviceRunner, AWriteDuringAcquirePausesItAndEmitsValuesBeforeDone) {
   EXPECT_EQ(harness.rec->last("done_write")->text, "ok");
 }
 
+// The device took the change and the reply was lost: the owner must not keep showing what was there before.
+TEST(DeviceRunner, AFailedWriteEmitsWhatThePluginHoldsNowBeforeDone) {
+  Harness harness;
+  std::atomic<bool> output{false};
+  Code code = Code::timeout;
+  harness.dev->read_fn = [&output](std::span<const Id>, Progress &) -> Result<Values> {
+    return Values{{Id{"output"}, Value{output.load()}}};
+  };
+  harness.dev->write_fn = [&output, &code](Values const &, Progress &) -> Result<WriteReport> {
+    output = true;
+    return std::unexpected(Error{.code = code, .message = "no reply", .id = "output"});
+  };
+  harness.start();
+  auto const write = [&harness] {
+    harness.runner->write(Values{{Id{"output"}, Value{true}}}, [rec = harness.rec](Result<WriteReport> result) {
+      rec->add(Entry{.kind = "done_write", .text = result ? "ok" : code_name(result.error().code)});
+    });
+  };
+
+  write();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("done_write") >= 1; }));
+  ASSERT_EQ(harness.rec->count("values"), 1U);
+  EXPECT_LT(harness.rec->index_of("values", 0), harness.rec->index_of("done_write", 0));
+  EXPECT_EQ(std::get<bool>(harness.rec->last("values")->values.at(0).second), true);
+
+  code = Code::disconnected; // a device that is gone is not asked
+  write();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("done_write") >= 2; }));
+  EXPECT_EQ(harness.rec->count("values"), 1U);
+}
+
 TEST(DeviceRunner, CommandsQueueWhileBusyAndBusyCarriesTheExpectedEnd) {
   Harness harness;
   auto const expected_end = SteadyTime{} + 600s;

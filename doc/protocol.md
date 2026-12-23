@@ -99,7 +99,7 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `device.take_control` | `busy` naming the holder when another client holds control |
 | `device.release_control` | `not_controller` when another client holds control |
 | `device.read` | `bad_request` when `ids` is no array or an entry of it is no string; the read's own error when the read reaches the device |
-| `device.write` | `not_controller`; `bad_request` when `changes` is no array or an entry of it is no `[id, value]` pair; the write's own error when the write reaches the device |
+| `device.write` | `not_controller`; `bad_request` when `changes` is no array or an entry of it is no `[id, value]` pair; the write's own error when the write reaches the device; after an error that reached the device (not `disconnected`), every watcher gets `device.values` with all values, read again, before the answer |
 | `device.run` | `not_controller`; `bad_request` when `action` is missing or no string or `arguments` is no object; an argument that does not convert answers `invalid_argument` with the conversion's message and no `target` (the error's id is empty) |
 | `operation.cancel` | `bad_request` when `operation` is missing, no string or unknown; `no_such_device` when the operation's device is gone; `not_controller` when the caller does not hold control |
 | `calibration.*` | `unsupported` when `device` is no network analyzer in its current mode or `ecal` no calibration module; `not_controller`; `busy` when a calibration uses a device |
@@ -118,7 +118,7 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | Event | Params |
 | --- | --- |
 | `device.schema` | `{"device", "schema": <schema>}` — whole schema, after watch and after every schema change |
-| `device.values` | `{"device", "values": {id: value}, "settings_sequence": n}` — changed values only, except right after `device.schema` |
+| `device.values` | `{"device", "values": {id: value}, "settings_sequence": n}` — changed values only, except right after `device.schema` and after a failed write |
 | `device.busy` | `{"device", "busy": bool, "until": "<ISO 8601 UTC>" or null (null while busy: waiting for an external event), "note"}` |
 | `device.opening` | `{"address", "until": ISO 8601 or null, "fraction", "note"}` — to the clients that asked to open, while `Driver::open` runs |
 | `device.unresponsive` | `{"device", "since": "<ISO 8601 UTC>" or null (null: responsive again)}` |

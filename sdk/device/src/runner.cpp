@@ -399,15 +399,9 @@ private:
       return;
     }
     switch (command.kind) {
-    case Command::Kind::internal_read: {
-      auto result = call_read({});
-      if (result.has_value()) {
-        events.values(std::move(*result), settings_sequence());
-      } else {
-        log(Level::error, "the watch read failed: " + result.error().message);
-      }
+    case Command::Kind::internal_read:
+      emit_all_values("the watch read failed: ");
       break;
-    }
     case Command::Kind::read: {
       auto result = call_read(command.ids);
       if (command.done_values) {
@@ -418,6 +412,10 @@ private:
     case Command::Kind::write: {
       auto result = call_write(command);
       if (!result.has_value()) {
+        // The device may have taken a part of it: the owner gets what the plugin holds now.
+        if (result.error().code != Code::disconnected && !is_closing()) {
+          emit_all_values("the read after a failed write failed: ");
+        }
         if (command.done_write) {
           command.done_write(std::move(result));
         }
@@ -451,6 +449,21 @@ private:
       break;
     }
     }
+  }
+
+  // read({}), emitted as values; a failure is logged with `failure` before its message.
+  void emit_all_values(std::string const &failure) {
+    auto result = call_read({});
+    if (result.has_value()) {
+      events.values(std::move(*result), settings_sequence());
+    } else {
+      log(Level::error, failure + result.error().message);
+    }
+  }
+
+  [[nodiscard]] bool is_closing() {
+    std::scoped_lock const lock{mutex};
+    return closing;
   }
 
   // Completes a command that will not reach the device; clears the running mark the main loop set when popping it.

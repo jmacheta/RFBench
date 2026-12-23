@@ -3520,6 +3520,27 @@ TEST_F(EvTest, AnOpenTakesThePluginAndSerialAsItsId) {
   EXPECT_EQ(open_device(client, "evtest:plain"), "evtest_55030");
 }
 
+TEST_F(EvTest, AWatcherSeesTheOutputOnWhenItsSwitchOnLostItsReply) {
+  ClientId const controller = hello();
+  ClientId const watcher = hello();
+  std::string const device = open_device(controller, "evtest:lost");
+  ASSERT_FALSE(device.empty());
+  take_control(controller, device);
+  watch(watcher, device);
+  auto const before = wait_values_of(*manager, watcher, "generator.output");
+  ASSERT_TRUE(before.has_value());
+  EXPECT_EQ((*before)["values"]["generator.output"], false);
+
+  manager->request(controller, request(++next_id, "device.write",
+                                       {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"generator.output", true})})}}));
+  auto const answer = wait_answer(*manager, controller, next_id);
+  ASSERT_TRUE(answer.has_value());
+  EXPECT_EQ((*answer)["error"]["code"], "timeout") << answer->dump();
+  auto const after = wait_values_of(*manager, watcher, "generator.output");
+  ASSERT_TRUE(after.has_value());
+  EXPECT_EQ((*after)["values"]["generator.output"], true);
+}
+
 TEST_F(EvTest, AnOpenSanitisesTheSerialOfItsId) {
   ClientId const client = hello();
   discover(client);
