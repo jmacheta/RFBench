@@ -318,8 +318,11 @@ export function delayRange(delays: ArrayLike<number>, magnitudes: ArrayLike<numb
   if (kept.length === 0) {
     return null;
   }
-  const min = Math.min(0, ...kept);
-  const max = Math.max(...kept);
+  // The outermost 2 % of the points are left out, so single spikes of a noisy phase do not set the axis.
+  kept.sort((a, b) => a - b);
+  const trim = Math.floor(kept.length * 0.02);
+  const min = Math.min(0, kept[trim]);
+  const max = kept[kept.length - 1 - trim];
   const margin = (max - min) * 0.1 || 1;
   return { min, max: max + margin };
 }

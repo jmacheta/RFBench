@@ -192,6 +192,10 @@
   // No current data on the plot: nothing yet, or only what was swept before the last write.
   const outdated = $derived(frame === null || isStale(frame.header.settings_sequence, session.lastWriteSequence));
 
+  // The views key their held axis ranges by their tile, so a remount (maximize, another tab) keeps them.
+  // svelte-ignore state_referenced_locally
+  setContext("tileId", tile.id);
+
   setContext<TileExports>("exports", {
     items: () => [
       ...(csvTile ? [{ label: "Export CSV", reason: csvDisabled ? csvReason : undefined, run: exportCsv }] : []),

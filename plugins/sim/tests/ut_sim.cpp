@@ -1115,6 +1115,44 @@ TEST_F(Sim, ASimIqOverflowSetsGap) {
   }
 }
 
+TEST_F(Sim, ASimDpxDeliversASpectrumAPersistenceBitmapAndASpectrogram) {
+  auto write = post_write(*runner, {{Id{"mode"}, Value{std::string{"dpx"}}}});
+  ASSERT_TRUE(post_ok(write.finish(), "enter dpx mode"));
+  runner->watch();
+  ASSERT_TRUE(recorder.wait_for([&] { return recorder.count("frame") >= 6; })); // two sets of the three frames
+  auto const got = frames();
+
+  auto const &spectrum = *got[3].frame;
+  EXPECT_EQ(spectrum.stream, "spectrum");
+  EXPECT_FALSE(spectrum.y.has_value());
+  auto const &trace = real_channel(spectrum, 0);
+  ASSERT_EQ(trace.size(), 101U);
+  auto const column = static_cast<std::size_t>(std::ranges::max_element(trace) - trace.begin()); // the tone's column
+  double const tone_dbm = trace[column];
+
+  auto const &persistence = *got[4].frame;
+  ASSERT_TRUE(persistence.y.has_value());
+  EXPECT_EQ(persistence.y->unit, "dBm");
+  auto const rows = std::get<Grid>(persistence.y->points);
+  EXPECT_EQ(rows.start, 0.0); // row 0 is the top
+  EXPECT_EQ(rows.stop, -100.0);
+  auto const &hits = real_channel(persistence, 0);
+  ASSERT_EQ(hits.size(), 101U * 51U);
+  auto const tone_row = static_cast<std::size_t>(std::lround(-tone_dbm / 2.0));
+  EXPECT_GT(hits[(tone_row * 101U) + column], 1.0F); // the steady tone is hit in both frames
+
+  auto const &spectrogram = *got[5].frame;
+  ASSERT_TRUE(spectrogram.y.has_value());
+  EXPECT_EQ(spectrogram.y->unit, "s");
+  auto const &times = std::get<std::vector<double>>(spectrogram.y->points);
+  ASSERT_EQ(times.size(), 2U);
+  EXPECT_EQ(times[0], 0.0); // the newest line first
+  EXPECT_LT(times[1], 0.0);
+  auto const &lines = real_channel(spectrogram, 0);
+  ASSERT_EQ(lines.size(), 202U);
+  EXPECT_TRUE(std::ranges::equal(trace, lines | std::views::take(101))); // the first line is this set's spectrum
+}
+
 TEST_F(Sim, ASimStoppedAnalyzerSweepsOnlyWhenArmed) {
   auto write = post_write(*runner, {{Id{"continuous"}, Value{false}}, {Id{"sweep_time"}, Value{0.05}}});
   ASSERT_TRUE(post_ok(write.finish(), "stop the analyzer"));

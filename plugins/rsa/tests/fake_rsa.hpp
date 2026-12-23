@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <ranges>
@@ -32,6 +34,32 @@ struct Device {
   std::string serial;
   std::string type = "RSA507A";
   int id = 1;
+};
+
+// The DPX recording of the tone (tests/data, its .json): the traces in W, the columns 384 to 416 of the persistence
+// bitmap (the rest of the recorded bitmap is cropped away) and the newest 20 lines of the spectrogram.
+struct DpxRecording {
+  static constexpr int width = 801;
+  static constexpr int height = 201;
+  static constexpr int first_column = 384;
+  static constexpr int columns = 33;
+  static constexpr int sogram_width = 267;
+  static constexpr int sogram_lines = 20;
+  std::vector<float> traces;
+  std::vector<float> bitmap;
+  std::vector<std::uint8_t> sogram;
+
+  template <class Sample> static std::vector<Sample> load(char const *name) {
+    std::ifstream file{std::string{RFBENCH_RSA_TEST_DATA} + "/dpx_cw_span10M_rbw100k_w801." + name, std::ios::binary};
+    std::string const bytes{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+    std::vector<Sample> out(bytes.size() / sizeof(Sample));
+    std::memcpy(out.data(), bytes.data(), out.size() * sizeof(Sample));
+    return out;
+  }
+  static DpxRecording const &get() {
+    static DpxRecording const recording{load<float>("traces.f32"), load<float>("bitmap_c384.f32"), load<std::uint8_t>("sogram_l20.u8")};
+    return recording;
+  }
 };
 
 class Fake {
@@ -70,6 +98,9 @@ public:
   std::uint32_t iq_status = 0;            // IQBLK_ACQINFO.acqStatus
   double stream_min_bandwidth = 9765.625; // IQSTREAM_GetMinAcqBandwidth, the bench's value
   double stream_max_bandwidth = 40e6;
+  int dpx_ready_after = 0;         // DPX_WaitForDataReady calls that return "not ready" before each frame
+  int dpx_bitmap_width_off = 0;    // added to the width of the frame buffer, to script a buffer that does not fit
+  std::uint32_t dpx_status = 0;    // DPX_FrameBuffer.acqDataStatus
   int stream_block = 4096;         // IQSTREAM_GetIQDataBufferSize: the samples of a block
   std::uint32_t stream_status = 0; // IQSTRMIQINFO.acqStatus of every block
 
@@ -78,6 +109,7 @@ public:
   bool running = false;
   bool spectrum_enabled = false;
   double center = 1.5e9;
+  double center_error = 0; // Hz the center read-back is off by
   double reference = 0;
   bool preamp = false;
   bool auto_attenuation = true;
@@ -190,6 +222,11 @@ public:
     streaming = false;
     stream_ticks = 1000;
     stream_blocks = 0;
+    center_error = 0;
+    dpx_ready_after = 0;
+    dpx_bitmap_width_off = 0;
+    dpx_status = 0;
+    dpx = {};
     preset();
     set_default();
   }
@@ -275,6 +312,20 @@ public:
     settings.window = v::SpectrumWindow_Kaiser;
     settings.verticalUnit = v::SpectrumVerticalUnit_dBm;
   }
+
+  // The DPX: what was set, and the buffers of the frame handed out.
+  struct Dpx {
+    double span = 0, rbw = 0, top = 0, bottom = 0, persistence = 0, line_time = 0, resolution = 0, sogram_top = 0, sogram_bottom = 0;
+    int width = 0, points_per_pixel = 0, unit = -1, sogram_type = -1, waits = 0, frames = 0;
+    bool infinite = false, trigger_only = false, spectrum = false, sogram = false, enabled = false, outstanding = false;
+    std::array<int, 3> traces{-1, -1, -1};
+    std::vector<float> bitmap;
+    std::array<std::vector<float>, 3> trace_data;
+    std::array<float *, 3> trace_pointers{};
+    std::vector<std::uint8_t> sogram_bitmap;
+    std::vector<double> sogram_times;
+    std::vector<std::int16_t> sogram_triggers;
+  } dpx;
 
   // The level the library holds for an RBW it was asked to set (a coerced read-back).
   [[nodiscard]] double coerced_rbw(double rbw) const {
@@ -417,7 +468,7 @@ struct Calls {
     if(v::ReturnStatus const s = fake().enter("CONFIG_GetCenterFreq"); s) {
       return s;
     }
-    *out = fake().center;
+    *out = fake().center + fake().center_error;
     return v::noError;
   }
   static v::ReturnStatus CONFIG_SetReferenceLevel(double x) {
@@ -1092,6 +1143,177 @@ struct Calls {
     fake().nav_bytes.clear();
     *length = static_cast<int>(buffer.size());
     *message = buffer.c_str();
+    return v::noError;
+  }
+  // The DPX: the settings are taken only while the device is stopped (RSA-API: DPX_Configure needs the Stop state).
+  static v::ReturnStatus DPX_SetEnable(bool x) {
+    if(v::ReturnStatus const s = fake().enter("DPX_SetEnable", std::to_string(x)); s) {
+      return s;
+    }
+    if(x && fake().spectrum_enabled) {
+      return v::errorFailed;
+    }
+    fake().dpx.enabled = x;
+    return v::noError;
+  }
+  static v::ReturnStatus DPX_SetParameters(double span, double rbw, std::int32_t width, std::int32_t points, v::VerticalUnitType unit, double top,
+                                           double bottom, bool infinite, double persistence, bool trigger_only) {
+    std::string const args = Fake::num(span) + "," + Fake::num(rbw) + "," + std::to_string(width) + "," + std::to_string(points) + "," +
+                             std::to_string(static_cast<int>(unit)) + "," + Fake::num(top) + "," + Fake::num(bottom) + "," +
+                             std::to_string(infinite) + "," + Fake::num(persistence) + "," + std::to_string(trigger_only);
+    if(v::ReturnStatus const s = fake().enter("DPX_SetParameters", args); s) {
+      return s;
+    }
+    if(fake().running) {
+      return v::errorFailed;
+    }
+    Fake::Dpx &d = fake().dpx;
+    d.span = span;
+    d.rbw = rbw;
+    d.width = width;
+    d.points_per_pixel = points;
+    d.unit = unit;
+    d.top = top;
+    d.bottom = bottom;
+    d.infinite = infinite;
+    d.persistence = persistence;
+    d.trigger_only = trigger_only;
+    return v::noError;
+  }
+  static v::ReturnStatus DPX_Configure(bool spectrum, bool sogram) {
+    if(v::ReturnStatus const s = fake().enter("DPX_Configure", std::to_string(spectrum) + "," + std::to_string(sogram)); s) {
+      return s;
+    }
+    if(fake().running) {
+      return v::errorFailed;
+    }
+    fake().dpx.spectrum = spectrum;
+    fake().dpx.sogram = sogram;
+    return v::noError;
+  }
+  static v::ReturnStatus DPX_GetSettings(v::DPX_SettingsStruct *out) {
+    if(v::ReturnStatus const s = fake().enter("DPX_GetSettings"); s) {
+      return s;
+    }
+    Fake::Dpx const &d = fake().dpx;
+    *out = {d.spectrum, d.sogram, d.width, DpxRecording::height, d.width * d.points_per_pixel, 0.5F, fake().coerced_rbw(d.rbw)};
+    return v::noError;
+  }
+  static v::ReturnStatus DPX_SetSpectrumTraceType(std::int32_t index, v::TraceType type) {
+    if(v::ReturnStatus const s = fake().enter("DPX_SetSpectrumTraceType", std::to_string(index) + "," + std::to_string(type)); s) {
+      return s;
+    }
+    fake().dpx.traces.at(static_cast<std::size_t>(index)) = type;
+    return v::noError;
+  }
+  // The bench's ranges (probe 2026-12-15).
+  static v::ReturnStatus DPX_GetRBWRange(double span, double *minimum, double *maximum) {
+    if(v::ReturnStatus const s = fake().enter("DPX_GetRBWRange", Fake::num(span)); s) {
+      return s;
+    }
+    *minimum = 999.881;
+    *maximum = span <= 100e3 ? 312e3 : span <= 1e6 ? 3.12e6 : 5e6;
+    return v::noError;
+  }
+  static v::ReturnStatus DPX_SetSogramParameters(double line_time, double resolution, double top, double bottom) {
+    std::string const args = Fake::num(line_time) + "," + Fake::num(resolution) + "," + Fake::num(top) + "," + Fake::num(bottom);
+    if(v::ReturnStatus const s = fake().enter("DPX_SetSogramParameters", args); s) {
+      return s;
+    }
+    fake().dpx.line_time = line_time;
+    fake().dpx.resolution = resolution;
+    fake().dpx.sogram_top = top;
+    fake().dpx.sogram_bottom = bottom;
+    return v::noError;
+  }
+  static v::ReturnStatus DPX_SetSogramTraceType(v::TraceType type) {
+    if(v::ReturnStatus const s = fake().enter("DPX_SetSogramTraceType", std::to_string(type)); s) {
+      return s;
+    }
+    fake().dpx.sogram_type = type;
+    return v::noError;
+  }
+  // Ready after the scripted number of waits; a not-ready wait takes its timeout on the clock.
+  static v::ReturnStatus DPX_WaitForDataReady(int timeout_ms, bool *ready) {
+    if(v::ReturnStatus const s = fake().enter("DPX_WaitForDataReady"); s) {
+      return s;
+    }
+    Fake::Dpx &d = fake().dpx;
+    *ready = d.enabled && fake().running && ++d.waits > fake().dpx_ready_after;
+    if(!*ready && fake().clock != nullptr) {
+      fake().clock->advance(std::chrono::milliseconds(timeout_ms));
+    }
+    return v::noError;
+  }
+  // The recording, at its place when the configuration is the recorded one's width; the traces are picked by index for
+  // other lengths, the bitmap and the spectrogram are empty then.
+  static v::ReturnStatus DPX_GetFrameBuffer(v::DPX_FrameBuffer *out) {
+    if(v::ReturnStatus const s = fake().enter("DPX_GetFrameBuffer"); s) {
+      return s;
+    }
+    Fake::Dpx &d = fake().dpx;
+    if(d.outstanding) {
+      return v::errorFailed; // the frame before was not finished
+    }
+    d.outstanding = true;
+    d.waits = 0;
+    ++d.frames;
+    DpxRecording const &recording = DpxRecording::get();
+    *out = {};
+    out->fftPerFrame = 843;
+    out->frameCount = d.frames;
+    out->fftCount = std::int64_t{843} * d.frames;
+    out->acqDataStatus = fake().dpx_status;
+    auto const width = static_cast<std::size_t>(d.width + fake().dpx_bitmap_width_off);
+    d.bitmap.assign(width * DpxRecording::height, 0.0F);
+    if(width == DpxRecording::width) {
+      for(int row = 0; row < DpxRecording::height; ++row) {
+        std::copy_n(recording.bitmap.begin() + (row * DpxRecording::columns), DpxRecording::columns,
+                    d.bitmap.begin() + (row * DpxRecording::width) + DpxRecording::first_column);
+      }
+    }
+    out->spectrumBitmapWidth = static_cast<std::int32_t>(width);
+    out->spectrumBitmapHeight = DpxRecording::height;
+    out->spectrumBitmapSize = static_cast<std::int32_t>(d.bitmap.size());
+    out->spectrumEnabled = true;
+    out->spectrumBitmap = d.bitmap.data();
+    auto const points = static_cast<std::size_t>(d.width) * static_cast<std::size_t>(d.points_per_pixel);
+    for(std::size_t trace = 0; trace < 3; ++trace) {
+      d.trace_data[trace].resize(points);
+      for(std::size_t point = 0; point < points; ++point) {
+        d.trace_data[trace][point] = recording.traces[(trace * DpxRecording::width) + (point * DpxRecording::width / points)];
+      }
+      d.trace_pointers[trace] = d.trace_data[trace].data();
+    }
+    out->numSpectrumTraces = 3;
+    out->spectrumTraceLength = static_cast<std::int32_t>(points);
+    out->spectrumTraces = d.trace_pointers.data();
+    if(d.sogram) {
+      out->spectrogramEnabled = true;
+      out->sogramBitmapWidth = d.width / 3;
+      out->sogramBitmapHeight = 500;
+      out->sogramBitmapSize = out->sogramBitmapWidth * out->sogramBitmapHeight;
+      out->sogramBitmapNumValidLines = DpxRecording::sogram_lines;
+      d.sogram_bitmap.assign(static_cast<std::size_t>(out->sogramBitmapSize), 0);
+      if(out->sogramBitmapWidth == DpxRecording::sogram_width) {
+        std::ranges::copy(recording.sogram, d.sogram_bitmap.begin());
+      }
+      d.sogram_times.assign(500, 0);
+      for(std::size_t line = 0; line < d.sogram_times.size(); ++line) { // newest first, ticks of 112 MHz
+        d.sogram_times[line] = 1e12 - (static_cast<double>(line) * d.line_time * 112e6);
+      }
+      d.sogram_triggers.assign(500, 0);
+      out->sogramBitmap = d.sogram_bitmap.data();
+      out->sogramBitmapTimestampArray = d.sogram_times.data();
+      out->sogramBitmapContainTriggerArray = d.sogram_triggers.data();
+    }
+    return v::noError;
+  }
+  static v::ReturnStatus DPX_FinishFrameBuffer() {
+    if(v::ReturnStatus const s = fake().enter("DPX_FinishFrameBuffer"); s) {
+      return s;
+    }
+    fake().dpx.outstanding = false;
     return v::noError;
   }
   static v::ReturnStatus GNSS_GetAntennaPower(bool *out) {

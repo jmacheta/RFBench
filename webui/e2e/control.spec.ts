@@ -63,9 +63,10 @@ test("a mixed tab: the ring follows the focused tile and control stays on its ca
     await applyPreset(page, "2 side by side");
     await pickTileDevice(page, 2, "sim:analyzer?seed=3");
     await expect(page.getByLabel("View of tile 2")).toHaveValue("spectrum|waterfall");
-    // The two devices of the tab have two cards; the ring sits on the card of the focused tile.
+    // Both devices have a card; the ring sits on the card of the focused tile.
     await showRail(page); // the device list press hid the rail
-    await expect(page.locator(".card:not(.general)")).toHaveCount(2);
+    await expect(card(page, "sim:analyzer?seed=2")).toBeVisible();
+    await expect(card(page, "sim:analyzer?seed=3")).toBeVisible();
     await tiles(page).nth(1).click();
     await expect(tiles(page).nth(1)).toHaveAttribute("data-focused", "true");
     await showRail(page); // the tile press hid the rail

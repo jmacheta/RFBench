@@ -73,7 +73,17 @@ std::vector<Fixture> fixtures() {
   iq_mode.opt_outs = {{Check::open_close, "", "no device sits behind the sim; open and close have nothing to change"},
                       {Check::stop, "cancel", "covered by sim_analyzer"}};
 
-  return {analyzer, vna, iq_mode};
+  Fixture dpx_mode = iq_mode;
+  dpx_mode.label = "sim_dpx";
+  dpx_mode.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &progress) {
+    auto device = make_sim_analyzer(clock(), options);
+    EXPECT_TRUE(device->write({{"mode", rfbench::device::Value{std::string{"dpx"}}}}, progress).has_value());
+    return rfbench::device::Result<std::unique_ptr<rfbench::device::Device>>{std::move(device)};
+  };
+  dpx_mode.x_units = {{"spectrum", "Hz"}, {"persistence", "Hz"}, {"spectrogram", "Hz"}};
+  dpx_mode.safe_writes = {{"sweep.span", rfbench::device::Value{10.0e6}, std::nullopt, "an in-range write the device accepts"}};
+
+  return {analyzer, vna, iq_mode, dpx_mode};
 }
 
 } // namespace

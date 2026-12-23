@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -18,10 +19,13 @@ using namespace rfbench::device;
 
 namespace {
 
-// The real a Value holds, nothing when it is no real.
+// The number a Value holds as a real, nothing when it is no number.
 std::optional<double> real_of(Value const &value) {
   if(auto const *number = std::get_if<double>(&value); number != nullptr) {
     return *number;
+  }
+  if(auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
+    return static_cast<double>(*integer);
   }
   return std::nullopt;
 }
@@ -44,7 +48,7 @@ bool same_as_requested(Id const &id, Value const &requested, Value const &actual
   if(!requested_real.has_value() || !actual_real.has_value()) {
     return values_equal(requested, actual);
   }
-  bool const frequency = id.starts_with("sweep.");
+  bool const frequency = id.starts_with("sweep.") || id == "iq.center";
   bool const bandwidth = id == "rbw" || id == "vbw";
   double relative = real_tolerance;
   if(bandwidth) {
@@ -64,6 +68,11 @@ bool is_sweep_id(std::string_view id) { return id == "sweep.start" || id == "swe
 bool is_read_only_id(std::string_view id) {
   return id.starts_with("info.") || id.starts_with("status.") || id.starts_with("position.") || id == "clock.reference_rate" ||
          id == "generator.frequency";
+}
+
+// The ids of the DPX mode's configuration; the ones it shares with the analyzer (span, points, RBW) are DPX's own there.
+bool is_dpx_id(std::string_view id) {
+  return id == "sweep.span" || id == "sweep.points" || id == "rbw" || id.starts_with("dpx.") || id.starts_with("trace[");
 }
 
 // The entries that share the CONFIG_SetCenterFreq call.
@@ -96,6 +105,19 @@ void add_to_shared_call(WriteState &state, bool &exists, std::size_t &index, Wri
   state.calls[index].entries.push_back(entry);
 }
 
+// An accepted entry of the analyzer joins the calls it shares with others; a DPX entry has its own call.
+void join_shared_calls(Id const &id, std::size_t index, bool dpx_entry, WriteState &state) {
+  if(dpx_entry) {
+    return;
+  }
+  if(is_center_id(id)) {
+    add_to_shared_call(state, state.center_call, state.center_call_index, WriteCallKind::center, index);
+  }
+  if(is_edge_id(id)) {
+    add_to_shared_call(state, state.settings_call, state.settings_call_index, WriteCallKind::settings, index);
+  }
+}
+
 } // namespace
 
 void RsaDevice::validate_entries(Values const &changes, WriteState &state) const {
@@ -116,7 +138,10 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) const
       continue;
     }
     std::string problem;
-    if(is_sweep_id(id)) {
+    bool const dpx_entry = mode == Mode::dpx && is_dpx_id(id);
+    if(dpx_entry) {
+      problem = check_dpx_entry(id, value, index, state);
+    } else if(is_sweep_id(id)) {
       state.sweep_entries.push_back(index);
       problem = check_sweep_entry(id, value, state);
       if(!problem.empty()) {
@@ -145,12 +170,7 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) const
       state.rejected[index] = problem;
       continue;
     }
-    if(is_center_id(id)) {
-      add_to_shared_call(state, state.center_call, state.center_call_index, WriteCallKind::center, index);
-    }
-    if(is_edge_id(id)) {
-      add_to_shared_call(state, state.settings_call, state.settings_call_index, WriteCallKind::settings, index);
-    }
+    join_shared_calls(id, index, dpx_entry, state);
   }
 }
 
@@ -338,8 +358,9 @@ std::string RsaDevice::check_control_entry(Id const &id, Value const &value, std
                                       .entries = {index}});
       return "";
     }
-    if(state.auto_attenuation) {
-      return "switch off attenuation.auto first";
+    if(state.auto_attenuation) { // a value written while auto is on turns it off
+      state.auto_attenuation = false;
+      state.calls.push_back(WriteCall{.kind = WriteCallKind::auto_attenuation, .flag = false, .entries = {index}});
     }
     state.calls.push_back(WriteCall{
         .kind = WriteCallKind::attenuation, .number = std::clamp(number.value(), 0.0, max_attenuation_db), .flag = false, .entries = {index}});
@@ -722,6 +743,9 @@ Result<void> RsaDevice::send_calls(Values const &changes, WriteState &state) {
     case WriteCallKind::iq_config:
       status = configure_iq(state, function);
       break;
+    case WriteCallKind::dpx:
+      status = configure_dpx(state.dpx, function);
+      break;
     case WriteCallKind::iq_stream:
       function = "IQSTREAM_SetAcqBandwidth";
       status = api.IQSTREAM_SetAcqBandwidth(state.stream_bandwidth_hz);
@@ -825,6 +849,7 @@ WriteReport RsaDevice::build_report(Values const &changes, WriteState const &sta
   }
   if(shaped) {
     ++settings_sequence;
+    held_frame.reset(); // a frame of the settings before is no longer wanted
   }
   report.settings_sequence = settings_sequence;
   return report;
@@ -858,12 +883,13 @@ bool span_mode_rejected(WriteState const &state) {
 
 /**
  * Settles the mode entry before the validation, so the other entries are validated against the schema of the mode it asks
- * for. A change stops the device and rebuilds the schema.
+ * for. A change stops the device and rebuilds the schema; the DPX mode is configured on the way in, which reads its RBW
+ * range and leaves the mode as it was when the library refuses.
  *
  * @param changes the requested entries, in request order
  * @param state receives the rejection of an invalid mode entry
  *
- * @return whether the mode changed, or the Error of the vendor call that stops the device
+ * @return whether the mode changed, or the Error of the vendor call that stops or configures the device
  */
 Result<bool> RsaDevice::apply_mode(Values const &changes, WriteState &state) {
   bool mode_changed = false;
@@ -872,19 +898,32 @@ Result<bool> RsaDevice::apply_mode(Values const &changes, WriteState &state) {
       continue;
     }
     auto const *const text = std::get_if<std::string>(&entry.second);
-    if(text == nullptr || (*text != "analyzer" && *text != "iq")) {
-      state.rejected[static_cast<std::size_t>(position)] = "not one of analyzer, iq";
-    } else if((*text == "iq") != iq_mode) {
-      if(auto const stopped = stop_run(); !stopped.has_value()) {
-        return std::unexpected{stopped.error()};
+    if(text == nullptr || (*text != "analyzer" && *text != "iq" && *text != "dpx")) {
+      state.rejected[static_cast<std::size_t>(position)] = "not one of analyzer, iq, dpx";
+      continue;
+    }
+    Mode wanted = Mode::analyzer;
+    if(*text != "analyzer") {
+      wanted = *text == "iq" ? Mode::iq : Mode::dpx;
+    }
+    if(wanted == mode) {
+      continue;
+    }
+    if(auto const stopped = stop_run(); !stopped.has_value()) {
+      return std::unexpected{stopped.error()};
+    }
+    held_frame.reset(); // a frame of the other mode is no longer wanted
+    if(wanted == Mode::dpx) {
+      char const *function = "";
+      if(int const status = configure_dpx(dpx, function); status != v::noError) {
+        return std::unexpected{status_error(api, function, status, "mode")};
       }
-      held_frame.reset(); // a frame of the other mode is no longer wanted
-      iq_mode = *text == "iq";
-      mode_changed = true;
-      built_schema = build_schema();
-      if(auto const refreshed = refresh(stream_group); !refreshed.has_value()) {
-        return std::unexpected{refreshed.error()};
-      }
+    }
+    mode = wanted;
+    mode_changed = true;
+    built_schema = build_schema();
+    if(auto const refreshed = refresh(stream_group); !refreshed.has_value()) {
+      return std::unexpected{refreshed.error()};
     }
   }
   return mode_changed;
@@ -928,12 +967,18 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   }
   state.initial_center_hz = state.center_hz;
   state.initial_span_hz = state.span_hz;
+  state.dpx = dpx;
+  // A change of the DPX's RBW range or of its streams is a schema change.
+  auto const dpx_shape = [this] { return std::tuple{dpx_min_rbw_hz, dpx_max_rbw_hz, dpx.spectrogram}; };
+  auto const dpx_shape_before = dpx_shape();
   validate_entries(changes, state);
   reject_sweep_entries(state);
   if(!state.sweep_entries.empty() && state.sweep_problem.empty()) {
     state.zero_span = state.span_hz == 0;
   }
-  add_iq_config_call(changes, state);
+  if(mode == Mode::analyzer) {
+    add_iq_config_call(changes, state);
+  }
 
   // The calls with entries left are sent.
   std::erase_if(state.calls, [](WriteCall const &call) { return call.entries.empty(); });
@@ -968,7 +1013,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   // Read back the groups the write touched; a write that made no call reads nothing, so a pending acquisition sees no
   // Get.
   if(needs_call) {
-    GroupFlags groups = iq_mode ? (write_groups | stream_group) : write_groups;
+    GroupFlags groups = mode == Mode::iq ? (write_groups | stream_group) : write_groups;
     for(auto const &entry : changes) {
       if((groups_of(entry.first) & family_groups) != 0) {
         groups |= family_groups; // a clock, GNSS or GPS entry reads the whole family back
@@ -980,7 +1025,8 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   }
   // A change of the enabled traces or of the unit is a schema change: the stream's channels and the unit strings
   // follow; the parameters keep their order.
-  bool const schema_changed = mode_changed || enabled_traces() != traces_before || read_back.settings.verticalUnit != unit_before;
+  bool const schema_changed = mode_changed || enabled_traces() != traces_before || read_back.settings.verticalUnit != unit_before ||
+                              (mode == Mode::dpx && dpx_shape() != dpx_shape_before);
   if(schema_changed) {
     built_schema = build_schema();
   }

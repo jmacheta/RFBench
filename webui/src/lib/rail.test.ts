@@ -7,13 +7,13 @@ import type { SchemaJson } from "./panel";
 const device = (id: string, address: string) => ({ id, address, name: address });
 
 describe("railCards", () => {
-  it("gives one card per device of the tab, the open ones in the server's order", () => {
+  it("gives a card to every open device, also one without a tile, in the server's order, then the closed ones", () => {
     const tiles = [makeTile("b", "s", "trace"), makeTile("a", "s", "trace"), makeTile("c", "s", "trace")];
-    // d3 is open but no tile names it, so it has no card; c is not open.
+    // d3 is open with no tile in the tab; c is not open.
     const cards = railCards(tiles, [device("d2", "b"), device("d1", "a"), device("d3", "z")]);
-    expect(cards.map((card) => card.address)).toEqual(["b", "a", "c"]);
-    expect(cards.map((card) => card.id)).toEqual(["d2", "d1", null]);
-    expect(cards.map((card) => card.open)).toEqual([true, true, false]);
+    expect(cards.map((card) => card.address)).toEqual(["b", "a", "z", "c"]);
+    expect(cards.map((card) => card.id)).toEqual(["d2", "d1", "d3", null]);
+    expect(cards.map((card) => card.open)).toEqual([true, true, true, false]);
   });
   it("keeps one card per address when the server has an address open twice", () => {
     const tiles = [makeTile("a", "s", "trace")];

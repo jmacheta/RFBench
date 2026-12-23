@@ -301,6 +301,74 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
   }
 }
 
+Result<void> SimDevice::acquire_dpx(Sink &sink) {
+  for(;;) {
+    if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
+      if(stop == StopReason::close) {
+        return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""});
+      }
+      return Result<void>{};
+    }
+    if(dpx_sequence != settings_sequence) { // the history belongs to one window
+      dpx_sequence = settings_sequence;
+      dpx_hits.assign(std::size_t{dpx_columns} * dpx_rows, 0.0F);
+      dpx_history.clear();
+    }
+    double const span = stop_hz - start_hz;
+    double const floor_dbm = noise_floor_dbm(span / 500);
+    std::normal_distribution<double> noise(0.0, sample_sigma_db);
+    std::vector<float> line(dpx_columns);
+    for(auto column : iota(std::uint32_t{0}, dpx_columns)) {
+      double const frequency = start_hz + (span * column / (dpx_columns - 1));
+      double const detune = (frequency - tone_hz) / std::max(span / (dpx_columns - 1), 1.0); // the tone is one column wide
+      double const power = std::pow(10.0, (floor_dbm + noise(rng)) / 10.0) + std::pow(10.0, (tone_dbm - (3.01 * detune * detune)) / 10.0);
+      line[column] = static_cast<float>(10.0 * std::log10(power));
+    }
+    for(float &hits : dpx_hits) {
+      hits *= static_cast<float>(dpx_decay);
+    }
+    for(auto [column, level] : enumerate(line)) {
+      double const row = (dpx_top_dbm - level) / (dpx_top_dbm - dpx_bottom_dbm) * (dpx_rows - 1);
+      if(row >= 0 && row <= dpx_rows - 1) { // a level outside the axis is no hit
+        dpx_hits[(static_cast<std::size_t>(std::lround(row)) * dpx_columns) + static_cast<std::size_t>(column)] += 1.0F;
+      }
+    }
+    dpx_history.push_front(line);
+    if(dpx_history.size() > dpx_lines) {
+      dpx_history.pop_back();
+    }
+
+    auto const now = std::chrono::system_clock::now();
+    auto const make = [&](char const *stream, Channel channel) {
+      Frame frame{};
+      frame.stream = stream;
+      frame.settings_sequence = settings_sequence;
+      frame.time_start = now - dpx_period;
+      frame.time = now;
+      frame.x = Axis{.points = Grid{.start = start_hz, .stop = stop_hz, .count = dpx_columns}, .unit = "Hz"};
+      frame.provenance = {
+          {Id{"mode"}, Value{std::string{"dpx"}}}, {Id{"sweep.center"}, Value{(start_hz + stop_hz) / 2}}, {Id{"sweep.span"}, Value{span}}};
+      frame.channels.push_back(std::move(channel));
+      return frame;
+    };
+    sink.frame(make("spectrum", Channel{.id = "trace[1]", .unit = "dBm", .data = line}));
+    Frame persistence = make("persistence", Channel{.id = "persistence", .unit = "", .data = dpx_hits});
+    persistence.y = Axis{.points = Grid{.start = dpx_top_dbm, .stop = dpx_bottom_dbm, .count = dpx_rows}, .unit = "dBm"};
+    sink.frame(std::move(persistence));
+    std::vector<float> lines;
+    std::vector<double> times;
+    for(auto [index, held] : enumerate(dpx_history)) {
+      lines.insert(lines.end(), held.begin(), held.end());
+      times.push_back(-std::chrono::duration<double>(dpx_period).count() * static_cast<double>(index));
+    }
+    Frame spectrogram = make("spectrogram", Channel{.id = "spectrogram", .unit = "dBm", .data = std::move(lines)});
+    spectrogram.y = Axis{.points = std::move(times), .unit = "s"};
+    sink.frame(std::move(spectrogram));
+
+    static_cast<void>(sleep_real(dpx_period, sink)); // the top of the loop handles the stop
+  }
+}
+
 bool SimDevice::deliver_sweep(Sink &sink) {
   pending.running = false;
   ++sweeps_done;
@@ -322,6 +390,9 @@ Result<void> SimDevice::acquire(Sink &sink) {
   }
   if(mode == Mode::iq) {
     return acquire_iq(sink);
+  }
+  if(mode == Mode::dpx) {
+    return acquire_dpx(sink);
   }
   for(;;) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {

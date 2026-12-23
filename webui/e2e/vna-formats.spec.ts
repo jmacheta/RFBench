@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { card, OwnServer, showRail } from "./helpers";
 
@@ -57,12 +58,21 @@ async function openMeasure(page: Page, section: "limit-lines" | "ripple"): Promi
   return chip;
 }
 
-test("smoothing flattens the drawn log magnitude", async ({ page }) => {
+/** The span of the values the tile draws, from its CSV export. */
+async function drawnSpan(page: Page): Promise<number> {
+  const [download] = await Promise.all([page.waitForEvent("download"), tile(page, 1).getByRole("button", { name: /Export CSV/ }).click()]);
+  const rows = readFileSync(await download.path(), "utf8").split("\n").filter((line) => line !== "" && !line.startsWith("#"));
+  const values = rows.slice(1).map((line) => Number(line.split(",")[1]));
+  return Math.max(...values) - Math.min(...values);
+}
+
+test("smoothing flattens the drawn log magnitude and the axis stays", async ({ page }) => {
   await openVna(page);
   const plot = tile(page, 1).locator("[data-vna-view]");
   await expect(plot).toHaveAttribute("data-y-min", /-?\d/);
-  const before = { min: Number(await plot.getAttribute("data-y-min")), max: Number(await plot.getAttribute("data-y-max")) };
-  expect(before.max - before.min).toBeGreaterThan(10); // the filter's shape spans more than one 10 dB step
+  const axis = [await plot.getAttribute("data-y-min"), await plot.getAttribute("data-y-max")];
+  const before = await drawnSpan(page);
+  expect(before).toBeGreaterThan(10); // the filter's shape spans more than one 10 dB step
   await showRail(page);
   const vna = card(page, address);
   await vna.getByRole("button", { name: "Traces", exact: true }).click();
@@ -71,10 +81,10 @@ test("smoothing flattens the drawn log magnitude", async ({ page }) => {
   await smoothing.fill("100");
   await smoothing.press("Enter");
   await expect(vna.locator("[data-trace-data] .st")).toContainText("smooth 100%");
-  // The whole trace averages: the range of the log mag view shrinks well below the raw one.
-  await expect
-    .poll(async () => Number(await plot.getAttribute("data-y-max")) - Number(await plot.getAttribute("data-y-min")), { timeout: 20_000 })
-    .toBeLessThan(before.max - before.min);
+  await page.getByRole("button", { name: "Hide the device rail" }).click();
+  await expect.poll(() => drawnSpan(page), { timeout: 20_000 }).toBeLessThan(before / 2);
+  // The trace changed, the axis did not.
+  expect([await plot.getAttribute("data-y-min"), await plot.getAttribute("data-y-max")]).toEqual(axis);
 });
 
 test("a phase limit line shows its FAIL and its PASS badge", async ({ page }) => {

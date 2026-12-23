@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { getContext, onMount } from "svelte";
+  import { holdRange, outside, shiftRange, zoomRange, type Range } from "./lib/axis";
   import { measureOfFrame } from "./lib/measure";
-  import { axisValues, frameToPlotData, isStale, levelAxis, stableLevelAxis, type PlotSeries } from "./lib/plot";
+  import { axisValues, frameToPlotData, isStale, levelAxis, defaultLevelAxis, stableLevelAxis, type PlotSeries } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
+  import Divider from "./Divider.svelte";
+  import { partSizes } from "./lib/layout";
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -66,9 +69,9 @@
   let channelIdKey = "";
   let windowId = "";
   let observer: ResizeObserver | null = null;
-  // The stable fallback axis of a device without the level tags: the first frame's range per x window, as in the trace.
-  let fallbackAxis: { min: number; max: number } | null = null;
-  let fallbackKey = "";
+  const tileId = getContext<string>("tileId");
+  // The sides of the colour scale the newest row leaves.
+  let clipped = $state({ above: false, below: false });
   let open = $state(false);
   // The scale of the newest row and the x window, for the colour bar and the axis labels, shared by all channels.
   let barMin = $state(0);
@@ -84,6 +87,7 @@
   // The stream's channels in the schema, or the newest frame's when the schema names none.
   const channels = $derived(stream.channels ?? plot?.series.map((series) => series.id) ?? []);
   const multi = $derived(channels.length > 1);
+  const blockSizes = $derived(partSizes(settings.sizes, channels.length));
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const deviceLevel = $derived(levelAxis(session.values, schema));
@@ -149,13 +153,13 @@
       xLeft = formatQuantity(data.x[0], data.xUnit);
       xRight = formatQuantity(data.x[data.x.length - 1], data.xUnit);
     }
-    const axisKey = `${key}:${chain?.revision}`;
-    if (level === null && axisKey !== fallbackKey) {
-      fallbackKey = axisKey;
-      fallbackAxis = stableLevelAxis(data);
-    }
-    // One scale for every channel of the tile: the device's level axis, the stable fallback or the fixed range.
-    const scale = shown.follow ? (level ?? fallbackAxis ?? { min: shown.floor, max: shown.ceiling }) : { min: shown.floor, max: shown.ceiling };
+    // Following takes the device's level axis, else the range of the first complete sweep of this window.
+    const fallback =
+      level !== null ? null : holdRange(`${tileId}:colour`, `${key}:${chain?.revision}:${data.series[0].unit}`, current.header.complete !== false, () => defaultLevelAxis(data));
+    // One scale for every channel of the tile.
+    const scale = shown.follow ? (level ?? fallback ?? { min: shown.floor, max: shown.ceiling }) : { min: shown.floor, max: shown.ceiling };
+    const hits = data.series.map((series) => outside(series.values, scale));
+    const nowClipped = { above: hits.some((hit) => hit.above), below: hits.some((hit) => hit.below) };
     if (scale.min !== barMin || scale.max !== barMax) {
       barMin = scale.min;
       barMax = scale.max;
@@ -167,6 +171,7 @@
         drawChannel(state, series, current, shown, scale, key);
       }
     }
+    clipped = nowClipped;
     // The rows moved under the pointer: the readout names the row that is under it now.
     updateReadout();
   });
@@ -239,13 +244,52 @@
     perfDone(counter, begin);
   }
 
+  /** The colour scale as the user's own floor and ceiling. */
+  function setScale(range: Range): void {
+    onSettings({ follow: false, floor: +range.min.toPrecision(6), ceiling: +range.max.toPrecision(6) });
+  }
+
+  /** Keeps the range of the sweep on screen as the colour scale. */
+  function fitOnce(): void {
+    const range = plot === null ? null : stableLevelAxis(plot);
+    if (range !== null) {
+      setScale(range);
+    }
+  }
+
+  /** The wheel over the colour bar zooms the scale, a drag moves it. */
+  function onBarWheel(event: WheelEvent): void {
+    event.preventDefault();
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    setScale(zoomRange({ min: barMin, max: barMax }, event.deltaY > 0 ? 1.25 : 0.8, Math.min(1, Math.max(0, (event.clientX - box.left) / box.width))));
+  }
+
+  let barDrag: { x: number; range: Range; width: number } | null = null;
+
+  function onBarDown(event: PointerEvent): void {
+    const bar = event.currentTarget as HTMLElement;
+    bar.setPointerCapture(event.pointerId);
+    barDrag = { x: event.clientX, range: { min: barMin, max: barMax }, width: bar.getBoundingClientRect().width };
+  }
+
+  function onBarMove(event: PointerEvent): void {
+    if (barDrag !== null && Math.abs(event.clientX - barDrag.x) > 3) {
+      setScale(shiftRange(barDrag.range, (barDrag.x - event.clientX) / barDrag.width));
+    }
+  }
+
   /** A right click on a waterfall: the frequency under the pointer for the window writes, and the exports. */
   function onContextMenu(event: MouseEvent): void {
     const box = event.target instanceof Element ? event.target.closest<HTMLElement>(".canvas-box") : null;
     const rect = box?.getBoundingClientRect();
     const xs = frame === null ? [] : axisValues(frame.header.x);
     const x = rect === undefined || rect.width === 0 || xs.length < 2 ? null : xs[0] + ((event.clientX - rect.left) / rect.width) * (xs[xs.length - 1] - xs[0]);
-    void menu?.open(event, { x, hit: "", frame, markable: false });
+    const axes = [
+      { label: "Set colour scale…", run: () => (open = true) },
+      { label: "Fit colour scale once", run: fitOnce },
+      { label: "Reset colour scale", run: () => onSettings({ follow: true }) },
+    ];
+    void menu?.open(event, { x, hit: "", frame, markable: false, axes });
   }
 
   /**
@@ -361,6 +405,7 @@
         Rows
         <input type="number" min={rows_limits.min} max={rows_limits.max} value={display.rows} onchange={(event) => numberField("rows", event.currentTarget.value)} />
       </label>
+      <button onclick={fitOnce}>Fit once</button>
     </div>
   {/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -379,7 +424,10 @@
     }}
   >
     {#each channels as channel, index (channel)}
-      <div class="wf-block">
+      {#if index > 0}
+        <Divider row={false} sizes={blockSizes} index={index - 1} mins={[waterfall_min_height, waterfall_min_height]} label="Resize the waterfalls" onSizes={(next) => onSettings({ sizes: next })} />
+      {/if}
+      <div class="wf-block" style:flex="{blockSizes[index]} 1 0">
         {#if multi}
           <div class="wf-label">{channel}</div>
         {/if}
@@ -407,10 +455,11 @@
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
   <div class="axis"><span>{xLeft}</span><span>{xRight}</span></div>
-  <div class="bar">
-    <span>{+barMin.toFixed(1)}</span>
-    <span class="ramp" style:background={paletteCss(display.palette)}></span>
-    <span>{+barMax.toFixed(1)} {frame?.channels[0]?.unit ?? ""}</span>
+  <div class="bar" data-clip={[clipped.above ? "above" : "", clipped.below ? "below" : ""].join(" ").trim()}>
+    <span title={clipped.below ? "Data below the scale" : ""}>{clipped.below ? "◂ " : ""}{+barMin.toFixed(1)}</span>
+    <button type="button" class="ramp" aria-label="Colour scale" title="Click to set the scale, wheel to zoom, drag to move" style:background={paletteCss(display.palette)}
+      onclick={() => (open = true)} onwheel={onBarWheel} onpointerdown={onBarDown} onpointermove={onBarMove} onpointerup={() => (barDrag = null)}></button>
+    <span title={clipped.above ? "Data above the scale" : ""}>{+barMax.toFixed(1)} {frame?.channels[0]?.unit ?? ""}{clipped.above ? " ▸" : ""}</span>
   </div>
 </div>
 
@@ -479,7 +528,6 @@
     min-height: var(--wf-min);
   }
   .wf-block {
-    flex: 1 1 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -544,5 +592,11 @@
   .ramp {
     flex: 1;
     height: 0.5rem;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    cursor: ew-resize;
+    touch-action: none;
   }
 </style>

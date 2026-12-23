@@ -105,6 +105,10 @@ describe("resizeSizes", () => {
     expect(resizeSizes([1, 1], 0, 5, 0.1)[1]).toBeCloseTo(0.2);
     expect(resizeSizes([1, 1], 0, -5, 0.1)[0]).toBeCloseTo(0.2);
   });
+  it("clamps each side at its own minimum, as beside a nested split", () => {
+    expect(resizeSizes([1, 1], 0, 5, 0.1, 0.4)[1]).toBeCloseTo(0.8);
+    expect(resizeSizes([1, 1], 0, -5, 0.3, 0.1)[0]).toBeCloseTo(0.6);
+  });
   it("keeps the sum and the other children", () => {
     const next = resizeSizes([1, 2, 1], 1, 0.1, 0.05);
     expect(next[0]).toBe(1);
