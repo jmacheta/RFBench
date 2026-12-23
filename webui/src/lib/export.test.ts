@@ -470,6 +470,15 @@ describe("the processing lines", () => {
     ]);
   });
 
+  it("names the port extension and the fixtures only when the frame's provenance does", () => {
+    expect(processingLines({ smoothing: 20 }, { port_extension: "port 1: 1e-10 s", fixtures: "port 1: de-embed pad\nx" })).toEqual([
+      "! port extension port 1: 1e-10 s",
+      "! fixtures port 1: de-embed pad x",
+      "! smoothing 20 %",
+    ]);
+    expect(processingLines({}, { time_gate: {} })).toEqual([]);
+  });
+
   it("names the processing and the device on one line in the Touchstone header", () => {
     const frame = makeFrame({ start: 1e9, stop: 2e9, count: 1, unit: "Hz" }, [complexChannel("s11", [1, 0])]);
     const lines = touchstoneText(frame, touchstonePlan(frame), "dev\nname", ["! smoothing 20 %", "! averaging 7"]).split("\n");

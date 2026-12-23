@@ -1,6 +1,6 @@
 # Layer 2: trace processing and markers on the frames of a trace stream, linked into the server. The sources are split
 # by concern: the processing with its settings check, the markers, the measurements, the limit lines, the ripple tables,
-# the VNA formats, the time domain, the input warning, the VNA calibration, the transducer chain and the spectrum of IQ.
+# the VNA formats, the time domain, the input warning, the VNA calibration, the transducer chain, the port extension and fixtures with their Touchstone parser and the spectrum of IQ.
 project(measure LANGUAGES CXX)
 
 add_library(rfbench_measure STATIC
@@ -14,6 +14,8 @@ add_library(rfbench_measure STATIC
   src/input_warning.cpp
   src/calibration.cpp
   src/transducers.cpp
+  src/deembed.cpp
+  src/touchstone.cpp
   src/spectrum.cpp
 )
 target_include_directories(
@@ -30,7 +32,9 @@ if (NOT MSVC)
 endif ()
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_measure tests/ut_measure.cpp tests/ut_calibration.cpp tests/ut_spectrum.cpp)
+  add_executable(rfbench_ut_measure tests/ut_measure.cpp tests/ut_calibration.cpp tests/ut_spectrum.cpp tests/ut_deembed.cpp)
   target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure GTest::gtest_main)
   gtest_discover_tests(rfbench_ut_measure)
 endif ()
+
+rfbench_add_fuzzer(touchstone LIBRARY rfbench_measure)

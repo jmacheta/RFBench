@@ -83,6 +83,8 @@ constexpr std::array<std::pair<std::string_view, measure::LimitInterp>, 2> limit
     {"log", measure::LimitInterp::log},
 }};
 constexpr std::size_t max_limit_file_bytes = 65536;
+// A Touchstone file of the 2001 points a fixture holds, at up to 260 bytes a line.
+constexpr std::size_t max_fixture_file_bytes = 524288;
 
 /**
  * Looks a protocol name up in a table.
@@ -878,6 +880,124 @@ nlohmann::json transducers_json(std::vector<measure::TransducerSpec> const &chai
 }
 
 /**
+ * The settings' port extension: `{"on", "ports": [port 1, port 2]}`, each port's fields defaulting to none.
+ *
+ * @param json the field
+ * @param why the reason when it is refused
+ *
+ * @return the extension, or nullopt with why set
+ */
+std::optional<measure::ExtensionSpec> parse_extension(nlohmann::json const &json, std::string &why) {
+  measure::ExtensionSpec extension;
+  why = "port_extension is not {on, ports: [port 1, port 2]} with numbers";
+  if (!json.is_object() || !read_bool(json, "on", extension.on)) {
+    return std::nullopt;
+  }
+  if (auto const ports = json.find("ports"); ports != json.end()) {
+    if (!ports->is_array() || ports->size() != extension.ports.size()) {
+      return std::nullopt;
+    }
+    for (auto [index, port] : enumerate(extension.ports)) {
+      auto const &entry = (*ports)[static_cast<std::size_t>(index)];
+      if (!entry.is_object() || !read_number(entry, "delay", port.delay) || !read_number(entry, "loss", port.loss) ||
+          !read_number(entry, "loss_hz", port.loss_hz) || !read_number(entry, "dc_loss", port.dc_loss)) {
+        return std::nullopt;
+      }
+    }
+  }
+  why.clear();
+  return extension;
+}
+
+/**
+ * One fixture of a measure.set `fixtures` list.
+ *
+ * @param json the entry
+ * @param why the reason when it is refused
+ *
+ * @return the fixture, or nullopt with why set
+ */
+std::optional<measure::FixtureSpec> parse_fixture(nlohmann::json const &json, std::string &why) {
+  measure::FixtureSpec fixture;
+  std::string mode = "deembed";
+  double port = 1;
+  double vna_side = 1;
+  why = "a fixture must be an object with the fixture fields";
+  if (!json.is_object() || !read_string(json, "name", fixture.name) || !read_string(json, "mode", mode) ||
+      !read_number(json, "port", port) || !read_number(json, "vna_side", vna_side) ||
+      !read_bool(json, "enabled", fixture.enabled) || (mode != "deembed" && mode != "embed") ||
+      (port != 1 && port != 2) || (vna_side != 1 && vna_side != 2)) {
+    return std::nullopt;
+  }
+  fixture.mode = mode == "embed" ? measure::FixtureMode::embed : measure::FixtureMode::deembed;
+  fixture.port = static_cast<std::uint8_t>(port);
+  fixture.vna_side = static_cast<std::uint8_t>(vna_side);
+  why = "fixture " + fixture.name + ": points are not [Hz, 8 numbers] rows";
+  auto const points = json.find("points");
+  if (points == json.end() || !points->is_array()) {
+    return std::nullopt;
+  }
+  // The frequency and four complex values.
+  constexpr std::size_t row_numbers = 9;
+  for (auto const &row : *points) {
+    if (!row.is_array() || row.size() != row_numbers ||
+        !std::ranges::all_of(row, [](nlohmann::json const &cell) { return cell.is_number(); })) {
+      return std::nullopt;
+    }
+    measure::FixturePoint point{.f = row[0].get<double>()};
+    for (auto [index, value] : enumerate(point.s)) {
+      auto const first = 1 + (2 * static_cast<std::size_t>(index));
+      value = {row[first].get<double>(), row[first + 1].get<double>()};
+    }
+    fixture.points.push_back(point);
+  }
+  why.clear();
+  return fixture;
+}
+
+/**
+ * The JSON of one fixture: its `measure.set` fields.
+ *
+ * @param fixture the fixture
+ *
+ * @return the object
+ */
+nlohmann::json fixture_answer_json(measure::FixtureSpec const &fixture) {
+  nlohmann::json points = nlohmann::json::array();
+  for (auto const &point : fixture.points) {
+    nlohmann::json row = nlohmann::json::array({point.f});
+    for (auto const &value : point.s) {
+      row.push_back(value.real());
+      row.push_back(value.imag());
+    }
+    points.push_back(std::move(row));
+  }
+  return nlohmann::json{{"name", fixture.name},
+                        {"port", fixture.port},
+                        {"mode", fixture.mode == measure::FixtureMode::embed ? "embed" : "deembed"},
+                        {"vna_side", fixture.vna_side},
+                        {"enabled", fixture.enabled},
+                        {"points", std::move(points)}};
+}
+
+/**
+ * The correction's field of the `measure` header: `transducers` of a chain, `deembed` of the port extension and the
+ * fixtures.
+ *
+ * @param settings the stream's settings
+ * @param warnings the correction's warnings
+ * @param measure the header's `measure` object
+ */
+void add_correction(measure::Settings const &settings, std::vector<std::string> const &warnings,
+                    nlohmann::json &measure) {
+  if (!settings.extension.on && settings.fixtures.empty()) {
+    measure["transducers"] = transducers_json(settings.transducers, warnings);
+    return;
+  }
+  measure["deembed"] = nlohmann::json{{"warnings", warnings}};
+}
+
+/**
  * The JSON of one ripple table: its `measure.set` fields, as the `measure.ripple.import` answer and the JSON export
  * carry it.
  *
@@ -1592,6 +1712,27 @@ std::optional<measure::Settings> parse_settings(nlohmann::json const &params, st
         return std::nullopt;
       }
       settings.transducers.push_back(std::move(factor.value()));
+    }
+  }
+  if (auto const extension = params.find("port_extension"); extension != params.end()) {
+    auto const spec = parse_extension(*extension, why);
+    if (!spec.has_value()) {
+      return std::nullopt;
+    }
+    settings.extension = spec.value();
+  }
+  if (auto const fixtures = params.find("fixtures"); fixtures != params.end()) {
+    // The stream's fixtures; check() refuses the files' own rules.
+    if (!fixtures->is_array()) {
+      why = "fixtures is not an array";
+      return std::nullopt;
+    }
+    for (auto const &entry : *fixtures) {
+      auto fixture = parse_fixture(entry, why);
+      if (!fixture.has_value()) {
+        return std::nullopt;
+      }
+      settings.fixtures.push_back(std::move(fixture.value()));
     }
   }
   if (auto const spectrum = params.find("spectrum"); spectrum != params.end() && !spectrum->is_null()) {
@@ -2446,12 +2587,80 @@ void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Clien
             result = nlohmann::json{{"file", device::to_json(device::Value{to_bytes(file)})}};
           }
         }
+      } else if (method == "measure.fixture.import" || method == "measure.extension.auto") {
+        auto const held = entry.measures.find(key);
+        measure::Settings settings = held != entry.measures.end() ? held->second.settings() : measure::Settings{};
+        double port = 1;
+        if (!s_parameter_stream(entry.cache.schema, stream->channels)) {
+          why = "port extension and fixtures apply only to an S-parameter stream";
+        } else if (!read_number(params, "port", port) || (port != 1 && port != 2)) {
+          why = "port is not 1 or 2";
+        } else if (method == "measure.extension.auto") {
+          auto const last = entry.last_frames.find(stream->id);
+          if (last == entry.last_frames.end() || !last->second->complete ||
+              last->second->settings_sequence < entry.cache.settings_sequence) {
+            why = "no frame yet";
+          } else if (auto const fit = measure::auto_extension(*last->second, static_cast<unsigned>(port));
+                     !fit.has_value()) {
+            why = fit.error();
+          } else {
+            result = nlohmann::json{{"delay", fit->extension.delay},
+                                    {"loss", fit->extension.loss},
+                                    {"loss_hz", fit->extension.loss_hz},
+                                    {"dc_loss", fit->extension.dc_loss},
+                                    {"max_delay", fit->max_delay}};
+          }
+        } else {
+          measure::FixtureSpec fixture;
+          fixture.port = static_cast<std::uint8_t>(port);
+          auto const bytes = file_bytes(params, why);
+          if (!read_string(params, "name", fixture.name) || fixture.name.empty()) {
+            why = "name is not a non-empty string";
+          } else if (bytes.has_value() && bytes->size() > max_fixture_file_bytes) {
+            why = "the file is too large";
+          } else if (bytes.has_value()) {
+            auto points = measure::parse_s2p(to_string(bytes.value()));
+            if (!points.has_value()) {
+              why = points.error();
+            } else {
+              fixture.points = std::move(points.value());
+              auto const same = std::ranges::find_if(settings.fixtures, [&fixture](measure::FixtureSpec const &other) {
+                return other.port == fixture.port && other.name == fixture.name;
+              });
+              if (same != settings.fixtures.end()) {
+                // A new file under a held name replaces the data and keeps the entry's choices.
+                same->points = std::move(fixture.points);
+              } else {
+                settings.fixtures.push_back(std::move(fixture));
+              }
+            }
+          }
+          if (why.empty()) {
+            if (auto refused = measure::check(settings, stream->channels, window); refused.has_value()) {
+              why = std::move(refused.value());
+            } else {
+              nlohmann::json fixtures = nlohmann::json::array();
+              for (auto const &one : settings.fixtures) {
+                fixtures.push_back(fixture_answer_json(one));
+              }
+              result = nlohmann::json{{"fixtures", std::move(fixtures)}};
+              if (held != entry.measures.end()) {
+                held->second.configure(std::move(settings));
+              } else {
+                entry.measures.emplace(key, measure::Processor{std::move(settings)});
+              }
+            }
+          }
+        }
       } else if (auto settings = parse_settings(params, why); settings.has_value()) {
         measure::chain_markers(settings.value()); // the peak chain rule
         if (settings->spectrum.has_value() && stream->source.empty()) {
           why = "spectrum applies only to a computed spectrum stream";
         } else if (!settings->transducers.empty() && s_parameter_stream(entry.cache.schema, stream->channels)) {
           why = "transducers do not apply to an S-parameter stream";
+        } else if ((settings->extension.on || !settings->fixtures.empty()) &&
+                   !s_parameter_stream(entry.cache.schema, stream->channels)) {
+          why = "port extension and fixtures apply only to an S-parameter stream";
         } else if (auto refused = measure::check(settings.value(), stream->channels, window); refused.has_value()) {
           why = std::move(refused.value());
         } else {
@@ -2567,15 +2776,12 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
   if (!result.has_value()) {
     // A frame layer 2 does not process still goes out corrected: a partial sweep must not show the raw levels.
     auto const corrected = held->second.correct(frame, schema);
-    auto const &chain = held->second.settings().transducers;
     memory.last = measure::Memory::Slot{.frame = corrected.frame};
     if (!corrected.applied) {
       return nullptr;
     }
-    nlohmann::json header{{"measure",
-                           {{"traces", nlohmann::json::array()},
-                            {"markers", nlohmann::json::array()},
-                            {"transducers", transducers_json(chain, corrected.warnings)}}}};
+    nlohmann::json header{{"measure", {{"traces", nlohmann::json::array()}, {"markers", nlohmann::json::array()}}}};
+    add_correction(held->second.settings(), corrected.warnings, header["measure"]);
     if (input_extra.is_object()) {
       header.update(input_extra);
     }
@@ -2592,10 +2798,8 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
   memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .processed = configured,
                                       .delay = result->delay};
   auto header = measure_header(result.value());
-  if (std::ranges::contains(result->frame->provenance, device::Id{"transducers"},
-                            &std::pair<device::Id, device::Value>::first)) {
-    header["measure"]["transducers"] =
-        transducers_json(held->second.settings().transducers, result->transducer_warnings);
+  if (result->corrected) {
+    add_correction(held->second.settings(), result->correction_warnings, header["measure"]);
   }
   if (input_extra.is_object()) {
     header.update(input_extra);

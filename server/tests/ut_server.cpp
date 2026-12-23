@@ -1696,6 +1696,102 @@ TEST_F(Server, TransducersAreNotOfferedOnAnSParameterStream) {
   EXPECT_EQ((*refused)["error"]["message"], "transducers do not apply to an S-parameter stream");
 }
 
+TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderSaysSo) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:vna?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  take_control(client, device);
+  manager->request(client, request(698, "device.write",
+                                   {{"device", device},
+                                    {"changes", nlohmann::json::array({nlohmann::json::array({"s_parameters.select", "full"})})}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 698).has_value());
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) { return head["channels"].size() == 4; }).has_value());
+  int id = 700;
+  auto const ask = [&](std::string const &method, nlohmann::json params) {
+    params["device"] = device;
+    params["stream"] = "s_parameters";
+    manager->request(client, request(++id, method, params));
+    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+  };
+  // The sim's DUT is no open: the auto extension says so.
+  auto const fit = ask("measure.extension.auto", {{"port", 1}});
+  ASSERT_TRUE(fit.contains("error")) << fit.dump();
+  EXPECT_TRUE(fit["error"]["message"].get<std::string>().starts_with("the reflection is not close to total")) << fit.dump();
+  EXPECT_EQ(ask("measure.extension.auto", {{"port", 3}})["error"]["message"], "port is not 1 or 2");
+
+  // A fixture import: a malformed file is refused with its line, a good one joins the list with the defaults.
+  auto const bad = ask("measure.fixture.import",
+                       {{"port", 1}, {"name", "pad"}, {"file", limit_file("# GHz RI\n1 0 0\n")}});
+  EXPECT_EQ(bad["error"]["message"], "line 2: a two-port line holds 9 numbers");
+  std::string const through = "# GHz S RI R 50\n0.000001 0 0 0.5 0 0.5 0 0 0\n10 0 0 0.5 0 0.5 0 0 0\n";
+  auto const imported = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", limit_file(through)}});
+  ASSERT_TRUE(imported.contains("result")) << imported.dump();
+  nlohmann::json fixtures = imported["result"]["fixtures"];
+  ASSERT_EQ(fixtures.size(), 1U);
+  EXPECT_EQ(fixtures[0]["mode"], "deembed");
+  EXPECT_EQ(fixtures[0]["vna_side"], 1);
+  EXPECT_EQ(fixtures[0]["points"][1], nlohmann::json::array({10e9, 0.0, 0.0, 0.5, 0.0, 0.5, 0.0, 0.0, 0.0}));
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("deembed");
+  });
+  ASSERT_TRUE(header.has_value());
+  EXPECT_EQ((*header)["measure"]["deembed"]["warnings"], nlohmann::json::array());
+  EXPECT_EQ((*header)["provenance"]["fixtures"], "port 1: de-embed pad");
+
+  // A file as a VNA exports it, 2001 points with full numbers, takes the place of the held one; one point more does not.
+  std::string wide = "# HZ S RI R 50\n";
+  for (int index = 0; index < 2001; ++index) {
+    wide += std::to_string(1000000 + (index * 3000000LL));
+    wide += " 1.2345678901234e-01 -1.2345678901234e-01 9.8765432109876e-01 -1.2345678901234e-02 9.8765432109876e-01 "
+            "-1.2345678901234e-02 1.2345678901234e-01 -1.2345678901234e-01\n";
+  }
+  auto const replaced = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", limit_file(wide)}});
+  ASSERT_TRUE(replaced.contains("result")) << replaced.dump();
+  EXPECT_EQ(replaced["result"]["fixtures"][0]["points"].size(), 2001U);
+  auto const more = ask("measure.fixture.import",
+                        {{"port", 1}, {"name", "pad"}, {"file", limit_file(wide + "9e9 0 0 1 0 1 0 0 0\n")}});
+  EXPECT_EQ(more["error"]["message"], "fixture pad: a fixture holds 2-2001 points");
+
+  // The list sent back by measure.set, with the extension beside it, is accepted and both are named.
+  nlohmann::json const extension{{"on", true}, {"ports", {{{"delay", 1e-10}}, {{"loss", 0.5}, {"loss_hz", 1e9}}}}};
+  auto const set = ask("measure.set", {{"fixtures", fixtures}, {"port_extension", extension}});
+  ASSERT_TRUE(set.contains("result")) << set.dump();
+  EXPECT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+                return head.contains("provenance") && head["provenance"].contains("port_extension") &&
+                       head["provenance"].contains("fixtures");
+              }).has_value());
+  fixtures[0]["mode"] = "add";
+  EXPECT_EQ(ask("measure.set", {{"fixtures", fixtures}})["error"]["message"],
+            "a fixture must be an object with the fixture fields");
+  EXPECT_EQ(ask("measure.set", {{"port_extension", {{"on", 1}}}})["error"]["message"],
+            "port_extension is not {on, ports: [port 1, port 2]} with numbers");
+  // Nothing on: the frames are the device's again, without the field.
+  ASSERT_TRUE(ask("measure.set", nlohmann::json::object()).contains("result"));
+  EXPECT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+                return !head.contains("provenance") || !head["provenance"].contains("port_extension");
+              }).has_value());
+}
+
+TEST_F(Server, FixturesAreNotOfferedOnASpectrumStream) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  std::string const why = "port extension and fixtures apply only to an S-parameter stream";
+  manager->request(client, request(800, "measure.set",
+                                   {{"device", device}, {"stream", "spectrum"}, {"port_extension", {{"on", true}}}}));
+  auto const set = wait_answer(*manager, client, 800);
+  ASSERT_TRUE(set.has_value());
+  EXPECT_EQ((*set)["error"]["message"], why);
+  manager->request(client, request(801, "measure.fixture.import",
+                                   {{"device", device}, {"stream", "spectrum"}, {"port", 1}, {"name", "a"},
+                                    {"file", limit_file("")}}));
+  auto const imported = wait_answer(*manager, client, 801);
+  ASSERT_TRUE(imported.has_value());
+  EXPECT_EQ((*imported)["error"]["message"], why);
+}
+
 TEST_F(Server, RippleImportParsesCsvAndExportReturnsTheTable) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer");

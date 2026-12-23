@@ -152,7 +152,7 @@
     if (frame === null || touchstone.kind === null) {
       return;
     }
-    const text = touchstoneText(frame, touchstone, session.deviceName, processingLines(measureOf(session).of(tile.stream)));
+    const text = touchstoneText(frame, touchstone, session.deviceName, processingLines(measureOf(session).of(tile.stream), frame.header.provenance ?? {}));
     downloadBlob(new Blob([text], { type: "text/plain" }), exportFileName(session.deviceName, tile.stream, frame.header.time, touchstone.kind));
   }
 
