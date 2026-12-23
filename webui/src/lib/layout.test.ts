@@ -225,6 +225,12 @@ describe("serialisation", () => {
     expect(parseWorkspace(JSON.stringify({ version: layout_version + 1, tabs: [] }))).toBeNull();
     expect(parseWorkspace(JSON.stringify({ version: 0, tabs: [] }))).toBeNull();
   });
+  it("refuses a version that is no whole number instead of throwing, and repairs a size that is no finite number", () => {
+    expect(parseWorkspace(JSON.stringify({ version: 1.5, tabs: [] }))).toBeNull();
+    const good = JSON.stringify({ t: "tile", device: "a", stream: "s", view: "trace" });
+    const ws = parseWorkspace(`{"version":${layout_version},"tabs":[{"root":{"t":"split","dir":"row","kids":[${good},${good}],"sizes":[1e999,1]}}]}`)!;
+    expect((ws.tabs[0].root as Split).sizes).toEqual([1, 1]);
+  });
   it("drops a tab or default whose tree is invalid and keeps the rest", () => {
     const good = { t: "tile", device: "a", stream: "s", view: "trace", settings: {} };
     const text = JSON.stringify({

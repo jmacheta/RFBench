@@ -438,7 +438,7 @@ function readNode(raw: unknown): LayoutNode | null {
       return null;
     }
     const given = Array.isArray(raw.sizes) ? raw.sizes : [];
-    const sizes = given.length === kids.length && given.every((size) => typeof size === "number" && size > 0) ? (given as number[]) : kids.map(() => 1);
+    const sizes = given.length === kids.length && given.every((size) => typeof size === "number" && Number.isFinite(size) && size > 0) ? (given as number[]) : kids.map(() => 1);
     return makeSplit(raw.dir, kids as LayoutNode[], sizes);
   }
   return null;
@@ -468,7 +468,7 @@ export function parseWorkspace(text: string): Workspace | null {
   } catch {
     return null;
   }
-  if (!isRecord(raw) || typeof raw.version !== "number" || raw.version > layout_version || raw.version < 1) {
+  if (!isRecord(raw) || typeof raw.version !== "number" || !Number.isInteger(raw.version) || raw.version > layout_version || raw.version < 1) {
     return null;
   }
   let current: Record<string, unknown> = raw;

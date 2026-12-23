@@ -48,6 +48,7 @@ export class MeasureState {
   streams = $state<Record<string, StreamSettings>>({});
   picked = $state<Record<string, string>>({});
   private readonly updates: Record<string, number> = {}; // the changes sent per stream
+  private readonly accepted: Record<string, StreamSettings | undefined> = {}; // what the server holds per stream
   error = $state<string | null>(null);
   files = $state<Record<string, SlotFiles>>({}); // the slots' files, kept per session and stream
   shown = $state<Record<string, string[]>>({}); // the slots drawn beside the live trace, per stream
@@ -60,6 +61,17 @@ export class MeasureState {
    */
   constructor(session: DeviceSession) {
     this.session = session;
+    session.onRevive(() => this.forget());
+  }
+
+  /** Forgets everything the server dropped when the device closed: the settings and the memory slots. */
+  private forget(): void {
+    for (const held of [this.streams, this.accepted, this.files, this.shown, this.hidden, this.hiddenLines, this.picked]) {
+      for (const stream of Object.keys(held)) {
+        delete held[stream];
+      }
+    }
+    this.error = null;
   }
 
   /**
@@ -188,7 +200,7 @@ export class MeasureState {
 
   /**
    * Changes the settings of a stream and sends them; the answer's marker list — the server's effective list after the
-   * chain rule — replaces the stored markers.
+   * chain rule — replaces the stored markers. A refused change is taken back: the server keeps the settings it had.
    *
    * @param stream the stream id
    * @param patch the fields that change
@@ -197,14 +209,39 @@ export class MeasureState {
    */
   async update(stream: string, patch: Partial<StreamSettings>): Promise<void> {
     const next = { ...this.of(stream), ...patch };
-    this.streams[stream] = this.storedOf(stream, next);
+    const sent = this.storedOf(stream, next);
+    this.streams[stream] = sent;
     const mine = (this.updates[stream] ?? 0) + 1;
     this.updates[stream] = mine;
     const answer = await this.ask<{ markers?: AnswerMarker[] }>("measure.set", { stream, ...next });
+    const markers = answer?.markers === undefined ? undefined : adoptMarkers(answer.markers);
+    if (answer !== null) {
+      this.accepted[stream] = markers === undefined ? sent : { ...sent, markers };
+    }
     // The answer to an earlier change does not know the later ones: it would take back a marker set meanwhile.
-    if (answer !== null && answer.markers !== undefined && this.updates[stream] === mine) {
-      const held = this.streams[stream] ?? emptySettings();
-      this.streams[stream] = { ...held, markers: adoptMarkers(answer.markers) };
+    if (this.updates[stream] !== mine) {
+      return;
+    }
+    if (answer === null) {
+      this.streams[stream] = this.accepted[stream] ?? emptySettings();
+    } else if (markers !== undefined) {
+      this.streams[stream] = { ...(this.streams[stream] ?? emptySettings()), markers };
+    }
+  }
+
+  /** Imports a file of limit lines, ripple tables or transducer factors; the answer's list replaces the stored one. */
+  private async importList(method: string, stream: string, key: "limits" | "ripple" | "transducers", file: File): Promise<void> {
+    const base64 = await encodeFile(file);
+    let sent: number;
+    let answer: Partial<StreamSettings> | null;
+    // A change sent while the import was under way replaced the server's list without the file's entries: import again.
+    do {
+      sent = this.updates[stream] ?? 0;
+      answer = await this.ask<Partial<StreamSettings>>(method, { stream, file: { base64 } });
+    } while (answer !== null && (this.updates[stream] ?? 0) !== sent);
+    if (answer?.[key] !== undefined) {
+      this.streams[stream] = { ...(this.streams[stream] ?? emptySettings()), [key]: answer[key] };
+      this.accepted[stream] = { ...(this.accepted[stream] ?? emptySettings()), [key]: answer[key] };
     }
   }
 
@@ -334,12 +371,8 @@ export class MeasureState {
    *
    * @return the request's promise
    */
-  async importLimits(stream: string, file: File): Promise<void> {
-    const answer = await this.ask<{ limits?: LimitSetting[] }>("measure.limit.import", { stream, file: { base64: await encodeFile(file) } });
-    if (answer?.limits !== undefined) {
-      const held = this.streams[stream] ?? emptySettings();
-      this.streams[stream] = { ...held, limits: answer.limits };
-    }
+  importLimits(stream: string, file: File): Promise<void> {
+    return this.importList("measure.limit.import", stream, "limits", file);
   }
 
   /**
@@ -366,12 +399,8 @@ export class MeasureState {
    *
    * @return the request's promise
    */
-  async importTransducers(stream: string, file: File): Promise<void> {
-    const answer = await this.ask<{ transducers?: TransducerSetting[] }>("measure.transducer.import", { stream, file: { base64: await encodeFile(file) } });
-    if (answer?.transducers !== undefined) {
-      const held = this.streams[stream] ?? emptySettings();
-      this.streams[stream] = { ...held, transducers: answer.transducers };
-    }
+  importTransducers(stream: string, file: File): Promise<void> {
+    return this.importList("measure.transducer.import", stream, "transducers", file);
   }
 
   /**
@@ -398,12 +427,8 @@ export class MeasureState {
    *
    * @return the request's promise
    */
-  async importRipple(stream: string, file: File): Promise<void> {
-    const answer = await this.ask<{ ripple?: RippleTableSetting[] }>("measure.ripple.import", { stream, file: { base64: await encodeFile(file) } });
-    if (answer?.ripple !== undefined) {
-      const held = this.streams[stream] ?? emptySettings();
-      this.streams[stream] = { ...held, ripple: answer.ripple };
-    }
+  importRipple(stream: string, file: File): Promise<void> {
+    return this.importList("measure.ripple.import", stream, "ripple", file);
   }
 
   /**
@@ -437,7 +462,7 @@ export class MeasureState {
       return;
     }
     await this.store(stream, slot, trace);
-    if (!this.shownSlots(stream).includes(slot)) {
+    if (this.fileOf(stream, slot) !== undefined && !this.shownSlots(stream).includes(slot)) {
       this.toggleShow(stream, slot);
     }
   }
@@ -513,7 +538,7 @@ export class MeasureState {
   private async ask<T>(method: string, params: Record<string, unknown>): Promise<T | null> {
     this.error = null;
     try {
-      return (await this.session.client.request<T>(method, { device: this.session.deviceId, ...params })) ?? null;
+      return (await this.session.client.request<T>(method, { device: this.session.deviceId, ...params })) ?? ({} as T);
     } catch (reason) {
       this.error = errorMessage(reason);
       return null;

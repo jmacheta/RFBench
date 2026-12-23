@@ -400,6 +400,9 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   effect's teardown freezes its derived state) holds its schema, values, control,
   busy state, operations and frames; every tile and the device's card share it through a `SessionPool`, so
   the device is watched once (`device.watch` on the first panel, `device.unwatch` one tick after the last one lets go).
+  A session whose device closed and opened again under the same id starts over, without the Layer 2 settings and
+  memory slots the server dropped. A `measure.set` the server refuses is taken back on the card, which then shows the
+  settings the server holds.
 - **Views** (`lib/views.ts`, components bound in `src/view_components.ts`): a view has an id, a label and
   `accepts(schema, stream)`, decided from the stream's kind and channels, never from a device name. `trace` (label Trace,
   uPlot, `TraceView.svelte`) and `waterfall` accept a stream of kind `trace` that has channels and is no S-parameter
@@ -457,7 +460,8 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   frame are left out, and the tooltip names them), and otherwise — or when the x axis is not Hz — the action is
   disabled with the reason in its tooltip and its accessible label: the channels the frame lacks, or the axis's unit.
   **Save PNG** — every tile — composes the tile's plot canvases onto one canvas at their on-screen sizes with a
-  header line, the device name, the stream and the UTC time, and under the plot the tile's DOM texts as lines — the
+  header line, the device name, the stream and the UTC time (each waterfall of a stream with several channels under its
+  channel's name), and under the plot the tile's DOM texts as lines — the
   provenance line, the waterfall's frequency-axis end labels and colour-bar range, the badges (the plot's and the
   `uncalibrated` one), the readout corner's lines — the markers, the measurement headline, the Limits line and the
   warnings — in the current theme's colours.

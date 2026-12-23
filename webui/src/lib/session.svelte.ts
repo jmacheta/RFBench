@@ -150,6 +150,7 @@ export class DeviceSession {
 
   // The device closed (`device.closed`): there is nothing left to unwatch.
   private closed = false;
+  private readonly reviveListeners: (() => void)[] = [];
   private sawControlEvent = false;
   // The server queues an operation's `done` event before its `device.run` answer, so a fast operation can finish before
   // its answer arrives; the ids seen done must not register afterwards.
@@ -189,6 +190,11 @@ export class DeviceSession {
     return () => {
       set.delete(listener);
     };
+  }
+
+  /** Calls `listener` each time the session starts over on a device that opened again. */
+  onRevive(listener: () => void): void {
+    this.reviveListeners.push(listener);
   }
 
   /** Records the settings sequence of a write so the plots can grey older frames. */
@@ -362,6 +368,12 @@ export class DeviceSession {
     this.closed = false;
     this.sawControlEvent = false;
     this.controller = undefined;
+    // The device opened anew: its settings sequence starts over, and the server holds nothing of the old one.
+    this.lastWriteSequence = 0;
+    this.setBusy(null);
+    for (const listener of this.reviveListeners) {
+      listener();
+    }
     this.bootstrap(true);
   }
 
@@ -501,16 +513,26 @@ export class DeviceSession {
     }
     this.takeError = null;
     try {
-      const result = await this.client.request<{ results: { id: string; outcome: string; message?: string }[] }>("device.write", {
-        device: this.deviceId,
-        changes: [[parameter.id, run]],
-      });
-      const refused = result.results.find((entry) => entry.outcome === "rejected");
-      if (refused !== undefined) {
-        this.takeError = refused.message ?? "rejected";
-      }
+      await this.write(parameter.id, run);
     } catch (reason) {
       this.takeError = errorMessage(reason);
+    }
+  }
+
+  /**
+   * Writes one parameter; a `rejected` outcome throws with the plugin's message, as an error response does.
+   *
+   * @param id the parameter id
+   * @param value the value to write
+   */
+  async write(id: string, value: unknown): Promise<void> {
+    const response = await this.client.request<{ results?: { outcome: string; message?: string }[] }>("device.write", {
+      device: this.deviceId,
+      changes: [[id, value]],
+    });
+    const refused = response.results?.find((entry) => entry.outcome === "rejected");
+    if (refused !== undefined) {
+      throw new Error(refused.message ?? "rejected");
     }
   }
 
