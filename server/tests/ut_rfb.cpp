@@ -133,6 +133,7 @@ protected:
     AllocConsole(); // console events reach a child only through a console; it fails harmlessly when there is one
 #endif
     webui = std::filesystem::temp_directory_path() / ("rfbench_ut_rfb_" + std::to_string(static_cast<long>(getpid())));
+    std::filesystem::remove_all(webui); // an ended test with the same process id may have left its log, which names its port
     std::filesystem::create_directories(webui);
     std::ofstream index{webui / "index.html"};
     index << "<html><body>rfbench ut rfb</body></html>\n";
