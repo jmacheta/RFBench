@@ -395,6 +395,7 @@ struct MarkerState {
   bool noise = false;
   bool ndb = false;
   double ndb_distance_db = 0;
+  std::optional<double> position_hz; // read only while the marker is on
 };
 
 // The query whose reply the acquire loop awaits; the network analyzer flow adds its calibration state and the second

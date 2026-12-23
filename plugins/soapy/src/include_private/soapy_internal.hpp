@@ -77,6 +77,7 @@ constexpr double sensor_poll_interval_s = 1.0;
 // The samples the Lime captures in the first few hundred us after the stream time read behind a setFrequency still carry
 // the retune, a floor up to 10 dB high (measured 2026-12-22); 1 ms covers it.
 constexpr long long settle_ns = 1'000'000;
+
 // The sample-rate ratios the Lime's OVERSAMPLING setting takes; the value 0 is the chip's auto choice.
 constexpr std::array<std::int64_t, 7> oversampling_ratios = {0, 1, 2, 4, 8, 16, 32};
 // The CALIBRATE_RX bandwidth bounds: the setting's range (SoapyLMS7/Settings.cpp:976-979), the floor the one
@@ -231,6 +232,7 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
+  device::Result<void> start_stream();
   device::Result<void> acquire_run(device::Sink &sink);
   // The generator's entries of a write; generator.output false switches off where it stands, true is applied last.
   [[nodiscard]] device::WriteResult write_generator(std::size_t index, device::Id const &id, device::Value const &value, WriteState &state);
@@ -252,7 +254,7 @@ private:
   [[nodiscard]] device::Result<void> setup_and_activate(bool activate);
   [[nodiscard]] device::Result<void> teardown_stream();
   // The read's buffer list: one entry per stream channel, the unused second entry null.
-  [[nodiscard]] std::array<void *, 2> read_buffers();
+  [[nodiscard]] std::array<void *, 2> read_buffers(std::size_t offset = 0);
   // Dates the samples of the old settings: the blocks before this stream time are dropped.
   void mark_stale();
   // Converts the first `count` samples of the CS16 read buffers into the float buffers.
@@ -324,6 +326,7 @@ private:
                               std::string const &derive_error) const;
   void fill_auto_results(WriteState const &state, std::vector<device::WriteResult> &results) const;
   void apply_receive_chain(WriteState &state, std::vector<device::WriteResult> &results);
+  void apply_gfir(bool requested, device::WriteResult &result);
   // The derivation and the result filling that follows the entries (read_write.cpp).
   bool run_derivation(WriteState &state, std::string &derive_error);
   void fill_window_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok,

@@ -383,7 +383,10 @@ Result<WriteResult> TinySaDevice::write_mode(Value const &value, std::size_t ind
     return WriteResult{.id = "mode", .outcome = Outcome::rejected, .value = Value{}, .message = state.results[index].message};
   }
   mode = *wanted; // the copy answers: the device prints no mode
-  forget_generator_settings();
+  forget_reset_settings();
+  state.read_back_rbw = true;
+  state.read_back_attenuation = true;
+  state.read_back_sweep_time = true;
   measurement.reset();
   if(in_generator_mode()) {
     // A device that prints no range keeps the model's.
@@ -546,8 +549,14 @@ Result<WriteResult> TinySaDevice::write_measurement(Value const &value, std::siz
   if(in_generator_mode()) {
     return WriteResult{.id = "measurement", .outcome = Outcome::rejected, .value = Value{}, .message = "the generator mode measures nothing"};
   }
-  if(auto const low = ensure_low_input(state.progress); !low.has_value()) {
+  auto const low = ensure_low_input(state.progress);
+  if(!low.has_value()) {
     return std::unexpected(low.error());
+  }
+  if(*low) { // the mode may have changed on the device, which resets these
+    state.read_back_rbw = true;
+    state.read_back_attenuation = true;
+    state.read_back_sweep_time = true;
   }
   bool const switched_on = *wanted == "channel_power";
   auto const sent = send_command(switched_on ? measure_command() : "measure off", index, state);
@@ -579,11 +588,16 @@ Result<WriteResult> TinySaDevice::write_channel_width(Value const &value, std::s
     return WriteResult{.id = "measurement.channel_width", .outcome = Outcome::rejected, .value = Value{}, .message = "not a number"};
   }
   double const chosen = std::round(std::clamp(*wanted, min_channel_width_hz, info().f_max_hz / 3));
+  double const held = channel_width_hz;
   channel_width_hz = chosen;
   if(measuring()) {
     auto const sent = send_command(measure_command(), index, state);
     if(!sent.has_value()) {
       return std::unexpected(sent.error());
+    }
+    if(!*sent) {
+      channel_width_hz = held;
+      return WriteResult{.id = "measurement.channel_width", .outcome = Outcome::rejected, .value = Value{}, .message = state.results[index].message};
     }
     state.read_back_rbw = true;
     state.read_back_sweep_time = true;
@@ -695,21 +709,16 @@ bool TinySaDevice::collect_changes(Values const &before, WriteReport &report) {
     Value new_value = value_of(id);
     if(!value_equals(new_value, old_value)) {
       report.changed.emplace_back(id, std::move(new_value));
-      if(id != "continuous" && id != "ref_level" && id != "display.range") {
-        shapes_changed = true; // every other tracked parameter is shapes_data; the display values shape no data
-      }
+      Parameter const *parameter = find_parameter(current_schema, id);
+      shapes_changed = shapes_changed || (parameter != nullptr && parameter->shapes_data);
     }
   }
   return shapes_changed;
 }
 
 Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progress) {
-  auto const kept = finish_scan(progress);
-  if(!kept.has_value()) {
+  if(auto const kept = keep_pending_scan(progress); !kept.has_value()) { // the frame drops only if a shaping value changes
     return std::unexpected(kept.error());
-  }
-  if(kept.has_value()) {
-    pending_frame = *kept; // the frame drops only if a shaping value changes
   }
   WriteReport report;
   std::vector<WriteResult> results(changes.size());
@@ -831,12 +840,8 @@ Result<Values> TinySaDevice::run(Id const &action, Values const &arguments, Prog
   if(action == "single_sweep" && in_generator_mode()) {
     return std::unexpected(Error{.code = Code::unsupported, .message = "tinysa: the generator mode has no sweep", .id = action});
   }
-  auto const kept = finish_scan(progress);
-  if(!kept.has_value()) {
+  if(auto const kept = keep_pending_scan(progress); !kept.has_value()) {
     return std::unexpected(kept.error());
-  }
-  if(kept.has_value()) {
-    pending_frame = *kept;
   }
   if(action == "single_sweep") {
     armed = true; // acquire delivers the armed scan

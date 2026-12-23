@@ -2,6 +2,7 @@
 #define RFBENCH_PLUGIN_TINYSA_DEVICE_HPP
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -43,11 +44,13 @@ namespace rfbench::plugins::tinysa {
  * @param stream the byte stream, already recorded when the address asked for it
  * @param host where to log
  * @param progress reports the open to the caller; busy_until there covers a scan the previous session left running
+ * @param scan_limit the least time a scan's output is waited for before the scan is given up
  *
  * @return the open analyzer, or why the device is not one this plugin drives
  */
 [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_tinysa(std::unique_ptr<transport::Stream> stream, device::Host &host,
-                                                                          device::Progress &progress);
+                                                                          device::Progress &progress,
+                                                                          std::chrono::steady_clock::duration scan_limit = std::chrono::minutes(10));
 
 // The driver of the tinysa plugin: name "tinysa"; discover matches USB 0483:5740 with a product starting "tinySA".
 class TinySaDriver final : public device::Driver {

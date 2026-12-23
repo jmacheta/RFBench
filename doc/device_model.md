@@ -691,8 +691,8 @@ Rules:
   `acquire` to return, run every queued command, then call `acquire` again if the watch count is still positive.
 - After a successful `write` the runner emits `values(report.changed, report.settings_sequence)` before calling `done`. If
   `report.schema_changed`, it emits `schema(...)` before `values`.
-- After a `write` that returned an error other than `disconnected` the device may have taken a part of it: the runner
-  calls `read({})` and emits `values(...)` before calling `done`, unless it is closing.
+- After a `write` that returned an error other than `disconnected` the device may have taken a part of it, a mode switch
+  included: the runner calls `schema()` and `read({})` and emits `schema(...)` before calling `done`, unless it is closing.
 - `busy` is exactly what the plugin last reported: emitted on every `busy_until` and `not_busy`. The runner infers nothing.
 - **Unresponsive**: a watchdog thread checks the running call. A call of `report`, `busy_until`, `not_busy`, `frame`,
   `changed` or `schema_changed` by the plugin is a heartbeat (`stop_requested()` is not one) that moves the expected end to

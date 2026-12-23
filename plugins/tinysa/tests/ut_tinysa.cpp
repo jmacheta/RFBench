@@ -1,5 +1,6 @@
 // The tinysa plugin replayed against recorded sessions: the recordings are hardware sessions; the only edits are added
-// {"dir":"quiet"} lines, each making one 50 ms read time out. No hardware is touched here.
+// {"dir":"quiet"} lines, each making one 50 ms read time out, and the `rbw`, `attenuate` and `sweeptime` exchanges that
+// follow a mode command, copied from the session's last reply to each before that point. No hardware is touched here.
 
 #include <algorithm>
 #include <array>
@@ -291,11 +292,11 @@ struct ScriptedSession {
   ScriptedStream *stream = nullptr;
   std::unique_ptr<Device> device;
 
-  ScriptedSession() {
+  explicit ScriptedSession(std::chrono::steady_clock::duration scan_limit = 10min) {
     auto owned = std::make_unique<ScriptedStream>();
     owned->answers = open_answers();
     stream = owned.get();
-    auto opened = open_tinysa(std::move(owned), host, progress);
+    auto opened = open_tinysa(std::move(owned), host, progress, scan_limit);
     EXPECT_TRUE(opened.has_value()) << (opened.has_value() ? "" : opened.error().message);
     if(opened.has_value()) {
       device = std::move(*opened);
@@ -1473,9 +1474,9 @@ TEST(TinySa, ATinySaShortScanAfterALongOneClearsBusy) {
 TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
   auto session = open_runner_to_scan(open_session("ATinySaRunsInARunnerForSixtySeconds"));
   ASSERT_TRUE(session->ok());
-  // The acquire loop checks twice before a scan starts and once per read slice: checks 1..3 are scan 1, check 4 sends
-  // scan 2, and check 6 pauses mid-scan-2 - the scan stays pending.
-  session->progress().pause_after_checks(6);
+  // The three queries behind the mode command take a stop check each and the acquire loop checks twice before a scan
+  // starts and once per read slice: check 7 sends scan 2 and check 9 pauses mid-scan-2 - the scan stays pending.
+  session->progress().pause_after_checks(9);
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   ASSERT_EQ(session->progress().frames().size(), 1U);
@@ -1503,7 +1504,7 @@ TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
 TEST(TinySa, ATinySaReadDuringAScanKeepsItsFrameForTheNextAcquire) {
   auto session = open_runner_to_scan(open_session("ATinySaRunsInARunnerForSixtySeconds"));
   ASSERT_TRUE(session->ok());
-  session->progress().pause_after_checks(6); // pause mid-scan-2 - it stays pending
+  session->progress().pause_after_checks(9); // pause mid-scan-2 - it stays pending
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   ASSERT_EQ(session->progress().frames().size(), 1U);
@@ -1511,6 +1512,8 @@ TEST(TinySa, ATinySaReadDuringAScanKeepsItsFrameForTheNextAcquire) {
   auto const values = session->device().read({Id{"mode"}}, session->progress()); // read finishes the pending scan
   ASSERT_TRUE(values.has_value()) << values.error().message;
   EXPECT_EQ(std::get<std::string>(values->at(0).second), "analyzer");
+  // a second command finds no scan running and leaves the kept frame
+  ASSERT_TRUE(session->device().read({Id{"mode"}}, session->progress()).has_value());
   session->progress().pause_after_checks(2); // acquire delivers the kept frame, then stops before a new scan
   auto const resumed = session->device().acquire(session->progress());
   ASSERT_TRUE(resumed.has_value()) << resumed.error().message; // no scan is sent: the kept frame comes first
@@ -1700,8 +1703,8 @@ TEST(TinySa, ATinySaRejectsTheControlWritesWithoutSendingAnything) {
   EXPECT_EQ(spy->writes.size(), open_writes) << "a rejected entry sends nothing";
 }
 
-// The two trigger parameters carry the shared spectrum.trigger tag and the trace mode the shared spectrum.trace_mode
-// tag; the other settings carry no tag.
+// The two trigger parameters carry the shared spectrum.trigger tag; the other settings carry no tag, the trace mode
+// included.
 TEST(TinySa, ATinySaTheControlParametersCarryTheirTags) {
   auto session = open_session("ATinySaOpens");
   ASSERT_TRUE(session->ok());
@@ -1715,7 +1718,7 @@ TEST(TinySa, ATinySaTheControlParametersCarryTheirTags) {
   };
   EXPECT_EQ(tag_of("trigger.mode"), "spectrum.trigger");
   EXPECT_EQ(tag_of("trigger.level"), "spectrum.trigger");
-  EXPECT_EQ(tag_of("trace[1].mode"), "spectrum.trace_mode");
+  EXPECT_EQ(tag_of("trace[1].mode"), ""); // the scanned levels do not carry the mode
   EXPECT_EQ(tag_of("ext_gain"), "");
   EXPECT_EQ(tag_of("lna2"), "");
   EXPECT_EQ(tag_of("agc"), "");
@@ -2110,6 +2113,79 @@ TEST(TinySa, ATinySaMalformedScanOutputIsADeviceErrorAndTheNextScanRuns) {
   auto const acquired = session.device->acquire(session.progress);
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   EXPECT_EQ(session.progress.frames().size(), 1U);
+}
+
+// A scan whose output never comes is given up after the limit, or three of its estimates when that is longer, and the
+// next one starts.
+TEST(TinySa, ATinySaScanThatNeverAnswersIsGivenUpAndTheNextOneRuns) {
+  ScriptedSession session{100ms};
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["mode low input"] = "mode low input\r\n";
+  auto const failed = session.device->acquire(session.progress);
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, Code::timeout);
+  session.stream->answers[open_window_scan] = scan_reply();
+  session.progress.pause_after_frames(1);
+  auto const acquired = session.device->acquire(session.progress);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  EXPECT_EQ(session.progress.frames().size(), 1U);
+}
+
+// The device resets its RBW and attenuation with a mode change: the values are read again, also with the mode the first
+// acquisition sends to a device that may have been in the generator mode.
+TEST(TinySa, ATinySaReadsTheRbwAndAttenuationAgainAfterAModeCommand) {
+  for(bool const written : {true, false}) {
+    ScriptedSession session;
+    ASSERT_NE(session.device, nullptr);
+    session.stream->answers["mode low input"] = "mode low input\r\n";
+    session.stream->answers["rbw"] = "rbw\r\n850kHz\r\n";
+    session.stream->answers["attenuate"] = "attenuate\r\n0\r\n";
+    Values changed;
+    if(written) {
+      auto const report = session.device->write({{Id{"mode"}, Value{std::string{"analyzer"}}}}, session.progress);
+      ASSERT_TRUE(report.has_value()) << report.error().message;
+      changed = report->changed;
+    } else {
+      session.stream->answers[open_window_scan] = scan_reply();
+      session.progress.pause_after_frames(1);
+      auto const acquired = session.device->acquire(session.progress);
+      ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+      auto const changes = session.progress.changes();
+      ASSERT_EQ(changes.size(), 1U);
+      changed = changes[0];
+      auto const frames = session.progress.frames();
+      ASSERT_EQ(frames.size(), 1U);
+      EXPECT_EQ(std::get<double>(*provenance_value(*frames[0], "rbw")), 850e3);
+    }
+    auto const *rbw = find_value(changed, "rbw");
+    auto const *attenuation = find_value(changed, "attenuation");
+    ASSERT_TRUE(rbw != nullptr && attenuation != nullptr) << written;
+    EXPECT_DOUBLE_EQ(std::get<double>(*rbw), 850e3);
+    EXPECT_DOUBLE_EQ(std::get<double>(*attenuation), 0.0);
+  }
+}
+
+TEST(TinySa, ATinySaChannelWidthShapesNoDataUntilItIsMeasured) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  auto const report = session.device->write({{Id{"measurement.channel_width"}, Value{100e3}}}, session.progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(report->settings_sequence, 1U);
+}
+
+TEST(TinySa, ATinySaRefusedMeasureCommandRejectsTheChannelWidth) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["mode low input"] = "mode low input\r\n";
+  session.stream->answers["measure channel_power 98000000 200000"] = "measure channel_power 98000000 200000\r\n";
+  session.stream->answers["measure channel_power 98000000 100000"] = "measure channel_power 98000000 100000\r\nusage: measure off|channel_power\r\n";
+  ASSERT_TRUE(session.device->write({{Id{"measurement"}, Value{std::string{"channel_power"}}}}, session.progress).has_value());
+  auto const report = session.device->write({{Id{"measurement.channel_width"}, Value{100e3}}}, session.progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(report->results.front().outcome, Outcome::rejected);
+  auto const values = session.device->read({Id{"measurement.channel_width"}}, session.progress);
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), 200e3);
 }
 
 // Takes the 10 s of the poll's period.

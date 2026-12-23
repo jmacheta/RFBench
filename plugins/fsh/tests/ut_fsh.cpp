@@ -434,6 +434,10 @@ std::map<std::string, std::string> recorded_answers(std::initializer_list<char c
   return answers;
 }
 
+// The save line of a marker action as the scripted FSH receives it.
+constexpr char const *marker_save_query_text_for_fake =
+    "CALC:MARK1:STAT?;:CALC:MARK1:COUN:STAT?;:CALC:MARK1:FUNC:NOIS:STAT?;:CALC:MARK1:FUNC:NDBD:STAT?;:CALC:MARK1:FUNC:NDBD?";
+
 // What the scripted FSH holds: the mode it answers INST? with, the answers by command, and the format the traces come in.
 struct FakeState {
   std::string mode = "SAN";
@@ -1167,6 +1171,51 @@ TEST(Fsh, AnFshInAThirdModeFailsOpenAndIsNotSwitched) {
   EXPECT_NE(session.message().find("the FSH is in the mode REC"), std::string::npos) << session.message();
   EXPECT_EQ(state->mode, "REC");
   EXPECT_EQ(session.log().count_writes("INST SAN\n", ""), 0);
+}
+
+TEST(Fsh, AnFshThatLeavesForAThirdModeIsReportedOnce) {
+  auto state = fake_state();
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  state->mode = "REC";
+  auto first = session.fresh_sink();
+  EXPECT_FALSE(session.device().acquire(first).has_value());
+  EXPECT_EQ(first.changed().size(), 1U);
+  auto second = session.fresh_sink();
+  EXPECT_FALSE(session.device().acquire(second).has_value());
+  EXPECT_TRUE(second.changed().empty()) << "the retry reports the same mode again";
+}
+
+// A catalog the plugin cannot read still leaves the instrument in the directory it was found in.
+TEST(Fsh, AnFshWhoseTransducerCatalogFailsGoesBackToItsDirectory) {
+  auto state = fake_state();
+  state->answers["MMEM:CAT?"] = "no catalog\n";
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_FALSE(session.ok());
+  auto const sent = session.log().writes_from(0);
+  auto const asked = std::ranges::find(sent, std::string{"MMEM:CAT?\n"});
+  ASSERT_NE(asked, sent.end());
+  EXPECT_NE(std::find(asked, sent.end(), std::string{"MMEM:CDIR '\\Public'\n"}), sent.end());
+}
+
+// A marker that was on stands where the user left it after an action; the queries are scripted, the rest is recorded.
+TEST(Fsh, AnFshMarkerActionPutsAMarkerThatWasOnBackWhereItStood) {
+  auto state = fake_state();
+  std::string const save{marker_save_query_text_for_fake};
+  state->answers[save] = "1;0;0;0;3\n";
+  state->answers["CALC:MARK1:X?"] = "100500000\n";
+  state->answers["CALC:MARK1:FUNC:NOIS:RES?"] = "-120\n";
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto sink = session.fresh_sink();
+  auto const mark = session.log().size();
+  auto const done = session.device().run("noise_marker", {{Id{"frequency"}, Value{session.read({Id{"sweep.center"}}).at(0).second}}}, sink);
+  ASSERT_TRUE(done.has_value()) << done.error().message;
+  auto const writes = session.log().writes_from(mark);
+  auto const restored = std::ranges::find(writes, std::string{"CALC:MARK1 ON\n"});
+  auto const placed = std::ranges::find(writes, std::string{"CALC:MARK1:X 100500000.000\n"});
+  EXPECT_NE(restored, writes.end());
+  EXPECT_NE(placed, writes.end()) << "the marker stayed at the action's frequency";
 }
 
 // ---- recorded sessions: writes ----

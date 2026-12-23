@@ -95,6 +95,7 @@ TEST(DeviceRunner, AFailedWriteEmitsWhatThePluginHoldsNowBeforeDone) {
     return std::unexpected(Error{.code = code, .message = "no reply", .id = "output"});
   };
   harness.start();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("schema") >= 1; }));
   auto const write = [&harness] {
     harness.runner->write(Values{{Id{"output"}, Value{true}}}, [rec = harness.rec](Result<WriteReport> result) {
       rec->add(Entry{.kind = "done_write", .text = result ? "ok" : code_name(result.error().code)});
@@ -103,14 +104,15 @@ TEST(DeviceRunner, AFailedWriteEmitsWhatThePluginHoldsNowBeforeDone) {
 
   write();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("done_write") >= 1; }));
-  ASSERT_EQ(harness.rec->count("values"), 1U);
-  EXPECT_LT(harness.rec->index_of("values", 0), harness.rec->index_of("done_write", 0));
-  EXPECT_EQ(std::get<bool>(harness.rec->last("values")->values.at(0).second), true);
+  // the schema too: the failed write may have switched the mode
+  ASSERT_EQ(harness.rec->count("schema"), 2U);
+  EXPECT_LT(harness.rec->index_of("schema", 1), harness.rec->index_of("done_write", 0));
+  EXPECT_EQ(std::get<bool>(harness.rec->last("schema")->values.at(0).second), true);
 
   code = Code::disconnected; // a device that is gone is not asked
   write();
   ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("done_write") >= 2; }));
-  EXPECT_EQ(harness.rec->count("values"), 1U);
+  EXPECT_EQ(harness.rec->count("schema"), 2U);
 }
 
 TEST(DeviceRunner, CommandsQueueWhileBusyAndBusyCarriesTheExpectedEnd) {

@@ -37,6 +37,12 @@
 {"t":1.407991,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 200ms\r\nch> "}
 {"t":1.408159,"dir":"tx","data":"mode low input\r"}
 {"t":1.412011,"dir":"rx","data":"mode low input\r\nch> "}
+{"t":1.412011,"dir":"tx","data":"rbw\r"}
+{"t":1.412011,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n10kHz\r\nch> "}
+{"t":1.412011,"dir":"tx","data":"attenuate\r"}
+{"t":1.412011,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n   0\r\nch> "}
+{"t":1.412011,"dir":"tx","data":"sweeptime\r"}
+{"t":1.412011,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 200ms\r\nch> "}
 {"t":1.412138,"dir":"tx","data":"scanraw 100000000 100000000 50\r"}
 {"t":1.54431,"dir":"rx","hex":"7363616e72617720313030303030303030203130303030303030302035300d0a7b78ae0678ee0678ae07782e0a788e0b78ae0c78ce0c78de0c78de0c78ce0c78ce0c78ce0c78be0c78be0c78ce0c78ce0c78ce0c78ce0c78ce0c78be0c78be0c78ce0c78de0c78de0c78de0c78de0c78de0c78de0c78de0c78ee0c78ee0c78de0c78de0c78ee0c78ee0c78de0c78de0c78de0c78de0c78de0c78ee0c78de0c78ce0c78de0c78de0c78de0c78de0c78de0c78ce0c78ce0c7d63683e20"}
 {"t":1.545088,"dir":"tx","data":"sweep start 88000000\r"}

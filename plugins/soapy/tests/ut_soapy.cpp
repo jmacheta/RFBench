@@ -899,6 +899,81 @@ TEST_F(Soapy, ASoapyRbwSetsTheFftSizeAndReadsBackTheResolvedValue) {
   EXPECT_DOUBLE_EQ(real(back, "rbw"), 30e3);
 }
 
+// A driver that hands out what is left in its buffer returns a block in pieces; a step transforms the whole block, never
+// a piece over the previous step's spectrum.
+TEST_F(Soapy, ASoapySteppedSweepJoinsShortReadsIntoOneBlock) {
+  fake::fake().tone_bin = 1000;
+  open();
+  double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
+  double const span = 3.5 * capture_hz;
+  (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{200e6 + span}}});
+  auto const fft_size = static_cast<std::size_t>(std::get<std::int64_t>(*find(values(), "trace.fft_size")));
+  fake::fake().tone_period = fft_size;
+  fake::fake().max_read = (fft_size * 3) / 4;
+  acquire_until(1);
+  auto const frames = probe.frames();
+  Frame const *trace = find_trace(frames);
+  ASSERT_NE(trace, nullptr);
+  auto const *magnitude = std::get_if<std::vector<float>>(&trace->channels[0].data);
+  ASSERT_NE(magnitude, nullptr);
+  // the whole tone: 0 dBFS, and the bins away from it are empty
+  EXPECT_NEAR(*std::ranges::max_element(*magnitude), 0.0, 0.1);
+  std::vector<float> sorted = *magnitude;
+  std::ranges::sort(sorted);
+  EXPECT_LT(sorted[sorted.size() / 2], -80.0F) << "a step transformed a partial block";
+}
+
+TEST_F(Soapy, ASoapyReportsAReceiveStreamThatDeliversNothing) {
+  open();
+  fake::fake().block_reads = true;
+  std::jthread const release{[](std::stop_token const &stop) {
+    for(int tick = 0; tick < 500 && !stop.stop_requested(); ++tick) {
+      std::this_thread::sleep_for(10ms);
+    }
+    fake::fake().release_reads(); // without a stall limit the acquire goes on to a frame instead of hanging
+  }};
+  probe.pause_after_frames(1);
+  auto const result = dev().acquire(probe);
+  ASSERT_FALSE(result.has_value()) << "a silent stream is an endless sweep";
+  EXPECT_EQ(result.error().code, Code::timeout);
+}
+
+TEST_F(Soapy, ASoapyARefusedDerivationLeavesTheAutosAsTheyWere) {
+  open();
+  // the window of the whole frequency range leaves no place for the LO, so the whole write derives nothing
+  auto const report = written({{Id{"rf.bandwidth"}, Value{2e6}}, {Id{"sweep.start"}, Value{70e6}}, {Id{"sweep.stop"}, Value{6e9}}});
+  EXPECT_EQ(report.results.front().outcome, Outcome::rejected) << report.results.front().message;
+  EXPECT_TRUE(std::get<bool>(*find(values(), "rf.bandwidth.auto"))) << "a refused write turned the auto off";
+}
+
+TEST_F(Soapy, ASoapyARefusedCorrectionReadsBackUnchanged) {
+  open();
+  fake::fake().refuse_corrections = true;
+  for(char const *id : {"rf.dc_offset.re", "rf.iq_balance.im"}) {
+    double const held = real(values(), id);
+    auto const report = written({{Id{id}, Value{0.625}}});
+    EXPECT_EQ(report.results.front().outcome, Outcome::rejected) << id;
+    EXPECT_EQ(find(report.changed, id), nullptr) << id << ": the refused value was taken over";
+    EXPECT_DOUBLE_EQ(real(values(), id), held) << id;
+  }
+}
+
+TEST_F(Soapy, ASoapyGfirReachesBothChannelsOfMimo) {
+  open("lime");
+  ASSERT_EQ(written({{Id{"rf.mimo"}, Value{true}}}).results.front().outcome, Outcome::applied);
+  auto const before = fake::fake().calls().size();
+  auto const report = written({{Id{"rf.gfir"}, Value{true}}});
+  EXPECT_EQ(report.results.front().outcome, Outcome::applied) << report.results.front().message;
+  std::set<std::size_t> channels;
+  auto const calls = fake::fake().calls();
+  for(auto const &call : calls | std::views::drop(before)) {
+    if(call.method == "write_setting") {
+      channels.insert(call.channel);
+    }
+  }
+  EXPECT_EQ(channels, (std::set<std::size_t>{0, 1}));
+}
+
 // ---- wide windows swept in LO steps and stitched into one frame ---- On the fake (its highest rate 61 MS/s, RBW 10
 // kHz) one capture holds 0.8 · 61 MHz / 2 − 230 kHz = 24.17 MHz, but a stepped sweep's LO sits at least the 6 MHz
 // near-LO strip below its sub-window, so a step is 0.8 · 61 MHz / 2 − 6 MHz = 18.4 MHz wide and a window of 3.5

@@ -188,6 +188,10 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
     entry.cache.spectrum_schema = std::make_shared<device::Schema const>(measure::spectrum_schema(schema));
     entry.cache.schema = std::move(schema);
     entry.cache.has_schema = true;
+    // a parameter the new schema does not have (another mode's) has no value any more
+    std::erase_if(entry.cache.values, [&entry](auto const &held) {
+      return std::ranges::none_of(entry.cache.schema.parameters, [&held](auto const &parameter) { return parameter.id == held.first; });
+    });
     merge_values(entry.cache, values, sequence);
     device::Values reported = values;
     label_calibration(entry, reported);

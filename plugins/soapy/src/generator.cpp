@@ -27,8 +27,6 @@ constexpr double usable_half_band = 0.4;
 // The samples of one write_stream call.
 constexpr std::size_t block_size = 4096;
 constexpr long write_timeout_us = 50000;
-// A stream that takes no sample for this long is dead.
-constexpr auto stall_limit = std::chrono::seconds(2);
 // The SoapySDR writeStream codes the thread interprets (SoapySDR/Errors.h).
 constexpr long soapysdr_timeout = -1;
 constexpr long soapysdr_underflow = -7;

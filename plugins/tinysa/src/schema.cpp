@@ -379,14 +379,13 @@ Schema TinySaDevice::build_schema() const {
   trace_mode.label = "Trace mode";
   trace_mode.description = "the device's display and sweep engine mode; the scanraw output is unaffected.";
   trace_mode.type = Type::choice;
-  trace_mode.shapes_data = true;
-  trace_mode.tag = "spectrum.trace_mode";
+  trace_mode.shapes_data = true; // untagged: the mode is not applied to the scanned levels, so no reader may treat them as held
   trace_mode.choices = {
-      Choice{.id = "off", .label = "Off", .tag_value = "clear_write"},     Choice{.id = "minh", .label = "Min hold", .tag_value = "min_hold"},
-      Choice{.id = "maxh", .label = "Max hold", .tag_value = "max_hold"},  Choice{.id = "maxd", .label = "Max deviation", .tag_value = "vendor:maxd"},
-      Choice{.id = "aver4", .label = "Average 4", .tag_value = "average"}, Choice{.id = "aver16", .label = "Average 16", .tag_value = "average"},
-      Choice{.id = "aver", .label = "Average", .tag_value = "average"},    Choice{.id = "quasi", .label = "Quasi peak", .tag_value = "vendor:quasi"},
-      Choice{.id = "log", .label = "Log", .tag_value = "vendor:log"},      Choice{.id = "lin", .label = "Lin", .tag_value = "vendor:lin"},
+      Choice{.id = "off", .label = "Off", .tag_value = ""},         Choice{.id = "minh", .label = "Min hold", .tag_value = ""},
+      Choice{.id = "maxh", .label = "Max hold", .tag_value = ""},   Choice{.id = "maxd", .label = "Max deviation", .tag_value = ""},
+      Choice{.id = "aver4", .label = "Average 4", .tag_value = ""}, Choice{.id = "aver16", .label = "Average 16", .tag_value = ""},
+      Choice{.id = "aver", .label = "Average", .tag_value = ""},    Choice{.id = "quasi", .label = "Quasi peak", .tag_value = ""},
+      Choice{.id = "log", .label = "Log", .tag_value = ""},         Choice{.id = "lin", .label = "Lin", .tag_value = ""},
   };
   schema.parameters.push_back(std::move(trace_mode));
 

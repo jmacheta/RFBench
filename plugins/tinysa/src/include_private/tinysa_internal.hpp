@@ -33,7 +33,8 @@ using WallTime = std::chrono::system_clock::time_point;
 
 constexpr std::string_view prompt = "ch> ";           // the shell prompt after every reply
 constexpr auto slice = std::chrono::milliseconds(50); // the longest wait without a stop check
-constexpr auto scan_wait = std::chrono::minutes(10);  // the longest wait for a scan's output
+constexpr auto scan_wait = std::chrono::minutes(10);  // the least wait for a scan's output before it is given up
+constexpr double scan_limit_factor = 3;               // or this many times its estimate, when that is longer
 constexpr double display_divisions = 10;              // the screen's vertical divisions; the display range is the scale times this
 constexpr double max_attenuation_db = 31.0;           // the attenuate command's highest step
 constexpr double min_sweep_time_s = 0.003;            // the sweeptime command's lowest value
@@ -189,6 +190,7 @@ struct Scan {
   SteadyTime scan_start{};
   SteadyTime announced_end{}; // the end the plugin announced, or the overdue threshold before the first announcement
   double wait_s = 0;          // max(estimate, 2 s), grown by 50 % each time the scan runs past it
+  SteadyTime give_up{};       // past it the scan is dropped as lost
   WallTime wall_start{};
   device::Values provenance; // the shapes_data values when the scan was sent
   std::string command;       // the line sent, which the reply echoes
@@ -243,7 +245,8 @@ public:
   device::Result<std::string> ask(std::string_view command, device::Progress &progress, std::chrono::milliseconds at_least = {});
   device::Result<void> sync_input(device::Progress &progress);
   [[nodiscard]] static device::Result<std::unique_ptr<device::Device>> open_device(std::unique_ptr<transport::Stream> stream, device::Host &host,
-                                                                                   device::Progress &progress);
+                                                                                   device::Progress &progress,
+                                                                                   std::chrono::steady_clock::duration scan_limit);
 
   device::Schema schema() override { return current_schema; }
   using device::Device::read;
@@ -325,7 +328,11 @@ private:
   device::Result<device::WriteResult> write_mode(device::Value const &value, std::size_t index, WriteState &state);
   device::Result<device::WriteResult> write_generator_output(device::Value const &value, std::size_t index, WriteState &state);
   // The acquisition sends the mode it needs when the plugin does not know the device is in the low input.
-  device::Result<void> ensure_low_input(device::Progress &progress);
+  device::Result<bool> ensure_low_input(device::Progress &progress);
+  device::Result<void> refresh_after_mode(device::Sink &sink);
+  device::Result<void> start_next_scan(device::Sink &sink);
+  // finish_scan for read, write and run: the finished scan's frame stays for the next acquire.
+  device::Result<void> keep_pending_scan(device::Progress &progress);
   [[nodiscard]] bool in_generator_mode() const { return mode.has_value() && *mode == "generator"; }
 
   // Sends one command of a write and records the answer.
@@ -390,8 +397,11 @@ private:
   double channel_width_hz = default_channel_width_hz;
   std::optional<std::array<double, 3>> channel_power_dbm; // lower, main and upper channel, as the last read got them
   [[nodiscard]] bool measuring() const { return measurement.has_value() && *measurement == "channel_power"; }
-  // A mode change resets the generator's settings on the device: the copies no longer say what it holds.
-  void forget_generator_settings() {
+  // A mode change resets the generator's settings on the device, and the RBW and attenuation with their autos: the copies
+  // no longer say what it holds.
+  void forget_reset_settings() {
+    rbw_auto.reset();
+    attenuation_auto.reset();
     modulation.reset();
     modulation_hz.reset();
     modulation_depth.reset();
@@ -400,6 +410,7 @@ private:
     sweep_start_hz.reset();
     sweep_stop_hz.reset();
   }
+  std::chrono::steady_clock::duration scan_limit = scan_wait; // the least wait for a scan's output
   bool continuous = true;
   bool armed = false; // the single_sweep action armed one scan
   double battery_v = 0;
