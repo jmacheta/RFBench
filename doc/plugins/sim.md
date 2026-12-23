@@ -19,6 +19,7 @@ the `ecal` option is listed with that VNA's serial. Address options:
 | `calibrated` | `sim:vna` only, 1: `calibration.active` is `SOLT` instead of `None` | 0 |
 | `ecal` | `sim:vna` only, two digits: the `sim:ecal` port each VNA port is cabled to through an error box, 0: none | the filter directly |
 | `incomplete` | `sim:vna` only, 1: every frame says `complete` false | 0 |
+| `clock_offset` | `sim:vna` only: seconds added to the frame times, as of a machine whose clock is off | 0 |
 | `unstable` | `sim:ecal` only, 1: `temperature.stable` is false | 0 |
 | `fail_write` | `sim:ecal` only: this write (from 1) answers `io_error` | 0 (never) |
 

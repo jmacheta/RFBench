@@ -2,6 +2,7 @@
 #define RFBENCH_SERVER_CALIBRATION_HPP
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -27,6 +28,7 @@ struct CalibrationRun {
   bool cancelled = false;
   std::string lost;                             // the device that closed itself, empty while both are there
   std::shared_ptr<device::Frame const> frame;   // the VNA's last raw frame that has not been looked at
+  std::chrono::steady_clock::time_point arrived; // when `frame` came
   std::atomic<bool> finished{false};            // its thread has left the manager alone
 
   void cancel() {

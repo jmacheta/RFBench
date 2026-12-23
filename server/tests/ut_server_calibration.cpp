@@ -175,9 +175,9 @@ protected:
     return done.contains("error") ? done["error"].value("message", std::string{}) : std::string{};
   }
 
-  // A frame of a sweep that starts now.
+  // A frame of a sweep that starts now, by the VNA's clock.
   std::optional<device::Frame> fresh_frame() {
-    auto const begin = std::chrono::system_clock::now();
+    auto const begin = std::chrono::system_clock::now() + vna_clock_offset;
     frame.reset();
     bool const came = wait(
                           [&](json const &) { return frame.has_value() && frame->time_start >= begin; }, client)
@@ -231,6 +231,7 @@ protected:
   std::string ecal;
   std::optional<device::Frame> frame;
   std::vector<std::string> notes;
+  std::chrono::seconds vna_clock_offset{0};
   int next_id = 0;
 };
 
@@ -369,17 +370,24 @@ TEST(CalibrationStimulus, APowerSweepIsCorrectedAtItsStimulusFrequencyWhateverTh
   EXPECT_EQ(rfbench::server::fixed_frequency(zero_span, schema), 1e9);
 }
 
-TEST_F(CalibrationTest, ASweepThatStartedBeforeItsStandardIsNotTaken) {
-  bench("speed=1&ecal=12");
-  write(vna, "s_parameters.select", "full");
-  write(vna, "sweep.points", 401); // 0.4 s: a sweep is under way when the run begins, and no write below drops it
-  ASSERT_TRUE(fresh_frame().has_value());
-  json const done = operate("calibration.run", request({{"ports", {{"1", 1}, {"2", 2}}}}));
-  ASSERT_TRUE(done.contains("result")) << done.dump();
-  auto const corrected = fresh_frame();
-  ASSERT_TRUE(corrected.has_value());
-  EXPECT_LT(distance(*corrected, "s11"), 1e-3);
-  EXPECT_LT(distance(*corrected, "s21"), 1e-3);
+// The VNA's clock may be another machine's (a relayed one): only a frame's own duration counts.
+TEST_F(CalibrationTest, ASweepThatStartedBeforeItsStandardIsNotTakenWhateverTheVnaClockSays) {
+  for (int const offset : {0, 600, -600}) {
+    SCOPED_TRACE(offset);
+    vna_clock_offset = std::chrono::seconds{offset};
+    configure("sim:vna");
+    bench("speed=1&ecal=12&clock_offset=" + std::to_string(offset));
+    write(vna, "s_parameters.select", "full");
+    write(vna, "sweep.points", 401); // 0.4 s: a sweep is under way when the run begins, and no write below drops it
+    frame.reset();
+    ASSERT_TRUE(fresh_frame().has_value());
+    json const done = operate("calibration.run", request({{"ports", {{"1", 1}, {"2", 2}}}}));
+    ASSERT_TRUE(done.contains("result")) << done.dump();
+    auto const corrected = fresh_frame();
+    ASSERT_TRUE(corrected.has_value());
+    EXPECT_LT(distance(*corrected, "s11"), 1e-3);
+    EXPECT_LT(distance(*corrected, "s21"), 1e-3);
+  }
 }
 
 TEST_F(CalibrationTest, ASavedCalibrationLoadsOnlyForItsVna) {

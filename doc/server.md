@@ -192,7 +192,8 @@ put together before it is parsed; one above 32 MiB closes the connection.
   the run, which makes writes, actions, release and close answer `busy`, and the VNA is watched for its duration. The
   `frame` event hands the raw frame to a running calibration and replaces it with the corrected one when the VNA has an
   active calibration, ahead of layer 2; a sweep counts for a standard when it started after the module confirmed the
-  switch. Shutdown cancels and joins these threads before the runners close.
+  switch and the VNA answered a read: its arrival minus its own length (`time` - `time_start`, one machine's clock) is not
+  before that answer. Shutdown cancels and joins these threads before the runners close.
 - **Layer 2.** Each `DeviceEntry` holds a `measure::Processor` per (client, stream) that has settings — the processor
   keeps the state of every layer-2 trace 1–6 of the stream (doc/measurement.md#traces) — under the
   manager mutex. `measure.set` and `measure.reset` change it under that mutex; `device.unwatch` and disconnect drop the

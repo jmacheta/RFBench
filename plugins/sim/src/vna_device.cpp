@@ -357,8 +357,10 @@ private:
     Frame frame;
     frame.stream = "s_parameters";
     frame.settings_sequence = sweep.sequence;
-    frame.time_start = sweep.wall_start;
-    frame.time = std::chrono::system_clock::now();
+    auto const offset = std::chrono::duration_cast<std::chrono::system_clock::duration>(
+        std::chrono::duration<double>(options.clock_offset_s));
+    frame.time_start = sweep.wall_start + offset;
+    frame.time = std::chrono::system_clock::now() + offset;
     auto const count = static_cast<std::uint32_t>(taken.points);
     frame.x = Axis{.points = Grid{.start = taken.start_hz, .stop = taken.stop_hz, .count = count}, .unit = "Hz"};
     for (char const *id : {"sweep.start", "sweep.stop", "sweep.center", "sweep.span", "sweep.points", "if_bandwidth",

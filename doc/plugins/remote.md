@@ -57,8 +57,8 @@ dropped and the next one carries `gap`); a frame counts with its size on the wir
 - The remote device is watched only while the local one is, and for the length of a write or action, so it sweeps no
   more than a local device would. A change made at the remote server while nobody watches here shows at the next watch,
   write or read.
-- Frame times are the remote server's clock. The calibration of the local server takes only sweeps that started after it
-  asked for them by its own clock, so a relayed analyzer is calibrated only when the two clocks agree.
+- Frame times are the remote server's clock; the calibration of the local server uses only their difference, the length of
+  a sweep.
 - A calibration active at the remote server applies to the frames that arrive; one made here is computed on top of it.
 - civetweb's client allocates a message before the plugin sees its size, up to 2 GiB.
 - A connect that outlasts its deadline is left to end on its own thread.

@@ -469,11 +469,12 @@ private:
 
   // One complete sweep that started after this call: a sweep that was under way is discarded and armed again.
   Result<Frame> sweep() {
-    auto const begin = std::chrono::system_clock::now();
     auto const settings = read(vna_entry, {vna.points.id, vna.bandwidth.id});
     if (!settings) {
       return std::unexpected(settings.error());
     }
+    // The read's round trip also covers the way a relayed frame takes.
+    auto const answered = std::chrono::steady_clock::now();
     double const points = number_in(*settings, vna.points.id).value_or(0);
     double const bandwidth = std::max(number_in(*settings, vna.bandwidth.id).value_or(1), 1.0);
     auto const limit = call_timeout + std::chrono::duration_cast<std::chrono::seconds>(
@@ -499,7 +500,10 @@ private:
         return std::unexpected(std::move(*error));
       }
       Frame frame = std::exchange(run->frame, nullptr);
-      if (frame->time_start < begin) {
+      // The frame's times may be another machine's clock, so only their difference counts: the sweep started that long
+      // before the frame arrived, or earlier.
+      auto const lasted = std::max(frame->time - frame->time_start, std::chrono::system_clock::duration::zero());
+      if (run->arrived - lasted < answered) {
         continue;
       }
       if (!frame->complete) {
@@ -1040,6 +1044,7 @@ std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(Device
   if (entry.calibrating != nullptr && entry.calibrating->vna == entry.id) {
     std::scoped_lock const lock{entry.calibrating->mutex};
     entry.calibrating->frame = raw;
+    entry.calibrating->arrived = std::chrono::steady_clock::now();
     entry.calibrating->changed.notify_all();
   }
   if (entry.calibration == nullptr || raw->channels.empty() ||

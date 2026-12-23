@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <string>
@@ -81,7 +82,7 @@ SimDriver::open( // NOLINT(readability-function-cognitive-complexity): one check
   SimOptions options{};
   for (auto const &[key, value] : parsed->options) { // an unknown option is a typo, not something to open a device with
     if (key != "speed" && key != "seed" && key != "disconnect_after" && key != "fail_open" && key != "calibrated" &&
-        key != "ecal" && key != "incomplete" && key != "unstable" && key != "fail_write") {
+        key != "ecal" && key != "incomplete" && key != "unstable" && key != "fail_write" && key != "clock_offset") {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown option " + key, .id = ""});
     }
     (void)value;
@@ -131,6 +132,13 @@ SimDriver::open( // NOLINT(readability-function-cognitive-complexity): one check
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: ecal is two port digits", .id = ""});
     }
     options.ecal = *value;
+  }
+  if (auto const value = find("clock_offset"); value.has_value()) {
+    auto parsed_value = parse_double(*value);
+    if (!parsed_value.has_value() || !(std::abs(*parsed_value) <= 1e9)) {
+      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: clock_offset must be a number of seconds", .id = ""});
+    }
+    options.clock_offset_s = *parsed_value;
   }
   options.incomplete = find("incomplete") == "1";
   options.unstable = find("unstable") == "1";
