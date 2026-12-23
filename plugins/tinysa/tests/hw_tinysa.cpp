@@ -1,7 +1,7 @@
 // The hardware tests: the tinySA on this bench, found by discovery, with recordings for the unit tests. They skip
 // unless RFBENCH_HARDWARE=1, and a test whose tinySA is not found skips with a message naming it; with
 // RFBENCH_RECORD_DIR set, each records to <dir>/<test>.jsonl. The RF port has an antenna: the generator stays off and
-// nothing here transmits; ATinySaSweepsTheFmBand (advanced, label hardware_rf) skips unless RFBENCH_RF_SETUP names the
+// nothing here transmits (no test enters the generator mode or writes the calibration output); ATinySaSweepsTheFmBand (advanced, label hardware_rf) skips unless RFBENCH_RF_SETUP names the
 // setup tinysa_antenna.
 
 #include <print>
@@ -782,6 +782,29 @@ TEST_F(TinySaHardware, ATinySaWritesAndReadsBackTheControlSettings) {
   check(Id{"trigger.level"}, Value{-30.0}, Outcome::applied, Value{-30.0});
   check(Id{"trigger.mode"}, Value{"normal"}, Outcome::applied, Value{"normal"});
   check(Id{"trigger.mode"}, Value{"auto"}, Outcome::applied, Value{"auto"});
+}
+
+// The device's own channel power: switched on over a window, read after a sweep of the device and switched off. The levels
+// are whatever the input sees; only their presence is checked. The unit test of the same name replays this session.
+TEST_F(TinySaHardware, ATinySaMeasuresChannelPower) {
+  open();
+  auto const before = device->read(
+      std::vector<Id>{"sweep.start", "sweep.stop", "rbw", "attenuation", "sweep_time", "ref_level"}, progress);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  restore_settings = {{Id{"measurement"}, Value{std::string{"off"}}}};
+  restore_settings.insert(restore_settings.end(), before->begin(), before->end());
+  expect_write_ok({{Id{"sweep.start"}, Value{97.95e6}}, {Id{"sweep.stop"}, Value{98.05e6}}}, "the window");
+  expect_write_ok({{Id{"measurement.channel_width"}, Value{200e3}}, {Id{"measurement"}, Value{std::string{"channel_power"}}}},
+                  "channel power on");
+  auto const powers = device->read(
+      std::vector<Id>{"measurement.lower_power", "measurement.channel_power", "measurement.upper_power"}, progress);
+  ASSERT_TRUE(powers.has_value()) << powers.error().message;
+  for (auto const &[id, value] : *powers) {
+    ASSERT_TRUE(std::holds_alternative<double>(value)) << id;
+    EXPECT_LT(std::get<double>(value), 0.0) << id;
+    EXPECT_GT(std::get<double>(value), -200.0) << id;
+  }
+  expect_write_ok({{Id{"measurement"}, Value{std::string{"off"}}}}, "channel power off");
 }
 
 // A window entry that would leave start above stop is coerced onto the written edge with span 0. The unit test of the

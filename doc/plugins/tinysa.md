@@ -76,32 +76,42 @@ The answers of the commands, as probed through the shell (queries first; every w
 | `mode input` | accepted; behaves as the low input (`scanraw` levels identical to `mode low input`) |
 | `mode high input` | the usage `mode [low] input\|output` — **rejected by this firmware**; the high input is the Basic's, and no Basic is on the bench (unverified); not offered |
 
-### Generator and calibration output commands (unverified)
+### Generator and calibration output commands
 
-No command of this table has been sent to a device. The forms are those of the tinysa.org wiki (USB Interface page) and of
-the usage texts in the published firmware source (main branch, which need not be the bench unit's build).
+The usage lines are the bench unit's (fw `tinySA4_v1.4-347-gb87432b`, 2026-12-23, asked without arguments in the analyzer
+mode, which emits nothing). No command with an argument has been sent to a device: every effect below is **unverified**.
 
-| Command | Form |
+| Command | Usage and notes |
 | --- | --- |
-| `modulation off\|am\|fm` (Ultra), `off\|am\|nfm\|wfm` (Basic) | selects the modulation |
-| `modulation freq <Hz>` | usage `100..6000` |
-| `modulation depth <%>`, `modulation deviation <Hz>` (Ultra) | the firmware checks no limit; it keeps the deviation in 100 Hz steps |
-| `levelchange <dB>` | the wiki gives −70..+70, the source's Ultra usage −90..+90; the plugin takes ±70 |
-| `sweep start\|stop\|span <Hz>`, `sweeptime <s>` | in the generator mode the device's one sweep window and sweep time are the generator's frequency sweep |
-| `caloutput off\|30\|15\|10\|4\|3\|2\|1` | the calibration signal in MHz; prints no state; an unknown word is ignored silently |
+| `modulation` | `off\|am\|fm\|freq\|depth\|deviation\|burst\|period\|ontime\|count\|trigger\|ctcss [value]`; the plugin offers `off`, `am`, `fm` (Ultra) and `off`, `am`, `nfm`, `wfm` (Basic, from the wiki) |
+| `modulation freq <Hz>` | 100..6000 by the published firmware source |
+| `modulation depth <%>`, `modulation deviation <Hz>` | the source checks no limit and keeps the deviation in 100 Hz steps |
+| `levelchange <dB>` | `-90..+90` |
+| `sweep start\|stop\|span <Hz>`, `sweeptime <s>` | per the source the one sweep window and sweep time are the generator's sweep in the generator mode |
+| `caloutput` | `off\|30\|15\|10\|4\|3\|2\|1` (MHz); per the source it prints no state and ignores an unknown word |
+| `output` | `on\|off\|normal\|mixer`; only `on` and `off` are used |
 
-A setting the firmware answers with a `usage:` line is rejected. The wiki also lists `modulation burst|period|ontime|count|trigger`
-and the source `ctcss`; they are not offered (which of them this build takes is unverified). There is no high output: the
-bench unit's usage is `mode [low] input|output`. Per the source, a mode change resets the generator's settings and leaves
-the output muted until `output on`.
+A setting the firmware answers with a `usage:` line is rejected. There is no high output: the usage of `mode` is
+`mode [low] input|output`. Per the source, a mode change resets the generator's settings and leaves the output muted until
+`output on`.
 
-### Measurement results (not offered)
+### Channel power and the other measurements
 
-The wiki lists `measure off|harmonic|oip3|phase_noise|snr|3db_width|occupied_width|am|fm|thd|channel_power|linear` with
-values. For reading a result it documents `channel [1-3]` (the three channel powers; in the firmware source lines
-`channel[1] : <x.x>`) and `marker` (index, frequency, value per enabled marker); neither source shows a command that prints
-the other results (THD, occupied bandwidth, AM depth, deviation, phase noise, SNR), which appear on the device's screen. No
-reply of `measure` or `channel` has been recorded, so the plugin offers none.
+Usage of `measure`:
+`off|harmonic|oip3|phase_noise|snr|3db_width|occupied_width|am|fm|thd|channel_power|nf_tinysa|nf_store|nf_validate|nf_amp|linear [value]..`.
+Observed on the bench unit (2026-12-23):
+
+- `measure channel_power <center> <width>` sets the device's window to three widths around the centre and changes RBW,
+  attenuation (to 0 dB), sweep time and reference level.
+- `channel` prints `channel[1] : -98.2` to `channel[3]`: the lower, main and upper channel. The values change only on a
+  sweep of the device's own; after a `scanraw`, or right after a new `measure`, they are the old ones. `waitscan 1` runs one
+  such sweep and leaves the device `Paused`; `resume` continues.
+- `measure off` restores none of the settings, and the printed sweep time stayed longer than before the measurement even
+  with every readable setting written back.
+
+The other results (harmonics, OIP3, phase noise, SNR, widths, AM depth, deviation, THD, noise figure) have no command that
+prints them; `marker` prints index, frequency and level of the enabled markers. They are on the device's screen and are
+not offered.
 
 ## 2a. Models
 
@@ -345,7 +355,10 @@ order within a chip.
 | `generator.modulation.depth`, `.deviation` | real, %; real, Hz | 0–100; 100 Hz–100 kHz (the plugin's bound), whole; Ultra only | rw | yes | | — / `modulation depth <n>`, `modulation deviation <n>`; unverified | |
 | `generator.sweep.start`, `.stop`, `.span` | real, Hz | the generator's frequency range; span from 0 | rw | yes | | `sweep` after a write / `sweep start\|stop\|span <f>`; no value until a write; the analyzer's window stays; unverified | |
 | `generator.sweep.time` | real, s | 0.003–60 | rw | yes | | `sweeptime`; the same device value as `sweep_time`; unverified in the generator mode | |
-| `generator.level_change` | real, dB | −70–70 | rw | yes | | — / `levelchange <dB>`, the level's change over the sweep; unverified | |
+| `generator.level_change` | real, dB | −90–90 | rw | yes | | — / `levelchange <dB>`, the level's change over the sweep; unverified | |
+| `measurement` | choice | `off`, `channel_power` | rw | yes | | — / `measure channel_power <middle of the window> <width>`, `measure off` followed by the window; switching on reads `rbw`, `attenuate`, `sweeptime`, `trace` back; a window write sends `measure` again; no value until a write | |
+| `measurement.channel_width` | real, Hz | 100 to a third of the model's top; default 200 kHz | rw | no | | plugin copy, the `measure` argument | |
+| `measurement.lower_power`, `.channel_power`, `.upper_power` | real, dBm | | r | no | | `waitscan 1`, `channel`, `resume` once per read; no value while off | |
 | `calibration.output` | choice, MHz | `off`, `30`, `15`, `10`, `4`, `3`, `2`, `1` | rw | yes | | — / `caloutput <v>`; an RF output, offered in both modes; no value until a write (unknown, not off); unverified | |
 | `line` (display line), `text`, `remark`, `color` | | | w | no | | | later |
 
@@ -387,7 +400,13 @@ Every later row stays in this table until implemented.
   `mode low input` exactly once and one `scanraw` (§2b). `ATinySaGeneratorModeWrites` runs on a scripted stream (no hardware
   test: the port carries an antenna): a generator entry written in the analyzer mode is rejected without a device command,
   the mode write sends `mode low output` and reports the schema change (device model §5), the three entries then reach the
-  device, and a level above the range is coerced to its limit (device model §4.2).
+  device, and a level above the range is coerced to its limit (device model §4.2). The further generator settings, the
+  calibration output, channel power and the absence of a switch-on from every other entry, the mode change and the close
+  run on the same scripted stream (`ATinySaGeneratorSettingsSendTheirCommands`,
+  `ATinySaCalibrationOutputIsUnknownUntilWritten`, `ATinySaLostCalibrationSwitchOnSendsOff`,
+  `ATinySaUsageReplyRejectsTheSetting`, `ATinySaSettingsAndTheModeSwitchNoOutputOn`,
+  `ATinySaChannelPowerIsReadAfterOneSweepOfTheDevice`); `ATinySaMeasuresChannelPower` replays the bench session of channel
+  power.
 - `ATinySaOpenReadsTheUnreportedStatesAsNoValue` reads every value after open: the values the device reports (window, `rbw`,
   `attenuation`, `sweep_time`, `ref_level`, `display.range`, `battery`, `status`) hold what the open read, and `rbw.auto`,
   `attenuation.auto`, `preamp` and `spur_removal` hold no value (§3); `trigger.mode`, `trigger.level`,
@@ -479,5 +498,6 @@ names it ([bench rules](../development/hardware_bench.md)).
 | `ATinySaKeepsTheRbwAndAttenuationAcrossACloseAndOpen` | basic |
 | `ATinySaKeepsTheRbwAndAttenuationAndTheOpenChangesNothing` | basic |
 | `ATinySaWritesAndReadsBackTheControlSettings` | basic |
+| `ATinySaMeasuresChannelPower` | basic |
 | `ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait` | basic |
 | `ATinySaZeroSpanVideoTriggerFiresBelowAStationLevel` | `hardware_rf`, `tinysa_antenna` (an antenna on the RF port) |

@@ -72,13 +72,6 @@ persistence views — and the RSA when it can be attached. The export step deliv
 recording yet — IQ recording and playback are this step's. The RSA probe sources are in
 `~/Dokumenty/strata/rsa_probes/`, their logs in `~/Dokumenty/strata/agents`. Last but one.
 
-### Q7c — tinySA measurement results
-
-Needs the tinySA attached: record the usage of `measure` and the replies of `channel` and `marker`
-([tinysa.md](plugins/tinysa.md) §2), then offer what can be read as read-only values (channel power is the only computed
-result with a documented readout) with an advanced test against layer 2. The tinySA `direct` mode (an Ultra spur/high-band
-mode) stays unimplemented, its purpose unverified.
-
 ### SDR absolute level
 
 A measured gain table per frequency and gain for the LimeSDR and the LibreSDR, so a front panel reads dBm; an owner
@@ -122,8 +115,9 @@ clang-format, cmake-format, cspell, clang-tidy over the whole tree; a CI lint jo
 - A close during the first acquire's stream setup takes up to ~2 s.
 - Workspace: a preset replaces a mixed tab's tiles; no tab rename; no way to clear a saved default.
 - The FSH's `device.max_input_level` (it follows the attenuation) is not yet seen on the hardware.
-- The tinySA's generator settings (`modulation`, `levelchange`, the frequency sweep, `caloutput`) have never reached a
-  device. Bench check with the tinySA cabled through an attenuator instead of the antenna: each command's reply and
+- No tinySA generator setting (`modulation`, `levelchange`, the frequency sweep, `caloutput`, `output`) has reached a
+  device; only their usage lines are from one. Bench check with the tinySA cabled through an attenuator instead of the antenna: each command's reply and
   effect on the signal, the FM deviation's limit, whether a mode change leaves the output muted, whether entering the
   generator mode or a `caloutput` emits, and which of `modulation burst|ctcss` the build takes.
+- The tinySA's channel power is not compared with layer 2's on a known signal.
 - The FSH power meter (`CALC:PMET:*`, `PMET:*`) needs a power sensor the bench does not have.

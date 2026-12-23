@@ -897,6 +897,61 @@ TEST(TinySa, ATinySaSettingsAndTheModeSwitchNoOutputOn) {
   }
 }
 
+// The channel powers come from a sweep of the device's own: each read runs one, reads and resumes.
+TEST(TinySa, ATinySaChannelPowerIsReadAfterOneSweepOfTheDevice) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  auto &answers = session.stream->answers;
+  for (auto const *command : {"measure channel_power 98000000 200000", "measure off", "waitscan 1", "resume",
+                              "sweep start 88000000", "sweep stop 108000000"}) {
+    answers[command] = std::string{command} + "\r\n";
+  }
+  answers["channel"] = "channel\r\nchannel[1] : -98.1\r\nchannel[2] : -97.8\r\nchannel[3] : -99.0\r\n";
+  EXPECT_EQ(session.value("measurement.channel_power").index(), 0U);
+  EXPECT_EQ(session.sent("waitscan 1"), 0U) << "nothing is measured";
+  EXPECT_EQ(session.set("measurement", Value{std::string{"channel_power"}}).outcome, Outcome::applied);
+  auto const values = session.device->read(
+      std::vector<Id>{"measurement.lower_power", "measurement.channel_power", "measurement.upper_power"}, session.progress);
+  ASSERT_TRUE(values.has_value()) << values.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(values->at(0).second), -98.1);
+  EXPECT_DOUBLE_EQ(std::get<double>(values->at(1).second), -97.8);
+  EXPECT_DOUBLE_EQ(std::get<double>(values->at(2).second), -99.0);
+  EXPECT_EQ(session.sent("waitscan 1"), 1U);
+  EXPECT_EQ(session.sent("resume"), 1U);
+  // A failed readout resumes the device all the same.
+  answers.erase("channel");
+  EXPECT_FALSE(session.device->read(std::vector<Id>{"measurement.channel_power"}, session.progress).has_value());
+  EXPECT_EQ(session.sent("resume"), 2U);
+  // Off puts the window back: `measure off` leaves the measurement's.
+  EXPECT_EQ(session.set("measurement", Value{std::string{"off"}}).outcome, Outcome::applied);
+  EXPECT_EQ(session.sent("sweep start 88000000"), 1U);
+  EXPECT_EQ(session.value("measurement.channel_power").index(), 0U);
+}
+
+// The bench unit's session: the replies of `measure` and `channel` as it sent them.
+TEST(TinySa, ATinySaMeasuresChannelPower) {
+  auto const session = open_session("ATinySaMeasuresChannelPower");
+  ASSERT_TRUE(session->ok());
+  Device &device = session->device();
+  Progress &progress = session->progress();
+  ASSERT_TRUE(device.read(std::vector<Id>{"sweep.start", "sweep.stop", "rbw", "attenuation", "sweep_time", "ref_level"},
+                          progress)
+                  .has_value());
+  ASSERT_TRUE(device.write({{Id{"sweep.start"}, Value{97.95e6}}, {Id{"sweep.stop"}, Value{98.05e6}}}, progress).has_value());
+  auto const switched_on = device.write({{Id{"measurement.channel_width"}, Value{200e3}},
+                                {Id{"measurement"}, Value{std::string{"channel_power"}}}},
+                               progress);
+  ASSERT_TRUE(switched_on.has_value()) << switched_on.error().message;
+  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(switched_on->changed, "attenuation")), 0.0) << "the measurement's attenuation";
+  auto const powers = device.read(
+      std::vector<Id>{"measurement.lower_power", "measurement.channel_power", "measurement.upper_power"}, progress);
+  ASSERT_TRUE(powers.has_value()) << powers.error().message;
+  for (auto const &[id, value] : *powers) {
+    EXPECT_TRUE(std::holds_alternative<double>(value)) << id;
+  }
+  EXPECT_TRUE(device.write({{Id{"measurement"}, Value{std::string{"off"}}}}, progress).has_value());
+}
+
 // One test per parameter: the write's outcome and the value as read back.
 TEST(TinySa, ATinySaWritesAndReadsBackSweepStart) {
   auto matrix = open_matrix();

@@ -55,6 +55,22 @@ Value TinySaDevice::value_of(Id const &id) const { // NOLINT(readability-functio
   if (id == "sweep_time") {
     return Value{sweep_time_s};
   }
+  if (id == "measurement") {
+    return measurement.has_value() ? Value{*measurement} : Value{}; // no value until a write
+  }
+  if (id == "measurement.channel_width") {
+    return Value{channel_width_hz};
+  }
+  if (id.starts_with("measurement.")) {
+    if (!measuring() || !channel_power_dbm.has_value()) {
+      return Value{};
+    }
+    auto const [lower, main, upper] = *channel_power_dbm;
+    if (id == "measurement.lower_power") {
+      return Value{lower};
+    }
+    return Value{id == "measurement.channel_power" ? main : upper};
+  }
   if (id == "ref_level") {
     return Value{ref_level_dbm};
   }
@@ -262,6 +278,31 @@ Schema TinySaDevice::build_schema() const {
   generator_choice("calibration.output", "Calibration output",
                    "an RF output: the calibration signal at this frequency, or off; the device prints no state.", "MHz",
                    calibration_outputs);
+
+  Parameter measurement_choice;
+  measurement_choice.id = "measurement";
+  measurement_choice.label = "Device measurement";
+  measurement_choice.description =
+      "channel power measured by the device on its own sweep of three channels around the window's middle; switching it on "
+      "changes the device's RBW, attenuation, sweep time and reference level, and off keeps them.";
+  measurement_choice.type = Type::choice;
+  measurement_choice.group = "setup";
+  measurement_choice.shapes_data = true;
+  measurement_choice.choices = {Choice{.id = "off", .label = "Off", .tag_value = ""},
+                                Choice{.id = "channel_power", .label = "Channel power", .tag_value = ""}};
+  schema.parameters.push_back(std::move(measurement_choice));
+  auto width = real("measurement.channel_width", "Channel width", "the width of each of the three channels.", "Hz", "", false);
+  width.ranges = {Range{.min = min_channel_width_hz, .max = model.f_max_hz / 3, .step = 0}};
+  width.group = "setup";
+  schema.parameters.push_back(std::move(width));
+  for (auto const &[id, label] : {std::pair{"measurement.lower_power", "Lower channel power"},
+                                  std::pair{"measurement.channel_power", "Channel power"},
+                                  std::pair{"measurement.upper_power", "Upper channel power"}}) {
+    auto power = real(id, label, "as the device measured it; a read waits for one sweep of the device.", "dBm", "", false);
+    power.access = Access::read;
+    power.group = "setup";
+    schema.parameters.push_back(std::move(power));
+  }
 
   auto start = real("sweep.start", "Start", "the low edge of the sweep window.", "Hz", "spectrum.start", true);
   start.ranges = {Range{.min = model.f_min_hz, .max = model.f_max_hz, .step = 0}};

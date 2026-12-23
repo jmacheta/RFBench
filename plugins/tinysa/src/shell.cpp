@@ -135,6 +135,23 @@ std::optional<std::array<double, 3>> parse_window(std::string_view text) {
   return values;
 }
 
+std::optional<std::array<double, 3>> parse_channels(std::string_view text) {
+  std::array<double, 3> values{};
+  for (double &slot : values) {
+    const auto colon = text.find(':');
+    if (colon == std::string_view::npos) {
+      return std::nullopt;
+    }
+    text = text.substr(colon + 1);
+    auto const number = parse_number(text.substr(0, text.find('\n')));
+    if (!number.has_value()) {
+      return std::nullopt;
+    }
+    slot = *number;
+  }
+  return values;
+}
+
 std::string format_hz(double frequency_hz) {
   return std::to_string(std::llround(frequency_hz));
 }
@@ -200,14 +217,14 @@ Result<std::string> TinySaDevice::read_reply(std::string_view command, Progress 
   }
 }
 
-Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progress) {
+Result<std::string> TinySaDevice::ask(std::string_view command, Progress &progress, std::chrono::milliseconds at_least) {
   auto const written = stream->write(std::string{command} + "\r");
   if (!written.has_value()) {
     return std::unexpected(to_device_error(written.error()));
   }
   // The first reply after a discarded trigger wait may take the firmware's seconds to come: it ends the wait and its
   // reply carries the flushed `{}`.
-  auto const timeout = slow_reply ? first_reply_timeout : command_timeout;
+  auto const timeout = std::max(slow_reply ? first_reply_timeout : command_timeout, at_least);
   slow_reply = false;
   auto const output = read_reply(command, progress, timeout);
   if (!output.has_value()) {
