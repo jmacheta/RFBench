@@ -216,11 +216,8 @@ switches its outputs off in its teardown (§5), and the stimulus levels stay ins
   bandwidth, RBW, points 2..`maxPoints`, levels −40..0 dBm, `generator.offset` −`maxFreq`..`maxFreq`, `dwell_time` 0..`limits_maxDwellTime`,
   `acquisition.limit` 0..65535, `trace[1].average_count` 1..65535, `generator.frequency` and `sweep.stimulus_frequency` to the frequency edges); the read-back is the copy, so a clamped entry
   reports `coerced` with the value the plugin now holds. A refused packet (`Nack`) makes its entries `rejected` with the `Nack`, and the plugin keeps the values it held.
-- Order: (1) `mode`; (2) `s_parameters.select`, `trace[2].enabled`; (3) the window; (4) `sweep.points`, `dwell_time`, `sweep.spacing`, `sweep.type`,
-  `sweep.stimulus_frequency`, `sweep.power_start`, `sweep.power_stop`, `sweep.fixed_power`, `sweep.suppress_peaks`; (5) `rbw`, `rbw.auto`; (6) `if_bandwidth`;
-  (7) `detector`, `dft_window`, `signal_id`, `dft_mode`, `apply_receiver_correction`, `apply_source_correction`;
-  (8) `trace[1].mode`; (9) `trace[1].average_count`; (10) `generator.frequency`, `generator.level`, `generator.offset`, `generator.port`,
-  `generator.output`; (11) `clock.source`, `reference.output`; (12) `continuous`, `acquisition.limit`: copy only.
+- Order: (1) `mode`; (2) `s_parameters.select`, `trace[2].enabled`; (3) the window; (4) the settings of the mode in the order of the schema, so
+  `rbw` stands before `rbw.auto`; (5) `clock.source`, `reference.output`; (6) `continuous`, `acquisition.limit`: copy only.
 - **Mode.** The entry switches the copy and sends `SetIdle` — the device stops every acquisition and switches every output off — and the copy's
   `generator.output` follows to false (in generator mode that value is the live output state; in analyzer mode the tracking generator's enable
   resets with the mode); the acquisition limit's count starts over; the schema changes (device model §7). No settings packet is sent: the new mode's
@@ -468,7 +465,14 @@ transfer; the frame carries the points that arrived, at their `pointNum` positio
 
 ## 4. Schema
 
-The ids, kinds, units, tags and streams follow the device model §5 spellings; the table marks what the native driver changes. No groups.
+The ids, kinds, units, tags and streams follow the device model §5 spellings; the table marks what the native driver changes.
+
+The groups place what no tag places in the web UI: `bandwidth` (`dft_window`, `dft_mode`), `amplitude` (`max_input_level`,
+`apply_receiver_correction`), `sweep` (`sweep.spacing`, `sweep.type`, `sweep.stimulus_frequency`, `sweep.power_start`, `sweep.power_stop`,
+`sweep.fixed_power`, `sweep.suppress_peaks`, `dwell_time`, `signal_id`, `s_parameters.select`, `acquisition.limit`), `generator`
+(`generator.offset`, `generator.port`, `apply_source_correction`), `status` (`sweeping`, `firmware`, `hardware`, `status.*`, `temperature.*`),
+`reference` (`clock.source`, `reference.output`, `frequency.correction`) and `calibration` (the two tables, `calibration.active`). A schema declares
+the groups its mode uses.
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Set by (packet field) |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -29,6 +30,21 @@ bool is_librecal(transport::UsbSerialPort const &port) {
   return (port.vendor_id == pid_codes_vid || port.vendor_id == stm32_vid) && port.product_id == product_id && port.product == product;
 }
 
+// A discovery's probe holds a free port for a moment, and an open that met it would find the port busy: one at a time.
+std::mutex port_mutex; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): the ports are the machine's
+
+transport::Result<transport::SerialPort> open_port(std::string const &path) {
+  std::scoped_lock const lock{port_mutex};
+  return transport::SerialPort::open(path, baud_rate);
+}
+
+// Whether another program holds the port. It refuses at its lock, before a setting is touched; a free port is closed again.
+bool is_held(std::string const &path) {
+  std::scoped_lock const lock{port_mutex};
+  auto const probe = transport::SerialPort::open(path, baud_rate);
+  return !probe.has_value() && probe.error().status == transport::Status::in_use;
+}
+
 } // namespace
 
 Result<std::unique_ptr<Device>> open_librecal(std::unique_ptr<Stream> stream, Host &host, Progress &progress) {
@@ -51,10 +67,11 @@ std::vector<Found> LibreCalDriver::discover(DiscoveryContext const &context) {
     if(!is_librecal(port)) {
       continue;
     }
-    bool const in_use = std::ranges::any_of(context.open, [&](std::string const &address) {
+    bool in_use = std::ranges::any_of(context.open, [&](std::string const &address) {
       auto const parsed = parse_address(address);
       return parsed.has_value() && parsed->plugin == "librecal" && parsed->locator == port.serial;
     });
+    in_use = in_use || is_held(port.path);
     found.push_back(
         Found{.address = "librecal:" + port.serial, .label = port.product, .serial = port.serial, .in_use = in_use, .role = "calibration_module"});
   }
@@ -79,7 +96,7 @@ Result<std::unique_ptr<Device>> LibreCalDriver::open(std::string_view address, H
   if(port == ports.end()) {
     return std::unexpected(Error{.code = Code::unsupported, .message = "librecal: no LibreCAL with serial " + parsed->locator, .id = ""});
   }
-  auto serial = transport::SerialPort::open(port->path, baud_rate);
+  auto serial = open_port(port->path);
   if(!serial.has_value()) {
     return std::unexpected(to_device_error(serial.error()));
   }

@@ -14,7 +14,43 @@
     }
   ],
   "device_label": "LibreVNA 1 Rev.B (firmware 1.6.5)",
-  "groups": [],
+  "groups": [
+    {
+      "id": "bandwidth",
+      "label": "Bandwidth",
+      "parent": ""
+    },
+    {
+      "id": "amplitude",
+      "label": "Amplitude",
+      "parent": ""
+    },
+    {
+      "id": "sweep",
+      "label": "Sweep",
+      "parent": ""
+    },
+    {
+      "id": "generator",
+      "label": "Generator",
+      "parent": ""
+    },
+    {
+      "id": "status",
+      "label": "Status",
+      "parent": ""
+    },
+    {
+      "id": "reference",
+      "label": "Reference",
+      "parent": ""
+    },
+    {
+      "id": "calibration",
+      "label": "Calibration",
+      "parent": ""
+    }
+  ],
   "parameters": [
     {
       "access": "read_write",
@@ -56,7 +92,7 @@
       "choices": [],
       "columns": [],
       "description": "The acquisition of the mode runs; the stimulus is on while a sweep runs.",
-      "group": "",
+      "group": "status",
       "id": "sweeping",
       "label": "Sweeping",
       "log_scale": false,
@@ -73,7 +109,7 @@
       "choices": [],
       "columns": [],
       "description": "The firmware version of the LibreVNA.",
-      "group": "",
+      "group": "status",
       "id": "firmware",
       "label": "Firmware",
       "log_scale": false,
@@ -90,7 +126,7 @@
       "choices": [],
       "columns": [],
       "description": "The hardware revision of the LibreVNA.",
-      "group": "",
+      "group": "status",
       "id": "hardware",
       "label": "Hardware",
       "log_scale": false,
@@ -107,7 +143,7 @@
       "choices": [],
       "columns": [],
       "description": "A PLL of the LibreVNA is not locked.",
-      "group": "",
+      "group": "status",
       "id": "status.pll_unlocked",
       "label": "PLL unlocked",
       "log_scale": false,
@@ -124,7 +160,7 @@
       "choices": [],
       "columns": [],
       "description": "The LibreVNA cannot reach the output level.",
-      "group": "",
+      "group": "status",
       "id": "status.level_error",
       "label": "Output level error",
       "log_scale": false,
@@ -141,7 +177,7 @@
       "choices": [],
       "columns": [],
       "description": "An input of the LibreVNA is overloaded.",
-      "group": "",
+      "group": "status",
       "id": "status.adc_overload",
       "label": "ADC overload",
       "log_scale": false,
@@ -158,7 +194,7 @@
       "choices": [],
       "columns": [],
       "description": "The maximum safe input level of every port, the user manual's limit; the ports have no input protection.",
-      "group": "",
+      "group": "amplitude",
       "id": "max_input_level",
       "label": "Max input level",
       "log_scale": false,
@@ -175,7 +211,7 @@
       "choices": [],
       "columns": [],
       "description": "The temperature of the source PLL.",
-      "group": "",
+      "group": "status",
       "id": "temperature.source",
       "label": "Source temperature",
       "log_scale": false,
@@ -192,7 +228,7 @@
       "choices": [],
       "columns": [],
       "description": "The temperature of LO1.",
-      "group": "",
+      "group": "status",
       "id": "temperature.lo",
       "label": "LO temperature",
       "log_scale": false,
@@ -209,7 +245,7 @@
       "choices": [],
       "columns": [],
       "description": "The temperature of the MCU.",
-      "group": "",
+      "group": "status",
       "id": "temperature.cpu",
       "label": "CPU temperature",
       "log_scale": false,
@@ -242,7 +278,7 @@
       ],
       "columns": [],
       "description": "The frequency reference the LibreVNA runs on.",
-      "group": "",
+      "group": "reference",
       "id": "clock.source",
       "label": "Clock source",
       "log_scale": false,
@@ -275,7 +311,7 @@
       ],
       "columns": [],
       "description": "The 10 MHz reference output; 0 disables it.",
-      "group": "",
+      "group": "reference",
       "id": "reference.output",
       "label": "Reference output",
       "log_scale": false,
@@ -292,7 +328,7 @@
       "choices": [],
       "columns": [],
       "description": "The stored TCXO correction in ppm; no value until a read fetches it.",
-      "group": "",
+      "group": "reference",
       "id": "frequency.correction",
       "label": "Frequency correction",
       "log_scale": false,
@@ -313,7 +349,7 @@
         "port2"
       ],
       "description": "The stored source amplitude table; no value until a read fetches it.",
-      "group": "",
+      "group": "calibration",
       "id": "calibration.source",
       "label": "Source calibration",
       "log_scale": false,
@@ -334,7 +370,7 @@
         "port2"
       ],
       "description": "The stored receiver amplitude table; no value until a read fetches it.",
-      "group": "",
+      "group": "calibration",
       "id": "calibration.receiver",
       "label": "Receiver calibration",
       "log_scale": false,
@@ -570,7 +606,7 @@
       ],
       "columns": [],
       "description": "The window of the analyzer's DFT.",
-      "group": "",
+      "group": "bandwidth",
       "id": "dft_window",
       "label": "DFT window",
       "log_scale": false,
@@ -587,7 +623,7 @@
       "choices": [],
       "columns": [],
       "description": "The device samples every point with six to eight LO and prescaler combinations and keeps the smallest.",
-      "group": "",
+      "group": "sweep",
       "id": "signal_id",
       "label": "Signal ID",
       "log_scale": false,
@@ -604,7 +640,7 @@
       "choices": [],
       "columns": [],
       "description": "The device computes the RBW in the FPGA below 3 kHz with the tracking generator off.",
-      "group": "",
+      "group": "bandwidth",
       "id": "dft_mode",
       "label": "DFT mode",
       "log_scale": false,
@@ -621,7 +657,7 @@
       "choices": [],
       "columns": [],
       "description": "The device multiplies the reported levels by its stored receiver table.",
-      "group": "",
+      "group": "amplitude",
       "id": "apply_receiver_correction",
       "label": "Receiver correction",
       "log_scale": false,
@@ -638,7 +674,7 @@
       "choices": [],
       "columns": [],
       "description": "The device adds its stored source table to the tracking generator's level.",
-      "group": "",
+      "group": "generator",
       "id": "apply_source_correction",
       "label": "Source correction",
       "log_scale": false,
@@ -672,17 +708,17 @@
       "choices": [
         {
           "id": "clear_write",
-          "label": "OVERWRITE",
+          "label": "Clear/write",
           "tag_value": "clear_write"
         },
         {
           "id": "max_hold",
-          "label": "MAXHOLD",
+          "label": "Max hold",
           "tag_value": "max_hold"
         },
         {
           "id": "min_hold",
-          "label": "MINHOLD",
+          "label": "Min hold",
           "tag_value": "min_hold"
         }
       ],
@@ -768,7 +804,7 @@
       "choices": [],
       "columns": [],
       "description": "The tracking generator's frequency offset from the sweep.",
-      "group": "",
+      "group": "generator",
       "id": "generator.offset",
       "label": "Offset",
       "log_scale": false,
@@ -802,7 +838,7 @@
       ],
       "columns": [],
       "description": "The port the output uses.",
-      "group": "",
+      "group": "generator",
       "id": "generator.port",
       "label": "Port",
       "log_scale": false,
@@ -836,7 +872,7 @@
       "choices": [],
       "columns": [],
       "description": "The frames a continuous run delivers before it stops; 0 is unlimited.",
-      "group": "",
+      "group": "sweep",
       "id": "acquisition.limit",
       "label": "Acquisition limit",
       "log_scale": false,

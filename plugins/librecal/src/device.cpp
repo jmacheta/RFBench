@@ -4,6 +4,8 @@
 
 #include "librecal_internal.hpp"
 
+#include "rfbench/device/helpers.hpp"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -217,11 +219,6 @@ Result<void> LibreCalDevice::refresh(Id const &id, Progress &progress) {
   return {};
 }
 
-Parameter const *LibreCalDevice::parameter(Id const &id) const {
-  auto const found = std::ranges::find(current_schema.parameters, id, &Parameter::id);
-  return found == current_schema.parameters.end() ? nullptr : &*found;
-}
-
 Value LibreCalDevice::value_of(Id const &id) const {
   if(auto const port = port_of(id); port.has_value()) {
     return Value{standards.at(*port - 1)};
@@ -302,7 +299,7 @@ Result<Values> LibreCalDevice::read(std::span<Id const> ids, Progress &progress)
   }
   Values values;
   for(Id const &id : wanted) {
-    auto const *const entry = parameter(id);
+    auto const *const entry = find_parameter(current_schema.parameters, id);
     if(entry == nullptr) {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "librecal: unknown parameter " + id, .id = id});
     }
@@ -331,17 +328,11 @@ Result<WriteReport> LibreCalDevice::write(Values const &changes, Progress &progr
   auto const before = standards;
   std::vector<std::size_t> sent; // the results of the ports a command was sent for
   for(auto const &[id, value] : changes) {
-    auto const *const entry = parameter(id);
-    auto const *const text = std::get_if<std::string>(&value);
     WriteResult result{.id = id, .outcome = Outcome::rejected, .value = {}, .message = ""};
-    if(entry == nullptr) {
-      result.message = "unknown parameter";
-    } else if(entry->access == Access::read) {
-      result.message = "read only";
-    } else if(text == nullptr || !std::ranges::contains(entry->choices, *text, &Choice::id)) {
-      result.message = "not one of the choices";
+    if(auto const reason = check_change(current_schema.parameters, id, value); reason.has_value()) {
+      result.message = *reason;
     } else if(auto const port = port_of(id); port.has_value()) {
-      auto const reply = ask(":PORT " + std::to_string(*port) + " " + argument_of(*text), progress);
+      auto const reply = ask(":PORT " + std::to_string(*port) + " " + argument_of(std::get<std::string>(value)), progress);
       if(!reply.has_value()) {
         return std::unexpected(reply.error());
       }
@@ -352,8 +343,9 @@ Result<WriteReport> LibreCalDevice::write(Values const &changes, Progress &progr
       }
       sent.push_back(report.results.size());
     } else { // coefficients.set, which the device does not hold
-      if(*text != coefficient_set) {
-        coefficient_set = *text;
+      auto const &wanted = std::get<std::string>(value);
+      if(wanted != coefficient_set) {
+        coefficient_set = wanted;
         for(auto const &[table_id, table] : tables) {
           report.changed.emplace_back(table_id, Value{});
         }
@@ -362,7 +354,7 @@ Result<WriteReport> LibreCalDevice::write(Values const &changes, Progress &progr
       result.outcome = Outcome::applied;
       report.changed.emplace_back(id, value);
     }
-    if(entry != nullptr) {
+    if(find_parameter(current_schema.parameters, id) != nullptr) {
       result.value = value_of(id);
     }
     report.results.push_back(std::move(result));
@@ -415,16 +407,7 @@ Result<void> LibreCalDevice::acquire(Sink &sink) {
       return std::unexpected(ok.error());
     }
     Value const now = value_of(entry.id);
-    bool const same = std::visit(
-        [&](auto const &old) {
-          if constexpr(std::equality_comparable<std::remove_cvref_t<decltype(old)>>) {
-            return old == std::get<std::remove_cvref_t<decltype(old)>>(now);
-          } else {
-            return false; // tables are skipped above
-          }
-        },
-        before);
-    if(!same) {
+    if(!same_value(before, now)) {
       changed.emplace_back(entry.id, now);
     }
   }

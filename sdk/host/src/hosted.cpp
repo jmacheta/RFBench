@@ -41,14 +41,9 @@ public:
 
 device::Error error_from_json(json const &object) {
   std::string const name = object.at("code").get<std::string>();
-  device::Error error{.code = device::Code::device_error, .message = object.at("message").get<std::string>(), .id = object.value("target", "")};
-  for(auto const code : {device::Code::invalid_argument, device::Code::unsupported, device::Code::busy, device::Code::timeout,
-                         device::Code::cancelled, device::Code::device_error, device::Code::disconnected, device::Code::io_error}) {
-    if(device::enum_name(code) == name) {
-      error.code = code;
-    }
-  }
-  return error;
+  return device::Error{.code = device::code_from_name(name).value_or(device::Code::device_error),
+                       .message = object.at("message").get<std::string>(),
+                       .id = object.value("target", "")};
 }
 
 template <class T> T value_or_throw(device::Result<T> result) {
