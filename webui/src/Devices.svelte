@@ -228,7 +228,7 @@
   <p>No device is open.</p>
 {:else}
   <table>
-    <caption>Open devices</caption>
+    <caption class="sr-only">Open devices</caption>
     <thead>
       <tr>
         <th>Device</th>

@@ -80,7 +80,7 @@
 {:else}
   <div class="scroll">
     <table>
-      <caption>Recordings</caption>
+      <caption class="sr-only">Recordings</caption>
       <thead>
         <tr>
           <th>Recording</th>

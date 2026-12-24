@@ -404,6 +404,7 @@ TEST_F(RecordServer, WhatTheSimSendsIsRecordedAndPlayedBackSampleForSampleWithIt
   // The recording may be over before the client got the last of its frames.
   ASSERT_TRUE(until([&] { return frames.end() - recorded_from() >= static_cast<std::ptrdiff_t>(blocks); }));
   auto const first = recorded_from();
+  std::size_t const first_gap = first->gap ? 1 : 0; // the next request may bring frames, and `first` ends with that
   std::vector<std::size_t> gaps;
   for(std::size_t index = 0; index < blocks; ++index) {
     auto const &frame = *(first + static_cast<std::ptrdiff_t>(index));
@@ -423,7 +424,7 @@ TEST_F(RecordServer, WhatTheSimSendsIsRecordedAndPlayedBackSampleForSampleWithIt
   EXPECT_EQ(listed[0]["samples"], wanted);
   EXPECT_NEAR(listed[0]["seconds"].get<double>(), wanted / 1e6, 1e-9);
   EXPECT_EQ(listed[0]["recording"], false);
-  EXPECT_EQ(listed[0]["gaps"].get<std::size_t>(), gaps.size() + (first->gap ? 1 : 0));
+  EXPECT_EQ(listed[0]["gaps"].get<std::size_t>(), gaps.size() + first_gap);
 
   // Played back, as a device of its own.
   static_cast<void>(ask(client, "device.close", {{"device", sim}}));

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { controllerName, deviceColor, displayName, keepColors } from "./name";
 
 describe("displayName", () => {
@@ -20,6 +20,10 @@ describe("displayName", () => {
     expect(displayName(undefined, "0009070602503135", "soapy:driver=lime")).toBe("503135");
   });
 
+  it("adds no suffix to a label that holds the serial", () => {
+    expect(displayName("LibreVNA 209D30805532", "209D30805532", "librevna:209D30805532")).toBe("LibreVNA 209D30805532");
+  });
+
   it("falls back to the address, then to the id, when a device has neither a label nor a serial", () => {
     expect(displayName(undefined, undefined, "sim:analyzer")).toBe("sim:analyzer");
     expect(displayName("", "   ", "d1")).toBe("d1");
@@ -39,6 +43,21 @@ describe("deviceColor", () => {
     const first = deviceColor("a");
     keepColors([]);
     expect(deviceColor("b")).toBe(first);
+  });
+  it("keeps a device's colour over a reload, whichever device is asked for first then", async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal("window", { localStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value) } });
+    try {
+      keepColors([]);
+      const first = deviceColor("a");
+      const second = deviceColor("b");
+      vi.resetModules();
+      const reloaded = await import("./name");
+      expect(reloaded.deviceColor("b")).toBe(second);
+      expect(reloaded.deviceColor("a")).toBe(first);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

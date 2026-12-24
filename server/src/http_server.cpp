@@ -71,7 +71,8 @@ int send_recording(struct mg_connection *conn, void * /*cbdata*/) {
   bool const known = file.ends_with(device::sigmf_data_extension) || file.ends_with(device::sigmf_meta_extension);
   std::error_code failed;
   if(known && device::is_safe_file_name(file)) {
-    auto const path = device::recording_path(device::user_data_directory("recordings"), file, "");
+    // Canonical, because civetweb refuses a path with a short (8.3) name in it on Windows.
+    auto const path = std::filesystem::canonical(device::recording_path(device::user_data_directory("recordings"), file, ""), failed);
     if(std::filesystem::is_regular_file(path, failed)) {
       std::u8string const utf8 = path.u8string(); // as civetweb takes a path on every system
       mg_send_mime_file2(conn, std::string{utf8.begin(), utf8.end()}.c_str(), "application/octet-stream", "Content-Disposition: attachment\r\n");

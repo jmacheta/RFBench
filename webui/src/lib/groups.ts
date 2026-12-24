@@ -82,8 +82,10 @@ export function chips(schema: SchemaJson): Chip[] {
     const chip = group_of(parameter.tag, parameter.group, parameter.id);
     result.get(chip === "traces" && !traced ? "sweep" : chip)?.parameterIds.push(parameter.id);
   }
-  // An action is a key inside its chip; its tag or its group places it like a parameter's.
-  for (const action of schema.actions ?? []) {
+  // An action is a key inside its chip; its tag or its group places it like a parameter's. The single sweep has no key
+  // of its own there: the card's Single button runs it.
+  const single = (schema.actions ?? []).find((action) => action.tag === "spectrum.single_sweep");
+  for (const action of (schema.actions ?? []).filter((candidate) => candidate !== single)) {
     result.get(group_of(action.tag, action.group, action.id))?.actionIds.push(action.id);
   }
   // A chip the schema leaves empty has no key: the row shows only the chips the device fills.
@@ -94,6 +96,8 @@ export interface Section {
   label: string;
   ids: string[];
   tables: boolean;
+  /** The section goes on under the heading of the one before it. */
+  continued?: boolean;
 }
 
 /**
@@ -123,6 +127,7 @@ export function chipSections(schema: SchemaJson, chip: string, ids: string[]): S
       return section.ids.length === 0 ? [] : [section];
     }
     const rest = section.ids.filter((id) => !table(id));
-    return [...(rest.length === 0 ? [] : [{ ...section, ids: rest }]), { label: section.label, ids: tables, tables: true }];
+    const picked: Section = { label: section.label, ids: tables, tables: true };
+    return rest.length === 0 ? [picked] : [{ ...section, ids: rest }, { ...picked, continued: true }];
   });
 }

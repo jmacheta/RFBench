@@ -5,38 +5,30 @@
 
 #include <algorithm>
 #include <array>
+#include <ranges>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "rfbench/device/helpers.hpp"
 
 namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
 
-namespace {
-
-// One parameter of the schema; the id, the label and the description are the user's view, the rest its kind.
-Parameter make_parameter(Id id, std::string label, std::string description, Type type, Access access, std::string unit, bool shapes,
+Parameter make_parameter(Id const &id, std::string const &label, std::string description, Type type, Access access, std::string unit, bool shapes,
                          std::string tag) {
-  Parameter parameter;
-  parameter.id = std::move(id);
-  parameter.label = std::move(label);
-  parameter.description = std::move(description);
-  parameter.type = type;
+  Parameter parameter = described(param(id, label, type, std::move(unit), std::move(tag), shapes), std::move(description));
   parameter.access = access;
-  parameter.unit = std::move(unit);
-  parameter.shapes_data = shapes;
-  parameter.tag = std::move(tag);
   return parameter;
 }
 
-void add_named_choices(Parameter &parameter, auto const &table) {
+void add_choices(Parameter &parameter, std::span<Named const> table) {
   for(Named const &named : table) {
     parameter.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.tag_value});
   }
 }
-
-} // namespace
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): a flat id-to-value table, the branches are the schema's parameters; splitting it would only scatter the table
 Value RsaDevice::value_of(Id const &id) const {
@@ -314,35 +306,38 @@ void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
   auto source = make_parameter("clock.source", "Clock source",
                                "the frequency reference the analyzer locks to; a source the device cannot lock to reads back as it was.",
                                Type::choice, Access::read_write, "", false, "");
-  add_named_choices(source, clock_sources);
+  add_choices(source, clock_sources);
   list.push_back(std::move(source));
   list.push_back(make_parameter("clock.reference_rate", "Reference rate",
                                 "the frequency of the external reference; no value while the source is not external.", Type::real, Access::read, "Hz",
                                 false, ""));
+  list.back().applies_when = AppliesWhen{.id = "clock.source", .values = {"external"}};
   auto reference_time = make_parameter("status.reference_time_source", "Reference time source", "where the analyzer's reference time comes from.",
                                        Type::choice, Access::read, "", false, "");
-  add_named_choices(reference_time, reference_time_sources);
+  add_choices(reference_time, reference_time_sources);
   list.push_back(std::move(reference_time));
   if(gnss_installed) {
+    auto const first_gnss = list.size();
     list.push_back(make_parameter("gnss.antenna_power", "GNSS antenna power", "the bias voltage at the GNSS antenna input.", Type::boolean,
                                   Access::read_write, "", false, ""));
     list.push_back(make_parameter("gps.receiver", "GPS receiver", "the GNSS receiver is on; the position and the corrections need it.", Type::boolean,
                                   Access::read_write, "", false, ""));
     auto system = make_parameter("gnss.system", "GNSS system", "the satellite systems the receiver uses; no value while the receiver is off.",
                                  Type::choice, Access::read_write, "", false, "");
-    add_named_choices(system, satellite_systems);
+    add_choices(system, satellite_systems);
+    system.applies_when = AppliesWhen{.id = "gps.receiver", .values = {"true"}};
     list.push_back(std::move(system));
     auto correction = make_parameter("gnss.freq_correction", "GNSS frequency correction", "how the GNSS receiver corrects the reference frequency.",
                                      Type::choice, Access::read_write, "", false, "");
-    add_named_choices(correction, correction_modes);
+    add_choices(correction, correction_modes);
     list.push_back(std::move(correction));
     auto state = make_parameter("status.gnss_freq_correction", "GNSS correction state", "what the frequency correction is doing.", Type::choice,
                                 Access::read, "", false, "");
-    add_named_choices(state, correction_states);
+    add_choices(state, correction_states);
     list.push_back(std::move(state));
     auto quality = make_parameter("status.gnss_freq_quality", "GNSS correction quality", "the quality of the frequency correction.", Type::choice,
                                   Access::read, "", false, "");
-    add_named_choices(quality, correction_qualities);
+    add_choices(quality, correction_qualities);
     list.push_back(std::move(quality));
     list.push_back(make_parameter("gnss.time_align", "GNSS time alignment", "aligns the reference time to the GNSS time.", Type::boolean,
                                   Access::read_write, "", false, ""));
@@ -360,10 +355,15 @@ void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
                                   Access::read, "m", false, "device.position"));
     auto fix = make_parameter("position.fix", "Fix", "the fix state: `none` while no GGA sentence reports a fix, else the NMEA fix quality.",
                               Type::choice, Access::read, "", false, "device.position");
-    add_named_choices(fix, position_fixes);
+    add_choices(fix, position_fixes);
     list.push_back(std::move(fix));
     list.push_back(make_parameter("position.satellites", "Satellites", "the satellites in use; no value while there is no fix.", Type::integer,
                                   Access::read, "", false, "device.position"));
+    for(Parameter &parameter : list | std::views::drop(first_gnss)) {
+      if(parameter.tag.empty()) {
+        parameter.group = "position";
+      }
+    }
   }
   if(power_installed) {
     list.push_back(
@@ -415,6 +415,7 @@ Schema RsaDevice::build_iq_schema(Schema schema) const {
                                   Access::read_write, "Hz", true, "");
   bandwidth.ranges = {Range{.min = read_back.stream_min_bandwidth_hz, .max = read_back.stream_max_bandwidth_hz, .step = 0}};
   bandwidth.log_scale = true;
+  bandwidth.group = "bandwidth";
   stream_parameters.push_back(std::move(bandwidth));
   schema.parameters.insert(schema.parameters.begin() + 1, std::make_move_iterator(stream_parameters.begin()),
                            std::make_move_iterator(stream_parameters.end()));
@@ -477,21 +478,20 @@ Schema RsaDevice::build_schema() const {
   rbw.log_scale = true;
   list.push_back(std::move(rbw));
   auto window = make("window", "Window", "the FFT window; the RBW is that of this window.", Type::choice, Access::read_write, "", true, "");
-  for(Named const &named : windows) {
-    window.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = ""});
-  }
+  add_choices(window, windows);
+  window.group = "bandwidth";
   list.push_back(std::move(window));
   auto vbw = make("vbw", "VBW", "the video bandwidth; it applies while vbw.enabled is on (the library has no automatic VBW).", Type::real,
                   Access::read_write, "Hz", true, "spectrum.vbw");
   vbw.ranges = {Range{.min = limits.minVBW, .max = limits.maxVBW, .step = 0}};
   vbw.log_scale = true;
+  vbw.applies_when = AppliesWhen{.id = "vbw.enabled", .values = {"true"}};
   list.push_back(std::move(vbw));
   list.push_back(make("vbw.enabled", "VBW enabled", "applies the video bandwidth to the trace.", Type::boolean, Access::read_write, "", true, ""));
+  list.back().group = "bandwidth";
   auto unit = make("unit.power", "Unit", "the unit of the level axis; the reference level and the frames follow it.", Type::choice,
                    Access::read_write, "", true, "spectrum.level_unit");
-  for(Named const &named : units) {
-    unit.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.tag_value});
-  }
+  add_choices(unit, units);
   list.push_back(std::move(unit));
   auto const level_unit = read_back.settings.verticalUnit;
   auto reference = make("ref_level", "Reference level", "the top of the input range; alone it barely moves the noise floor.", Type::real,
@@ -505,6 +505,7 @@ Schema RsaDevice::build_schema() const {
   list.push_back(make("attenuation.auto", "Attenuation auto", "the library picks the input attenuator from the reference level.", Type::boolean,
                       Access::read_write, "", true, ""));
   list.back().auto_of = "attenuation";
+  list.back().group = "amplitude";
   auto attenuation = make("attenuation", "Attenuation", "the input attenuator in whole dB; it changes the noise floor by 1 to 2 dB.", Type::real,
                           Access::read_write, "dB", true, "spectrum.attenuation");
   attenuation.ranges = {Range{.min = 0, .max = max_attenuation_db, .step = 1}};
@@ -516,9 +517,7 @@ Schema RsaDevice::build_schema() const {
                       Type::boolean, Access::read_write, "", true, "spectrum.preamp"));
   auto detector = make("detector", "Detector", "what trace 1 holds per point; RMS is the library's AverageVRMS (the RMS of the voltage).",
                        Type::choice, Access::read_write, "", true, "spectrum.detector");
-  for(Named const &named : detectors) {
-    detector.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.id});
-  }
+  add_choices(detector, detectors);
   list.push_back(std::move(detector));
   for(int const trace : {2, 3}) {
     std::string const prefix = "trace[" + std::to_string(trace) + "].";
@@ -527,9 +526,7 @@ Schema RsaDevice::build_schema() const {
     auto trace_detector =
         make(prefix + "detector", "Trace " + std::to_string(trace) + " detector", "what trace " + std::to_string(trace) + " holds per point.",
              Type::choice, Access::read_write, "", true, "spectrum.detector");
-    for(Named const &named : detectors) {
-      trace_detector.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.id});
-    }
+    add_choices(trace_detector, detectors);
     list.push_back(std::move(trace_detector));
   }
   // The trigger parameters and their shared ids; unverified on the bench.
@@ -540,11 +537,6 @@ Schema RsaDevice::build_schema() const {
            Type::choice, Access::read_write, "", true, "spectrum.trigger");
   auto trigger_slope = make("trigger.slope", "Trigger slope", "the edge the external trigger trips on.", Type::choice, Access::read_write, "", true,
                             "spectrum.trigger");
-  auto add_choices = [](Parameter &parameter, auto const &table) {
-    for(Named const &named : table) {
-      parameter.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.tag_value});
-    }
-  };
   add_choices(trigger_mode, trigger_modes);
   add_choices(trigger_source, trigger_sources);
   add_choices(trigger_slope, trigger_transitions);
@@ -587,6 +579,14 @@ Schema RsaDevice::build_schema() const {
   list.push_back(make("status.alignment_needed", "Alignment needed", "the library asks for an alignment (always true after the preset).",
                       Type::boolean, Access::read, "", false, ""));
   add_reference_parameters(list);
+  // The groups the untagged parameters name, so the web UI places them in their chips; the rest is setup.
+  for(Parameter &parameter : list) {
+    if(parameter.tag.empty() && parameter.group.empty()) {
+      parameter.group = "setup";
+    }
+  }
+  schema.groups = {Group{.id = "bandwidth", .label = "Bandwidth", .parent = ""}, Group{.id = "amplitude", .label = "Amplitude", .parent = ""},
+                   Group{.id = "position", .label = "Position", .parent = ""}, Group{.id = "setup", .label = "Setup", .parent = ""}};
 
   Action single;
   single.id = "single_sweep";

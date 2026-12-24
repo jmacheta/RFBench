@@ -112,6 +112,9 @@ function doneText(event: DoneEvent, declared?: SchemaParameter[]): string {
   return event.restore_problem === undefined ? outcome : `${outcome}; the devices were not put back: ${event.restore_problem}`;
 }
 
+/** How long a write waits before the card says it is pending: shorter ones would only make the card jump. */
+const pending_after_ms = 300;
+
 /** One open device as the screen sees it. */
 export class DeviceSession {
   readonly client: ProtocolClient;
@@ -145,6 +148,8 @@ export class DeviceSession {
   unresponsive = $state<string | null>(null);
   // The Run/Stop write under way: it can wait for the running sweep to end.
   runPending = $state<boolean | null>(null);
+  // The labels of the field writes that have waited long enough to be told on the card.
+  writing = $state<string[]>([]);
   // The last lines the device logged (`device.log`), oldest first.
   log = $state<{ level: string; message: string }[]>([]);
   // The IQ recording, running or the last one this window heard of.
@@ -184,7 +189,7 @@ export class DeviceSession {
     const clock = new Date(end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
     return `busy until ${clock} (${left} s)`;
   });
-  readonly stripVisible = $derived(this.busy !== null || Object.keys(this.running).length > 0 || this.operationStatus !== null);
+  readonly stripVisible = $derived(this.busy !== null || Object.keys(this.running).length > 0 || this.writing.length > 0 || this.operationStatus !== null);
   readonly valueIds = $derived(Object.keys(this.values).sort());
 
   // The device closed (`device.closed`): there is nothing left to unwatch.
@@ -240,6 +245,29 @@ export class DeviceSession {
   /** Records the settings sequence of a write so the plots can grey older frames. */
   noteWrite = (sequence: number): void => {
     this.lastWriteSequence = sequence;
+  };
+
+  /**
+   * Follows one write of a field: the card names it as pending once it has waited `pending_after_ms`, whether or not
+   * its chip is still open. Ending it takes the name away.
+   *
+   * @param label the field's label
+   *
+   * @return ends the write
+   */
+  trackWrite = (label: string): (() => void) => {
+    let shown = false;
+    const timer = setTimeout(() => {
+      shown = true;
+      this.writing = [...this.writing, label];
+    }, pending_after_ms);
+    return () => {
+      clearTimeout(timer);
+      if (shown) {
+        const at = this.writing.indexOf(label);
+        this.writing = this.writing.filter((_label, index) => index !== at);
+      }
+    };
   };
 
   /** Opens or closes a key of the card; the others stay as they are. */

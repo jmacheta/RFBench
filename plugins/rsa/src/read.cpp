@@ -3,42 +3,161 @@
 
 #include "rsa_internal.hpp"
 
-#include <algorithm>
+#include <array>
 #include <cmath>
 #include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "rfbench/device/helpers.hpp"
+
 namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
 
+// One Get of the read-back list that stores what it reads: the group that asks for it and the id an error names.
+struct Get {
+  GroupFlags group;
+  char const *function;
+  char const *id;
+  int (*call)(Api const &api, ReadBack &back);
+};
+
+namespace {
+
+// The settings up to the trace types, in the order of the read-back list.
+constexpr std::array<Get, 6> setting_gets = {{
+    {.group = center_group,
+     .function = "CONFIG_GetCenterFreq",
+     .id = "sweep.center",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.CONFIG_GetCenterFreq(&back.center_hz)); }},
+    {.group = settings_group,
+     .function = "SPECTRUM_GetSettings",
+     .id = "",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.SPECTRUM_GetSettings(&back.settings)); }},
+    {.group = reference_group,
+     .function = "CONFIG_GetReferenceLevel",
+     .id = "ref_level",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.CONFIG_GetReferenceLevel(&back.reference_dbm)); }},
+    {.group = attenuation_auto_group,
+     .function = "CONFIG_GetAutoAttenuationEnable",
+     .id = "attenuation.auto",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.CONFIG_GetAutoAttenuationEnable(&back.auto_attenuation)); }},
+    {.group = attenuation_group,
+     .function = "CONFIG_GetRFAttenuator",
+     .id = "attenuation",
+     .call =
+         [](Api const &api, ReadBack &back) {
+           double negative = 0;
+           int const status = api.CONFIG_GetRFAttenuator(&negative);
+           if(status == v::noError) {
+             back.attenuation_db = std::round(-negative);
+           }
+           return status;
+         }},
+    {.group = preamp_group,
+     .function = "CONFIG_GetRFPreampEnable",
+     .id = "preamp",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.CONFIG_GetRFPreampEnable(&back.preamp)); }},
+}};
+
+// The trigger Gets, between the settings and the generator Gets.
+constexpr std::array<Get, 5> trigger_gets = {{
+    {.group = trigger_group,
+     .function = "TRIG_GetTriggerMode",
+     .id = "trigger.mode",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.TRIG_GetTriggerMode(&back.trigger_mode)); }},
+    {.group = trigger_group,
+     .function = "TRIG_GetTriggerSource",
+     .id = "trigger.source",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.TRIG_GetTriggerSource(&back.trigger_source)); }},
+    {.group = trigger_group,
+     .function = "TRIG_GetTriggerTransition",
+     .id = "trigger.slope",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.TRIG_GetTriggerTransition(&back.trigger_transition)); }},
+    {.group = trigger_group,
+     .function = "TRIG_GetIFPowerTriggerLevel",
+     .id = "trigger.level",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.TRIG_GetIFPowerTriggerLevel(&back.trigger_level_dbm)); }},
+    {.group = trigger_group,
+     .function = "TRIG_GetTriggerPositionPercent",
+     .id = "trigger.position",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.TRIG_GetTriggerPositionPercent(&back.trigger_position_percent)); }},
+}};
+
+// The status readings.
+constexpr std::array<Get, 3> status_gets = {{
+    {.group = over_temperature_group,
+     .function = "DEVICE_GetOverTemperatureStatus",
+     .id = "status.over_temperature",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.DEVICE_GetOverTemperatureStatus(&back.over_temperature)); }},
+    {.group = warmup_group,
+     .function = "ALIGN_GetWarmupStatus",
+     .id = "status.warmed_up",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.ALIGN_GetWarmupStatus(&back.warmed_up)); }},
+    {.group = alignment_group,
+     .function = "ALIGN_GetAlignmentNeeded",
+     .id = "status.alignment_needed",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.ALIGN_GetAlignmentNeeded(&back.alignment_needed)); }},
+}};
+
+// The GNSS frequency correction (mode, state, quality) and the time alignment (enable, state).
+constexpr std::array<Get, 4> correction_gets = {{
+    {.group = correction_group,
+     .function = "CONFIG_GetModeGnssFreqRefCorrection",
+     .id = "gnss.freq_correction",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.CONFIG_GetModeGnssFreqRefCorrection(&back.correction_mode)); }},
+    {.group = correction_group,
+     .function = "CONFIG_GetStatusGnssFreqRefCorrection",
+     .id = "status.gnss_freq_correction",
+     .call =
+         [](Api const &api, ReadBack &back) {
+           return static_cast<int>(api.CONFIG_GetStatusGnssFreqRefCorrection(&back.correction_state, &back.correction_quality));
+         }},
+    {.group = correction_group,
+     .function = "CONFIG_GetEnableGnssTimeRefAlign",
+     .id = "gnss.time_align",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.CONFIG_GetEnableGnssTimeRefAlign(&back.time_align)); }},
+    {.group = correction_group,
+     .function = "CONFIG_GetStatusGnssTimeRefAlign",
+     .id = "status.gnss_time_aligned",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.CONFIG_GetStatusGnssTimeRefAlign(&back.time_aligned)); }},
+}};
+
+// The reference time source.
+constexpr std::array<Get, 1> reference_time_gets = {{
+    {.group = reference_time_group,
+     .function = "REFTIME_GetReferenceTimeSource",
+     .id = "status.reference_time_source",
+     .call = [](Api const &api, ReadBack &back) { return static_cast<int>(api.REFTIME_GetReferenceTimeSource(&back.reference_time)); }},
+}};
+
+} // namespace
+
 // Calls the Gets of the groups in the order of the read-back list: the settings first, then the trigger, then the
 // generator, then the status readings.
 Result<void> RsaDevice::refresh(GroupFlags groups) {
-  if(auto const settings = refresh_settings(groups); !settings.has_value()) {
-    return std::unexpected{settings.error()};
+  for(auto const step : {&RsaDevice::refresh_settings, &RsaDevice::refresh_stream, &RsaDevice::refresh_trigger, &RsaDevice::refresh_outputs,
+                         &RsaDevice::refresh_status, &RsaDevice::refresh_reference, &RsaDevice::refresh_gnss, &RsaDevice::refresh_platform}) {
+    if(auto const done = (this->*step)(groups); !done.has_value()) {
+      return std::unexpected{done.error()};
+    }
   }
-  if(auto const stream = refresh_stream(groups); !stream.has_value()) {
-    return std::unexpected{stream.error()};
+  return {};
+}
+
+// The Gets of a table whose group is asked for, in its order, up to the first that fails.
+Result<void> RsaDevice::run_gets(std::span<Get const> gets, GroupFlags groups) {
+  for(Get const &get : gets) {
+    if((groups & get.group) == 0) {
+      continue;
+    }
+    if(auto const checked = check(get.function, get.call(api, read_back), get.id); !checked.has_value()) {
+      return std::unexpected{checked.error()};
+    }
   }
-  if(auto const trigger = refresh_trigger(groups); !trigger.has_value()) {
-    return std::unexpected{trigger.error()};
-  }
-  if(auto const outputs = refresh_outputs(groups); !outputs.has_value()) {
-    return std::unexpected{outputs.error()};
-  }
-  if(auto const status = refresh_status(groups); !status.has_value()) {
-    return std::unexpected{status.error()};
-  }
-  if(auto const reference = refresh_reference(groups); !reference.has_value()) {
-    return std::unexpected{reference.error()};
-  }
-  if(auto const gnss = refresh_gnss(groups); !gnss.has_value()) {
-    return std::unexpected{gnss.error()};
-  }
-  return refresh_platform(groups);
+  return {};
 }
 
 // The IQ stream's bandwidth and rate; read only in the mode that has them.
@@ -50,40 +169,8 @@ Result<void> RsaDevice::refresh_stream(GroupFlags groups) {
 }
 
 Result<void> RsaDevice::refresh_settings(GroupFlags groups) {
-  if((groups & center_group) != 0) {
-    if(auto const checked = check("CONFIG_GetCenterFreq", api.CONFIG_GetCenterFreq(&read_back.center_hz), "sweep.center"); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-  }
-  if((groups & settings_group) != 0) {
-    if(auto const checked = check("SPECTRUM_GetSettings", api.SPECTRUM_GetSettings(&read_back.settings)); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-  }
-  if((groups & reference_group) != 0) {
-    if(auto const checked = check("CONFIG_GetReferenceLevel", api.CONFIG_GetReferenceLevel(&read_back.reference_dbm), "ref_level");
-       !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-  }
-  if((groups & attenuation_auto_group) != 0) {
-    if(auto const checked =
-           check("CONFIG_GetAutoAttenuationEnable", api.CONFIG_GetAutoAttenuationEnable(&read_back.auto_attenuation), "attenuation.auto");
-       !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-  }
-  if((groups & attenuation_group) != 0) {
-    double negative = 0;
-    if(auto const checked = check("CONFIG_GetRFAttenuator", api.CONFIG_GetRFAttenuator(&negative), "attenuation"); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    read_back.attenuation_db = std::round(-negative);
-  }
-  if((groups & preamp_group) != 0) {
-    if(auto const checked = check("CONFIG_GetRFPreampEnable", api.CONFIG_GetRFPreampEnable(&read_back.preamp), "preamp"); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
+  if(auto const read = run_gets(setting_gets, groups); !read.has_value()) {
+    return std::unexpected{read.error()};
   }
   if((groups & detector_group) != 0) {
     for(auto const trace : iota(0, 3)) {
@@ -103,33 +190,7 @@ Result<void> RsaDevice::refresh_settings(GroupFlags groups) {
   return {};
 }
 
-// The trigger Gets, between the settings and the generator Gets of the read-back list.
-Result<void> RsaDevice::refresh_trigger(GroupFlags groups) {
-  if((groups & trigger_group) == 0) {
-    return {};
-  }
-  if(auto const checked = check("TRIG_GetTriggerMode", api.TRIG_GetTriggerMode(&read_back.trigger_mode), "trigger.mode"); !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  if(auto const checked = check("TRIG_GetTriggerSource", api.TRIG_GetTriggerSource(&read_back.trigger_source), "trigger.source");
-     !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  if(auto const checked = check("TRIG_GetTriggerTransition", api.TRIG_GetTriggerTransition(&read_back.trigger_transition), "trigger.slope");
-     !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  if(auto const checked = check("TRIG_GetIFPowerTriggerLevel", api.TRIG_GetIFPowerTriggerLevel(&read_back.trigger_level_dbm), "trigger.level");
-     !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  if(auto const checked =
-         check("TRIG_GetTriggerPositionPercent", api.TRIG_GetTriggerPositionPercent(&read_back.trigger_position_percent), "trigger.position");
-     !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  return {};
-}
+Result<void> RsaDevice::refresh_trigger(GroupFlags groups) { return run_gets(trigger_gets, groups); }
 
 Result<void> RsaDevice::refresh_outputs(GroupFlags groups) {
   if((groups & generator_group) != 0 && generator_installed) {
@@ -148,24 +209,8 @@ Result<void> RsaDevice::refresh_outputs(GroupFlags groups) {
 }
 
 Result<void> RsaDevice::refresh_status(GroupFlags groups) {
-  if((groups & over_temperature_group) != 0) {
-    if(auto const checked =
-           check("DEVICE_GetOverTemperatureStatus", api.DEVICE_GetOverTemperatureStatus(&read_back.over_temperature), "status.over_temperature");
-       !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-  }
-  if((groups & warmup_group) != 0) {
-    if(auto const checked = check("ALIGN_GetWarmupStatus", api.ALIGN_GetWarmupStatus(&read_back.warmed_up), "status.warmed_up");
-       !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-  }
-  if((groups & alignment_group) != 0) {
-    if(auto const checked = check("ALIGN_GetAlignmentNeeded", api.ALIGN_GetAlignmentNeeded(&read_back.alignment_needed), "status.alignment_needed");
-       !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
+  if(auto const read = run_gets(status_gets, groups); !read.has_value()) {
+    return std::unexpected{read.error()};
   }
   if((groups & gnss_group) != 0 && gnss_installed) {
     // An unavailable status of the GNSS Get reads as "not on".
@@ -223,10 +268,7 @@ Result<void> RsaDevice::refresh_gnss(GroupFlags groups) {
       return std::unexpected{read.error()};
     }
   }
-  if((groups & correction_group) != 0) {
-    return refresh_corrections();
-  }
-  return {};
+  return run_gets(correction_gets, groups);
 }
 
 // The receiver switch and, while it is on, the satellite system; a receiver that is off has no system and no position.
@@ -255,26 +297,6 @@ Result<void> RsaDevice::refresh_receiver() {
     read_back.gnss_system = system;
   }
   return {};
-}
-
-// The GNSS frequency correction (mode, state, quality) and the time alignment (enable, state).
-Result<void> RsaDevice::refresh_corrections() {
-  if(auto const checked =
-         check("CONFIG_GetModeGnssFreqRefCorrection", api.CONFIG_GetModeGnssFreqRefCorrection(&read_back.correction_mode), "gnss.freq_correction");
-     !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  if(auto const checked =
-         check("CONFIG_GetStatusGnssFreqRefCorrection",
-               api.CONFIG_GetStatusGnssFreqRefCorrection(&read_back.correction_state, &read_back.correction_quality), "status.gnss_freq_correction");
-     !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  if(auto const checked = check("CONFIG_GetEnableGnssTimeRefAlign", api.CONFIG_GetEnableGnssTimeRefAlign(&read_back.time_align), "gnss.time_align");
-     !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  return check("CONFIG_GetStatusGnssTimeRefAlign", api.CONFIG_GetStatusGnssTimeRefAlign(&read_back.time_aligned), "status.gnss_time_aligned");
 }
 
 // Reads the receiver's message buffer (the bytes since the last call) and takes the position from the last complete GGA
@@ -317,12 +339,8 @@ Result<void> RsaDevice::read_nav_messages() {
 
 // The reference time source and the power status; the power Get is made only on a unit that answered it at open.
 Result<void> RsaDevice::refresh_platform(GroupFlags groups) {
-  if((groups & reference_time_group) != 0) {
-    if(auto const checked =
-           check("REFTIME_GetReferenceTimeSource", api.REFTIME_GetReferenceTimeSource(&read_back.reference_time), "status.reference_time_source");
-       !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
+  if(auto const read = run_gets(reference_time_gets, groups); !read.has_value()) {
+    return std::unexpected{read.error()};
   }
   if((groups & power_group) != 0 && power_installed) {
     return read_power();
@@ -344,8 +362,7 @@ Result<Values> RsaDevice::read(std::span<Id const> ids, Progress &progress) {
   }
   GroupFlags groups = 0;
   for(Id const &id : wanted) {
-    bool const known = std::ranges::any_of(built_schema.parameters, [&](Parameter const &parameter) { return parameter.id == id; });
-    if(!known) {
+    if(find_parameter(built_schema.parameters, id) == nullptr) {
       return std::unexpected{Error{.code = Code::invalid_argument, .message = "rsa: not a readable parameter", .id = id}};
     }
     groups |= groups_of(id);

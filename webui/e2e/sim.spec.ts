@@ -48,6 +48,9 @@ test("Close on the list releases the device", async ({ page }) => {
   await showRail(page);
   await page.getByRole("button", { name: "All devices" }).click();
   const open = page.getByRole("table").filter({ hasText: "Open devices" });
+  // The heading says it; the caption only names the table.
+  await expect(page.getByRole("table", { name: "Open devices" })).toBeVisible();
+  expect((await open.locator("caption").boundingBox())!.width).toBeLessThanOrEqual(1);
   const openRow = open.getByRole("row").filter({ hasText: "Simulated analyzer" });
   await expect(openRow).toBeVisible();
   // The row's tooltip is the id the server gave the device.

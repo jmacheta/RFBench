@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "rfbench/device/helpers.hpp"
+
 namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
@@ -367,7 +369,7 @@ void RsaDevice::report_acquisition_flags(Sink &sink) {
   Values changed;
   for(auto const [index, id] : enumerate(acquisition_flag_ids)) {
     now.emplace_back(id, value_of(id));
-    if(!values_equal(acquisition_flags_reported[static_cast<std::size_t>(index)].second, now.back().second)) {
+    if(!same_value(acquisition_flags_reported[static_cast<std::size_t>(index)].second, now.back().second)) {
       changed.push_back(now.back());
     }
   }
@@ -427,7 +429,7 @@ Result<void> RsaDevice::poll_status(Sink &sink) {
   last_poll = clock.now();
   Values changed;
   for(auto const &[id, old_value] : before) {
-    if(Value now = value_of(id); !values_equal(old_value, now)) {
+    if(Value now = value_of(id); !same_value(old_value, now)) {
       changed.emplace_back(id, std::move(now));
     }
   }

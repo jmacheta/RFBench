@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include "rfbench/device/helpers.hpp"
+
 namespace rfbench::plugins::rsa {
 
 using namespace rfbench::device;
@@ -30,24 +32,6 @@ constexpr std::size_t stream_spectrogram = 2;
 // The choice of `allowed` (ascending, not empty) nearest to the value.
 double nearest(auto const &allowed, double value) {
   return *std::ranges::min_element(allowed, {}, [value](double choice) { return std::abs(choice - value); });
-}
-
-Parameter parameter(Id id, std::string label, std::string description, Type type, std::string unit, std::string tag) {
-  Parameter out;
-  out.id = std::move(id);
-  out.label = std::move(label);
-  out.description = std::move(description);
-  out.type = type;
-  out.unit = std::move(unit);
-  out.shapes_data = true;
-  out.tag = std::move(tag);
-  return out;
-}
-
-void add_types(Parameter &out, auto const &table) {
-  for(Named const &named : table) {
-    out.choices.push_back(Choice{.id = named.id, .label = named.label, .tag_value = named.tag_value});
-  }
 }
 
 // Takes one number of the DPX configuration into the settings, coerced into its range.
@@ -91,21 +75,20 @@ Frame dpx_frame(char const *stream, std::uint64_t sequence, Values const &proven
   return frame;
 }
 
+Parameter dpx_parameter(Id const &id, std::string const &label, std::string description, Type type, std::string unit, std::string tag) {
+  return make_parameter(id, label, std::move(description), type, Access::read_write, std::move(unit), true, std::move(tag));
+}
+
 } // namespace
 
 // The DPX mode's schema: the sweep's parameters give way to the DPX's own center, span, RBW, bitmap, levels, persistence,
 // traces and spectrogram; the receiver, generator, reference and status parameters stay. There is no trigger: the DPX
 // runs free.
 Schema RsaDevice::build_dpx_schema(Schema schema) const {
-  Parameter span;
-  Parameter rbw;
-  for(Parameter const &existing : schema.parameters) {
-    if(existing.id == "sweep.span") {
-      span = existing;
-    } else if(existing.id == "rbw") {
-      rbw = existing;
-    }
-  }
+  Parameter const *const sweep_span = find_parameter(schema.parameters, "sweep.span");
+  Parameter const *const sweep_rbw = find_parameter(schema.parameters, "rbw");
+  Parameter span = sweep_span != nullptr ? *sweep_span : Parameter{};
+  Parameter rbw = sweep_rbw != nullptr ? *sweep_rbw : Parameter{};
   std::erase_if(schema.parameters, [](Parameter const &existing) {
     Id const &id = existing.id;
     return (id.starts_with("sweep.") && id != "sweep.center") || id.starts_with("trace[") || id.starts_with("trigger.") || id == "sweep_time" ||
@@ -119,40 +102,51 @@ Schema RsaDevice::build_dpx_schema(Schema schema) const {
   rbw.description = "the resolution bandwidth of the DPX; its range follows the span.";
   rbw.ranges = {Range{.min = dpx_min_rbw_hz, .max = dpx_max_rbw_hz, .step = 0}};
   own.push_back(std::move(rbw));
-  auto width = parameter("sweep.points", "Points", "the columns of the persistence bitmap; the traces hold points per column each.", Type::integer,
-                         "", "spectrum.points");
+  auto width = dpx_parameter("sweep.points", "Points", "the columns of the persistence bitmap; the traces hold points per column each.",
+                             Type::integer, "", "spectrum.points");
   width.allowed.assign(dpx_widths.begin(), dpx_widths.end());
   own.push_back(std::move(width));
-  auto per_pixel = parameter("dpx.points_per_pixel", "Points per column", "trace points per bitmap column.", Type::integer, "", "");
+  auto per_pixel = dpx_parameter("dpx.points_per_pixel", "Points per column", "trace points per bitmap column.", Type::integer, "", "");
   per_pixel.allowed.assign(dpx_points_per_pixel.begin(), dpx_points_per_pixel.end());
+  per_pixel.group = "sweep";
   own.push_back(std::move(per_pixel));
   for(auto const &[id, label, description] : {std::tuple{"dpx.level_top", "Top level", "the level of the bitmap's first row."},
                                               std::tuple{"dpx.level_bottom", "Bottom level", "the level of the bitmap's last row."}}) {
-    auto level = parameter(id, label, description, Type::real, "dBm", "");
+    auto level = dpx_parameter(id, label, description, Type::real, "dBm", "");
     level.ranges = {Range{.min = dpx_min_level_dbm, .max = dpx_max_level_dbm, .step = 0}};
+    level.group = "amplitude";
     own.push_back(std::move(level));
   }
-  auto persistence = parameter("dpx.persistence", "Persistence", "how long a hit stays in the bitmap.", Type::real, "s", "");
+  auto persistence = dpx_parameter("dpx.persistence", "Persistence", "how long a hit stays in the bitmap.", Type::real, "s", "");
   persistence.ranges = {Range{.min = dpx_min_persistence_s, .max = dpx_max_persistence_s, .step = 0}};
   persistence.log_scale = true;
+  persistence.applies_when = AppliesWhen{.id = "dpx.persistence.infinite", .values = {"false"}};
+  persistence.group = "sweep";
   own.push_back(std::move(persistence));
-  own.push_back(parameter("dpx.persistence.infinite", "Infinite persistence", "hits never fade.", Type::boolean, "", ""));
+  own.push_back(dpx_parameter("dpx.persistence.infinite", "Infinite persistence", "hits never fade.", Type::boolean, "", ""));
+  own.back().group = "sweep";
   for(int const trace : {1, 2, 3}) {
     std::string const number = std::to_string(trace);
-    auto mode_of_trace = parameter("trace[" + number + "].mode", trace == 1 ? "Trace mode" : "Trace " + number + " mode",
-                                   "what trace " + number + " holds over the frames.", Type::choice, "", "spectrum.trace_mode");
-    add_types(mode_of_trace, dpx_trace_types);
+    auto mode_of_trace = dpx_parameter("trace[" + number + "].mode", trace == 1 ? "Trace mode" : "Trace " + number + " mode",
+                                       "what trace " + number + " holds over the frames.", Type::choice, "", "spectrum.trace_mode");
+    add_choices(mode_of_trace, dpx_trace_types);
     own.push_back(std::move(mode_of_trace));
   }
-  own.push_back(parameter("dpx.spectrogram", "Spectrogram", "adds the spectrogram stream.", Type::boolean, "", ""));
-  auto line_time = parameter("dpx.spectrogram.line_time", "Time per line", "the time one line of the spectrogram covers.", Type::real, "s", "");
+  own.push_back(dpx_parameter("dpx.spectrogram", "Spectrogram", "adds the spectrogram stream.", Type::boolean, "", ""));
+  own.back().group = "sweep";
+  auto line_time = dpx_parameter("dpx.spectrogram.line_time", "Time per line", "the time one line of the spectrogram covers.", Type::real, "s", "");
   line_time.ranges = {Range{.min = dpx_min_line_time_s, .max = dpx_max_line_time_s, .step = 0}};
   line_time.log_scale = true;
+  line_time.applies_when = AppliesWhen{.id = "dpx.spectrogram", .values = {"true"}};
+  line_time.group = "sweep";
   own.push_back(std::move(line_time));
-  auto line_type = parameter("dpx.spectrogram.detector", "Line detector", "how a spectrogram line combines its spectra.", Type::choice, "", "");
-  add_types(line_type, sogram_trace_types);
+  auto line_type = dpx_parameter("dpx.spectrogram.detector", "Line detector", "how a spectrogram line combines its spectra.", Type::choice, "", "");
+  add_choices(line_type, sogram_trace_types);
+  line_type.applies_when = AppliesWhen{.id = "dpx.spectrogram", .values = {"true"}};
+  line_type.group = "sweep";
   own.push_back(std::move(line_type));
   // after mode and center
+  schema.groups.push_back(Group{.id = "sweep", .label = "Sweep", .parent = ""});
   schema.parameters.insert(schema.parameters.begin() + 2, std::make_move_iterator(own.begin()), std::make_move_iterator(own.end()));
   std::erase_if(schema.actions, [](Action const &action) { return action.id == "single_sweep"; });
   schema.streams.clear();
@@ -221,48 +215,25 @@ std::optional<Value> RsaDevice::dpx_value_of(Id const &id) const {
 std::string RsaDevice::check_dpx_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) {
   DpxSettings &settings = state.dpx;
   if(id == "dpx.persistence.infinite" || id == "dpx.spectrogram") {
-    auto const *const flag = std::get_if<bool>(&value);
-    if(flag == nullptr) {
-      return "a boolean is expected";
-    }
-    (id == "dpx.spectrogram" ? settings.spectrogram : settings.infinite_persistence) = *flag;
+    (id == "dpx.spectrogram" ? settings.spectrogram : settings.infinite_persistence) = std::get<bool>(value);
   } else if(id.starts_with("trace[") || id == "dpx.spectrogram.detector") {
-    auto const *const text = std::get_if<std::string>(&value);
-    Named const *named = nullptr;
-    if(text != nullptr) {
-      named = id.starts_with("trace[") ? find_named(dpx_trace_types, *text) : find_named(sogram_trace_types, *text);
-    }
+    bool const trace = id.starts_with("trace[");
+    Named const *const named =
+        find_named(trace ? std::span<Named const>{dpx_trace_types} : std::span<Named const>{sogram_trace_types}, std::get<std::string>(value));
     if(named == nullptr) {
-      return "not one of the trace type choices";
+      return "not one of the choices";
     }
     auto const type = static_cast<v::TraceType>(named->value);
-    if(id.starts_with("trace[")) {
+    if(trace) {
       settings.traces[static_cast<std::size_t>(id[std::string_view{"trace["}.size()] - '1')] = type;
     } else {
       settings.spectrogram_trace = type;
     }
-  } else {
-    double number = 0;
-    if(auto const *real = std::get_if<double>(&value); real != nullptr) {
-      number = *real;
-    } else if(auto const *integer = std::get_if<std::int64_t>(&value); integer != nullptr) {
-      number = static_cast<double>(*integer);
-    } else {
-      return "a number is expected";
-    }
-    if(!std::isfinite(number)) {
-      return "a number is expected";
-    }
-    if(std::string problem = set_dpx_number(id, number, settings); !problem.empty()) {
-      return problem;
-    }
+  } else if(std::string problem = set_dpx_number(id, as_number(value).value_or(0), settings); !problem.empty()) {
+    return problem;
   }
-  if(!state.dpx_call) {
-    state.calls.push_back(WriteCall{.kind = WriteCallKind::dpx, .number = 0, .flag = false, .entries = {}});
-    state.dpx_call_index = state.calls.size() - 1;
-    state.dpx_call = true;
-  }
-  state.calls[state.dpx_call_index].entries.push_back(index);
+  add_to_shared_call(state, state.dpx_call, CallKind::plain, index,
+                     [this, &state](char const *&function) { return configure_dpx(state.dpx, function); });
   return "";
 }
 

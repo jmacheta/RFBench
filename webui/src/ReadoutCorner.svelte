@@ -20,6 +20,7 @@
 <!-- A group, not a live region: it updates with every frame and a live region would announce each one. The corner
      shows nothing while no marker, limit line or measurement is on. -->
 {#if rows.length > 0 || limits !== null || measurement !== null || warnings.length > 0}
+  <div class="frame">
   <div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
     {#each rows as row (row.id)}
       <div class="r" class:act={row.active} data-marker={row.id}>
@@ -62,14 +63,24 @@
       <span class="warn all" data-time-warning>⚠ {warning}</span>
     {/each}
   </div>
+  </div>
 {/if}
 
 <style>
-  .rocorner {
+  /* The plot's width, which the corner measures itself against. */
+  .frame {
     position: absolute;
     top: 0.4rem;
+    left: 0.5rem;
     right: 0.5rem;
     z-index: 3;
+    display: flex;
+    justify-content: flex-end;
+    container-type: inline-size;
+    pointer-events: none;
+  }
+  .rocorner {
+    max-width: 100%;
     display: grid;
     grid-template-columns: auto auto auto auto auto auto auto auto;
     column-gap: 0.5rem;
@@ -118,5 +129,22 @@
     grid-column: 2 / -1;
     color: #b28600;
     white-space: nowrap;
+  }
+  /* A narrow tile: the columns give way and every line wraps between its values.
+     ponytail: one width for every content, measure the content if a longer line ever overflows a wider plot. */
+  @container (max-width: 28rem) {
+    .rocorner {
+      display: flex;
+      flex-direction: column;
+    }
+    .r {
+      display: flex;
+      flex-wrap: wrap;
+      column-gap: 0.4rem;
+    }
+    .nf,
+    .warn {
+      white-space: normal;
+    }
   }
 </style>
