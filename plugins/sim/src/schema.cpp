@@ -86,6 +86,12 @@ Schema SimDevice::schema_for(Mode mode) const {
     rbw_auto.auto_of = "rbw";
     rbw_auto.shapes_data = true;
     add(rbw_auto);
+    Parameter enbw = grouped("enbw_ratio", "ENBW ratio", Type::real, "", "");
+    enbw.description = "Equivalent noise bandwidth divided by RBW.";
+    enbw.access = Access::read;
+    enbw.tag = "spectrum.enbw_ratio";
+    enbw.shapes_data = true; // the noise density needs it beside the RBW
+    add(enbw);
     Parameter detector = grouped("detector", "Detector", Type::choice, "", "spectrum");
     detector.description = "What each point of the trace holds.";
     detector.tag = "spectrum.detector";
@@ -265,14 +271,6 @@ Schema SimDevice::schema_for(Mode mode) const {
     noise.description = "Noise floor: -174 dBm/Hz + 10 log10(RBW * ENBW) + a 10 dB noise figure.";
     noise.access = Access::read;
     add(noise);
-    if(mode == Mode::analyzer) { // the only mode with an RBW
-      Parameter enbw = grouped("enbw_ratio", "ENBW ratio", Type::real, "", "");
-      enbw.description = "Equivalent noise bandwidth divided by RBW.";
-      enbw.access = Access::read;
-      enbw.tag = "spectrum.enbw_ratio";
-      enbw.shapes_data = true; // the noise density needs it beside the RBW
-      add(enbw);
-    }
   }
   Action self_test{};
   self_test.id = "self_test";
