@@ -1,7 +1,7 @@
-/** The files of an emission mask and the offset list of phase noise: pure functions. */
+/** The files of an emission mask and the rows of the measurement's table: pure functions. */
 
 import { parseQuantity } from "./format";
-import type { MaskSegment } from "./measure";
+import type { MaskSegment, MeasurementSetting, SpurRange } from "./measure";
 
 const columns = ["start", "stop", "side", "dbc", "dbm", "ibw"] as const;
 
@@ -70,21 +70,37 @@ export function parseMask(text: string): MaskSegment[] | string {
   return segments.length >= 1 && segments.length <= 16 ? segments : "a mask has 1 to 16 segments";
 }
 
-/**
- * The offsets of the phase noise's box: quantities in Hz separated by spaces or semicolons.
- *
- * @param text the box's text
- *
- * @return the offsets, or null when one is no frequency above 0
- */
-export function parseOffsets(text: string): number[] | null {
-  const offsets: number[] = [];
-  for (const word of text.split(/[;\s]+/).filter((part) => part !== "")) {
-    const parsed = parseQuantity(word, "Hz");
-    if (!parsed.ok || !(parsed.value > 0)) {
-      return null;
-    }
-    offsets.push(parsed.value);
+/** A row of the table: a mask segment, a spurious range or a phase noise offset. */
+export type TableRow = Partial<MaskSegment> & Partial<SpurRange> & { offset?: number };
+
+// The offsets the server takes where a phase noise measurement names none, Hz.
+const default_offsets = [1e3, 1e4, 1e5, 1e6];
+
+/** The rows of a measurement that has a table. */
+export function tableRows(setting: MeasurementSetting): TableRow[] {
+  if (setting.id === "phase_noise") {
+    return (setting.offsets ?? default_offsets).map((offset) => ({ offset }));
   }
-  return offsets;
+  return (setting.id === "sem" ? setting.segments : setting.ranges) ?? [];
+}
+
+/** The settings with their table's rows replaced. */
+export function withRows(setting: MeasurementSetting, rows: TableRow[]): MeasurementSetting {
+  if (setting.id === "phase_noise") {
+    return { ...setting, offsets: rows.map((row) => row.offset!) };
+  }
+  return setting.id === "sem" ? { ...setting, segments: rows as MaskSegment[] } : { ...setting, ranges: rows as SpurRange[] };
+}
+
+/** The row "Add" appends: a mask goes on outwards at the last segment's width, an offset a decade further. */
+export function nextRow(setting: MeasurementSetting): TableRow {
+  const last = tableRows(setting).at(-1) ?? {};
+  if (setting.id === "phase_noise") {
+    return { offset: (last.offset ?? 100) * 10 };
+  }
+  if (setting.id !== "sem") {
+    return { ...last };
+  }
+  const stop = last.stop ?? 0;
+  return { ...last, start: stop, stop: stop + (stop - (last.start ?? 0)) };
 }

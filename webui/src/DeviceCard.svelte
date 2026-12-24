@@ -91,7 +91,7 @@
     const streams = traceStreams(schema);
     const stream = streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? "");
     const settings = measure.of(stream);
-    return chip.id === "traces" ? traceSummary(settings, measure.hidden[stream] ?? []) : chip.id === "markers" ? markerSummary(settings) : measureSummary(settings);
+    return chip.id === "traces" ? traceSummary(settings, measure.hidden[stream] ?? [], streams.find((candidate) => candidate.id === stream)) : chip.id === "markers" ? markerSummary(settings) : measureSummary(settings);
   }
   // The last frame's flag, for the calibration chip.
   let uncalibrated = $state(false);

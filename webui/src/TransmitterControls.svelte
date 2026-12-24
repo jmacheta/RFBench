@@ -1,106 +1,36 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { downloadBlob } from "./lib/download";
-  import { formatSI, parseQuantity, commaNumber } from "./lib/format";
-  import { maskText, parseMask, parseOffsets } from "./lib/mask";
-  import type { MaskSegment, MeasurementReadout, MeasurementSetting, SpurRange } from "./lib/measure";
+  import { formatSI, commaNumber } from "./lib/format";
+  import { limitLines, type MeasurementReadout, type MeasurementSetting } from "./lib/measure";
+  import MeasureTableDialog from "./MeasureTableDialog.svelte";
 
-  // The settings of phase noise, the emission mask and the spurious search beyond the plain fields, and L(f) against
-  // the offset on a log axis.
+  // What phase noise, the emission mask and the spurious search add to the plain fields: their table's button, one line
+  // per segment, range or offset, and L(f) against the offset on a log axis.
   let {
     id,
     setting,
     result,
+    xUnit,
     edgeUnit,
     levelUnit,
+    serverError,
     onchange,
     results,
   }: {
     id: string; // the prefix of the fields' DOM ids
     setting: MeasurementSetting;
     result: MeasurementReadout | null;
+    xUnit: string;
     edgeUnit: string;
     levelUnit: string;
+    serverError: string | null;
     onchange: (next: MeasurementSetting) => void;
-    results: Snippet; // the result rows, under the settings
+    results: Snippet; // the result rows, under the lines
   } = $props();
 
-  let error = $state("");
-  let fileInput = $state<HTMLInputElement | undefined>(undefined);
-  const segments = $derived(setting.segments ?? []);
-  const ranges = $derived(setting.ranges ?? []);
-  const offsets = $derived((setting.offsets ?? []).map((offset) => text(offset, edgeUnit)).join("; "));
-
-  type Kind = "hz" | "db" | "level";
-
-  function unitOf(kind: Kind): string {
-    return kind === "hz" ? edgeUnit : kind === "db" ? "dB" : levelUnit;
-  }
-
-  function parts(value: number, unit: string): { mantissa: string; unit: string } {
-    return unit === edgeUnit ? formatSI(value, unit) : { mantissa: commaNumber(value), unit };
-  }
-
-  function text(value: number, unit: string): string {
-    const shown = parts(value, unit);
-    return `${shown.mantissa} ${shown.unit}`;
-  }
-
-  /** A typed quantity; an empty box of an optional field is undefined, anything unreadable null. */
-  function read(input: HTMLInputElement, kind: Kind, optional: boolean): number | undefined | null {
-    error = "";
-    if (optional && input.value.trim() === "") {
-      return undefined;
-    }
-    const parsed = parseQuantity(input.value, unitOf(kind));
-    if (!parsed.ok) {
-      error = parsed.reason;
-      return null;
-    }
-    return parsed.value;
-  }
-
-  function setSegment(index: number, patch: Partial<MaskSegment>): void {
-    onchange({ ...setting, segments: segments.map((segment, at) => (at === index ? { ...segment, ...patch } : segment)) });
-  }
-
-  function setRange(index: number, patch: Partial<SpurRange>): void {
-    onchange({ ...setting, ranges: ranges.map((range, at) => (at === index ? { ...range, ...patch } : range)) });
-  }
-
-  function commitOffsets(input: HTMLInputElement): void {
-    const parsed = parseOffsets(input.value);
-    error = parsed === null ? "offsets are frequencies above 0, separated by spaces or ;" : "";
-    if (parsed !== null) {
-      onchange({ ...setting, offsets: parsed });
-    }
-  }
-
-  async function importMask(input: HTMLInputElement): Promise<void> {
-    const file = input.files?.[0];
-    input.value = "";
-    if (file === undefined) {
-      return;
-    }
-    const parsed = parseMask(await file.text());
-    error = typeof parsed === "string" ? parsed : "";
-    if (typeof parsed !== "string") {
-      onchange({ ...setting, segments: parsed });
-    }
-  }
-
-  const segment_fields = [
-    { key: "start", label: "from", kind: "hz", optional: false },
-    { key: "stop", label: "to", kind: "hz", optional: false },
-    { key: "dbc", label: "limit dBc", kind: "db", optional: true },
-    { key: "dbm", label: "limit", kind: "level", optional: true },
-    { key: "ibw", label: "bandwidth", kind: "hz", optional: true },
-  ] as const;
-  const range_fields = [
-    { key: "start", label: "from", kind: "hz" },
-    { key: "stop", label: "to", kind: "hz" },
-    { key: "limit", label: "limit", kind: "level" },
-  ] as const;
+  let dialog = $state<MeasureTableDialog | null>(null);
+  const lines = $derived(limitLines(result, setting, xUnit, levelUnit));
+  const edit = $derived(setting.id === "sem" ? "Edit mask…" : setting.id === "spurious" ? "Edit ranges…" : "Edit offsets…");
 
   // L(f): log offset across, dB down.
   const size = { width: 260, height: 130, left: 34, bottom: 16 };
@@ -128,170 +58,50 @@
   });
 </script>
 
-<div class="pgrid">
-  {#if setting.id === "phase_noise"}
-    <div class="lab"><label for={`${id}-offsets`}>Offsets</label></div>
-    <input
-      class="box wide"
-      type="text"
-      id={`${id}-offsets`}
-      aria-label="Offsets of the measurement"
-      placeholder="1k; 10k; 100k; 1M"
-      value={offsets}
-      onchange={(event) => commitOffsets(event.currentTarget)}
-    />
-    <div class="lab"><label for={`${id}-sides`}>Sidebands</label></div>
-    <select
-      class="box wide"
-      id={`${id}-sides`}
-      aria-label="Sidebands of the measurement"
-      value={setting.sides ?? "both"}
-      onchange={(event) => onchange({ ...setting, sides: event.currentTarget.value === "better" ? "better" : "both" })}
-    >
-      <option value="both">Mean of both</option>
-      <option value="better">The better one</option>
-    </select>
-  {:else if setting.id === "sem"}
-    <div class="lab"><label for={`${id}-reference`}>dBc against</label></div>
-    <select
-      class="box wide"
-      id={`${id}-reference`}
-      aria-label="Reference of the mask"
-      value={setting.reference ?? "channel_power"}
-      onchange={(event) => onchange({ ...setting, reference: event.currentTarget.value === "peak" ? "peak" : "channel_power" })}
-    >
-      <option value="channel_power">Channel power</option>
-      <option value="peak">Peak density</option>
-    </select>
-    {#each segments as segment, index (index)}
-      <div class="lab ptlab">
-        <label for={`${id}-s${index}-side`}>S{index + 1} side</label>
-        <button
-          class="trash"
-          aria-label={`Remove segment ${index + 1}`}
-          disabled={segments.length <= 1}
-          onclick={() => onchange({ ...setting, segments: segments.filter((_segment, at) => at !== index) })}
-        >
-          ✕
-        </button>
-      </div>
+{#if setting.id !== "spurious"}
+  <div class="pgrid">
+    {#if setting.id === "phase_noise"}
+      <div class="lab"><label for={`${id}-sides`}>Sidebands</label></div>
       <select
         class="box wide"
-        id={`${id}-s${index}-side`}
-        aria-label={`Segment ${index + 1} side`}
-        value={segment.side ?? "both"}
-        onchange={(event) => setSegment(index, { side: event.currentTarget.value as MaskSegment["side"] })}
+        id={`${id}-sides`}
+        aria-label="Sidebands of the measurement"
+        value={setting.sides ?? "both"}
+        onchange={(event) => onchange({ ...setting, sides: event.currentTarget.value === "better" ? "better" : "both" })}
       >
-        <option value="both">Both</option>
-        <option value="lower">Lower</option>
-        <option value="upper">Upper</option>
+        <option value="both">Mean of both</option>
+        <option value="better">The better one</option>
       </select>
-      {#each segment_fields as field (field.key)}
-        {@const value = segment[field.key]}
-        <div class="lab"><label for={`${id}-s${index}-${field.key}`}>S{index + 1} {field.label}</label></div>
-        <input
-          class="box"
-          type="text"
-          inputmode="decimal"
-          id={`${id}-s${index}-${field.key}`}
-          aria-label={`Segment ${index + 1} ${field.label}`}
-          placeholder={field.key === "ibw" ? "RBW" : ""}
-          value={value === undefined ? "" : parts(value, unitOf(field.kind)).mantissa}
-          onchange={(event) => {
-            const input = event.currentTarget;
-            // The box without a unit reads in the unit shown beside it.
-            const bare = value !== undefined && field.kind === "hz" && /^[-−\d.,\s]+$/.test(input.value);
-            if (bare) {
-              input.value = `${input.value} ${parts(value, edgeUnit).unit}`;
-            }
-            const next = read(input, field.kind, field.optional);
-            if (next !== null) {
-              setSegment(index, { [field.key]: next });
-            }
-          }}
-        />
-        <span class="unitcol">{value === undefined ? unitOf(field.kind) : parts(value, unitOf(field.kind)).unit}</span>
-      {/each}
-    {/each}
-  {:else}
-    {#each ranges as range, index (index)}
-      {#each range_fields as field (field.key)}
-        <div class="lab ptlab">
-          <label for={`${id}-r${index}-${field.key}`}>R{index + 1} {field.label}</label>
-          {#if field.key === "start"}
-            <button
-              class="trash"
-              aria-label={`Remove range ${index + 1}`}
-              disabled={ranges.length <= 1}
-              onclick={() => onchange({ ...setting, ranges: ranges.filter((_range, at) => at !== index) })}
-            >
-              ✕
-            </button>
-          {/if}
-        </div>
-        <input
-          class="box"
-          type="text"
-          inputmode="decimal"
-          id={`${id}-r${index}-${field.key}`}
-          aria-label={`Range ${index + 1} ${field.label}`}
-          value={parts(range[field.key], unitOf(field.kind)).mantissa}
-          onchange={(event) => {
-            const input = event.currentTarget;
-            if (field.kind === "hz" && /^[-−\d.,\s]+$/.test(input.value)) {
-              input.value = `${input.value} ${parts(range[field.key], edgeUnit).unit}`;
-            }
-            const next = read(input, field.kind, false);
-            if (typeof next === "number") {
-              setRange(index, { [field.key]: next });
-            }
-          }}
-        />
-        <span class="unitcol">{parts(range[field.key], unitOf(field.kind)).unit}</span>
-      {/each}
-    {/each}
-  {/if}
-</div>
-{#if error !== ""}
-  <p class="error">{error}</p>
+    {:else}
+      <div class="lab"><label for={`${id}-reference`}>dBc against</label></div>
+      <select
+        class="box wide"
+        id={`${id}-reference`}
+        aria-label="Reference of the mask"
+        value={setting.reference ?? "channel_power"}
+        onchange={(event) => onchange({ ...setting, reference: event.currentTarget.value === "peak" ? "peak" : "channel_power" })}
+      >
+        <option value="channel_power">Channel power</option>
+        <option value="peak">Peak density</option>
+      </select>
+    {/if}
+  </div>
 {/if}
-{#if setting.id === "sem"}
-  <div class="bar two">
-    <button
-      class="full"
-      disabled={segments.length >= 16}
-      onclick={() => {
-        const last = segments[segments.length - 1];
-        const width = last === undefined ? 0 : last.stop - last.start;
-        onchange({ ...setting, segments: [...segments, { ...last, start: last.stop, stop: last.stop + width }] });
-      }}
-    >
-      + Add segment
-    </button>
-    <button onclick={() => downloadBlob(new Blob([maskText(segments, "json")], { type: "application/json" }), "mask.json")}>Export mask JSON</button>
-    <button onclick={() => downloadBlob(new Blob([maskText(segments, "csv")], { type: "text/csv" }), "mask.csv")}>Export mask CSV</button>
-    <button class="full" onclick={() => fileInput?.click()}>Import mask</button>
-    <input
-      bind:this={fileInput}
-      type="file"
-      accept=".json,.csv"
-      aria-label="Mask file"
-      hidden
-      onchange={(event) => void importMask(event.currentTarget)}
-    />
-  </div>
-{:else if setting.id === "spurious"}
-  <div class="bar">
-    <button
-      disabled={ranges.length >= 16}
-      onclick={() => {
-        const last = ranges[ranges.length - 1];
-        onchange({ ...setting, ranges: [...ranges, { ...last }] });
-      }}
-    >
-      + Add range
-    </button>
-  </div>
+<div class="bar"><button onclick={() => dialog?.open()}>{edit}</button></div>
+<MeasureTableDialog bind:this={dialog} {setting} {edgeUnit} {levelUnit} {serverError} {onchange} />
+{#if lines.length > 0}
+  <ul class="lines">
+    {#each lines as line, index (index)}
+      <li data-testid="measurement-line">
+        <span>{line.name}</span>
+        <span>{line.value}</span>
+        {#if setting.id !== "phase_noise"}
+          <span class="margin">{line.margin}</span>
+          <span class="verdict" class:fail={line.verdict === "FAIL"}>{line.verdict}</span>
+        {/if}
+      </li>
+    {/each}
+  </ul>
 {/if}
 <div class="pgrid results">{@render results()}</div>
 {#if plot !== null}
@@ -309,22 +119,34 @@
 {/if}
 
 <style>
-  .error {
-    color: var(--danger);
-    font-size: 0.8em;
+  /* One line each, in columns; a narrow panel breaks between the items, never inside a value. */
+  .lines {
+    list-style: none;
     margin: 0;
+    padding: 0;
+    font-size: var(--t-s);
+    font-variant-numeric: tabular-nums;
   }
-  .bar.two {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+  .lines li {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--pad);
+    white-space: nowrap;
   }
-  .bar .full {
-    grid-column: 1 / 3;
+  .lines li > :nth-child(2) {
+    margin-left: auto;
   }
-  .ptlab {
-    flex-direction: row;
-    align-items: center;
-    gap: 0.3rem;
+  .lines .margin {
+    min-width: 8.5em;
+    text-align: right;
+  }
+  .verdict {
+    min-width: 2.6em;
+    color: var(--ok);
+    font-weight: 700;
+  }
+  .verdict.fail {
+    color: var(--danger);
   }
   .lf {
     width: 100%;

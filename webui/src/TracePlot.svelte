@@ -6,7 +6,7 @@
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
   import { cornerRows, frameX, type LimitCorner, type MarkerSetting, type MeasurementHeadline } from "./lib/measure";
-  import { commaQuantity } from "./lib/format";
+  import { commaQuantity, formatSI } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
   import { axisScale, drawFailing, failingPoints, tickTexts, type PlotUnit } from "./lib/plot";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -200,6 +200,18 @@
   function plotOptions(current: PlotUnit, width: number, height: number): uPlot.Options {
     const data = current.data;
     const scales: uPlot.Scales = { x: { time: false } };
+    if (current.logX === true) {
+      // The data's own window shows as whole decades, so the axis holds while the ends move; a drag zoom keeps its own.
+      scales.x = {
+        time: false,
+        distr: 3,
+        range: (u, min, max) => {
+          const xs = u.data[0] as ArrayLike<number>;
+          const whole = min === xs[0] && max === xs[xs.length - 1];
+          return whole ? [10 ** Math.floor(Math.log10(min)), 10 ** Math.ceil(Math.log10(max))] : [min, max];
+        },
+      };
+    }
     if (current.axis !== null) {
       scales.y = { range: (_u, min, max) => (fixed === null ? [min, max] : [fixed.min, fixed.max]) };
     }
@@ -209,6 +221,14 @@
     const time = axisScale(data.x, data.xUnit);
     const x_ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] =>
       tickTexts(splits.map((value) => value / time.factor), step / time.factor);
+    const decades = (_u: uPlot, splits: number[]): string[] =>
+      splits.map((value) => {
+        if (value === null || Math.abs(Math.log10(value) % 1) > 1e-9) {
+          return "";
+        }
+        const shown = formatSI(value, data.xUnit);
+        return `${shown.mantissa} ${shown.unit}`;
+      });
     const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
     const hooks: { drawAxes?: ((u: uPlot) => void)[]; draw?: ((u: uPlot) => void)[]; setScale?: ((u: uPlot, key: string) => void)[] } = {
       drawAxes: [(u) => underlay?.draw(u, plotXUnit)],
@@ -232,7 +252,7 @@
       // uPlot's x scale is a time scale by default; a spectrum's x axis is a frequency, not a timestamp.
       scales,
       // The y axis and the right edge have fixed sizes, so a waterfall tile above or below lines up with the plot area.
-      padding: [8, plot_padding_right, 0, 0],
+      padding: [8, current.logX === true ? 4 * plot_padding_right : plot_padding_right, 0, 0], // room for the last decade's label
       // The provenance line below the plot carries the settings; the legend would only repeat the channel ids.
       legend: { show: false },
       hooks,
@@ -246,7 +266,7 @@
         })),
       ],
       axes: [
-        { label: time.unit, values: x_ticks, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
+        { label: current.logX === true ? "Offset from the carrier" : time.unit, values: current.logX === true ? decades : x_ticks, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
         { label: data.series[0]?.unit ?? "", values: ticks, size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
       ],
     };
@@ -579,9 +599,9 @@
     data-stream={streamId}
     data-stale={stale ? "true" : "false"}
     role="application"
-    aria-label={`${label} plot; the arrow keys move the marker`}
+    aria-label={unit.logX === true ? `${label} plot` : `${label} plot; the arrow keys move the marker`}
     tabindex="0"
-    title={key_help}
+    title={unit.logX === true ? undefined : key_help}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}

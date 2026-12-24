@@ -57,6 +57,7 @@ export interface PlotUnit {
   memoryNames: { slot: string; x: number; y: number }[]; // the shown memories named at their line's last point
   xs: number[]; // the frame's x values, one per point, in its x unit
   readouts: Readout[]; // the drawn frame's marker readouts
+  logX?: boolean; // a log x axis in whole decades, its ticks in SI units: L(f) against the offset
 }
 
 /** The SI prefixes a Hz axis scales to, smallest first. */

@@ -169,6 +169,8 @@ describe("applyPreset", () => {
   it("fills the tiles with the offers in order and repeats them", () => {
     expect(views(applyPreset("2x2", "d", offers))).toEqual(["trace", "waterfall", "trace", "waterfall"]);
     expect(views(applyPreset("2v", "d", offers))).toEqual(["trace", "waterfall"]);
+    // L(f) is chosen by hand: no preset fills a tile with it
+    expect(views(applyPreset("2x2", "d", [...offers, { stream: "a", view: "phase_noise" }]))).toEqual(["trace", "waterfall", "trace", "waterfall"]);
   });
   it("lays out the shapes", () => {
     expect((applyPreset("2h", "d", offers) as Split).dir).toBe("row");

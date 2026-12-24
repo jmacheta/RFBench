@@ -76,6 +76,7 @@ export const views: ViewDef[] = [
   { id: "vna_polar", label: "Polar", accepts: isSParameterStream },
   { id: "vna_delay", label: "Group delay", accepts: isSParameterStream },
   { id: "vna_time", label: "Time domain", accepts: isSParameterStream },
+  { id: "phase_noise", label: "Phase noise", accepts: isSpectrum },
 ];
 
 /**
