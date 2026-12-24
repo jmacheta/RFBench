@@ -23,6 +23,10 @@
 {"t":0.930501,"dir":"rx","data":"mode low output\r\nch> "}
 {"t":0.93087,"dir":"tx","data":"level\r"}
 {"t":1.083408,"dir":"rx","data":"level\r\nusage: level -76..-6\r\nch> "}
+{"t":1.083408,"dir":"tx","data":"modulation\r"}
+{"t":1.083408,"dir":"rx","data":"modulation\r\nusage: modulation off|am|fm|freq|depth|deviation|burst|period|ontime|count|trigger|ctcss [value]\r\nch> "}
+{"t":1.083408,"dir":"tx","data":"modulation ctcss\r"}
+{"t":1.083408,"dir":"rx","data":"modulation ctcss\r\noff\r\nch> "}
 {"t":1.083765,"dir":"tx","data":"rbw\r"}
 {"t":1.090399,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n100Hz\r\nch> "}
 {"t":1.090528,"dir":"tx","data":"attenuate\r"}

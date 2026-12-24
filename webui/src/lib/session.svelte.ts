@@ -4,6 +4,8 @@
  * tiles show it. `SessionPool` counts the panels that hold a session.
  */
 
+import { downloadBlob } from "./download";
+import { decodeBytes } from "./measure";
 import { layer_chips } from "./rendered";
 import { commaQuantity, display_digits, errorMessage, formatValue } from "./format";
 import { displayName } from "./name";
@@ -101,10 +103,27 @@ export interface Running {
 function formatResult(result: Record<string, JsonValue>, declared: SchemaParameter[] = []): string {
   const entries = Object.entries(result).map(([id, value]) => {
     const parameter = declared.find((entry) => entry.id === id);
+    if (parameter?.type === "bytes") {
+      return `${parameter.label || id}: saved as ${id}`;
+    }
     const text = typeof value === "number" ? commaQuantity(value, parameter?.unit ?? "", display_digits) : formatValue(value);
     return `${parameter?.label || id}: ${text}`;
   });
   return entries.length === 0 ? "done" : entries.join(", ");
+}
+
+/**
+ * Downloads every `bytes` entry of a finished operation as a file named by the entry's id.
+ *
+ * @param event the done event
+ * @param declared the action's result parameters
+ */
+function saveFiles(event: DoneEvent, declared: SchemaParameter[] = []): void {
+  for (const [id, value] of Object.entries(event.result ?? {})) {
+    if (declared.find((entry) => entry.id === id)?.type === "bytes") {
+      downloadBlob(new Blob([decodeBytes((value as { base64: string }).base64).buffer as ArrayBuffer]), id);
+    }
+  }
 }
 
 /** What the status strip says of a done event. */
@@ -568,6 +587,7 @@ export class DeviceSession {
       return;
     }
     delete this.running[event.operation];
+    saveFiles(event, held.results);
     if (this.manualStep !== null && this.manualStep.operation === event.operation) {
       this.manualStep.done = event;
     }
@@ -594,6 +614,7 @@ export class DeviceSession {
       if (this.finished.has(result.operation)) {
         const done = this.early.get(result.operation);
         if (done !== undefined) {
+          saveFiles(done, action.results);
           this.operationStatus = { label: action.label, text: doneText(done, action.results), error: done.error !== undefined };
         }
         return;

@@ -154,7 +154,7 @@ describe("the chips of the plugins' schemas", () => {
     const chip = (id: string) => list.find((entry) => entry.id === id);
     expect(chip("frequency")?.parameterIds).toEqual(["sweep.start", "sweep.stop", "sweep.center", "sweep.span"]);
     expect(chip("bandwidth")?.parameterIds).toEqual(["rbw", "rbw.auto", "enbw_ratio"]);
-    expect(chip("sweep")?.parameterIds).toEqual(["sweep.points", "sweep_time", "continuous"]);
+    expect(chip("sweep")?.parameterIds).toEqual(["sweep.points", "sweep_time", "continuous", "repeat"]);
     expect(chip("sweep")?.actionIds).toEqual([]); // the card's Single runs it
     expect(chip("trigger")?.parameterIds).toEqual(["trigger.mode", "trigger.level"]);
     expect(chip("traces")).toBeUndefined(); // its calc mode carries no tag: it is not applied to the scanned levels
@@ -181,6 +181,9 @@ describe("the chips of the plugins' schemas", () => {
       "status",
       "avoid",
       "ultra",
+      "direct",
+      "direct.start",
+      "direct.stop",
     ]);
   });
 });

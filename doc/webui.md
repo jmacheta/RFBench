@@ -88,7 +88,8 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     whether or not their chip is open), every running operation with its progress and, when it is
     cancellable, its Cancel button, and the outcome of the last one; it stays visible whichever group is open or
     closed; the provenance of the shown frame stands under every plot. An operation's result reads as the action's
-    result labels and units (`Frequency: 100 MHz`);
+    result labels and units (`Frequency: 100 MHz`); a `bytes` result is downloaded as a file named by its id (the
+    tinySA's `screen.png`) and reads `saved as <id>`;
   - a collapsed "Device log" at the foot of the card holds the last 20 `device.log` lines, once there is one;
   - the card is built from the schema (`lib/groups.ts`): the keys are the common chips —
     Frequency, Bandwidth, Amplitude, Sweep, Trigger, Position, Setup, Traces, Markers, Measure, Generator — in that

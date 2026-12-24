@@ -33,12 +33,18 @@ std::vector<ExcitedPort> excited_ports(std::string_view sparameters) {
   if(sparameters == "full") {
     return {{.port = 1, .stage = 0}, {.port = 2, .stage = 1}};
   }
+  if(sparameters == "reverse") {
+    return {{.port = 2, .stage = 0}};
+  }
   return {{.port = 1, .stage = 0}}; // forward, and the copy's default
 }
 
 std::vector<std::string> sparameter_channels(std::string_view sparameters) {
   if(sparameters == "full") {
     return {"s11", "s21", "s12", "s22"};
+  }
+  if(sparameters == "reverse") {
+    return {"s12", "s22"};
   }
   return {"s11", "s21"};
 }

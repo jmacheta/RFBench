@@ -76,6 +76,16 @@ The answers of the commands, as probed through the shell (queries first; every w
 | `mode input` | accepted; behaves as the low input (`scanraw` levels identical to `mode low input`) |
 | `mode high input` | the usage `mode [low] input\|output` — **rejected by this firmware**; the high input is the Basic's, and no Basic is on the bench (unverified); not offered |
 
+### Screen capture, samples per point and the direct path (bench 2026-12-24)
+
+| Command | Answer and behaviour |
+| --- | --- |
+| `capture` | the echo, then the screen row by row, two bytes a pixel (RGB565, high byte first; 480×320 on the Ultra: 307200 bytes in ≈ 0.4 s), then the prompt. The pixels are binary and may hold the prompt's bytes, so the reply is read by its length. The colours of the converted picture are the screen's (yellow trace, green battery). The Basic's 320×240 is from the published firmware, **unverified** |
+| `repeat <n>` | accepted silently, the firmware takes 1..10000; the device averages `n` readings for every point: at 40–45 MHz the spread of a point fell from 2.8 to 1.4 and 0.7 dB at 4 and 16, and a scan took 0.5, 1.0 and 2.8 s |
+| `repeat` | prints nothing and **sets 1**: it is no query, and the plugin never sends it |
+| `direct` | `usage: direct {start\|stop\|on\|off} {freq(Hz)}`; no current value |
+| `direct on\|off`, `direct start\|stop <Hz>` | accepted silently; inside the direct band (965–985 MHz unless set) the input takes another signal path, without the first mixer: at 960–990 MHz the noise floor read 14 dB higher with it on; at 800–830 MHz nothing changed |
+
 ### Generator and calibration output commands
 
 Usage lines, replies and effects are the bench unit's (fw `tinySA4_v1.4-347-gb87432b`, 2026-12-23), the effects seen as leakage by a
@@ -90,7 +100,12 @@ receiver beside it at 433.92 MHz.
 | Command | Usage and notes |
 | --- | --- |
 | `modulation` | `off\|am\|fm\|freq\|depth\|deviation\|burst\|period\|ontime\|count\|trigger\|ctcss [value]`; the plugin offers `off`, `am`, `fm` (Ultra) and `off`, `am`, `nfm`, `wfm` (Basic, from the wiki) |
-| `modulation freq <Hz>` | 100..6000 by the published firmware source; 10000 is taken without a message |
+| `modulation freq <Hz>` | whole Hz (the firmware reads an integer); 50..6000 by the published firmware source, the CTCSS tones included; 10000 is taken without a message |
+| `modulation` | prints the usage line: the plugin offers `burst` and the CTCSS switch only when the line lists them |
+| `modulation burst`, `modulation period <s>`, `modulation ontime <s>`, `modulation count <n>` | the carrier keyed on and off; accepted silently, none read back. The published firmware holds the period to 2 µs..89 s and the on time to 1 µs inside the period. Seen by a receiver beside it at 433.92 MHz: 10 / 2.5 ms read 10.001 / 2.48 ms, 20 / 1 ms read 20.0 / 0.99 ms |
+| `modulation count`, `modulation trigger` | count 0: bursts without end; else nothing until `modulation trigger`, then that many (5 counted) |
+| `modulation ctcss` | prints `on` or `off` |
+| `modulation ctcss on\|off` | FM with a modulation frequency below 255 Hz: on sends the tone at about 15 % of the deviation and a harmonic of it near 1 kHz (89 Hz: 976 Hz seen); off sends the tone alone. The device keeps it in its configuration |
 | `modulation depth <%>`, `modulation deviation <Hz>` | 150 % and 1 MHz are taken without a message, what they do is **unverified**; the source keeps the deviation in 100 Hz steps |
 | `levelchange <dB>` | `-90..+90` |
 | `sweep start\|stop\|span <Hz>`, `sweeptime <s>` | the one sweep window and sweep time are the generator's sweep in the generator mode; `sweep` and `sweeptime` print them |
@@ -258,6 +273,8 @@ levelchange modulation rbw mode spur avoid lna direct ultra load ext_gain output
 other: `version reset data frequencies scan hop scanraw abort test touchcal touchtest usart capture refresh touch release
 vbat help info selftest sd_list sd_read sd_delete threads`.
 
+Not offered: `repeat` without a number (above); presets and SD card files (they write into the instrument).
+
 ### Never send
 
 | Command | Why |
@@ -320,7 +337,7 @@ The open sequence reads `trace` (6 value queries); a `trace reflevel <dBm>` or `
 The table lists the plugin's schema; commands are shown as sent. The schema holds what the current mode has (device
 model §3); a mode not yet known (after the open) reads as the analyzer. `mode`, `calibration.output`, `max_input_level`,
 `battery` and `status` exist in both modes. The `generator.*` rows exist in the generator mode only; every other row, the
-action `single_sweep` and the stream `spectrum` exist in the analyzer mode only. A write is checked against the current
+action `single_sweep` and the stream `spectrum` exist in the analyzer mode only; `screen.capture` exists in both. A write is checked against the current
 schema (device model §4.2: `unknown parameter`, `read-only`, …), a rejected entry carries the value held, and an action
 the mode does not have is `invalid_argument`. Rows whose Status is *later* are not yet implemented;
 they stay listed so coverage is visible. The schema declares the groups `sweep`, `amplitude` and `setup` — group ids in
@@ -356,14 +373,21 @@ order within a chip.
 | `agc` | choice | `auto`, `0`–`7` (as `lna2`) | rw | yes | | — / `agc <v>`; no value until a write (§3); `agc 7` ≈ +23 dB (measured) | |
 | `avoid` | choice | `off`, `on`, `auto` (the device's spur-avoid command; `dump` is not offered — it prints nothing, §2) | rw | yes | | — / `avoid <v>`; no value until a write (§3); the purpose is unverified | |
 | `ultra` | choice | `off`, `on`, `auto` (`start` is rejected by the firmware and `harm {freq}` is not offered — the purpose is unverified, §2) | rw | yes | | — / `ultra <v>`; no value until a write (§3) | |
-| `direct` | | see usage | rw | yes | | | later |
+| `repeat` | integer | 1–10000 | rw | yes | | — / `repeat <n>`, then a `sweeptime` read-back; no value until a write, and after a mode write | |
+| `direct` | boolean | Ultra only | rw | yes | | — / `direct on`, `direct off`; no value until a write | |
+| `direct.start`, `direct.stop` | real, Hz | the model's range; shown while `direct` is on; Ultra only | rw | yes | | — / `direct start <f>`, `direct stop <f>`; no value until a write | |
 | `trigger.mode` | choice | `auto`, `normal`, `single` — the shared ids and `tag_value`s of device model §5 Trigger | rw | yes | `spectrum.trigger` | — (the device prints none, §2) / `trigger auto\|normal\|single`; no value until a write; with `normal`/`single` a zero-span scan waits for its trigger and `acquire` reports `busy_until(max, "waiting for trigger")` (§2b); a span scan ignores it (§2b) | |
 | `trigger.level` | real, dBm | no range: the device takes any number (§2) | rw | yes | `spectrum.trigger` | — / `trigger <dBm>`; no value until a write; the threshold of the zero-span trigger (§2b) | |
 | `marker[n].*` | | | rw | no | | `marker` | later |
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz; real dBm; boolean | frequency: 0.1–900 MHz (ZS407) / 0.1–800 MHz (other Ultra) / 0.1–350 MHz (Basic); level: as the device prints it (−76 to −6 dBm on the bench unit), else −115 to −19 dBm (Ultra) / −76 to −7 dBm (Basic) | rw | yes | `generator.frequency`, `generator.level`, `generator.output` | `freq <f>`, `level <dBm>`, `output on`/`output off`; the device reports none of them, so the plugin answers what it wrote; a switch-on whose reply does not come is followed by `output off` | |
-| `generator.modulation` | choice | `off`, `am`, `fm` (Ultra); `off`, `am`, `nfm`, `wfm` (Basic) | rw | yes | | — / `modulation <word>` | |
-| `generator.modulation.frequency` | real, Hz | 100–6000, whole | rw | yes | | — / `modulation freq <f>` | |
+| `generator.modulation` | choice | `off`, `am`, `fm` (Ultra), `burst` when the firmware lists it; `off`, `am`, `nfm`, `wfm` (Basic) | rw | yes | | — / `modulation <word>` | |
+| `generator.modulation.frequency` | real, Hz | 50–6000, whole | rw | yes | | — / `modulation freq <f>` | |
 | `generator.modulation.depth`, `.deviation` | real, %; real, Hz | 0–100; 100 Hz–100 kHz (the plugin's bound), whole; Ultra only | rw | yes | | — / `modulation depth <n>`, `modulation deviation <n>` | |
+| `generator.modulation.ctcss` | boolean | shown with `fm`, when the firmware lists it | rw | yes | | `modulation ctcss` / `modulation ctcss on\|off` | |
+| `generator.modulation.period`, `.on_time` | real, s | 2 µs–89 s; 1 µs to 1 µs inside the period (coerced); shown with `burst` | rw | yes | | — / `modulation period <s>`, `modulation ontime <s>` | |
+| `generator.modulation.count` | integer | 0 (without end)–65535; shown with `burst` | rw | yes | | — / `modulation count <n>` | |
+| action `generator.burst_trigger` | | in the schema while the modulation is `burst` | | | | `modulation trigger` | |
+| action `screen.capture` | result `screen.png`: bytes | a PNG of the screen; both modes; the acquisition goes on after it | | | | `capture` | |
 | `generator.sweep.start`, `.stop`, `.span` | real, Hz | the generator's frequency range; span from 0 | rw | yes | | `sweep` after a write / `sweep start\|stop\|span <f>`; no value until a write; the analyzer's window stays | |
 | `generator.sweep.time` | real, s | 0.003–60 | rw | yes | | `sweeptime` / `sweeptime <s>`; the same device value as the analyzer's `sweep_time` | |
 | `generator.level_change` | real, dB | −90–90 | rw | yes | | — / `levelchange <dB>`, the level's change over the sweep | |
@@ -509,5 +533,8 @@ names it ([bench rules](../development/hardware_bench.md)).
 | `ATinySaWritesAndReadsBackTheControlSettings` | basic |
 | `ATinySaMeasuresChannelPower` | basic |
 | `ATinySaGeneratesWithEverySetting` | basic; ends with every output off |
+| `ATinySaGeneratesBurstsAndACtcssTone` | basic; ends with every output off |
+| `ATinySaCapturesItsScreenAndKeepsScanning` | basic; with `RFBENCH_RECORD_DIR` it writes `screen.png` there |
+| `ATinySaAveragesSamplesPerPointAndSwitchesTheDirectPath` | basic |
 | `ATinySaZeroSpanTriggerWaitsAndCloseEndsTheWait` | basic |
 | `ATinySaZeroSpanVideoTriggerAtTheNoiseLevelFiresAtOnce` | basic |

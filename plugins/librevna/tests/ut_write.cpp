@@ -249,6 +249,22 @@ TEST(LibreVna, ALibreVnaSParametersSelectChangesTheChannels) {
   EXPECT_EQ(session.device->schema().streams.front().channels, (std::vector<std::string>{"s11", "s21"}));
 }
 
+// Reverse drives port 2 alone, in stage 0; port 1 sits in the stage after the last one, which no sweep reaches.
+TEST(LibreVna, ALibreVnaReverseSweepDrivesPortTwoAlone) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"s_parameters.select", text("reverse")}}, "reverse");
+  EXPECT_EQ(session.device->schema().streams.front().channels, (std::vector<std::string>{"s12", "s22"}));
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_EQ(frames.front().channels.size(), 2U);
+  EXPECT_EQ(session.fake->stage_count, 1);
+  EXPECT_EQ((session.fake->stages >> 3U) & 0x07U, 1U) << "port 1 is excited";
+  EXPECT_EQ((session.fake->stages >> 6U) & 0x07U, 0U) << "port 2 is not";
+}
+
 TEST(LibreVna, ALibreVnaContinuousWriteSendsNothing) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

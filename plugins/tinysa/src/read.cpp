@@ -127,6 +127,9 @@ Result<void> TinySaDevice::refresh_for_read(Id const &id, Progress &progress, bo
   if(id == "trace[1].mode") {
     return refresh_calc(progress);
   }
+  if(id == "generator.modulation.ctcss") {
+    return refresh_ctcss(progress);
+  }
   if(id == "battery") {
     auto const body = ask("vbat", progress);
     if(!body.has_value()) {
@@ -159,6 +162,7 @@ Result<Values> TinySaDevice::read(std::span<Id const> ids, Progress &progress) {
   double const sweep_time_before = sweep_time_s;
   std::optional<double> const ext_gain_before = ext_gain_db;
   std::optional<std::string> const calc_before = calc_mode;
+  std::optional<bool> const ctcss_before = ctcss;
   bool trace_refreshed = false; // the two display ids share one `trace` read
   Values out;
   for(Id const &id : wanted) {
@@ -180,7 +184,8 @@ Result<Values> TinySaDevice::read(std::span<Id const> ids, Progress &progress) {
   // ext_gain and the trace mode hold no value until this read fills them; filling an unknown value is not a change the
   // device made, so only a value that was already held and moved counts.
   if(rbw_hz != rbw_before || attenuation_db != attenuation_before || sweep_time_s != sweep_time_before ||
-     (ext_gain_before.has_value() && ext_gain_db != ext_gain_before) || (calc_before.has_value() && calc_mode != calc_before)) {
+     (ext_gain_before.has_value() && ext_gain_db != ext_gain_before) || (calc_before.has_value() && calc_mode != calc_before) ||
+     (ctcss_before.has_value() && ctcss != ctcss_before)) {
     ++settings_sequence; // a shaping change seen on the device; frames under the old value are stale
   }
   return out;

@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <iostream>
 #include <memory>
 #include <print>
 #include <string>
@@ -372,6 +373,42 @@ TEST_F(LibreVnaHardware, ALibreVnaWritesBackTheS12AndS22Traces) {
   auto const forward = sweep_once();
   ASSERT_TRUE(forward.has_value());
   EXPECT_EQ(forward->channels.size(), 2U);
+  settle();
+}
+
+// Reverse drives port 2 alone: one stage, so its sweep takes what a forward one takes and half of a full one.
+TEST_F(LibreVnaHardware, ALibreVnaReverseSweepTakesHalfTheTimeOfTheFullOne) {
+  ASSERT_TRUE(open());
+  standard_network_analyzer_write();
+  write_ok({{"sweep.points", std::int64_t{501}}, {"if_bandwidth", 1e3}}, "a sweep long enough to time");
+  std::vector<std::vector<std::complex<float>>> s22; // the last channel of the full and of the reverse sweep
+  auto const seconds_of = [&](char const *set) {
+    write_ok({{"s_parameters.select", Value{std::string{set}}}}, set);
+    auto const frame = sweep_once();
+    EXPECT_TRUE(frame.has_value()) << set;
+    if(!frame.has_value()) {
+      return 0.0;
+    }
+    s22.push_back(std::get<std::vector<std::complex<float>>>(frame->channels.back().data));
+    double const seconds = std::chrono::duration<double>(frame->time - frame->time_start).count();
+    std::cout << set << ": " << frame->channels.size() << " channels, " << seconds << " s\n";
+    return seconds;
+  };
+  double const forward = seconds_of("forward");
+  double const full = seconds_of("full");
+  double const reverse = seconds_of("reverse");
+  EXPECT_EQ(device->schema().streams.front().channels, (std::vector<std::string>{"s12", "s22"}));
+  // port 2's reflection, the same load in both sweeps, reads the same with port 1 silent
+  ASSERT_EQ(s22.size(), 3U);
+  float worst = 0;
+  for(std::size_t point = 0; point < s22[1].size(); ++point) {
+    worst = std::max(worst, std::abs(s22[1][point] - s22[2].at(point)));
+  }
+  std::cout << "largest S22 difference between full and reverse: " << worst << "\n";
+  EXPECT_LT(worst, 0.1F); // two full sweeps of the bench differ by 0.04 near 4 GHz
+  EXPECT_NEAR(reverse, forward, 0.2 * forward);
+  EXPECT_LT(reverse, 0.7 * full);
+  write_ok({{"s_parameters.select", Value{std::string{"forward"}}}}, "forward again");
   settle();
 }
 

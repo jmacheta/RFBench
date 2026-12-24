@@ -237,6 +237,7 @@ words:
 - iamp
 - ibuff
 - ibuffovflow
+- idat
 - ifbw
 - ifdef
 - ifndef

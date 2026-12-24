@@ -636,6 +636,11 @@ swept in steps (§3b step 8), also when one capture would hold it, at a rate bot
   tones are sent from the other side of it, so what the TX baseband leaks into the receiver, which adds with a phase that
   changes at every retune, falls outside the bins read.
 - **Order per step:** RX LO, TX LO (read back, §2b), the new waveform, then the stale samples are dropped.
+- **A lost step.** A gap in the transmitter's samples leaves part of a step, or all of it, without signal and no underrun
+  says so. With the output on, a step in which any group of 8 neighbouring bins (`lost_group_bins`, mean power) reads 10 dB
+  or more (`lost_step_db`) below the same group in the sweep before is captured once more, past the blocks already queued;
+  the second capture stands, whatever it reads. A write starts over: the first sweep after it has nothing to compare
+  with.
 - **Output.** The write of `generator.tracking` switches the output off; only a write of `generator.output` switches it on.
   It goes off when the sweep stops or pauses with no watcher, and on every off path of §2b. Switching it on puts the TX LO
   on the first step.
@@ -664,10 +669,11 @@ of the antenna choice) — nothing is cabled to them; §2b has what the device d
 The generator's tests (suite `Generator`, plutosdr fake) cover each off path of §2b, the switch-on order, the refusals,
 the rate change with the output on, the waveforms' sidebands and levels, the underrun count, the switch-off at open and
 the plutosdr's lowest rate. The suite `Tracking` (plutosdr fake) covers the rate, the output staying off until written,
-the two LOs and the tones per step, a window at the band's edge, a changed span with the output on, the output going off,
-the plutosdr's rate cap under a carrier and the samples a step drops. On the lime fake they cover the
-LimeSDR's behaviour of §2b: the RX LO written again after the TX LO, the RX stream inactive at every TX stream setup, the
-rate write after a rebuild and after `rf.oversampling`, the gain read-back limits and the unset TX bandwidth.
+the two LOs and the tones per step, a window at the band's edge, a changed span with the output on, the output going
+off, the plutosdr's rate cap under a carrier, the samples a step drops and the second capture of a step that lost part
+of its signal. On the lime fake they cover the LimeSDR's behaviour of §2b: the RX LO written again after the TX LO, the
+RX stream inactive at every TX stream setup, the rate write after a rebuild and after `rf.oversampling`, the gain
+read-back limits and the unset TX bandwidth.
 
 
 - `TheSoapyModuleLoads`.
@@ -1134,6 +1140,7 @@ has a time limit. The rate tests are measured in a Release build (§5's note hol
 | `ReceivingKeepsItsRateWhileTransmitting` | 10 s at 2.56 MS/s: the receive rate holds and no underrun is counted |
 | `TheZeroSpanAtTheToneAgreesWithTheSpectrumPeak` | the zero-span median within 3 dB of the spectrum's peak |
 | `TheTrackingSweepRepeatsAndStandsAboveTheOutputOff` | tracking over 500–502 MHz (RBW 10 kHz) and 485–515 MHz (RBW 30 kHz): later sweeps repeat within 1 dB at every point and stand more than 20 dB above the same sweep with the output off; the output is off after the sweep stops |
+| `TheTrackingSweepLosesNoStepOverHundredsOfSweeps` | tracking over 485–515 MHz (RBW 30 kHz): of 150 sweeps at most one has a point more than 10 dB below the first |
 | `ASteppedSweepShowsTheCarrierAtItsFrequency` | a carrier under a 5 MHz window swept in steps: each of three sweeps peaks within 20 kHz of it |
 | `TheRssiMovesWithTheTone` | `ip:` only: `rf.rssi` changes by more than 10 |
 | `TheOutputIsOffAfterClose` | reopened, the receiver sees no tone |
@@ -1232,8 +1239,10 @@ Measured on the bench unit (LibreSDR, SoapyPlutoSDR 0.2.2, libiio 0.26, SoapySDR
   | 500–502 MHz, RBW 10 kHz | 0.05 s | 0.083 dB | −0.30…+0.19 dB | 39.6 dB median, 25 dB at the worst point |
   | 485–515 MHz, RBW 10 kHz | 0.83 s | 0.020 dB | −0.14…+0.04 dB | 37.9 dB median, 31 dB at the worst point |
 
-  A drop-out of the transmit stream shows as one step of one sweep without signal: 2 of 6019 sweeps in the narrow window,
-  3 of 363 in the wide one, with no underrun counted. With the host busy compiling there were more.
+  A drop-out of the transmit stream takes the signal from part of a step, with no underrun counted, and the step is
+  captured once more (§4). A point 10 dB or more below the first sweep's in 485–515 MHz at RBW 30 kHz, 400 sweeps a run:
+  one sweep over USB and one over Ethernet, where a gap outlasted the second capture. With the host busy compiling there
+  were more drop-outs.
 - **Second open is busy:** with one plutosdr device open, a second open of any plutosdr address returns `Error{Code::busy}`
   naming the module's single context (§6a).
 

@@ -133,6 +133,18 @@ Value TinySaDevice::value_of(Id const &id) const {
   if(id == "agc") {
     return known(agc); // no value until a write
   }
+  if(id == "repeat") {
+    return known(repeat);
+  }
+  if(id == "direct") {
+    return known(direct);
+  }
+  if(id == "direct.start") {
+    return known(direct_start_hz);
+  }
+  if(id == "direct.stop") {
+    return known(direct_stop_hz);
+  }
   if(id == "avoid") {
     return known(avoid); // no value until a write
   }
@@ -188,6 +200,18 @@ Value TinySaDevice::value_of(Id const &id) const {
   if(id == "generator.modulation.deviation") {
     return known(modulation_deviation_hz);
   }
+  if(id == "generator.modulation.period") {
+    return known(burst_period_s);
+  }
+  if(id == "generator.modulation.on_time") {
+    return known(burst_on_time_s);
+  }
+  if(id == "generator.modulation.count") {
+    return known(burst_count);
+  }
+  if(id == "generator.modulation.ctcss") {
+    return known(ctcss);
+  }
   if(id == "generator.level_change") {
     return known(level_change_db);
   }
@@ -230,9 +254,12 @@ void TinySaDevice::add_generator_settings(Schema &schema) const {
   add(described(param("generator.output", "Output", Type::boolean, "", "generator.output", true),
                 "the generator's RF output; the device prints no state, so the plugin answers what it wrote."));
   bool const basic = model == Model::basic;
-  add(choice("generator.modulation", "Modulation", "the generator's modulation.",
-             words(basic ? std::span<std::string_view const>{basic_modulations} : std::span<std::string_view const>{ultra_modulations}),
-             "generator"));
+  std::vector<Choice> modulations =
+      words(basic ? std::span<std::string_view const>{basic_modulations} : std::span<std::string_view const>{ultra_modulations});
+  if(takes_burst) {
+    modulations.push_back(Choice{.id = "burst", .label = "burst", .tag_value = ""});
+  }
+  add(choice("generator.modulation", "Modulation", "the generator's modulation.", std::move(modulations), "generator"));
   further("generator.modulation.frequency", "Modulation frequency", "the frequency of the modulating tone.", "Hz", min_modulation_hz,
           max_modulation_hz, 1);
   schema.parameters.back().applies_when = AppliesWhen{
@@ -245,6 +272,7 @@ void TinySaDevice::add_generator_settings(Schema &schema) const {
             1);
     schema.parameters.back().applies_when = AppliesWhen{.id = "generator.modulation", .values = {"fm"}};
   }
+  add_burst_settings(schema);
   double const top = table.generator_f_max_hz;
   further("generator.sweep.start", "Sweep start", "the low edge of the generator's frequency sweep.", "Hz", generator_min_hz, top, 0);
   further("generator.sweep.stop", "Sweep stop", "the high edge of the generator's frequency sweep.", "Hz", generator_min_hz, top, 0);
@@ -254,6 +282,42 @@ void TinySaDevice::add_generator_settings(Schema &schema) const {
           max_sweep_time_s, 0);
   further("generator.level_change", "Level change", "the change of the level over the generator's sweep.", "dB", -max_level_change_db,
           max_level_change_db, 0);
+}
+
+void TinySaDevice::add_burst_settings(Schema &schema) const {
+  auto const add = [&](Parameter parameter, char const *applies) {
+    parameter.group = "generator";
+    parameter.applies_when = AppliesWhen{.id = "generator.modulation", .values = {applies}};
+    schema.parameters.push_back(std::move(parameter));
+  };
+  if(takes_ctcss) {
+    add(described(param("generator.modulation.ctcss", "CTCSS + 1 kHz", Type::boolean, "", "", true),
+                  "below a modulation frequency of 255 Hz, sends that tone at 15 % of the deviation with a harmonic near 1 kHz added: the CTCSS test "
+                  "signal."),
+        "fm");
+  }
+  if(!takes_burst) {
+    return;
+  }
+  add(ranged(real("generator.modulation.period", "Burst period", "the time from one burst to the next.", "s", "", true), min_burst_period_s,
+             max_burst_period_s),
+      "burst");
+  add(ranged(real("generator.modulation.on_time", "Burst on time", "the time the carrier is on in every period; shorter than the period.", "s", "",
+                  true),
+             min_burst_on_time_s, max_burst_period_s - min_burst_on_time_s),
+      "burst");
+  add(ranged(described(param("generator.modulation.count", "Burst count", Type::integer, "", "", true),
+                       "0: bursts without end; else this many for every trigger."),
+             0, max_burst_count, 1),
+      "burst");
+  if(modulation == "burst") {
+    Action trigger;
+    trigger.id = "generator.burst_trigger";
+    trigger.label = "Trigger burst";
+    trigger.description = "starts the counted bursts.";
+    trigger.group = "generator";
+    schema.actions.push_back(std::move(trigger));
+  }
 }
 
 void TinySaDevice::add_calibration_output(Schema &schema) {
@@ -359,12 +423,20 @@ Schema TinySaDevice::build_schema() const {
     add_analyzer_settings(schema);
   }
 
+  Action capture;
+  capture.id = "screen.capture";
+  capture.label = "Screenshot";
+  capture.description = "the device's screen as a PNG file.";
+  capture.group = "setup";
+  capture.results = {param("screen.png", "Screen", Type::bytes, "")};
+
   add(read_only(param("max_input_level", "Max input level", Type::real, "dBm", "device.max_input_level"),
                 "the maximum safe input level of the model, its data sheet's absolute maximum."));
   add(grouped(read_only(param("battery", "Battery", Type::real, "V"), "the battery voltage."), "setup")); // a status line of the Setup chip
   add(grouped(read_only(param("status", "Status", Type::text), "the device's status line."), "setup"));
   if(generator) {
-    return schema; // the generator has no sweep: no settings of one, no action and no stream
+    schema.actions.push_back(std::move(capture));
+    return schema; // the generator has no sweep: no settings of one and no stream
   }
 
   add(described(param("continuous", "Continuous", Type::boolean, "", "spectrum.continuous"),
@@ -385,6 +457,21 @@ Schema TinySaDevice::build_schema() const {
   add(choice("avoid", "Spur avoidance", "the device avoids spurious signals, off, on or automatically; the device does not report its state.",
              on_off_auto, "setup"));
   add(choice("ultra", "Ultra mode", "the Ultra's ultra mode, off, on or automatically; the device does not report its state.", on_off_auto, "setup"));
+  add(grouped(ranged(described(param("repeat", "Samples per point", Type::integer, "", "", true),
+                               "the samples the device averages for every point; the sweep takes longer. The device does not report it."),
+                     1, max_repeat, 1),
+              "sweep"));
+  if(model != Model::basic) {
+    // The signal path that samples the input without the first mixer, in its band around the first IF.
+    add(grouped(described(param("direct", "Direct sampling", Type::boolean, "", "", true),
+                          "inside the direct band the input bypasses the first mixer; the device does not report its state."),
+                "setup"));
+    for(auto const &[id, label, description] : {std::tuple{"direct.start", "Direct from", "the low edge of the direct band."},
+                                                std::tuple{"direct.stop", "Direct to", "the high edge of the direct band."}}) {
+      add(grouped(ranged(real(id, label, description, "Hz", "", true), info().f_min_hz, info().f_max_hz), "setup"));
+      schema.parameters.back().applies_when = AppliesWhen{.id = "direct", .values = {"true"}};
+    }
+  }
   add(choice("trigger.mode", "Trigger mode",
              "how the sweep runs against the trigger: auto sweeps freely, normal holds every sweep until the trigger condition, "
              "single waits for one; the zero-span scan waits, the span scan ignores it.",
@@ -402,6 +489,7 @@ Schema TinySaDevice::build_schema() const {
   single.description = "arms one scan; its frame arrives from acquire.";
   single.tag = "spectrum.single_sweep";
   schema.actions.push_back(std::move(single));
+  schema.actions.push_back(std::move(capture));
 
   device::Stream spectrum;
   spectrum.id = "spectrum";

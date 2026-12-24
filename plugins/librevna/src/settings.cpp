@@ -20,6 +20,7 @@ using namespace rfbench::device;
 namespace {
 
 // The stages word layout: bits 6-8 port 2, 9-11 port 3, 12-14 port 4 (FW Protocol.hpp:175).
+constexpr unsigned port1_stage_shift = 3;
 constexpr unsigned port2_stage_shift = 6;
 constexpr unsigned port3_stage_shift = 9;
 constexpr unsigned port4_stage_shift = 12;
@@ -49,8 +50,10 @@ constexpr std::array<Option, 2> spacings{{{.id = "linear", .label = "Linear", .t
 constexpr std::array<Option, 2> sweep_types{
     {{.id = "frequency", .label = "Frequency", .tag_value = ""}, {.id = "power", .label = "Power", .tag_value = ""}}};
 constexpr std::array<Option, 2> ports{{{.id = "port1", .label = "Port 1", .tag_value = ""}, {.id = "port2", .label = "Port 2", .tag_value = ""}}};
-constexpr std::array<Option, 2> sparameter_sets{
-    {{.id = "forward", .label = "S11, S21", .tag_value = "s11,s21"}, {.id = "full", .label = "S11, S21, S12, S22", .tag_value = "s11,s21,s12,s22"}}};
+// `full` stays ahead of `reverse`: a calibration takes the first set that measures its ports.
+constexpr std::array<Option, 3> sparameter_sets{{{.id = "forward", .label = "S11, S21", .tag_value = "s11,s21"},
+                                                 {.id = "full", .label = "S11, S21, S12, S22", .tag_value = "s11,s21,s12,s22"},
+                                                 {.id = "reverse", .label = "S12, S22", .tag_value = "s12,s22"}}};
 
 Range points_range(DeviceInfo const &info) { return {.min = 2, .max = static_cast<double>(info.max_points), .step = 1}; }
 Range if_bandwidth_range(DeviceInfo const &info) {
@@ -392,11 +395,14 @@ std::uint16_t LibreVnaDevice::stages_word() const {
   // The GUI's mapping (GUI librevnadriver.cpp:504, :517): the stage count minus one in bits 0-2, then each port's stage;
   // a port that is not excited takes the position after the last excited one.
   bool const full = active().sparameters == "full";
+  bool const reverse = active().sparameters == "reverse";
   auto const stages = static_cast<std::uint16_t>(full ? 1 : 0);
-  auto const port2_stage = static_cast<std::uint16_t>(1);           // port 2 is the second excited port in full, absent in forward
-  auto const idle_stage = static_cast<std::uint16_t>(full ? 2 : 1); // ports 3 and 4 are never excited
-  auto const word = static_cast<unsigned>(stages) | (static_cast<unsigned>(port2_stage) << port2_stage_shift) |
-                    (static_cast<unsigned>(idle_stage) << port3_stage_shift) | (static_cast<unsigned>(idle_stage) << port4_stage_shift);
+  auto const port1_stage = static_cast<std::uint16_t>(reverse ? 1 : 0);
+  auto const port2_stage = static_cast<std::uint16_t>(reverse ? 0 : 1); // the second excited port in full, idle in forward
+  auto const idle_stage = static_cast<std::uint16_t>(full ? 2 : 1);     // ports 3 and 4 are never excited
+  auto const word = static_cast<unsigned>(stages) | (static_cast<unsigned>(port1_stage) << port1_stage_shift) |
+                    (static_cast<unsigned>(port2_stage) << port2_stage_shift) | (static_cast<unsigned>(idle_stage) << port3_stage_shift) |
+                    (static_cast<unsigned>(idle_stage) << port4_stage_shift);
   return static_cast<std::uint16_t>(word);
 }
 

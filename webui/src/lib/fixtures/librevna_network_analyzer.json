@@ -831,6 +831,11 @@
           "id": "full",
           "label": "S11, S21, S12, S22",
           "tag_value": "s11,s21,s12,s22"
+        },
+        {
+          "id": "reverse",
+          "label": "S12, S22",
+          "tag_value": "s12,s22"
         }
       ],
       "columns": [],

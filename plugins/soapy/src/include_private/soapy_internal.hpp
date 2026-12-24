@@ -94,6 +94,10 @@ constexpr double lime_tracking_rate_hz = 10e6;
 // The buffers of the plutosdr's receive stream that can still hold the previous LO after a retune: four queued ones and
 // the one being filled.
 constexpr std::size_t plutosdr_stale_buffers = 5;
+// A group of this many neighbouring bins of a tracking step, this far below the same group of the sweep before, has
+// lost the signal the transmitter sends.
+constexpr std::size_t lost_group_bins = 8;
+constexpr float lost_step_db = 10;
 // No buffer length: what a rate write left of the stream's.
 constexpr std::size_t stale_buffer = ~std::size_t{0};
 
@@ -545,6 +549,9 @@ private:
   bool block_clipped = false;
   bool zero_span_clipped = false;
   bool step_clipped = false;
+  // While tracking, the bin group levels of every step of the sweep before: what a step that lost some of the
+  // transmitter's signal is seen by.
+  std::vector<std::vector<float>> tracked_levels;
 
   // The stream and its buffers, reused across frames
   void *stream = nullptr;
