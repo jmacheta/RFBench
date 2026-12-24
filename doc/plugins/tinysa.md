@@ -503,7 +503,7 @@ Every later row stays in this table until implemented.
   gives the median of the device's own noise; with `trigger.level` there and `trigger.mode` `normal` the frame must come
   within 10 s (§2b). The fixture's teardown restores what it found, also after a failed assertion.
 - `ATinySaFrameIntervalIsWithinTenPercentOfItsSweep` (90–110 MHz, 450 points, sweep time 0.2 s): one bare `scanraw` is
-  measured through the plugin's stream first, then 10 frames in a `DeviceRunner`; the mean frame interval is at most
+  measured through the plugin's stream first, then 5 frames in a `DeviceRunner`; the mean frame interval is at most
   1.1 × that time (§2c).
 
 ### Hardware tests

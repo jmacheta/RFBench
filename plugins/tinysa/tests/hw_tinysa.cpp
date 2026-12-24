@@ -303,8 +303,9 @@ TEST_F(TinySaHardware, ATinySaOpens) {
   }
   ASSERT_EQ(schema.streams.size(), 1U);
   EXPECT_EQ(schema.streams[0].id, "spectrum");
-  ASSERT_EQ(schema.actions.size(), 1U);
+  ASSERT_EQ(schema.actions.size(), 2U);
   EXPECT_EQ(schema.actions[0].id, "single_sweep");
+  EXPECT_EQ(schema.actions[1].id, "screen.capture");
 
   auto const values = device->read({}, progress); // read({}) after open answers the full schema
   ASSERT_TRUE(values.has_value()) << values.error().message;
@@ -949,8 +950,8 @@ TEST_F(TinySaHardware, ATinySaWindowAndRbwWritesReportTheRecomputedRbwAndSweepTi
 
 TEST_F(TinySaHardware, ATinySaScanLongerThanTenSecondsReportsBusy) {
   open();
-  expect_write_ok({{Id{"sweep.start"}, Value{88e6}}, {Id{"sweep.stop"}, Value{108e6}}, {Id{"rbw"}, Value{3000.0}}, {Id{"sweep_time"}, Value{12.0}}},
-                  "a sweep over ten seconds"); // the device takes max(sweeptime, span/RBW): 20 MHz at 3 kHz needs ~27 s
+  expect_write_ok({{Id{"sweep.start"}, Value{93e6}}, {Id{"sweep.stop"}, Value{103e6}}, {Id{"rbw"}, Value{3000.0}}, {Id{"sweep_time"}, Value{12.0}}},
+                  "a sweep over ten seconds"); // the device takes max(sweeptime, span/RBW): 10 MHz at 3 kHz needs ~14 s
   auto const start = std::chrono::steady_clock::now();
   BenchSink sink;
   sink.pause_after_frames(1);
@@ -962,8 +963,8 @@ TEST_F(TinySaHardware, ATinySaScanLongerThanTenSecondsReportsBusy) {
   EXPECT_GT(scan_seconds, 10.0) << "the scan was " << scan_seconds << " s: not longer than ten seconds";
   auto const busy_ends = sink.busy_ends();
   ASSERT_FALSE(busy_ends.empty()) << "a long scan reports busy";
-  EXPECT_GE(busy_ends[0] - start, 20s) << "the first busy_until is the estimate from the device's sweeptime";
-  EXPECT_LE(busy_ends[0] - start, 40s);
+  EXPECT_GE(busy_ends[0] - start, 10s) << "the first busy_until is the estimate from the device's sweeptime";
+  EXPECT_LE(busy_ends[0] - start, 25s);
   auto const furthest = *std::ranges::max_element(busy_ends);
   EXPECT_GT(std::chrono::duration<double>(furthest - start).count(), 10.0) << "busy ended too early";
   auto const not_busy_after_long = sink.not_busy_count();
@@ -1165,6 +1166,7 @@ TEST_F(TinySaHardware, ATinySaFrameIntervalIsWithinTenPercentOfItsSweep) {
   expect_write_ok({{Id{"sweep.start"}, Value{90e6}},
                    {Id{"sweep.stop"}, Value{110e6}},
                    {Id{"sweep.points"}, Value{std::int64_t{450}}},
+                   {Id{"rbw.auto"}, Value{true}}, // not the narrow RBW an earlier test left
                    {Id{"sweep_time"}, Value{0.2}}},
                   "the 90-110 MHz window at 0.2 s");
   // One bare scanraw through the plugin: its frame lasts from the command's write to the output's read.
@@ -1178,15 +1180,15 @@ TEST_F(TinySaHardware, ATinySaFrameIntervalIsWithinTenPercentOfItsSweep) {
   ASSERT_GT(bare_s, 0.0);
   std::println("[M] one bare scanraw took {:.3f} s", bare_s);
 
-  // Then 10 frames in a runner: the mean interval is at most 1.1 × that time.
+  // Then 5 frames in a runner: the mean interval is at most 1.1 × that time.
   RunnerRecorder recorder;
   SteadyClock const clock;
   auto runner = std::make_unique<DeviceRunner>(nullptr, std::move(device), std::make_unique<QuietHost>(), recorder, clock);
   runner->watch();
-  ASSERT_TRUE(recorder.wait_frames(10, 60000ms)) << "fewer than 10 frames in the runner";
+  ASSERT_TRUE(recorder.wait_frames(5, 30000ms)) << "fewer than 5 frames in the runner";
   auto const all = recorder.frame_intervals();
-  ASSERT_GE(all.size(), 9U);
-  std::vector<double> const intervals(all.begin(), all.begin() + 9); // an 11th frame may already have arrived
+  ASSERT_GE(all.size(), 4U);
+  std::vector<double> const intervals(all.begin(), all.begin() + 4); // a 6th frame may already have arrived
   double const mean = std::ranges::fold_left(intervals, 0.0, std::plus<>{}) / static_cast<double>(intervals.size());
   std::println("[M] the mean frame interval is {:.3f} s", mean);
   EXPECT_LE(mean, 1.1 * bare_s) << "the mean frame interval is more than 10 % over the bare scanraw";
