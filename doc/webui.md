@@ -132,7 +132,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     field shows a message beside it — `not a number` or `unknown unit `x`` — keeps the typed text and sends nothing,
     so the field keeps the value it had.
     An `Hz` or `s` field shows its value in the unit with the shortest exact representation — a mantissa of at least 1
-    preferred, the larger unit on a tie, the mantissa at the field's 6 significant digits — with the decimal comma and
+    and below 10 000 preferred (`502,326` MHz, not `502326` kHz), the larger unit on a tie, the mantissa at the field's 6 significant digits — with the decimal comma and
     the readouts' minus sign (U+2212): `868` Hz,
     `8,68` kHz, `450` MHz, `1101` MHz, `1,1` GHz, `868,5` MHz, `120` ms.
     Every other numeric field keeps the prefix rule — the prefix that holds the mantissa in 1..999, at most 6
@@ -149,7 +149,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - A value is sent on Enter or when the control loses focus; the control shows the read-back value — the `device.values`
     event that precedes the response (doc/protocol.md) — and beside it the outcome of the write: a `coerced` outcome
     shows the value the device applied (`coerced to 12.35 kHz`, the read-only form), a `rejected` outcome
-    shows the plugin's message.
+    shows the plugin's message. A value coerced by so little that the box shows what was asked for gets no notice.
   - Actions are buttons inside their chip; `prompt` is shown in a confirmation dialog first; a long action shows its
     progress and a Cancel button in the status strip when `cancellable`.
   - A busy device shows "busy until hh:mm:ss" and a countdown in the status strip; while it waits for an external event
@@ -564,11 +564,12 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   streams through each view in turn; a tile's view select lists them. The device kind is a capability signature:
   the stream kinds and the tag namespaces of the schema (`trace:correction+spectrum`).
 - **Layout model** (`lib/layout.ts`): a tab is a split tree of tiles; a tile is `{device, stream, view, settings}`, a split is
-  `{dir: row | col, kids, sizes}` (sizes are weights). A tab also keeps what each of its devices offers (`shown`) and its
+  `{dir: row | col, kids, sizes}` (sizes are weights), and a group `{tiles, shown}` holds several tiles in one place of
+  the tree, one of them shown (Moving tiles below). A tab also keeps what each of its devices offers (`shown`) and its
   tree as arranged for other offers (`modes`). The workspace is `{version, tabs, active, defaults}` with a saved
   default tree per kind, kept as JSON under the `localStorage` key `rfb:workspace` and exported and imported as a file
-  (`rfbench-layout.json`). Version is 2 (a tile's `device` is an address); a version 1 file is migrated by dropping its tabs, whose session
-  ids mean nothing in another run, and keeping its saved defaults; a file with a newer or missing version, or that is not
+  (`rfbench-layout.json`). Version is 3; a version 2 file (no groups) reads as it is, a version 1 file is migrated by dropping its tabs, whose
+  session ids mean nothing in another run, and keeping its saved defaults; a file with a newer or missing version, or that is not
   JSON, is refused, and a tab whose tree is invalid is dropped.
 - **Rail** (`webui/src/Rail.svelte`, `lib/rail.ts`, `lib/panel_prefs.ts`): the device panel. Hidden by default; the one
   ☰ button — always visible at the top left of the plot area — brings it. Unpinned it lies over the plots, and a press
@@ -591,9 +592,23 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   by their display names and points the tile at the chosen one, and a press outside it or Escape closes the popup again,
   Escape returning the focus to the button — then the view select, the export actions (below), split side by side, split
   stacked, maximize or restore (also Alt+M) and close; the last tile of a tab cannot be closed. A press, focus inside or
-  Alt+1 … 9 focuses a tile; the focused tile (blue border) is the device the layout actions and Alt+R/Alt+S act on, and
+  Alt+1 … 9 focuses a tile (a group counts as one, its shown tile); the focused tile (blue border) is the device the layout actions and Alt+R/Alt+S act on, and
   its card rings — the ring, with a scroll into view, is the only mark of the active device. Pointing a tile at another
   device keeps its view when that device offers it. A maximized tile is the only one mounted, so the others do not draw.
+- **Moving tiles** (`lib/layout.ts`, `src/tile_drag.ts`, `Workspace.svelte`): a tile drags by its title bar or its
+  number (not by the bar's buttons and selects), after 5 px of movement. Over a tile the drop zone shows before the drop:
+  a side (the nearest one outside the middle half) splits that tile there, the middle joins the two into a group; a tile
+  dropped on a workspace tab becomes a new column of that tab, which opens. Escape, a drop elsewhere and a drop that
+  would change nothing leave the layout. The only tile of a tab and a maximized tile do not move.
+  A **group** is one place of the grid with a strip of tabs, one per tile (view and device). Only the shown tile is
+  mounted, so only it draws and is watched. A tab drags out like a tile, reorders inside its strip and closes on its own;
+  the arrows step through the strip. A group of one is a plain tile.
+  Without a pointer: the tile's number (Alt+G for the focused tile), a right click on the title bar or a tab, and the
+  plot's context menu list Move left/right/up/down (beyond the neighbour on that side, else along that edge of the grid),
+  Group with each other place, Move tab left/right and Move to tab. Alt+Shift+arrows move the focused tile. The focus
+  stays with the moved tile.
+  Each tile is mounted once and its element moved into its place, so a move keeps the plot's zoom, markers and history;
+  only a tile that a group hides is mounted anew when shown again.
 - **Tile exports** (`lib/export.ts`, `lib/screenshot.ts`): the header's export actions are all client-side — the
   browser holds each frame's decoded data, so no server method is involved and every file downloads through a Blob.
   Their name is `<device>_<stream>_<yyyymmdd-hhmmss>` with the extension, filesystem-safe: every run of characters
@@ -757,7 +772,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `outcomeText` (a `coerced` outcome shows the applied value in the
   read-only form, a `rejected` one the plugin's message),
   `layout.test.ts` the split tree (split, close, resize clamping, minimum sizes, presets, retargeting, mode switches, tab titles) and the
-  versioned JSON (round trip, refusal of a wrong or newer version, invalid tabs dropped), `views.test.ts` the registry's
+  versioned JSON (round trip, refusal of a wrong or newer version, invalid tabs dropped), groups and moves (side and
+  middle drops, no-op drops, leaving and reordering a group, neighbours, another tab), `views.test.ts` the registry's
   `accepts`, the offers and the kind signature, `workspace_store.test.ts` the localStorage entries, `axis.test.ts` the held axis
   ranges (complete and partial sweeps), the default and manual ranges, the clip signs and the panel preferences,
   `rail.test.ts` the rail's cards (one per open device in the server's order, the
@@ -852,7 +868,10 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   split; a reload keeps tabs, layouts and sizes; a tab mixing the sim with a second sim device (`sim:analyzer?seed=2`, opened by
   the spec); the focused tile rings its card and a chip opens its fields there and only there; the saved default of a kind starts new tabs and Reset returns to it;
   export and import of the layout file and refusal of a wrong one; at 1366×768 six tiles keep their minimum width and the
-  grid scrolls; screenshots `test-results/workspace-1920x1080.png` and `-1366x768.png`; `responsiveness.spec.ts` runs the sim at its
+  grid scrolls; screenshots `test-results/workspace-1920x1080.png` and `-1366x768.png`; `drag.spec.ts` — a drop on a side and on the middle with the zone shown beforehand,
+  a tab dragged out, reordered and closed, Escape and drops that change nothing, a moved plot not mounted anew, groups
+  over a reload, a drop on a workspace tab, and moving and grouping by keys and menus with the focus kept;
+  `responsiveness.spec.ts` runs the sim at its
   fastest stream (~100 frames/s) and asserts a Center write shows within 200 ms and that the plot redraws at most once per
   animation frame with the newest frame only; `softkeys.spec.ts` checks the rail and the chips: the rail is hidden by
   default and the ☰ brings it as an overlay over the plots, an outside click or Escape hides it again, several chips stay

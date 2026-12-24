@@ -1,13 +1,13 @@
 /**
- * The layout model: a split tree of tiles (a tile shows one view of one stream of one device), tabs of layouts, the
- * presets, the pure tree operations and the versioned JSON form kept in localStorage and in the export file. No Svelte;
+ * The layout model: a split tree of places — a tile (one view of one stream of one device) or a group of tiles of which
+ * one is shown — tabs of layouts, the presets, the pure tree operations and the versioned JSON form kept in localStorage and in the export file. No Svelte;
  * every operation returns a new tree and leaves its input alone.
  */
 
 import type { JsonValue } from "./panel";
 
 /** The version of the JSON form; `parseWorkspace` refuses a newer one. */
-export const layout_version = 2;
+export const layout_version = 3;
 
 /** The direction a split lays its children out in: `row` side by side, `col` stacked. */
 export type Direction = "row" | "col";
@@ -25,6 +25,16 @@ export interface Tile {
   settings: Record<string, JsonValue>;
 }
 
+/** A group: several tiles in one place of the grid, the one at `shown` drawn; never fewer than two. */
+export interface Group {
+  t: "group";
+  tiles: Tile[];
+  shown: number;
+}
+
+/** What a place of the grid holds. */
+export type Place = Tile | Group;
+
 /** A split: the children and their relative sizes (weights; only the ratios count). */
 export interface Split {
   t: "split";
@@ -34,7 +44,7 @@ export interface Split {
 }
 
 /** A node of the tree. */
-export type LayoutNode = Tile | Split;
+export type LayoutNode = Place | Split;
 
 /** One tab: a name (empty: named after its devices) and the tree. */
 export interface Layout {
@@ -55,6 +65,8 @@ export interface Workspace {
 /** The smallest a tile may be, in CSS pixels, and the divider's thickness. */
 export const tile_min = { width: 220, height: 150 };
 export const divider_size = 6;
+/** The height of a group's tab strip. */
+export const strip_height = 26;
 
 let counter = 0;
 
@@ -95,70 +107,81 @@ export function makeSplit(dir: Direction, kids: LayoutNode[], sizes?: number[]):
   return { t: "split", dir, kids, sizes: sizes ?? kids.map(() => 1) };
 }
 
+/** A copy of a list with `count` entries from `at` replaced by `added`. */
+function spliced<T>(list: T[], at: number, count: number, ...added: T[]): T[] {
+  return [...list.slice(0, at), ...added, ...list.slice(at + count)];
+}
+
 /**
- * The tiles of a tree in reading order.
+ * The place of one tile or group: the tiles given, the one at `shown` drawn. One tile is a plain tile.
+ */
+function makePlace(tiles: Tile[], shown: number): Place {
+  return tiles.length === 1 ? tiles[0] : { t: "group", tiles, shown: Math.max(0, Math.min(shown, tiles.length - 1)) };
+}
+
+/** The places of a tree in reading order. */
+export function placesOf(node: LayoutNode): Place[] {
+  return node.t === "split" ? node.kids.flatMap(placesOf) : [node];
+}
+
+/** The tile a place draws. */
+export function shownOf(place: Place): Tile {
+  return place.t === "tile" ? place : place.tiles[place.shown];
+}
+
+/** Whether a node is the place of a tile: that tile, or a group that holds it. */
+function holds(node: LayoutNode, id: string): boolean {
+  return node.t === "tile" ? node.id === id : node.t === "group" && node.tiles.some((tile) => tile.id === id);
+}
+
+/**
+ * The tiles of a tree in reading order, those a group hides included.
  *
  * @param node the tree
  *
  * @return its tiles
  */
 export function tilesOf(node: LayoutNode): Tile[] {
-  return node.t === "tile" ? [node] : node.kids.flatMap(tilesOf);
+  return placesOf(node).flatMap((place) => (place.t === "tile" ? [place] : place.tiles));
+}
+
+/** The tree with every place replaced by what `change` makes of it. */
+function mapPlaces(node: LayoutNode, change: (place: Place) => LayoutNode): LayoutNode {
+  return node.t === "split" ? { ...node, kids: node.kids.map((kid) => mapPlaces(kid, change)) } : change(node);
 }
 
 /**
- * Replaces the node that satisfies `match` through `change`; the rest of the tree is shared.
- *
- * @param node the tree
- * @param match the test for the node to replace
- * @param change the replacement of the matched node
- *
- * @return the new tree
- */
-function mapNode(node: LayoutNode, match: (candidate: LayoutNode) => boolean, change: (found: LayoutNode) => LayoutNode): LayoutNode {
-  if (match(node)) {
-    return change(node);
-  }
-  if (node.t === "tile") {
-    return node;
-  }
-  return { ...node, kids: node.kids.map((kid) => mapNode(kid, match, change)) };
-}
-
-/**
- * Splits a tile: `fresh` goes after it in the given direction. A parent that already lays out in that direction takes
- * the new tile as one more child and the tile's share is halved; otherwise the tile becomes a split of the two.
+ * Splits the place of a tile: `fresh` goes after it (before it with `before`) in the given direction. A parent that
+ * already lays out in that direction takes the new tile as one more child and the place's share is halved; otherwise the
+ * place becomes a split of the two.
  *
  * @param root the tree
- * @param id the id of the tile to split
+ * @param id a tile of the place to split
  * @param dir the direction of the split
  * @param fresh the new tile
+ * @param before whether the new tile comes first
  *
  * @return the new tree
  */
-export function splitTile(root: LayoutNode, id: string, dir: Direction, fresh: Tile): LayoutNode {
-  const hit = (node: LayoutNode): boolean => node.t === "split" && node.dir === dir && node.kids.some((kid) => kid.t === "tile" && kid.id === id);
-  const inParent = (parent: LayoutNode): LayoutNode => {
-    const split = parent as Split;
-    const at = split.kids.findIndex((kid) => kid.t === "tile" && kid.id === id);
-    const half = split.sizes[at] / 2;
-    const kids = [...split.kids];
-    const sizes = [...split.sizes];
-    kids.splice(at + 1, 0, fresh);
+export function splitTile(root: LayoutNode, id: string, dir: Direction, fresh: Tile, before = false): LayoutNode {
+  if (root.t !== "split") {
+    return holds(root, id) ? makeSplit(dir, before ? [fresh, root] : [root, fresh]) : root;
+  }
+  const at = root.kids.findIndex((kid) => holds(kid, id));
+  if (at >= 0 && root.dir === dir) {
+    const half = root.sizes[at] / 2;
+    const kids = [...root.kids];
+    const sizes = [...root.sizes];
+    kids.splice(before ? at : at + 1, 0, fresh);
     sizes.splice(at, 1, half, half);
-    return { ...split, kids, sizes };
-  };
-  const anywhere = (node: LayoutNode): LayoutNode => {
-    if (node.t === "tile") {
-      return node.id === id ? makeSplit(dir, [node, fresh]) : node;
-    }
-    return hit(node) ? inParent(node) : { ...node, kids: node.kids.map(anywhere) };
-  };
-  return anywhere(root);
+    return { ...root, kids, sizes };
+  }
+  return { ...root, kids: root.kids.map((kid) => splitTile(kid, id, dir, fresh, before)) };
 }
 
 /**
- * Closes a tile. A split left with one child is replaced by that child; the last tile of a tree cannot be closed.
+ * Closes a tile. A group or split left with one child is replaced by that child; the last tile of a tree cannot be
+ * closed. A group keeps showing its tile; closing the shown one shows its neighbour.
  *
  * @param root the tree
  * @param id the id of the tile to close
@@ -169,8 +192,12 @@ export function closeTile(root: LayoutNode, id: string): LayoutNode {
   if (root.t === "tile") {
     return root;
   }
+  if (root.t === "group") {
+    const at = root.tiles.findIndex((tile) => tile.id === id);
+    return at < 0 ? root : makePlace(spliced(root.tiles, at, 1), at < root.shown ? root.shown - 1 : root.shown);
+  }
   const kept = root.kids.flatMap((kid, index) => (kid.t === "tile" && kid.id === id ? [] : [{ kid, size: root.sizes[index] }]));
-  const kids = kept.map((entry) => (entry.kid.t === "tile" ? entry.kid : closeTile(entry.kid, id)));
+  const kids = kept.map((entry) => closeTile(entry.kid, id));
   if (kids.length === 1) {
     return kids[0];
   }
@@ -178,7 +205,7 @@ export function closeTile(root: LayoutNode, id: string): LayoutNode {
 }
 
 /**
- * Replaces a tile with a subtree.
+ * Replaces a tile with a subtree. In a group the subtree's tiles take its place, for a group holds tiles only.
  *
  * @param root the tree
  * @param id the id of the tile to replace
@@ -187,7 +214,12 @@ export function closeTile(root: LayoutNode, id: string): LayoutNode {
  * @return the new tree
  */
 export function replaceTile(root: LayoutNode, id: string, node: LayoutNode): LayoutNode {
-  return mapNode(root, (candidate) => candidate.t === "tile" && candidate.id === id, () => node);
+  return mapPlaces(root, (place) => {
+    if (!holds(place, id)) {
+      return place;
+    }
+    return place.t === "tile" ? node : makePlace(spliced(place.tiles, place.tiles.findIndex((tile) => tile.id === id), 1, ...tilesOf(node)), place.shown);
+  });
 }
 
 /**
@@ -200,7 +232,155 @@ export function replaceTile(root: LayoutNode, id: string, node: LayoutNode): Lay
  * @return the new tree
  */
 export function updateTile(root: LayoutNode, id: string, patch: Partial<Omit<Tile, "t" | "id">>): LayoutNode {
-  return mapNode(root, (node) => node.t === "tile" && node.id === id, (node) => ({ ...(node as Tile), ...patch }));
+  const set = (tile: Tile): Tile => (tile.id === id ? { ...tile, ...patch } : tile);
+  return mapPlaces(root, (place) => (place.t === "tile" ? set(place) : { ...place, tiles: place.tiles.map(set) }));
+}
+
+/** Shows a tile of a group. */
+export function showTile(root: LayoutNode, id: string): LayoutNode {
+  return mapPlaces(root, (place) => (place.t === "group" && holds(place, id) ? { ...place, shown: place.tiles.findIndex((tile) => tile.id === id) } : place));
+}
+
+/** Moves a tile of a group to position `index` of its strip; the group keeps showing the tile it showed. */
+export function reorderTile(root: LayoutNode, id: string, index: number): LayoutNode {
+  return mapPlaces(root, (place) => {
+    if (place.t !== "group" || !holds(place, id)) {
+      return place;
+    }
+    const from = place.tiles.findIndex((tile) => tile.id === id);
+    const to = Math.max(0, Math.min(index, place.tiles.length - 1));
+    if (from === to) {
+      return place;
+    }
+    const tiles = spliced(spliced(place.tiles, from, 1), to, 0, place.tiles[from]);
+    return { ...place, tiles, shown: tiles.indexOf(place.tiles[place.shown]) };
+  });
+}
+
+/** A side of a place or of the whole tree. */
+export type Side = "left" | "right" | "top" | "bottom";
+
+/** Where a moved tile goes on its target: beside it, or into its group. */
+export type Zone = Side | "middle";
+
+/**
+ * The zone of a place under a pointer at `x`, `y`, each a fraction of the place: the middle half each way, else the
+ * nearest side.
+ */
+export function zoneAt(x: number, y: number): Zone {
+  if (Math.abs(x - 0.5) < 0.25 && Math.abs(y - 0.5) < 0.25) {
+    return "middle";
+  }
+  return Math.abs(x - 0.5) > Math.abs(y - 0.5) ? (x < 0.5 ? "left" : "right") : y < 0.5 ? "top" : "bottom";
+}
+
+/** Puts a tile along one edge of the whole tree. */
+function dockTile(root: LayoutNode, tile: Tile, side: Side): LayoutNode {
+  const dir: Direction = side === "left" || side === "right" ? "row" : "col";
+  const first = side === "left" || side === "top";
+  if (root.t === "split" && root.dir === dir) {
+    const share = root.sizes.reduce((sum, size) => sum + size, 0) / root.sizes.length;
+    return { ...root, kids: first ? [tile, ...root.kids] : [...root.kids, tile], sizes: first ? [share, ...root.sizes] : [...root.sizes, share] };
+  }
+  return makeSplit(dir, first ? [tile, root] : [root, tile]);
+}
+
+/** The structure of a tree without its sizes and shown tiles: two trees that read the same look the same. */
+function shapeOf(node: LayoutNode): string {
+  if (node.t === "split") {
+    return `${node.dir}(${node.kids.map(shapeOf).join(" ")})`;
+  }
+  return node.t === "tile" ? node.id : `[${node.tiles.map((tile) => tile.id).join(" ")}]`;
+}
+
+/**
+ * Moves a tile: beside the place of `target` on one side, or into it as a group (`middle`); a null target stands for the
+ * whole tree and takes a side only. A move that would leave the layout as it is returns `root` itself.
+ *
+ * @param root the tree
+ * @param id the tile to move
+ * @param target a tile of the place it goes to, or null
+ * @param zone the side or the middle
+ *
+ * @return the new tree, or `root` when nothing changes
+ */
+export function moveTile(root: LayoutNode, id: string, target: string | null, zone: Zone): LayoutNode {
+  const tile = tilesOf(root).find((candidate) => candidate.id === id);
+  const from = placesOf(root).find((place) => holds(place, id));
+  if (tile === undefined || from === undefined || tilesOf(root).length < 2) {
+    return root;
+  }
+  let to = target;
+  if (to !== null && holds(from, to)) {
+    // Onto its own place: there is nothing to join, and a side takes it out of the group.
+    const other = tilesOf(from).find((candidate) => candidate.id !== id);
+    if (zone === "middle" || other === undefined) {
+      return root;
+    }
+    to = other.id;
+  }
+  const without = closeTile(root, id);
+  let next: LayoutNode;
+  if (zone === "middle") {
+    next = mapPlaces(without, (place) => (to !== null && holds(place, to) ? makePlace([...tilesOf(place), tile], tilesOf(place).length) : place));
+  } else if (to === null) {
+    next = dockTile(without, tile, zone);
+  } else {
+    next = splitTile(without, to, zone === "left" || zone === "right" ? "row" : "col", tile, zone === "left" || zone === "top");
+  }
+  return shapeOf(next) === shapeOf(root) ? root : next;
+}
+
+/** A place's rectangle in the unit square, from the weights alone. */
+interface Area {
+  id: string;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  place: Place;
+}
+
+function areasOf(node: LayoutNode, left = 0, top = 0, right = 1, bottom = 1): Area[] {
+  if (node.t !== "split") {
+    return [{ id: shownOf(node).id, left, top, right, bottom, place: node }];
+  }
+  const total = node.sizes.reduce((sum, size) => sum + size, 0);
+  let at = 0;
+  return node.kids.flatMap((kid, index) => {
+    const start = at;
+    at += node.sizes[index] / total;
+    return node.dir === "row"
+      ? areasOf(kid, left + start * (right - left), top, left + at * (right - left), bottom)
+      : areasOf(kid, left, top + start * (bottom - top), right, top + at * (bottom - top));
+  });
+}
+
+/**
+ * The place next to a tile's on one side: the one touching that edge with the longest common stretch.
+ *
+ * @param root the tree
+ * @param id a tile
+ * @param side the side
+ *
+ * @return the id of the shown tile of the neighbour, or null at the edge of the tree
+ */
+export function neighbourOf(root: LayoutNode, id: string, side: Side): string | null {
+  const areas = areasOf(root);
+  const own = areas.find((area) => holds(area.place, id));
+  if (own === undefined) {
+    return null;
+  }
+  const across = side === "left" || side === "right";
+  const touches = { left: (other: Area) => other.right - own.left, right: (other: Area) => other.left - own.right, top: (other: Area) => other.bottom - own.top, bottom: (other: Area) => other.top - own.bottom }[side];
+  const overlap = (other: Area): number => (across ? Math.min(own.bottom, other.bottom) - Math.max(own.top, other.top) : Math.min(own.right, other.right) - Math.max(own.left, other.left));
+  let best: Area | null = null;
+  for (const other of areas) {
+    if (Math.abs(touches(other)) < 1e-9 && overlap(other) > 1e-9 && (best === null || overlap(other) > overlap(best))) {
+      best = other;
+    }
+  }
+  return best?.id ?? null;
 }
 
 /**
@@ -253,7 +433,7 @@ export function setSizes(root: LayoutNode, path: number[], sizes: number[]): Lay
   if (path.length === 0) {
     return root.t === "split" ? { ...root, sizes } : root;
   }
-  if (root.t === "tile") {
+  if (root.t !== "split") {
     return root;
   }
   const [first, ...rest] = path;
@@ -261,7 +441,7 @@ export function setSizes(root: LayoutNode, path: number[], sizes: number[]): Lay
 }
 
 /**
- * The smallest size a tree needs so that no tile is below `tile_min`: a row adds its children's widths and dividers, a
+ * The smallest size a tree needs so that no tile is below `tile_min` (a group adds its tab strip): a row adds its children's widths and dividers, a
  * column takes the widest child, and the other way for the height.
  *
  * @param node the tree
@@ -269,8 +449,8 @@ export function setSizes(root: LayoutNode, path: number[], sizes: number[]): Lay
  * @return the width and height in CSS pixels
  */
 export function minSize(node: LayoutNode): { width: number; height: number } {
-  if (node.t === "tile") {
-    return { ...tile_min };
+  if (node.t !== "split") {
+    return node.t === "tile" ? { ...tile_min } : { width: tile_min.width, height: tile_min.height + strip_height };
   }
   const kids = node.kids.map(minSize);
   const gaps = (node.kids.length - 1) * divider_size;
@@ -338,7 +518,11 @@ export function applyPreset(id: string, device: string, offers: Offer[]): Layout
  * @return the copy
  */
 export function freshIds(node: LayoutNode): LayoutNode {
-  return node.t === "tile" ? { ...node, id: newTileId(), settings: { ...node.settings } } : { ...node, kids: node.kids.map(freshIds), sizes: [...node.sizes] };
+  const fresh = (tile: Tile): Tile => ({ ...tile, id: newTileId(), settings: { ...tile.settings } });
+  if (node.t === "split") {
+    return { ...node, kids: node.kids.map(freshIds), sizes: [...node.sizes] };
+  }
+  return node.t === "tile" ? fresh(node) : { ...node, tiles: node.tiles.map(fresh) };
 }
 
 /**
@@ -356,6 +540,9 @@ export function retarget(node: LayoutNode, device: string, offers: Offer[]): Lay
   const go = (current: LayoutNode): LayoutNode => {
     if (current.t === "split") {
       return { ...current, kids: current.kids.map(go) };
+    }
+    if (current.t === "group") {
+      return { ...current, tiles: current.tiles.map((tile) => go(tile) as Tile) };
     }
     const same = offers.find((offer) => offer.stream === current.stream && offer.view === current.view);
     const offer = same ?? (offers.length === 0 ? { stream: "", view: "" } : offers[next++ % offers.length]);
@@ -398,6 +585,32 @@ export function emptyWorkspace(): Workspace {
  */
 export function addTab(ws: Workspace, root: LayoutNode): Workspace {
   return { ...ws, tabs: [...ws.tabs, { name: "", root }], active: ws.tabs.length };
+}
+
+/**
+ * Moves a tile of the active tab to another tab, as a new column on its right, and makes that tab the active one. The
+ * only tile of a tab stays.
+ *
+ * @param ws the workspace
+ * @param id the tile
+ * @param to the index of the tab it goes to
+ *
+ * @return the new workspace, or `ws` itself when nothing changes
+ */
+export function moveToTab(ws: Workspace, id: string, to: number): Workspace {
+  const source = ws.tabs[ws.active];
+  const tiles = source === undefined ? [] : tilesOf(source.root);
+  const tile = tiles.find((candidate) => candidate.id === id);
+  if (tile === undefined || tiles.length < 2 || to === ws.active || ws.tabs[to] === undefined) {
+    return ws;
+  }
+  const tabs = ws.tabs.map((tab, index) => {
+    if (index === ws.active) {
+      return { ...tab, root: closeTile(tab.root, id) };
+    }
+    return index === to ? { ...tab, root: dockTile(tab.root, tile, "right") } : tab;
+  });
+  return { ...ws, tabs, active: to };
 }
 
 /** The tree without the tiles that do not show `device`, or null when none does. */
@@ -491,6 +704,13 @@ function readNode(raw: unknown): LayoutNode | null {
   if (!isRecord(raw)) {
     return null;
   }
+  if (raw.t === "group" && Array.isArray(raw.tiles)) {
+    const tiles = raw.tiles.map(readNode);
+    if (tiles.length === 0 || !tiles.every((tile): tile is Tile => tile?.t === "tile")) {
+      return null;
+    }
+    return makePlace(tiles, typeof raw.shown === "number" && Number.isInteger(raw.shown) ? raw.shown : 0);
+  }
   if (raw.t === "tile") {
     if (typeof raw.device !== "string" || typeof raw.stream !== "string" || typeof raw.view !== "string") {
       return null;
@@ -512,10 +732,11 @@ function readNode(raw: unknown): LayoutNode | null {
 /**
  * The steps that bring an older stored form to the next version. Version 1 named a tile's device by a session id, and
  * a stored id cannot be trusted to name the same device in a later run: its tabs are dropped; the saved defaults are
- * retargeted when used and stay.
+ * retargeted when used and stay. Every tree of version 2 is one of version 3.
  */
 const migrations: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {
   1: (raw) => ({ ...raw, tabs: [], active: 0 }),
+  2: (raw) => raw, // version 3 adds groups
 };
 
 /**

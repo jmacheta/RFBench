@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Tile } from "./lib/layout";
+  import TileHandle from "./TileHandle.svelte";
   import type { TileOps } from "./tile_ops";
   import { errorMessage } from "./lib/format";
 
@@ -22,6 +23,8 @@
     opening = false;
   }
 
+  let handle = $state<ReturnType<typeof TileHandle> | undefined>(undefined);
+
   /** Moves the focus to this tile when it is pressed or when focus enters it. */
   const focus = (): void => {
     if (!ops.focused) {
@@ -31,8 +34,9 @@
 </script>
 
 <section class="tile" class:focused={ops.focused} data-tile-id={tile.id} data-focused={ops.focused ? "true" : "false"} data-device-open="false" aria-label="Tile {ops.index}" onpointerdown={focus} onfocusin={focus}>
-  <header class="thead">
-    <span class="index">{ops.index}</span>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <header class="thead" onpointerdown={ops.onDrag} oncontextmenu={(event) => handle?.open(event)}>
+    <TileHandle bind:this={handle} {ops} />
     <select aria-label="Device of tile {ops.index}" value={tile.device} onfocus={ops.onDevices} onchange={(event) => ops.onPatch({ device: event.currentTarget.value, stream: "" })}>
       {#each ops.devices as device (device.id)}
         <option value={device.address}>{device.name}</option>
@@ -78,6 +82,9 @@
     padding: 0.15rem 0.3rem;
     background: var(--surface-2);
     flex: none;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
     font-size: 0.85em;
   }
   .thead select {
@@ -88,10 +95,6 @@
   }
   .thead button {
     padding: 0 0.4rem;
-  }
-  .index {
-    color: var(--text-dim);
-    font-size: 0.8em;
   }
   .spacer {
     margin-left: auto;

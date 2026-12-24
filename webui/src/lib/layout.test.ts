@@ -23,6 +23,20 @@ import {
   tile_min,
   tilesOf,
   updateTile,
+  freshIds,
+  moveTile,
+  moveToTab,
+  neighbourOf,
+  placesOf,
+  reorderTile,
+  showTile,
+  shownOf,
+  strip_height,
+  zoneAt,
+  type Group,
+  type Layout,
+  type Offer,
+  type Workspace,
   type LayoutNode,
   type Split,
   type Tile,
@@ -289,5 +303,110 @@ describe("serialisation", () => {
     const good = { t: "tile", device: "a", stream: "s", view: "trace" };
     const ws = parseWorkspace(JSON.stringify({ version: layout_version, tabs: [{ name: "", root: { t: "split", dir: "row", kids: [good, good], sizes: [1] } }] }))!;
     expect((ws.tabs[0].root as Split).sizes).toEqual([1, 1]);
+  });
+});
+
+describe("groups and moves", () => {
+  const tile = (id: string): Tile => ({ t: "tile", id, device: "d", stream: "s", view: "trace", settings: {} });
+  const [a, b, c] = [tile("a"), tile("b"), tile("c")];
+  const row = makeSplit("row", [a, b, c], [1, 2, 3]);
+  const group = (shown: number, ...tiles: Tile[]): Group => ({ t: "group", tiles, shown });
+
+  it("splits a place on the side a tile is dropped on", () => {
+    expect(moveTile(row, "c", "a", "top")).toEqual(makeSplit("row", [makeSplit("col", [c, a]), b], [1, 2]));
+    expect(moveTile(makeSplit("row", [a, b]), "b", "a", "left")).toEqual(makeSplit("row", [b, a]));
+    expect(moveTile(makeSplit("row", [a, b]), "a", null, "bottom")).toEqual(makeSplit("col", [b, a]));
+  });
+
+  it("joins a group by the middle and shows the newcomer", () => {
+    const joined = moveTile(row, "c", "a", "middle");
+    expect(joined).toEqual(makeSplit("row", [group(1, a, c), b], [1, 2]));
+    expect(placesOf(joined).map(shownOf)).toEqual([c, b]);
+    expect(tilesOf(joined)).toEqual([a, c, b]);
+    expect(moveTile(joined, "b", "c", "middle")).toEqual(group(2, a, c, b));
+  });
+
+  it("leaves a group for a side, and a group of one is a tile again", () => {
+    const grouped = makeSplit("row", [group(1, a, b), c]);
+    expect(moveTile(grouped, "b", "a", "right")).toEqual(makeSplit("row", [a, b, c], [0.5, 0.5, 1]));
+    expect(moveTile(grouped, "b", "b", "right")).toEqual(makeSplit("row", [a, b, c], [0.5, 0.5, 1]));
+    expect(closeTile(group(1, a, b), "b")).toEqual(a);
+    expect(closeTile(group(2, a, b, c), "a")).toEqual(group(1, b, c));
+    expect(splitTile(group(0, a, b), "b", "row", c)).toEqual(makeSplit("row", [group(0, a, b), c]));
+  });
+
+  it("changes nothing for a drop on itself or where the tile already is", () => {
+    const grouped = makeSplit("row", [group(0, a, b), c]);
+    for (const [root, id, target, zone] of [
+      [row, "a", "a", "middle"],
+      [row, "a", "a", "left"],
+      [row, "b", "a", "right"],
+      [row, "a", "b", "left"],
+      [row, "c", null, "right"],
+      [grouped, "a", "b", "middle"],
+      [a, "a", null, "right"],
+    ] as const) {
+      expect(moveTile(root, id, target, zone)).toBe(root);
+    }
+  });
+
+  it("shows and reorders the tiles of a group", () => {
+    expect(showTile(group(0, a, b), "b")).toEqual(group(1, a, b));
+    expect(reorderTile(group(0, a, b, c), "a", 2)).toEqual(group(2, b, c, a));
+    const same = group(0, a, b);
+    expect(reorderTile(same, "a", -1)).toEqual(same);
+    expect(updateTile(same, "b", { view: "waterfall" })).toEqual(group(0, a, { ...b, view: "waterfall" }));
+  });
+
+  it("finds the neighbour on each side from the weights", () => {
+    const tree = makeSplit("row", [a, makeSplit("col", [b, c], [1, 3])]);
+    expect(neighbourOf(tree, "a", "right")).toBe("c");
+    expect(neighbourOf(tree, "b", "left")).toBe("a");
+    expect(neighbourOf(tree, "b", "bottom")).toBe("c");
+    expect(neighbourOf(tree, "a", "left")).toBeNull();
+    expect(neighbourOf(tree, "b", "top")).toBeNull();
+  });
+
+  it("takes the zone from the pointer's place in the tile", () => {
+    expect([zoneAt(0.5, 0.5), zoneAt(0.1, 0.5), zoneAt(0.9, 0.6), zoneAt(0.5, 0.1), zoneAt(0.4, 0.9)]).toEqual(["middle", "left", "right", "top", "bottom"]);
+  });
+
+  it("moves a tile to another tab, never the only one", () => {
+    const ws = addTab(addTab(emptyWorkspace(), tile("x")), makeSplit("row", [a, b]));
+    const next = moveToTab(ws, "a", 0);
+    expect(next.tabs.map((tab) => tab.root)).toEqual([makeSplit("row", [tile("x"), a]), b]);
+    expect(next.active).toBe(0);
+    expect(moveToTab(next, "x", 1).tabs[0].root).toEqual(a);
+    expect(moveToTab(ws, "a", 1)).toBe(ws);
+    const single = { ...ws, active: 0 };
+    expect(moveToTab(single, "x", 1)).toBe(single);
+  });
+
+  it("keeps groups through the stored form, and reads version 2", () => {
+    const ws = addTab(emptyWorkspace(), makeSplit("row", [group(1, a, b), c]));
+    const read = parseWorkspace(serialiseWorkspace(ws)) as Workspace;
+    const root = read.tabs[0].root as Split;
+    expect(root.kids[0]).toMatchObject({ t: "group", shown: 1, tiles: [{ view: "trace" }, { view: "trace" }] });
+    expect(new Set(tilesOf(root).map((entry) => entry.id)).size).toBe(3);
+    const stored = (root_: unknown, version = 3): Workspace | null => parseWorkspace(JSON.stringify({ version, tabs: [{ name: "", root: root_ }], active: 0 }));
+    expect(stored({ t: "group", shown: 7, tiles: [a] })?.tabs[0].root).toMatchObject({ t: "tile" });
+    expect(stored({ t: "group", tiles: [a, row] })?.tabs).toEqual([]);
+    expect(stored(row, 2)?.tabs).toHaveLength(1);
+  });
+
+  it("follows a mode change and copies a tree with groups", () => {
+    const offers: Offer[] = [{ stream: "v", view: "vna_logmag" }];
+    const layout: Layout = { name: "", root: makeSplit("row", [group(0, a, b), c]), shown: { d: "s|trace" } };
+    const next = followMode(layout, "d", offers, () => makeTile("d", "v", "vna_logmag")) as Layout;
+    expect(tilesOf(next.root).map((entry) => entry.view)).toEqual(["vna_logmag"]);
+    // Back in the old mode the saved arrangement, group and all, comes back.
+    const back = followMode(next, "d", [{ stream: "s", view: "trace" }], () => a) as Layout;
+    expect(back.root).toEqual(layout.root);
+    expect(tilesOf(freshIds(layout.root))).toHaveLength(3);
+    expect(tilesOf(retarget(layout.root, "e", offers)).every((entry) => entry.device === "e")).toBe(true);
+  });
+
+  it("gives a group room for its strip", () => {
+    expect(minSize(group(0, a, b))).toEqual({ width: tile_min.width, height: tile_min.height + strip_height });
   });
 });

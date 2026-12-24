@@ -202,7 +202,7 @@ const si_s: { unit: string; factor: number }[] = [
 
 /**
  * Shows a value of an `Hz` or `s` field: the unit with the shortest exact representation, a mantissa of at least 1
- * preferred, the larger unit on a tie, and a decimal comma (`868` Hz, `8,68` kHz, `1101` MHz, `1,1` GHz, `120` ms). A
+ * and below 10 000 preferred, the larger unit on a tie, and a decimal comma (`868` Hz, `8,68` kHz, `1101` MHz, `1,1` GHz, `120` ms). A
  * value no unit represents exactly stays plain.
  *
  * @param value the value in the parameter's unit
@@ -225,7 +225,8 @@ export function formatSI(value: number, unit: string, digits = field_digits): Va
       continue; // not an exact decimal of this unit
     }
     const parts = { mantissa: commaNumber(significant(mantissa, digits)), unit: name };
-    if (mantissa >= 1 && (bestGe1 === null || parts.mantissa.length <= bestGe1.mantissa.length)) {
+    // A mantissa of five digits or more reads worse than the fraction of the next unit (502,326 MHz, not 502326 kHz).
+    if (mantissa >= 1 && mantissa < 1e4 && (bestGe1 === null || parts.mantissa.length <= bestGe1.mantissa.length)) {
       bestGe1 = parts; // `<=` sends a tie to the larger unit, the table's order
     }
     if (best === null || parts.mantissa.length <= best.mantissa.length) {
@@ -255,6 +256,17 @@ export function formatParts(value: number, unit: string, digits = field_digits):
     return { mantissa: commaNumber(text.slice(0, split)), unit: text.slice(split + 1) };
   }
   return { mantissa: commaNumber(text), unit };
+}
+
+/** A value as a number field shows it: SI form for `Hz` and `s`, else the display prefix rule. */
+export function fieldParts(value: number, unit: string, digits = field_digits): ValueParts {
+  return unit === "Hz" || unit === "s" ? formatSI(value, unit, digits) : formatParts(value, unit, digits);
+}
+
+/** Whether a field shows two values as the same text, so that telling one was turned into the other says nothing. */
+export function readAlike(a: number, b: number, unit: string, digits = field_digits): boolean {
+  const [left, right] = [fieldParts(a, unit, digits), fieldParts(b, unit, digits)];
+  return left.mantissa === right.mantissa && left.unit === right.unit;
 }
 
 /**

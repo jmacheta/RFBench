@@ -424,7 +424,7 @@ test("a version 1 layout with session ids is dropped without an error", async ({
   await page.reload();
   await expect(tiles(page)).toHaveCount(1);
   await expect(deviceButton(page, 1)).toHaveAttribute("data-address", addresses[0]);
-  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("rfb:workspace"))) as string).version).toBe(2);
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("rfb:workspace"))) as string).version).toBe(3);
   await expect(alerts(page)).toHaveCount(0);
 });
 

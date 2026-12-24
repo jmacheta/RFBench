@@ -2,6 +2,7 @@
   import { getContext, onDestroy, onMount, setContext, untrack } from "svelte";
   import type { JsonValue } from "./lib/panel";
   import type { Tile } from "./lib/layout";
+  import TileHandle from "./TileHandle.svelte";
   import type { TileExports, TileOps } from "./tile_ops";
   import { outputOn } from "./lib/rail";
   import { deviceColor } from "./lib/name";
@@ -33,7 +34,7 @@
   } = $props();
 
   const pool = getContext<SessionPool>("pool");
-  // The device of a tile does not change while the component lives: the tree keys its tiles by device and session id.
+  // The device of a tile does not change while the component lives: the workspace keys its tiles by device and session id.
   // svelte-ignore state_referenced_locally
   const deviceId = sessionId;
   const session = pool.acquire(deviceId);
@@ -194,7 +195,7 @@
   // No current data on the plot: nothing yet, or only what was swept before the last write.
   const outdated = $derived(frame === null || isStale(frame.header.settings_sequence, session.lastWriteSequence));
 
-  // The views key their held axis ranges by their tile, so a remount (maximize, another tab) keeps them.
+  // The views key their held axis ranges by their tile, so a remount (a group, another workspace tab) keeps them.
   // svelte-ignore state_referenced_locally
   setContext("tileId", tile.id);
 
@@ -202,6 +203,7 @@
     items: () => [
       ...(csvTile ? [{ label: "Export CSV", reason: csvDisabled ? csvReason : undefined, run: exportCsv }] : []),
       { label: "Save PNG", run: () => void exportPng() },
+      ...ops.moves(),
     ],
   });
 
@@ -251,6 +253,8 @@
     window.removeEventListener("keydown", onDocKeydown);
   });
 
+  let handle = $state<ReturnType<typeof TileHandle> | undefined>(undefined);
+
   /** Moves the focus to this tile when it is pressed or when focus enters it. */
   const focus = (): void => {
     if (!ops.focused) {
@@ -260,8 +264,9 @@
 </script>
 
 <section bind:this={tileEl} class="tile" class:focused={ops.focused} data-tile-id={tile.id} data-focused={ops.focused ? "true" : "false"} aria-label="Tile {ops.index}" onpointerdown={focus} onfocusin={focus}>
-  <header class="thead">
-    <span class="index">{ops.index}</span>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <header class="thead" onpointerdown={ops.onDrag} oncontextmenu={(event) => handle?.open(event)}>
+    <TileHandle bind:this={handle} {ops} />
     <span class="dot" title={session.deviceName} style:background={deviceColor(session.deviceId)}></span>
     {#if outputOn(schema, session.values)}
       <span class="output-mark" title="The generator output is on">output on</span>
@@ -487,6 +492,9 @@
     padding: 0.15rem 0.3rem;
     background: var(--surface-2);
     flex: none;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
     font-size: 0.85em;
   }
   .thead select {
@@ -554,10 +562,6 @@
   }
   .thead button {
     padding: 0 0.4rem;
-  }
-  .index {
-    color: var(--text-dim);
-    font-size: 0.8em;
   }
   .spacer {
     margin-left: auto;

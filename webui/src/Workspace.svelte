@@ -1,8 +1,15 @@
 <script lang="ts">
   import { keepColors } from "./lib/name";
-  import { onDestroy, onMount, setContext, untrack } from "svelte";
+  import { onDestroy, onMount, setContext, tick, untrack } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
+  import type { Attachment } from "svelte/attachments";
   import Rail from "./Rail.svelte";
   import Tree from "./Tree.svelte";
+  import Tile from "./Tile.svelte";
+  import TileClosed from "./TileClosed.svelte";
+  import Menu from "./Menu.svelte";
+  import { followDrag } from "./tile_drag";
+  import type { MenuItem } from "./lib/menu";
   import Divider from "./Divider.svelte";
   import { loadPanelPrefs, panel_width, savePanelPrefs, type PanelPrefs } from "./lib/panel_prefs";
   import { errorMessage } from "./lib/format";
@@ -15,29 +22,39 @@
     freshIds,
     makeTile,
     minSize,
+    moveTile,
+    moveToTab,
+    neighbourOf,
     parseWorkspace,
+    placesOf,
+    reorderTile,
     retarget,
     serialiseWorkspace,
     setSizes,
+    showTile,
+    shownOf,
     splitTile,
     tabShowing,
     tabTitle,
     tilesOf,
     updateTile,
+    zoneAt,
     type Direction,
     type Layout,
     type LayoutNode,
-    type Tile,
+    type Side,
+    type Tile as TileNode,
     type Workspace,
+    type Zone,
   } from "./lib/layout";
   import { idOf, openDevicesOf, type ListedDevice, type OpenDevice } from "./lib/devices";
   import type { SchemaJson } from "./lib/panel";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
-  import { kindSignature, offersOf, startPreset } from "./lib/views";
+  import { kindSignature, offersOf, startPreset, views } from "./lib/views";
   import { loadWorkspace, saveWorkspace } from "./lib/workspace_store";
   import type { SchemeChoice } from "./lib/theme";
   import type { ProtocolClient } from "./lib/protocol";
-  import type { TileOps } from "./tile_ops";
+  import type { PlaceOps, TileOps } from "./tile_ops";
 
   // The workspace: tabs of split-tree layouts, the device panel over the plots or pinned beside them, and
   // the focused tile's device the one its card rings.
@@ -100,8 +117,12 @@
 
   const tab = $derived(workspace.tabs[workspace.active] as Layout | undefined);
   const tiles = $derived(tab === undefined ? [] : tilesOf(tab.root));
+  // The tile each place of the grid draws, in reading order: the tiles a group hides are not mounted.
+  const placed = $derived(tab === undefined ? [] : placesOf(tab.root).map(shownOf));
   const shown = $derived(maximizedId === null ? null : (tiles.find((candidate) => candidate.id === maximizedId) ?? null));
-  const focused = $derived(tiles.find((candidate) => candidate.id === focusId) ?? tiles[0]);
+  const focused = $derived(placed.find((candidate) => candidate.id === focusId) ?? placed[0]);
+  // In a stable order, so that a move in the layout moves no element of this list.
+  const mounted = $derived((shown !== null ? [shown] : [...placed]).sort((a, b) => a.id.localeCompare(b.id)));
   // The device the page's actions start from: the focused tile's, or the page's own while the tab is made.
   const focusDevice = $derived(focused?.device ?? routeKey);
   const focusSessionId = $derived(focusDevice === null ? null : idOf(devices, focusDevice));
@@ -251,7 +272,7 @@
   }
 
   /** Changes a tile; a settings patch arrives as the whole new `settings`. */
-  function patchTile(id: string, patch: Partial<Omit<Tile, "t" | "id">>): void {
+  function patchTile(id: string, patch: Partial<Omit<TileNode, "t" | "id">>): void {
     if (tab !== undefined) {
       setRoot(updateTile(tab.root, id, patch));
     }
@@ -280,9 +301,13 @@
   /** Closes a tile; the last one of a tab stays. */
   function close(id: string): void {
     if (tab !== undefined && tiles.length > 1) {
-      setRoot(closeTile(tab.root, id));
+      // The focus stays in the place when it was a group.
+      const beside = placesOf(tab.root).find((place) => place.t === "group" && place.tiles.some((tile) => tile.id === id));
+      const next = closeTile(tab.root, id);
+      setRoot(next);
       if (focusId === id) {
-        focusId = null;
+        const left = beside?.t === "group" ? beside.tiles.filter((tile) => tile.id !== id).map((tile) => tile.id) : [];
+        focusId = placesOf(next).map(shownOf).find((tile) => left.includes(tile.id))?.id ?? null;
       }
       if (maximizedId === id) {
         maximizedId = null;
@@ -320,11 +345,14 @@
 
   /** What a tile of this tab may do and show. */
   function opsFor(id: string): TileOps {
-    const index = tiles.findIndex((candidate) => candidate.id === id);
+    const index = placed.findIndex((candidate) => candidate.id === id);
+    const tile = placed[index];
     return {
       index: index + 1,
-      sessionId: index < 0 ? null : idOf(devices, tiles[index].device),
-      closedReason: index < 0 ? "" : (closedReasons[tiles[index].device] ?? ""),
+      sessionId: tile === undefined ? null : idOf(devices, tile.device),
+      closedReason: tile === undefined ? "" : (closedReasons[tile.device] ?? ""),
+      onDrag: (event) => drag(event, id),
+      moves: () => movesFor(id),
       onOpen: () => openTileDevice(id),
       focused: focused?.id === id,
       maximized: maximizedId === id,
@@ -336,9 +364,201 @@
       onMaximize: () => toggleMaximize(id),
       onClose: () => close(id),
       onDevices: () => void listDevices(),
-      onSchema: (schema) => index >= 0 && onSchema(tiles[index].device, schema),
+      onSchema: (schema) => tile !== undefined && onSchema(tile.device, schema),
     };
   }
+
+  // The layout stays as it is on a page that lost its server: a tile taken out of sight would lose its data.
+  let lost = $state(false);
+  onMount(() => client.on("connection.lost", () => (lost = true)));
+
+  const movable = $derived(!lost && maximizedId === null && tiles.length > 1);
+
+  const tileTitle = (tile: TileNode): string => `${views.find((view) => view.id === tile.view)?.label ?? tile.view} · ${devices.find((entry) => entry.address === tile.device)?.name ?? tile.device}`;
+
+  /** Shows a tile of a group and focuses it. */
+  function show(id: string): void {
+    if (tab !== undefined) {
+      setRoot(showTile(tab.root, id));
+      focusId = id;
+    }
+  }
+
+  /**
+   * Stores the layout after a tile moved. The focus stays with the tile: on the element that had it, when that is still
+   * in the tile, else on its handle.
+   */
+  async function moved(id: string, next: Workspace): Promise<void> {
+    if (next === workspace) {
+      return;
+    }
+    const had = document.activeElement;
+    commit(next);
+    focusId = id;
+    await tick();
+    const tile = document.querySelector(`[data-tile-id="${id}"]`);
+    if (had instanceof HTMLElement && had.isConnected && tile?.contains(had)) {
+      had.focus();
+    } else {
+      tile?.querySelector<HTMLElement>("[data-drag]")?.focus();
+    }
+  }
+
+  /** The workspace with the active tab's tree replaced; itself when the tree is the same. */
+  function withRoot(root: LayoutNode): Workspace {
+    return tab === undefined || root === tab.root ? workspace : { ...workspace, tabs: workspace.tabs.map((entry, index) => (index === workspace.active ? { ...entry, root } : entry)) };
+  }
+
+  /** A tile moved one step to a side: beyond its neighbour there, else along that edge of the grid. */
+  const sideways = (root: LayoutNode, id: string, side: Side): LayoutNode => moveTile(root, id, neighbourOf(root, id, side), side);
+
+  const directions: [Side, string][] = [
+    ["left", "left"],
+    ["right", "right"],
+    ["top", "up"],
+    ["bottom", "down"],
+  ];
+
+  /** The menu entries that move a tile. */
+  function movesFor(id: string): MenuItem[] {
+    if (!movable || tab === undefined) {
+      return [];
+    }
+    const root = tab.root;
+    const items: MenuItem[] = directions.map(([side, name]) => {
+      const next = sideways(root, id, side);
+      return { label: `Move ${name}`, reason: next === root ? "it is already there" : undefined, run: () => void moved(id, withRoot(next)) };
+    });
+    placesOf(root).forEach((place, at) => {
+      const members = place.t === "tile" ? [place] : place.tiles;
+      if (!members.some((tile) => tile.id === id)) {
+        const other = shownOf(place);
+        items.push({ label: `Group with tile ${at + 1}: ${tileTitle(other)}`, run: () => void moved(id, withRoot(moveTile(root, id, other.id, "middle"))) });
+      } else if (place.t === "group") {
+        const own = place.tiles.findIndex((tile) => tile.id === id);
+        for (const [step, name] of [[-1, "left"], [1, "right"]] as const) {
+          const next = reorderTile(root, id, own + step);
+          items.push({ label: `Move tab ${name}`, reason: next === root ? "it is at the end" : undefined, run: () => setRoot(next) });
+        }
+      }
+    });
+    workspace.tabs.forEach((_, at) => {
+      if (at !== workspace.active) {
+        items.push({ label: `Move to tab ${at + 1}: ${titleOf(at)}`, run: () => void moved(id, moveToTab(workspace, id, at)) });
+      }
+    });
+    return items;
+  }
+
+  /** Where a dragged tile would go: the workspace after the drop, and the area that shows it beforehand. */
+  interface Drop {
+    next: Workspace;
+    area: DOMRect;
+  }
+
+  function dropAt(x: number, y: number, id: string): Drop | null {
+    const under = document.elementFromPoint(x, y);
+    if (tab === undefined || under === null) {
+      return null;
+    }
+    const root = tab.root;
+    const drop = (next: Workspace, area: DOMRect): Drop | null => (next === workspace ? null : { next, area });
+    const other = under.closest<HTMLElement>("[data-workspace-tab]");
+    if (other !== null) {
+      return drop(moveToTab(workspace, id, Number(other.dataset.workspaceTab)), other.getBoundingClientRect());
+    }
+    const place = under.closest<HTMLElement>("[data-place]");
+    if (place === null) {
+      return null;
+    }
+    const target = place.dataset.place as string;
+    const strip = under.closest<HTMLElement>("[data-strip]");
+    if (strip !== null) {
+      // In a strip the tile goes before the first tab whose middle is right of the pointer.
+      const others = [...strip.querySelectorAll<HTMLElement>("[data-tab]")].filter((entry) => entry.dataset.tab !== id);
+      const at = others.filter((entry) => (entry.getBoundingClientRect().left + entry.getBoundingClientRect().right) / 2 < x).length;
+      const member = others[0]?.dataset.tab ?? target;
+      const own = others.length < strip.querySelectorAll("[data-tab]").length;
+      const next = reorderTile(own ? root : moveTile(root, id, member, "middle"), id, at);
+      const edge = at < others.length ? others[at].getBoundingClientRect().left : (others.at(-1)?.getBoundingClientRect().right ?? strip.getBoundingClientRect().left);
+      return drop(withRoot(next), new DOMRect(edge - 2, strip.getBoundingClientRect().top, 4, strip.offsetHeight));
+    }
+    const box = place.getBoundingClientRect();
+    const zone: Zone = zoneAt((x - box.left) / box.width, (y - box.top) / box.height);
+    const area = new DOMRect(
+      box.left + (zone === "right" ? box.width / 2 : 0),
+      box.top + (zone === "bottom" ? box.height / 2 : 0),
+      zone === "left" || zone === "right" ? box.width / 2 : box.width,
+      zone === "top" || zone === "bottom" ? box.height / 2 : box.height,
+    );
+    return drop(withRoot(moveTile(root, id, target, zone)), area);
+  }
+
+  // The drop zone of the running drag; null while there is none under the pointer.
+  let preview = $state<DOMRect | null>(null);
+  let dragging = $state(false);
+
+  function drag(event: PointerEvent, id: string): void {
+    if (!movable) {
+      return;
+    }
+    followDrag(event, {
+      move: (x, y) => {
+        dragging = true;
+        preview = dropAt(x, y, id)?.area ?? null;
+      },
+      drop: (x, y) => {
+        const drop = dropAt(x, y, id);
+        if (drop !== null) {
+          void moved(id, drop.next);
+        }
+      },
+      end: () => {
+        dragging = false;
+        preview = null;
+      },
+    });
+  }
+
+  let tabMenu = $state<ReturnType<typeof Menu> | undefined>(undefined);
+
+  // The elements the places of the tree take their shown tile into, by the tile's id.
+  const slots = new SvelteMap<string, HTMLElement>();
+
+  const places: PlaceOps = {
+    slot: (id) => (element) => {
+      untrack(() => slots.set(id, element));
+      return () =>
+        untrack(() => {
+          if (slots.get(id) === element) {
+            slots.delete(id);
+          }
+        });
+    },
+    title: tileTitle,
+    show,
+    close,
+    drag,
+    menu: (event, id) => {
+      const items = movesFor(id);
+      if (items.length > 0) {
+        event.preventDefault();
+        void tabMenu?.show({ x: event.clientX, y: event.clientY }, items, event.currentTarget as HTMLElement);
+      }
+    },
+  };
+
+  // A tile is mounted once, in the list below the grid, and its element moved into its place: it stays mounted, with
+  // all it holds, wherever it goes.
+  const park =
+    (id: string): Attachment<HTMLElement> =>
+    (holder) => {
+      const slot = slots.get(id);
+      if (slot !== undefined && holder.parentElement !== slot) {
+        slot.appendChild(holder);
+      }
+    };
+  const release: Attachment<HTMLElement> = (holder) => () => holder.remove();
 
   const resize = (path: number[], sizes: number[]): void => {
     if (tab !== undefined) {
@@ -437,6 +657,21 @@
       return;
     }
     const key = event.key.toLowerCase();
+    const side = ({ ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" } as const)[event.key as "ArrowLeft"];
+    if (event.shiftKey && side !== undefined) {
+      // Before the focused plot, which takes the arrows for its markers.
+      event.preventDefault();
+      event.stopPropagation();
+      if (movable && tab !== undefined && focused !== undefined) {
+        void moved(focused.id, withRoot(sideways(tab.root, focused.id, side)));
+      }
+      return;
+    }
+    if (key === "g" && focused !== undefined) {
+      event.preventDefault();
+      document.querySelector<HTMLElement>(`[data-tile-id="${focused.id}"] [data-drag]`)?.click();
+      return;
+    }
     if ((key === "r" || key === "s") && focusSession !== null && focusSession.hasControl) {
       if (key === "r") {
         void focusSession.setContinuous(focusSession.continuous !== true);
@@ -446,8 +681,8 @@
       event.preventDefault();
       return;
     }
-    if (/^[1-9]$/.test(event.key) && tiles[Number(event.key) - 1] !== undefined) {
-      focusId = tiles[Number(event.key) - 1].id;
+    if (/^[1-9]$/.test(event.key) && placed[Number(event.key) - 1] !== undefined) {
+      focusId = placed[Number(event.key) - 1].id;
       event.preventDefault();
     } else if (event.key.toLowerCase() === "m" && focused !== undefined) {
       toggleMaximize(focused.id);
@@ -462,7 +697,7 @@
   });
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydowncapture={onKeydown} />
 
 {#if !listed}
   <p>Reading the open devices…</p>
@@ -473,7 +708,7 @@
     <button onclick={() => (window.location.hash = "#/")}>All devices</button>
   </div>
 {:else}
-<div class="device-screen">
+<div class="device-screen" class:dragging>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="work-area" bind:this={workArea} bind:clientWidth={workWidth} onmousedown={onZoneMousedown}>
     {#if railOpen}
@@ -519,7 +754,7 @@
       <div class="tabs" role="tablist" aria-label="Layouts">
         {#each workspace.tabs as _, index (index)}
           <span class="tab" class:active={index === workspace.active}>
-            <button role="tab" aria-selected={index === workspace.active} onclick={() => selectTab(index)}>{titleOf(index)}</button>
+            <button role="tab" data-workspace-tab={index} aria-selected={index === workspace.active} onclick={() => selectTab(index)}>{titleOf(index)}</button>
             {#if workspace.tabs.length > 1}
               <button class="tab-close" aria-label="Close tab {titleOf(index)}" title="Close tab" onclick={() => closeTab(index)}>×</button>
             {/if}
@@ -533,12 +768,26 @@
         {:else}
           <div class="grid" style:min-width="{least.width}px" style:min-height="{least.height}px">
             {#if shown !== null}
-              <Tree node={shown} {scheme} {opsFor} onResize={resize} />
+              <Tree node={shown} {places} onResize={resize} />
             {:else}
               {#key workspace.active}
-                <Tree node={tab.root} {scheme} {opsFor} onResize={resize} />
+                <Tree node={tab.root} {places} onResize={resize} />
               {/key}
             {/if}
+          </div>
+          <div class="pool">
+            {#each mounted as tile (`${tile.id}|${tile.device}|${idOf(devices, tile.device)}`)}
+              {@const ops = opsFor(tile.id)}
+              <div>
+                <div class="holder" {@attach release} {@attach park(tile.id)}>
+                  {#if ops.sessionId === null}
+                    <TileClosed {tile} {ops} />
+                  {:else}
+                    <Tile {tile} {scheme} {ops} sessionId={ops.sessionId} />
+                  {/if}
+                </div>
+              </div>
+            {/each}
           </div>
         {/if}
       </div>
@@ -547,7 +796,30 @@
 </div>
 {/if}
 
+<Menu bind:this={tabMenu} label="Tile actions" />
+{#if preview !== null}
+  <div class="drop-zone" data-testid="drop-zone" style:left="{preview.x}px" style:top="{preview.y}px" style:width="{preview.width}px" style:height="{preview.height}px"></div>
+{/if}
+
 <style>
+  /* Holds each tile until the grid has its place. */
+  .pool {
+    display: none;
+  }
+  .holder {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+  }
+  .drop-zone {
+    position: fixed;
+    z-index: 90;
+    pointer-events: none;
+    background: color-mix(in srgb, var(--accent) 25%, transparent);
+    border: 2px solid var(--accent);
+    border-radius: var(--radius);
+  }
   .device-screen {
     flex: 1;
     min-height: 0;
@@ -555,6 +827,10 @@
     flex-direction: column;
     gap: var(--gap);
     overflow: hidden;
+  }
+  .device-screen.dragging,
+  .device-screen.dragging :global(*) {
+    cursor: grabbing;
   }
   .work-area {
     position: relative;

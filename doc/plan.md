@@ -47,10 +47,6 @@ The remaining FSH front-panel functions from [analyzer features](analyzer_featur
 per trace, display, limit lines, …), split further when it is started; it supersedes the survey's steps 5–6 (the other
 analyzers' units and corrections, the RBW filter type and VBW), which stay unscheduled.
 
-### P5ws-3 — Workspace: drag panels and tab groups
-
-Drag panels to rearrange, tab groups in the tile workspace. Only when asked for.
-
 ### Q9b — Transducer chain in layer 2
 
 Compare with the FSH's own transducer on the bench. Needs the FSH.
