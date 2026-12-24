@@ -875,7 +875,7 @@ TEST_F(ManualCalibrationTest, AStepUnderWayKeepsOthersOutAndAbandonEndsIt) {
 
 TEST_F(ManualCalibrationTest, MalformedRequestsAndKitsAreRefused) {
   bench();
-  for(json const &ports : {json::array(), json{3}, json{1, 1}, json("1")}) {
+  for(json const &ports : {json::array(), json::array({3}), json{1, 1}, json("1")}) {
     EXPECT_EQ(code_of(call("calibration.manual.start", {{"device", vna}, {"ports", ports}})), "bad_request") << ports.dump();
   }
   EXPECT_EQ(code_of(call("calibration.manual.start", {{"device", vna}, {"ports", {1}}, {"kits", json::array({"none such"})}})), "bad_request");
@@ -900,7 +900,7 @@ TEST_F(ManualCalibrationTest, KitsAreKeptReplacedAndDeleted) {
   configure("sim:vna"); // another run of the server reads the same file
   EXPECT_EQ(ok("calibration.kit.list")["kits"], (json{replaced, second}));
   ok("calibration.kit.delete", {{"name", "85033"}});
-  EXPECT_EQ(ok("calibration.kit.list")["kits"], json{second});
+  EXPECT_EQ(ok("calibration.kit.list")["kits"], json::array({second}));
   EXPECT_EQ(code_of(call("calibration.kit.delete", {{"name", "85033"}})), "bad_request");
 
   std::ofstream{data / "rfbench" / "calibration_kits" / "kits.json"} << "{broken";
