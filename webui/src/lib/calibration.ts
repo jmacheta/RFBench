@@ -135,7 +135,8 @@ export interface ManualStep {
 /** The manual calibration under way on a VNA. */
 export interface ManualSession {
   ports: number[];
-  kit: string;
+  /** Per port; "" is the ideal kit. */
+  kits: string[];
   steps: ManualStep[];
 }
 

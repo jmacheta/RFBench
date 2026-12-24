@@ -10,7 +10,7 @@
   let { session }: { session: DeviceSession } = $props();
 
   let kits = $state<Kit[]>([]);
-  let picked = $state("");
+  let picked = $state<Record<number, string>>({}); // by port; none or "" is the ideal kit
   let unused = $state<number[]>([]);
   let editing = $state(false);
   let error = $state<string | null>(null);
@@ -37,12 +37,13 @@
   async function listKits(): Promise<void> {
     await attempt(async () => {
       kits = (await session.client.request<{ kits: Kit[] }>("calibration.kit.list", {})).kits;
-      if (!kits.some((kit) => kit.name === picked)) {
-        picked = "";
-      }
+      picked = Object.fromEntries(Object.entries(picked).filter(([, name]) => kits.some((kit) => kit.name === name)));
     });
   }
   void listKits();
+
+  /** A kit just saved goes to the ports that have none yet. */
+  const saved = (name: string): void => void listKits().then(() => (picked = Object.fromEntries(ports.map((port) => [port, picked[port] || name]))));
 </script>
 
 {#if manual === null}
@@ -52,28 +53,28 @@
   <fieldset>
     <legend>VNA ports</legend>
     {#each ports as port (port)}
-      <label><input type="checkbox" checked={!unused.includes(port)} onchange={(event) => (unused = event.currentTarget.checked ? unused.filter((held) => held !== port) : [...unused, port])} /> Port {port}</label>
+      <span class="port">
+        <label><input type="checkbox" checked={!unused.includes(port)} onchange={(event) => (unused = event.currentTarget.checked ? unused.filter((held) => held !== port) : [...unused, port])} /> Port {port}</label>
+        <select aria-label="Kit on port {port}" title="The kit of this port's standards" disabled={unused.includes(port)} value={picked[port] ?? ""} onchange={(event) => (picked = { ...picked, [port]: event.currentTarget.value })}>
+          <option value="">Ideal kit</option>
+          {#each kits as kit (kit.name)}
+            <option value={kit.name}>{kit.name}</option>
+          {/each}
+        </select>
+      </span>
     {/each}
   </fieldset>
   <div class="row">
-    <label>Kit
-      <select aria-label="Kit" bind:value={picked}>
-        <option value="">Ideal</option>
-        {#each kits as kit (kit.name)}
-          <option value={kit.name}>{kit.name}</option>
-        {/each}
-      </select>
-    </label>
     <button aria-expanded={editing} onclick={() => (editing = !editing)}>Edit kits…</button>
   </div>
   {#if editing}
-    <KitEditor {session} {kits} start={picked} saved={(name) => void listKits().then(() => (picked = name))} />
+    <KitEditor {session} {kits} start={picked[chosen[0]] ?? ""} {saved} />
   {/if}
   <div class="row">
-    <button class="primary" disabled={!session.hasControl || session.calibrating || chosen.length === 0} onclick={() => void attempt(() => request("calibration.manual.start", { ports: chosen, kit: picked }))}>Start manual calibration</button>
+    <button class="primary" disabled={!session.hasControl || session.calibrating || chosen.length === 0} onclick={() => void attempt(() => request("calibration.manual.start", { ports: chosen, kits: chosen.map((port) => picked[port] ?? "") }))}>Start manual calibration</button>
   </div>
 {:else}
-  <p>Ports {manual.ports.join(", ")}, {manual.kit === "" ? "ideal kit" : `kit ${manual.kit}`}. Connect each standard, then measure it.</p>
+  <p>{manual.ports.map((port, index) => `Port ${port}: ${manual.kits[index] || "ideal kit"}`).join(", ")}. Connect each standard, then measure it.</p>
   <ol aria-label="Calibration steps">
     {#each manual.steps as step (step.step)}
       <li>
@@ -117,6 +118,11 @@
     float: left;
     padding: 0;
     margin-right: 0.8rem;
+  }
+  .port {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
   }
   .row {
     display: flex;

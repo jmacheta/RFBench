@@ -714,8 +714,8 @@ protected:
                                   {"through", {{"touchstone", touchstone("p12_through")}}}}}});
   }
 
-  [[nodiscard]] json start(json const &ports = {1, 2}, std::string const &kit = "module") const {
-    return {{"device", vna}, {"ports", ports}, {"kit", kit}};
+  [[nodiscard]] json start(json const &ports = {1, 2}) const {
+    return {{"device", vna}, {"ports", ports}, {"kits", std::vector<std::string>(ports.size(), "module")}};
   }
 
   void expect_calibrated(double within = 1e-3) {
@@ -760,11 +760,32 @@ TEST_F(ManualCalibrationTest, StepsInAnyOrderWithARepeatGiveTheDeviceUnderTest) 
   expect_calibrated();
 }
 
+TEST_F(ManualCalibrationTest, EveryPortHasItsOwnKit) {
+  bench();
+  save_module_kit();
+  // The module stands for the kit of port 1 alone; port 2 is taken for an ideal one, which its standards are not.
+  ok("calibration.manual.start", {{"device", vna}, {"ports", {2, 1}}, {"kits", json::array({"", "module"})}});
+  json const session = session_event()["session"];
+  EXPECT_EQ(session["ports"], json::array({1, 2}));
+  EXPECT_EQ(session["kits"], json::array({"module", ""}));
+  for(auto const &step : session["steps"]) {
+    connect_standard(step["step"]);
+    measure(step["step"]);
+  }
+  ok("calibration.manual.solve", {{"device", vna}});
+  write(ecal, "port[1].standard", "none");
+  write(ecal, "port[2].standard", "none");
+  write(vna, "s_parameters.select", "full");
+  auto const corrected = fresh_frame();
+  ASSERT_TRUE(corrected.has_value());
+  EXPECT_LT(distance(*corrected, "s11") * 3, distance(*corrected, "s22"));
+}
+
 TEST_F(ManualCalibrationTest, OnePortAsksForThreeStandardsOfTheIdealKit) {
   bench();
   ok("calibration.manual.start", {{"device", vna}, {"ports", {2}}});
   json const state = session_event()["session"];
-  EXPECT_EQ(state["kit"], "");
+  EXPECT_EQ(state["kits"], json::array({""}));
   json steps = json::array();
   for(auto const &step : state["steps"]) {
     steps.push_back(step["step"]);
@@ -793,7 +814,7 @@ TEST_F(ManualCalibrationTest, AReloadedPageGoesOnWithTheSameSession) {
   ok("device.take_control", {{"device", ecal}});
   ok("device.watch", {{"device", vna}});
   json const state = session_event()["session"];
-  EXPECT_EQ(state["kit"], "module");
+  EXPECT_EQ(state["kits"], json::array({"module"}));
   EXPECT_EQ(state["steps"][0]["done"], true);
   EXPECT_EQ(state["steps"][1]["done"], false);
   for(std::string const step : {"short:1", "load:1"}) {
@@ -857,7 +878,8 @@ TEST_F(ManualCalibrationTest, MalformedRequestsAndKitsAreRefused) {
   for(json const &ports : {json::array(), json{3}, json{1, 1}, json("1")}) {
     EXPECT_EQ(code_of(call("calibration.manual.start", {{"device", vna}, {"ports", ports}})), "bad_request") << ports.dump();
   }
-  EXPECT_EQ(code_of(call("calibration.manual.start", {{"device", vna}, {"ports", {1}}, {"kit", "none such"}})), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.manual.start", {{"device", vna}, {"ports", {1}}, {"kits", json::array({"none such"})}})), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.manual.start", {{"device", vna}, {"ports", {1, 2}}, {"kits", json::array({""})}})), "bad_request");
   EXPECT_EQ(code_of(call("calibration.manual.start", {{"device", ecal}, {"ports", {1}}})), "unsupported");
   for(json const &kit : {json{{"open", json::object()}}, json{{"name", "a"}, {"open", {{"c9", 1}}}}, json{{"name", "a"}, {"short", {{"c0", 1}}}},
                          json{{"name", "a"}, {"load", {{"z0_ohm", 0}}}}, json{{"name", "a"}, {"open", {{"touchstone", "junk"}}}},

@@ -228,17 +228,19 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
   await editor.getByLabel("Name").fill("bench");
   await editor.getByRole("group", { name: "Open" }).getByLabel("C0 (10⁻¹⁵ F)").fill("49,4");
   await editor.getByRole("button", { name: "Save kit" }).click();
-  await expect(dialog(page).getByLabel("Kit", { exact: true })).toHaveValue("bench");
+  await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("bench");
   const [download] = await Promise.all([page.waitForEvent("download"), editor.getByRole("button", { name: "Export" }).click()]);
   const exported = readFileSync(await download.path(), "utf8");
   expect(JSON.parse(exported)).toEqual({ name: "bench", open: { c0: 49.4 } });
   await editor.getByRole("button", { name: "Delete kit" }).click();
-  await expect(dialog(page).getByLabel("Kit", { exact: true })).toHaveValue("");
+  await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("");
   await editor.getByLabel("Kit file").setInputFiles({ name: "k.json", mimeType: "application/json", buffer: Buffer.from(exported) });
-  await expect(dialog(page).getByLabel("Kit", { exact: true })).toHaveValue("bench");
+  await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("bench");
 
   await dialog(page).getByRole("button", { name: "Take control" }).click();
+  await dialog(page).getByLabel("Kit on port 2", { exact: true }).selectOption("Ideal kit");
   await dialog(page).getByRole("button", { name: "Start manual calibration" }).click();
+  await expect(dialog(page)).toContainText("Port 1: bench, Port 2: ideal kit.");
   const steps = dialog(page).getByRole("list", { name: "Calibration steps" }).getByRole("listitem");
   await expect(steps).toHaveCount(7);
   await expect(steps.first()).toContainText("Connect the open standard to VNA port 1.");

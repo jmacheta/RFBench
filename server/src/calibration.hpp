@@ -57,9 +57,9 @@ struct ManualStep {
 
 // A calibration with a mechanical kit, driven by the user. It holds the kit and the settings it was started with.
 struct ManualCalibration {
-  std::vector<unsigned> ports; // the VNA's, ascending
-  std::string kit_name;        // empty: the ideal kit
-  measure::Kit kit;
+  std::vector<unsigned> ports;        // the VNA's, ascending
+  std::vector<std::string> kit_names; // per port; empty: the ideal kit
+  std::vector<measure::Kit> kits;     // per port; a through is its first port's
   std::vector<ManualStep> steps;
   device::Values held; // the settings the sweeps were taken with
   std::vector<double> frequencies;

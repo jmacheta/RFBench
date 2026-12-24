@@ -66,13 +66,14 @@ std::expected<measure::CalibrationInput, std::string> input_of(ManualCalibration
   auto const raw = [&](StandardKind kind, unsigned port) { return session.measured.at(name_of(kind) + ":" + std::to_string(port)).front(); };
   measure::CalibrationInput input;
   input.frequencies_hz = session.frequencies;
-  for(unsigned const port : session.ports) {
+  for(auto const [index, port] : enumerate(session.ports)) {
+    measure::Kit const &kit = session.kits.at(static_cast<std::size_t>(index));
     // The port numbers stand for a box's: they order a through, whose port 1 is the lower VNA port.
     input.ports.push_back({.vna_port = port,
                            .ecal_port = port,
-                           .open = standard(session.kit.open, StandardKind::open),
-                           .shorted = standard(session.kit.shorted, StandardKind::shorted),
-                           .load = standard(session.kit.load, StandardKind::load),
+                           .open = standard(kit.open, StandardKind::open),
+                           .shorted = standard(kit.shorted, StandardKind::shorted),
+                           .load = standard(kit.load, StandardKind::load),
                            .raw_open = raw(StandardKind::open, port),
                            .raw_short = raw(StandardKind::shorted, port),
                            .raw_load = raw(StandardKind::load, port)});
@@ -80,9 +81,10 @@ std::expected<measure::CalibrationInput, std::string> input_of(ManualCalibration
   for(auto const &step : session.steps) {
     if(step.kind == StandardKind::through) {
       auto const &sweeps = session.measured.at(step.id);
+      auto const place = std::ranges::find(session.ports, step.first) - session.ports.begin();
       input.throughs.push_back({.first = step.first,
                                 .second = step.second,
-                                .through = standard(session.kit.through, StandardKind::through),
+                                .through = standard(session.kits.at(static_cast<std::size_t>(place)).through, StandardKind::through),
                                 .raw_s11 = sweeps.at(0),
                                 .raw_s21 = sweeps.at(1),
                                 .raw_s12 = sweeps.at(2),
@@ -106,7 +108,7 @@ json DeviceManager::Impl::manual_event(DeviceEntry const &entry, std::string con
       steps.push_back(
           {{"step", step.id}, {"standard", name_of(step.kind)}, {"ports", std::move(ports)}, {"done", entry.manual->measured.contains(step.id)}});
     }
-    session = {{"ports", entry.manual->ports}, {"kit", entry.manual->kit_name}, {"steps", std::move(steps)}};
+    session = {{"ports", entry.manual->ports}, {"kits", entry.manual->kit_names}, {"steps", std::move(steps)}};
   }
   json params{{"device", entry.id}, {"session", std::move(session)}};
   if(!ended.empty()) {
@@ -152,6 +154,15 @@ Answer DeviceManager::Impl::manual_start(DeviceEntry &entry, Vna const &vna, jso
       ports.push_back(static_cast<unsigned>(item.get<std::uint64_t>()));
     }
   }
+  auto const kits = params.value("kits", json(json::array()));
+  if(!kits.is_array() || (!kits.empty() && kits.size() != ports.size()) ||
+     !std::ranges::all_of(kits, [](json const &kit) { return kit.is_string(); })) {
+    return refused("bad_request", "kits is not a list of one kit name per port");
+  }
+  std::map<unsigned, std::string> names; // by port, so ascending as the ports below
+  for(auto const [index, port] : enumerate(ports)) {
+    names[port] = kits.empty() ? "" : kits[static_cast<std::size_t>(index)].get<std::string>();
+  }
   std::ranges::sort(ports);
   if(ports.empty() || std::ranges::adjacent_find(ports) != ports.end()) {
     return refused("bad_request", "ports is not a list of different VNA ports");
@@ -159,17 +170,17 @@ Answer DeviceManager::Impl::manual_start(DeviceEntry &entry, Vna const &vna, jso
   if(choice_with(vna.select, ports) == nullptr) {
     return refused("unsupported", "the VNA measures no set of S-parameters of these ports");
   }
-  auto const name = params.value("kit", json(""));
-  if(!name.is_string()) {
-    return refused("bad_request", "kit is not a string");
-  }
-  auto kit = stored_kit(name.get<std::string>());
-  if(!kit.has_value()) {
-    return std::unexpected(kit.error());
+  std::vector<measure::Kit> held_kits;
+  for(auto const &name : names | std::views::values) {
+    auto kit = stored_kit(name);
+    if(!kit.has_value()) {
+      return std::unexpected(kit.error());
+    }
+    held_kits.push_back(std::move(*kit));
   }
   entry.manual = std::make_shared<ManualCalibration>(ManualCalibration{.ports = ports,
-                                                                       .kit_name = name.get<std::string>(),
-                                                                       .kit = std::move(*kit),
+                                                                       .kit_names = names | std::views::values | std::ranges::to<std::vector>(),
+                                                                       .kits = std::move(held_kits),
                                                                        .steps = steps_of(ports),
                                                                        .held = held_settings(entry.cache.values, vna),
                                                                        .frequencies = {},
@@ -204,7 +215,7 @@ Answer DeviceManager::Impl::manual_solve(DeviceEntry &entry) {
   if(auto const *const parameter = device::find_tagged(entry.cache.schema.parameters, "generator.level"); parameter != nullptr) {
     level = number_in(entry.manual->held, parameter->id).value_or(0);
   }
-  auto active = make_calibration(*input, level, {{"vna_serial", entry.serial}, {"ecal_serial", ""}, {"set", ""}, {"kit", entry.manual->kit_name}});
+  auto active = make_calibration(*input, level, {{"vna_serial", entry.serial}, {"ecal_serial", ""}, {"set", ""}, {"kits", entry.manual->kit_names}});
   if(!active.has_value()) {
     return refused("device_error", active.error());
   }

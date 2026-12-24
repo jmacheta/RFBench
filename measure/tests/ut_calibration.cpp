@@ -506,6 +506,12 @@ Kit parasitic_kit() {
           .through = {.delay_s = 115e-12, .loss_ohm_s = 2.5e9, .z0_ohm = 50.4}};
 }
 
+TEST(CalibrationKit, AtZeroHertzTheStandardsAreFinite) {
+  for(KitStandard const &standard : {Kit{}.open, parasitic_kit().open}) {
+    EXPECT_LT(std::abs(standard_coefficient(standard, StandardKind::open, {0.0}).values.at(0) - 1.0), 1e-3);
+  }
+}
+
 void expect_near(Complex actual, Complex wanted, double within = 1e-12) {
   EXPECT_NEAR(actual.real(), wanted.real(), within);
   EXPECT_NEAR(actual.imag(), wanted.imag(), within);

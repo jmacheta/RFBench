@@ -698,7 +698,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   is the server's text. The run belongs to the VNA's session: Escape or Close leaves it running, the card's status
   strip shows it too, and reopening shows it. Another client's run does not report progress; the dialog says that
   another client controls the device.
-- Manual kit (`src/ManualCalibration.svelte`): the VNA ports (check boxes), the kit (`Ideal` or one of the user's) and
+- Manual kit (`src/ManualCalibration.svelte`): the VNA ports (check boxes), a kit per port (`Ideal kit` or one of the user's) and
   **Start manual calibration**; then one row per step with what to connect where, **Measure** or, once done, **Repeat**,
   the done mark, the progress with **Abort**, **Solve** (enabled when every step is done) and **Cancel calibration**.
   It needs control of the VNA only, no module. The session is the server's (`calibration.manual` events), so it is shown

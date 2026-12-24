@@ -49,7 +49,7 @@ call was not carried out; a write entry the device refused is not an error but a
 | `calibration.clear` | `{"device"}` | `{}`; the VNA's frames are raw again |
 | `calibration.save` | `{"device"}` | `{"file": "<base64>"}`; also kept by the server for the VNA's serial |
 | `calibration.load` | `{"device", "file": "<base64>", "force": bool}` (`file` and `force` optional) | `{"calibration": "<label>"}` |
-| `calibration.manual.start` | `{"device", "ports": [1, 2], "kit": "<name>"}` (`kit` optional, empty: ideal; [Manual calibration](#manual-calibration)) | `{}` |
+| `calibration.manual.start` | `{"device", "ports": [1, 2], "kits": ["<name>", "<name>"]}` (`kits` optional, one per port, empty: ideal; [Manual calibration](#manual-calibration)) | `{}` |
 | `calibration.manual.measure` | `{"device", "step"}` | `{"operation": "<id>"}` |
 | `calibration.manual.solve` | `{"device"}` | `{"calibration": "<label>"}` |
 | `calibration.manual.abandon` | `{"device"}` | `{}` |
@@ -159,7 +159,7 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `device.log` | `{"device", "level", "message"}` — levels `debug` and above; `trace` stays in the server log |
 | `operation.progress` | `{"operation", "fraction" (null when unknown), "note"}` |
 | `device.progress` | `{"device", "fraction" (null when unknown), "note"}` — sweep progress reported by `acquire` |
-| `calibration.manual` | `{"device", "session": {"ports", "kit", "steps": [{"step", "standard", "ports", "done"}]} \| null, "reason"?}` ([Manual calibration](#manual-calibration)) |
+| `calibration.manual` | `{"device", "session": {"ports", "kits", "steps": [{"step", "standard", "ports", "done"}]} \| null, "reason"?}` ([Manual calibration](#manual-calibration)) |
 | `operation.done` | `{"operation", "result": {id: value}}` or `{"operation", "error": {...}}`; a calibration's may carry `restore_problem` beside either ([Calibration](#calibration)) |
 
 ## IQ recordings
@@ -236,7 +236,8 @@ directory; a device without a serial has no copy. `calibration.load` without `fi
 
 ### Manual calibration
 
-`calibration.manual.start` opens a calibration of the VNA over the given ports with a kit. Its steps are `open:<p>`,
+`calibration.manual.start` opens a calibration of the VNA over the given ports, each with its kit: the standards for a male and a
+female port differ. A through is the one of its lower port's kit. Its steps are `open:<p>`,
 `short:<p>` and `load:<p>` for every port and `through:<a>-<b>` for every pair (one port gives SOL, more give SOLT). The
 user connects a standard and sends `calibration.manual.measure` with its step, in any order and as often as wanted:
 the server stops the continuous run, selects the S-parameters of all the ports, takes one sweep with the VNA's
