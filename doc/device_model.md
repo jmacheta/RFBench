@@ -390,7 +390,7 @@ plugin carries yet keeps its definition above only.
 | `spectrum.points` | `sweep.points` | Points | — | yes |
 | `spectrum.rbw` | `rbw` | RBW | Hz | yes |
 | `spectrum.vbw` | `vbw` | VBW | Hz | yes |
-| `spectrum.enbw_ratio` | `enbw_ratio` | ENBW ratio | — | no |
+| `spectrum.enbw_ratio` | `enbw_ratio` | ENBW ratio | — | yes |
 | `spectrum.detector` | `detector` (channel `trace[1]`), `trace[n].detector` (channel `trace[n]`, n ≥ 2 — Device traces above) | Detector, Trace n detector | — | yes |
 | `spectrum.trace_mode` | `trace[1].mode`, `trace[n].mode` (n ≥ 2, a device with a mode per trace: rsa.md, DPX) | Trace mode, Trace n mode | — | yes |
 | `spectrum.average_count` | `trace[1].average_count`, `trace[n].average_count` (n ≥ 2, a count per trace, or shared and read-only: soapy.md) | Sweep count | — | yes |

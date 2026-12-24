@@ -793,6 +793,7 @@ TEST_F(Soapy, ASoapyZeroSpanFrameCarriesATimeAxis) {
   // The provenance carries the zero-span settings of the sweep
   EXPECT_DOUBLE_EQ(real(trace->provenance, "sweep.span"), 0.0);
   EXPECT_DOUBLE_EQ(real(trace->provenance, "sweep_time"), 0.5);
+  EXPECT_DOUBLE_EQ(real(trace->provenance, "enbw_ratio"), 1.0); // the RBW is the noise bandwidth: no correction, no warning
 }
 
 TEST_F(Soapy, ASoapyZeroSpanToneWithKnownAmGivesAKnownEnvelope) {
