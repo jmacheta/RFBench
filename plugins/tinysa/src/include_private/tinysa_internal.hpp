@@ -262,6 +262,8 @@ private:
   // The parameters of the burst keying and the CTCSS test tone, on a firmware that lists them.
   void add_burst_settings(device::Schema &schema) const;
   device::Result<device::WriteResult> write_burst_time(device::Parameter const &parameter, double wanted, WriteState &state);
+  device::Result<device::WriteResult> write_count(device::Parameter const &parameter, double wanted, WriteState &state);
+  device::Result<device::WriteResult> write_unreported(device::Parameter const &parameter, double wanted, WriteState &state);
   device::Result<void> refresh_ctcss(device::Progress &);
   // What the firmware's modulation command takes, from its usage line; asked in the generator mode.
   device::Result<void> refresh_modulations(device::Progress &);

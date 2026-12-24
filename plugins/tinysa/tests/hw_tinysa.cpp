@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -831,7 +832,7 @@ TEST_F(TinySaHardware, ATinySaCapturesItsScreenAndKeepsScanning) {
   restore_settings = {{Id{"continuous"}, Value{true}}};
   auto const scan_once = [&] {
     BenchSink sink;
-    std::jthread guard{[&](std::stop_token const &stop) {
+    std::jthread const guard{[&](std::stop_token const &stop) {
       for(int i = 0; i < 200 && !stop.stop_requested(); ++i) {
         std::this_thread::sleep_for(100ms);
       }
@@ -849,7 +850,7 @@ TEST_F(TinySaHardware, ATinySaCapturesItsScreenAndKeepsScanning) {
   EXPECT_EQ(std::to_integer<char>(png[1]), 'P');
   if(auto const dir = record_dir(); dir.has_value()) {
     std::ofstream out{dir.value() / "screen.png", std::ios::binary};
-    out.write(reinterpret_cast<char const *>(png.data()), static_cast<std::streamsize>(png.size()));
+    std::ranges::transform(png, std::ostreambuf_iterator<char>{out}, [](std::byte byte) { return std::to_integer<char>(byte); });
   }
   EXPECT_EQ(scan_once(), 1U) << "the device keeps measuring after a capture";
 }
