@@ -385,6 +385,10 @@ export interface IqViewSetting {
   span?: number;
   offset?: number;
   bandwidth?: number;
+  demod?: "off" | "am" | "fm" | "pm";
+  low_pass?: number; // Hz of the post-detection low-pass, 0 or unset: off
+  high_pass?: number; // Hz of the post-detection high-pass, 0 or unset: off
+  deemphasis?: number; // s of the FM de-emphasis: 0, 50e-6 or 75e-6
 }
 
 /** How a computed spectrum is taken from its IQ stream, as `measure.set` takes it; rbw 0 or unset is automatic. */

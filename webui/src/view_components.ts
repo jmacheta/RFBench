@@ -22,6 +22,8 @@ export const viewComponents: Record<string, Component<any>> = {
   iq_frequency: IqTimeView,
   iq_phase: IqTimeView,
   iq_constellation: ConstellationView,
+  iq_demod: IqTimeView,
+  iq_audio: IqTimeView,
   vna_logmag: VnaPlot,
   vna_magphase: VnaPlot,
   vna_vswr: VnaPlot,

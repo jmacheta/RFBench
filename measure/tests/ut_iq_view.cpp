@@ -64,7 +64,9 @@ float smallest(std::vector<float> const &values) { return *std::ranges::min_elem
 TEST(IqViewStreams, EveryIqStreamGetsItsTimeAndConstellationStreams) {
   auto schema = iq_schema();
   measure::add_iq_view_streams(schema);
-  ASSERT_EQ(schema.streams.size(), 3U);
+  ASSERT_EQ(schema.streams.size(), 5U);
+  EXPECT_EQ(schema.streams[3].id, "rx.demod");
+  EXPECT_EQ(schema.streams[4].id, "rx.audio");
   EXPECT_EQ(schema.streams[1].id, "rx.time");
   EXPECT_EQ(schema.streams[1].source, "rx");
   EXPECT_EQ(schema.streams[1].kind, device::StreamKind::trace);

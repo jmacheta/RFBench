@@ -386,7 +386,10 @@
     {:else if !accepted || View === undefined}
       <p>The view {tile.view} does not show the stream {stream.id}.</p>
     {:else}
-      <View {session} {stream} settings={tile.settings} {onSettings} {scheme} view={tile.view} />
+      <!-- a view reads one stream; another one gets a fresh view, not the last stream's frame -->
+      {#key stream.id}
+        <View {session} {stream} settings={tile.settings} {onSettings} {scheme} view={tile.view} />
+      {/key}
       {#if outdated}
         <!-- Appears after a second: a fast sweep shows no flicker. -->
         <div class="nodata" role="status" data-testid="no-data">

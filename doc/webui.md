@@ -161,7 +161,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
 - **Plots**: one trace tile per `trace` stream, one line per channel (S-parameter streams have the views of
   [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams are not plotted themselves but through what the server computes from them ([IQ views](#iq-views)), and a stream
-  of two-dimensional frames has the [image views](#image-views) instead): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis with the channel unit, the readout corner of
+  of two-dimensional frames has the [image views](#image-views) instead): x axis with its unit (Hz scaled to kHz/MHz/GHz, a time in s, ms, µs or ns by its span), y axis with the channel unit, the readout corner of
   Layer 2 in the plot's top-right corner, the provenance line of Layer 2 under the plot and — when the plot's
   "Provenance" toggle is pressed — the full provenance of the shown frame (RBW, detector, trace mode, …). Frames whose settings sequence is older than
   the last write are drawn greyed until a valid one arrives. A plot redraws at most once per animation frame with the newest
@@ -280,6 +280,7 @@ never from a device name, and every chip offers only what that kind can answer:
 | spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table | every kind, noise included, and the schema's marker actions | every mode and math | transducers, limit lines, ripple |
 | zero span (power against s) | burst, gate, AM depth | every kind, noise included | every mode and math | transducers, limit lines, ripple |
 | S-parameters (complex) | cable loss (against Hz only) | every kind but noise | Clear/write and View, no math | data math, smoothing, delay, time domain, limit format, ripple, de-embedding (against Hz) |
+| demodulated IQ (`S.demod`, `S.audio`) | none | every kind but noise | Clear/write and View, no math | |
 | IQ (the `iq` stream itself) | none | none | none | nothing is plotted |
 
 A measurement or a noise marker the data no longer answers (a change to a zero span) is dropped from the settings sent
@@ -299,7 +300,7 @@ A plot without a sweep of the current settings says why after a second: `Sweepin
 
 ## IQ views
 
-A device with an `iq` stream has, beside the spectrum and waterfall of `S.spectrum`, five views of the capture the server
+A device with an `iq` stream has, beside the spectrum and waterfall of `S.spectrum`, seven views of the capture the server
 computes (`lib/views.ts`, `lib/iq.ts`); no other device offers them.
 
 - **I/Q**, **Amplitude**, **Frequency**, **Phase vs time** (`src/IqTimeView.svelte`, stream `S.time`): one quantity
@@ -311,9 +312,15 @@ computes (`lib/views.ts`, `lib/iq.ts`); no other device offers them.
 - **Constellation** (`src/ConstellationView.svelte`, stream `S.constellation`): the capture's points on a square with the
   same scale on I and Q, held like the amplitude; the radius handle sets it by hand. Points outside are counted above
   the chart.
+- **Demodulated** and **Audio spectrum** (`src/IqTimeView.svelte`, streams `S.demod` and `S.audio`): the AM, FM or PM
+  signal against time and its spectrum against frequency, the demodulation's numbers and warnings in the plot's corner
+  ([measurement](measurement.md#demodulation-of-iq)). The signal's y axis is symmetric around 0 and held like I and Q;
+  the spectrum's spans 100 dB and is held. With the demodulation off the view says so. Markers work as in the other
+  views; no measurement of a level applies to them.
 
 The **IQ views** section of the Traces chip (`src/IqControls.svelte`) holds **Capture span**, **Filter offset** and
-**Filter bandwidth**, sent as `measure.set` `iq_view` to both streams; empty boxes show what is in force, their tooltips
+**Filter bandwidth**, and **Demodulation** (Off, AM, FM, PM) with, while it is on, **Post low-pass** and **Post
+high-pass**, and for FM **De-emphasis**, sent as `measure.set` `iq_view` to all computed view streams of the IQ; empty boxes show what is in force, their tooltips
 what the sample rate allows. CSV exports the drawn channels (the constellation's points as I and Q), PNG the plot.
 
 ## Layer 2

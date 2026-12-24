@@ -5,11 +5,12 @@
   // The plot's top-right corner: every marker of the stream, one line each — name, x, y, the Δ of a delta marker — in
   // aligned columns; the active marker's line stands out. The measurement's headline and the limit lines' smallest
   // worst margin sit under them, in red while any line fails, and the time domain's warnings under all of it.
-  let { rows, limits = null, measurement = null, warnings = [] }: {
+  let { rows, limits = null, measurement = null, warnings = [], results = [] }: {
     rows: CornerRow[];
     limits?: LimitCorner | null;
     measurement?: MeasurementHeadline | null;
     warnings?: string[];
+    results?: { label: string; value: string }[]; // named numbers of the view itself
   } = $props();
 
   // A warning every found marker carries shows once under the lines; otherwise each line keeps its own.
@@ -19,7 +20,7 @@
 
 <!-- A group, not a live region: it updates with every frame and a live region would announce each one. The corner
      shows nothing while no marker, limit line or measurement is on. -->
-{#if rows.length > 0 || limits !== null || measurement !== null || warnings.length > 0}
+{#if rows.length > 0 || limits !== null || measurement !== null || warnings.length > 0 || results.length > 0}
   <div class="frame">
   <div class="rocorner" role="group" data-testid="readout-corner" aria-label="Marker readouts">
     {#each rows as row (row.id)}
@@ -52,6 +53,12 @@
         {/if}
       </div>
     {/if}
+    {#each results as result (result.label)}
+      <div class="r" data-result={result.label}>
+        <span class="nm">{result.label}</span>
+        <span class="num">{result.value}</span>
+      </div>
+    {/each}
     {#if limits !== null}
       <div class="r" data-testid="limits-corner">
         <span class="nm">Limits</span>
@@ -124,6 +131,13 @@
   }
   .warn.all {
     grid-column: 1 / -1;
+  }
+  /* A view's named number takes a line of its own: the name, then the value over the other columns. */
+  .r[data-result] .nm {
+    grid-column: 1;
+  }
+  .r[data-result] .num {
+    grid-column: 2 / -1;
   }
   .nf {
     grid-column: 2 / -1;

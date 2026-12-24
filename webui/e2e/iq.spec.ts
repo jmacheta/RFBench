@@ -99,6 +99,36 @@ test("an FM tone swings around the filter's offset on an axis of half the rate, 
   await expect.poll(() => range(page)).toEqual([-180, 180]);
 });
 
+test("an FM tone demodulates: deviation and rate read out, the spectrum stands on its axes and off says so", async ({ page }) => {
+  await open(page, "fm"); // the sim's FM: 5 kHz of deviation at 1 kHz
+  await show(page, "rx.demod|iq_demod");
+  await expect(tile(page).locator("p.message")).toContainText("Demodulation is off");
+  await openGroup(page, "Traces", card(page, address));
+  const chip = page.getByRole("group", { name: "Traces" });
+  await expect(chip.getByLabel("De-emphasis")).toHaveCount(0);
+  await offset(page, "100 kHz");
+  for (const [label, value] of [["Filter bandwidth", "40 kHz"], ["Capture span", "10 ms"]]) {
+    await chip.getByLabel(label).fill(value);
+    await chip.getByLabel(label).press("Enter");
+  }
+  await chip.getByLabel("Demodulation").selectOption("fm");
+  await expect(chip.getByLabel("De-emphasis")).toBeVisible();
+  const result = (name: string) => tile(page).locator(`[data-result="${name}"]`);
+  await expect(result("FM deviation ½ p-p")).toContainText(/^.*(4,99|5) kHz/);
+  await expect(result("Modulation rate")).toContainText("1 kHz");
+  await expect(plot(page)).toHaveAttribute("data-y-unit", "Hz");
+  await expect(plot(page)).toHaveAttribute("data-x-unit", "ms");
+  const before = await range(page);
+  expect(before[0]).toBe(-before[1]);
+  await page.waitForTimeout(500);
+  expect(await range(page)).toEqual(before);
+  await chip.getByLabel("Demodulation").selectOption("am");
+  await expect(chip.getByLabel("De-emphasis")).toHaveCount(0);
+  await show(page, "rx.audio|iq_audio");
+  await expect(plot(page)).toHaveAttribute("data-y-unit", "dB%");
+  await expect.poll(async () => Number(await plot(page).getAttribute("data-x-max"))).toBeLessThan(41);
+});
+
 test("a PSK tone at the filter's offset has four constellation points on a square", async ({ page }) => {
   await open(page, "psk");
   await show(page, "rx.constellation|iq_constellation");

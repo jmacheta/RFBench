@@ -242,10 +242,10 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
   (client, stream), whichever comes first, kept independently of the processor's settings and dropped with them on
   unwatch or disconnect (doc/measurement.md#memory-traces). The entry also keeps the device's last frame per stream,
   the raw one, which the `measure.load` check reads the channel units and complex flags from.
-- **Computed streams.** `on_schema` adds the `S.spectrum`, `S.time` and `S.constellation` streams and keeps two further
+- **Computed streams.** `on_schema` adds the `S.spectrum`, `S.time`, `S.constellation`, `S.demod` and `S.audio` streams and keeps two further
   schemas: the one the computing threads read IQ frames with, and the one layer 2 reads their results with (it tags the
   RBW, ENBW ratio and detector). The frame fan-out, on the runner thread, only queues the shared IQ frame for each
-  (stream, settings) some watcher wants, starting and ending threads as needed; `S.time` and `S.constellation` with equal
+  (stream, settings) some watcher wants, starting and ending threads as needed; the views and the demodulation with equal
   settings share one. The queue holds at most 4 Mi samples; past that the waiting blocks are dropped and the next frame
   has `gap`, so a slow computation never delays the device or other clients. A thread computes without a lock and takes
   the manager mutex to deliver. Threads are joined outside the mutex: the unused ones after the fan-out released it, the

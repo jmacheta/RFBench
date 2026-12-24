@@ -525,6 +525,8 @@ nlohmann::json protocol_names() {
     out["marker_kinds"].push_back(name);
   }
   out["measurement_modes"] = measure::measurement_ids;
+  out["demod_modes"] = measure::demod_ids;
+  out["demod_results"] = measure::demod_result_ids;
   return out;
 }
 

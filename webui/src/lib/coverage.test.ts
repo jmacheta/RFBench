@@ -6,6 +6,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { coverage_exceptions } from "./coverage_exceptions";
+import { demod_modes, demod_results } from "./iq";
 import { marker_kinds, measurements, trace_modes, zero_span_measurements } from "./measure";
 import type { SchemaJson } from "./panel";
 import { frame_header_keys, measure_result_keys, measure_set_keys, protocol_events, protocol_methods } from "./protocol";
@@ -23,6 +24,8 @@ interface Protocol {
   trace_modes: string[];
   marker_kinds: string[];
   measurement_modes: string[];
+  demod_modes: string[];
+  demod_results: string[];
 }
 
 const protocol = read<Protocol>("protocol.json");
@@ -104,6 +107,11 @@ describe("the web UI covers the core", () => {
         }
       }
     }
+  });
+
+  it("offers the server's demodulations and reads out all their numbers", () => {
+    expect(demod_modes.map((mode) => mode.id).sort()).toEqual([...protocol.demod_modes].sort());
+    expect(Object.keys(demod_results).sort()).toEqual([...protocol.demod_results].sort());
   });
 
   it("offers the server's trace modes, marker kinds and measurements", () => {

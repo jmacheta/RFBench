@@ -167,6 +167,23 @@ Parsed<measure::IqViewSpec> parse_iq_view(Fields const &json) {
   if(!read_number(json, "bandwidth", spec.bandwidth) || !(spec.bandwidth >= 0)) {
     return std::unexpected("iq_view.bandwidth is not a number of at least 0");
   }
+  std::string demod{measure::demod_ids.front()};
+  bool const named = read_string(json, "demod", demod);
+  auto const place = std::ranges::find(measure::demod_ids, demod) - measure::demod_ids.begin();
+  if(!named || place == std::ssize(measure::demod_ids)) {
+    return std::unexpected("iq_view.demod is not off, am, fm or pm");
+  }
+  spec.demod = static_cast<measure::Demod>(place);
+  if(!read_number(json, "low_pass", spec.low_pass) || !(spec.low_pass >= 0)) {
+    return std::unexpected("iq_view.low_pass is not a number of at least 0");
+  }
+  if(!read_number(json, "high_pass", spec.high_pass) || !(spec.high_pass >= 0)) {
+    return std::unexpected("iq_view.high_pass is not a number of at least 0");
+  }
+  static constexpr std::array<double, 3> time_constants = {0, 50e-6, 75e-6};
+  if(!read_number(json, "deemphasis", spec.deemphasis) || !std::ranges::contains(time_constants, spec.deemphasis)) {
+    return std::unexpected("iq_view.deemphasis is not 0, 50e-6 or 75e-6");
+  }
   return spec;
 }
 

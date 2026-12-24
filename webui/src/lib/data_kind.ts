@@ -5,10 +5,11 @@
  */
 
 import type { SchemaJson, SchemaStream } from "./panel";
+import { iqKind } from "./views";
 import { isSParameterStream } from "./vna";
 
-/** `spectrum`: power against Hz; `zero_span`: power against s; `sparam`: complex S-parameters against Hz (or s). */
-export type DataKind = "spectrum" | "zero_span" | "sparam" | "sparam_zero_span" | "iq" | "none";
+/** `demod`: a demodulated signal of IQ or its spectrum; `spectrum`: power against Hz; `zero_span`: power against s; `sparam`: complex S-parameters against Hz (or s). */
+export type DataKind = "spectrum" | "zero_span" | "sparam" | "sparam_zero_span" | "iq" | "demod" | "none";
 
 /**
  * The data kind of a stream.
@@ -28,6 +29,10 @@ export function dataKind(schema: SchemaJson | null, stream: SchemaStream | undef
   }
   if (stream.channels !== undefined && stream.channels.length === 0) {
     return "none";
+  }
+  // a demodulated signal is no power level: markers only, none of the spectrum's or the zero span's measurements
+  if (iqKind(stream) === "demod" || iqKind(stream) === "audio") {
+    return "demod";
   }
   if (isSParameterStream(schema, stream)) {
     return xUnit === "s" ? "sparam_zero_span" : "sparam";

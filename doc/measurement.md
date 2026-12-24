@@ -1016,7 +1016,8 @@ device's: traces, markers, averaging and hold, limits, transducers, measurements
 ## Views of IQ over time
 
 For an `iq` stream layer 2 also computes `<stream>.time` and `<stream>.constellation` (`measure::IqView`), from the
-stream's first channel. One capture gives a frame of each; clients with equal settings share the computation.
+stream's first channel, and with a [demodulation](#demodulation-of-iq) `<stream>.demod` and `<stream>.audio`. One capture
+gives a frame of each; clients with equal settings share the computation.
 
 - **Settings** (`measure.set` `iq_view`): `span`, the time of one capture (0: 5 ms; at least 16 output samples, at most
   10 s); `offset`, where the channel filter sits, in Hz from the center (within ± half the sample rate); `bandwidth` of
@@ -1044,6 +1045,66 @@ stream's first channel. One capture gives a frame of each; clients with equal se
 - **Cost.** On one core, in MS/s of input ([benchmark](../bench/bench.cpp)): about 115 at the full rate with an offset,
   280 with a 1 MHz filter at 61.44 MS/s, 70 with 20 MHz and 60 with the widest filter. The wider the filter, the less
   it decimates and the more each sample costs; the widest one has no margin over 61.44 MS/s.
+
+## Demodulation of IQ
+
+`iq_view.demod` (`am`, `fm`, `pm`; `off` by default) demodulates each capture of the views of IQ: the same offset,
+channel filter and samples. The numbers come from all output samples of the capture, never from the points drawn. A
+demodulated capture is at most 2^21 output samples.
+
+**Signal.** With z[n] the filtered sample and fs the output rate:
+
+- AM: a[n] = |z[n]|, the signal m[n] = 100 (a[n] − A) / A in %, A the fitted carrier amplitude.
+- FM: f[n] = arg(z[n] z*[n−1]) fs / 2π, the signal f[n] − (f0 + f1 t) in Hz.
+- PM: φ[n] = the running sum of arg(z[n] z*[n−1]), the signal φ[n] − (p0 + p1 t + p2 t²) in rad.
+
+**Carrier removal.** The modulating tone and the carrier's terms are fitted together by least squares (A, or f0 and the
+drift f1, or p0, the offset p1 and the drift p2; plus one sine at the modulation rate), so a capture of a few periods
+does not lose part of the modulation to the drift. Only the carrier's terms are subtracted. Without a tone the terms are
+fitted alone.
+
+**Rate.** The strongest line of the Hann-windowed spectrum of the envelope (AM) or of f[n] (FM, PM), refined by a
+least-squares sine fit. It counts as a modulating tone when it is 50 times the mean bin in power and above 0.01 % of AM
+depth, 1e-5 fs of FM deviation or 0.001 rad.
+
+**Post-detection filters**, off by default: `high_pass` and `low_pass` in Hz, each a second-order Butterworth run
+forward and backward, 3 dB down at its corner; `deemphasis` (FM only) 50 or 75 µs, a first-order low-pass. The numbers
+and the spectrum leave out where they settle: 1.5 periods of the lowest corner at both ends and 6 time constants of the
+de-emphasis at the start, at most a quarter of the capture each.
+
+**Numbers** (`info` of both frames, `demod.<name>`), with d[n] the filtered signal:
+
+| Name | Formula |
+| --- | --- |
+| `peak_pos`, `peak_neg` | max d, −min d (%, Hz or rad) |
+| `half_peak` | (max d − min d) / 2 |
+| `rms` | sqrt(mean d²) |
+| `rate` | the tone's frequency f in Hz |
+| `carrier_error` | the carrier's frequency from the filter's offset in Hz: AM arg(Σ z[n] z*[n−1]) fs / 2π, FM f0, PM p1 / 2π, at the capture's middle |
+| `carrier_power` | AM 20 log10 A, else 10 log10 mean abs(z)²; dBFS, or +10 dBm for IQ in V (`demod.power_unit`) |
+| `sinad` | 10 log10( Σ (d − c)² / Σ (d − c − s1)² ) dB, c the fitted constant and s1 the fitted sine at f |
+| `thd` | 100 sqrt(A2² + … + AK²) / A1 %, Ak the fitted amplitude at k f, K ≤ 10 below half the rate |
+
+**What has no number.**
+
+- `no carrier`: no tone and the envelope is not constant (mean abs(z)⁴ / (mean abs(z)²)² of 1.5 or more; noise gives 2).
+  Only `carrier_power` is given.
+- A tone with fewer than two periods in the capture: `the capture is shorter than two periods of the modulation`; only
+  `carrier_power` and, for AM, `carrier_error`.
+- A carrier without a tone: peaks and RMS are its residual modulation; no `rate`, `sinad` or `thd`.
+
+**Warnings** (`demod.warning`, joined by `; `): the two above, `overload`, and `the filter is narrower than the signal
+needs (Carson: … kHz)` when the channel filter's bandwidth is below 2 f (AM), 2 (Δf + f) (FM) or 2 (Δφ + 1) f (PM), Δ
+the fitted tone's amplitude.
+
+**Frames.** `<stream>.demod`: the channel `demod` (`%`, `Hz` or `rad`) with `x` and the envelope of the time frame.
+`<stream>.audio`: the channel `demod` (`dB%`, `dBHz` or `dBrad`: 20 log10 of a sine's peak amplitude) against Hz, the
+Hann-windowed spectrum from 0 to the channel filter's bandwidth, or 4 times the low-pass, at most half the rate; at most
+8192 points, each the largest of its bins. Provenance adds `iqv.demod`, `iqv.low_pass`, `iqv.high_pass`,
+`iqv.deemphasis`.
+
+**Cost.** With a 200 kHz filter and FM demodulated, one core processes 61.44 MS/s of input about twice as fast as it
+arrives ([benchmark](../bench/bench.cpp)).
 
 ## Results
 

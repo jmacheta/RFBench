@@ -11,6 +11,7 @@ add_library(
   src/deembed.cpp
   src/formats.cpp
   src/input_warning.cpp
+  src/iq_demod.cpp
   src/iq_view.cpp
   src/kit.cpp
   src/limits.cpp
@@ -39,11 +40,14 @@ set_source_files_properties(
 # pocketfft's header-only implementation trips GCC's -Wnull-dereference in its blue transform; the warning is a false positive in a header we do not
 # control, so only this source file relaxes it.
 if (NOT MSVC)
-  set_source_files_properties(src/time_domain.cpp src/spectrum.cpp PROPERTIES COMPILE_OPTIONS "-Wno-null-dereference")
+  set_source_files_properties(src/time_domain.cpp src/spectrum.cpp src/iq_demod.cpp PROPERTIES COMPILE_OPTIONS "-Wno-null-dereference")
 endif ()
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_measure tests/ut_calibration.cpp tests/ut_deembed.cpp tests/ut_iq_view.cpp tests/ut_measure.cpp tests/ut_spectrum.cpp)
+  add_executable(
+    rfbench_ut_measure tests/ut_calibration.cpp tests/ut_deembed.cpp tests/ut_iq_demod.cpp tests/ut_iq_view.cpp tests/ut_measure.cpp
+                       tests/ut_spectrum.cpp
+  )
   target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure GTest::gtest_main)
   gtest_discover_tests(rfbench_ut_measure)
 endif ()
