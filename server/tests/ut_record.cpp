@@ -192,6 +192,32 @@ TEST(Recorder, WritesTheSamplesUpToTheByteLimitWithASegmentPerChange) {
   EXPECT_EQ(meta["captures"][3]["rfbench:gap"], true);
 }
 
+// A reader that comes while the recorder puts a longer metadata file in the place of a shorter one gets one of the two.
+TEST(Recorder, TheMetadataReadsWholeWhileItIsReplaced) {
+  Recording run;
+  ASSERT_TRUE(run.start({}, 10).has_value());
+  auto const meta = run.meta();
+  run.recorder.reset();
+  std::ifstream file{meta, std::ios::binary};
+  std::string const small{std::istreambuf_iterator<char>{file}, {}};
+  file.close();
+  std::jthread const writer{[&](std::stop_token const &stop) {
+    for(int turn = 0; !stop.stop_requested(); ++turn) {
+      auto const next = std::filesystem::path{meta} += ".next";
+      std::ofstream{next, std::ios::binary} << std::string(turn % 2 == 0 ? 0 : 100000, ' ') << small;
+      std::error_code busy; // Windows refuses the rename while the reader holds the file
+      std::filesystem::rename(next, meta, busy);
+    }
+  }};
+  for(int turn = 0; turn < 500; ++turn) {
+    auto const found = device::read_recording(run.directory.path, "r");
+    ASSERT_TRUE(found.has_value() || !found.error().message.contains("SigMF JSON")) << found.error().message;
+    if(found.has_value()) {
+      ASSERT_TRUE(found->bytes == small.size() || found->bytes == small.size() + 100000) << found->bytes;
+    }
+  }
+}
+
 TEST(Recorder, TheMetadataIsAlreadyValidWhileItRuns) {
   Recording run;
   ASSERT_TRUE(run.start({}, 10).has_value());
