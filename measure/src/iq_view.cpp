@@ -240,6 +240,7 @@ void add_iq_view_streams(device::Schema &schema) {
 struct IqView::State {
   IqViewSpec spec;
   IqRun input;
+  bool with_demod = true; // the last add's `demodulate`
 
   // The capture plan of the sample rate.
   double bandwidth = 0;       // the effective one; the rate without a filter
@@ -526,7 +527,7 @@ struct IqView::State {
                           span * static_cast<double>(constellation_count - 1) / static_cast<double>(constellation_count));
     cloud->channels.push_back(device::Channel{.id = "iq", .unit = linear, .data = constellation});
     out.push_back(std::move(cloud));
-    if(spec.demod != Demod::off) {
+    if(spec.demod != Demod::off && with_demod) {
       finish_demod(block, schema, out, volts, span);
     }
     lost = false;
@@ -599,8 +600,9 @@ void IqView::drop() {
   state->clear();
 }
 
-std::vector<std::shared_ptr<device::Frame const>> IqView::add(device::Frame const &block, device::Schema const &schema) {
+std::vector<std::shared_ptr<device::Frame const>> IqView::add(device::Frame const &block, device::Schema const &schema, bool demodulate) {
   auto &run = *state;
+  run.with_demod = demodulate;
   auto const step = run.input.take(block, schema);
   if(step == IqRun::Step::unusable) {
     return {};

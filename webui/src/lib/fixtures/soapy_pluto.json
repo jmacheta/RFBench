@@ -1057,6 +1057,23 @@
       "unit": "V"
     },
     {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "why the received data is of no use.",
+      "group": "status",
+      "id": "status.receiver_fault",
+      "label": "RX fault",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
       "access": "read_write",
       "allowed": [],
       "auto_of": "",

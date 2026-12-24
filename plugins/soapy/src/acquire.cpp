@@ -372,6 +372,7 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
   if(cs16) {
     convert_cs16(filled);
   }
+  watch_for_constant(sink, filled);
   block_clipped = block_clips({read_buffer.data(), filled}); // the clipping check runs on the converted buffer
   if(mimo) {
     block_clipped = block_clipped || block_clips({read_buffer2.data(), filled});
@@ -584,6 +585,30 @@ void SoapyDevice::count_by_host_clock(double block_s) {
   }
 }
 
+// A real converter's noise never repeats one value for this long: the receiver stands still, and nothing else says so.
+void SoapyDevice::watch_for_constant(Sink &sink, std::size_t count) {
+  constexpr std::size_t limit = std::size_t{1} << 16U; // 33 ms at 2 MS/s
+  if(driver_key != "PlutoSDR" || count == 0) {
+    return;
+  }
+  std::span const block{read_buffer.data(), count};
+  if(std::ranges::all_of(block, [this](auto const &sample) { return sample == repeated; })) {
+    repeated_samples += count;
+  } else {
+    repeated = block.back();
+    repeated_samples = std::ranges::all_of(block, [this](auto const &sample) { return sample == repeated; }) ? count : 0;
+  }
+  std::string const fault = repeated_samples < limit ? "" : "the receiver delivers constant data; opening the unit over ip: restores its radio state";
+  if(fault == receiver_fault) {
+    return;
+  }
+  receiver_fault = fault;
+  if(!fault.empty() && host != nullptr) {
+    host->log(Level::warning, "soapy: " + fault);
+  }
+  sink.changed({{Id{"status.receiver_fault"}, Value{fault}}}, settings_sequence);
+}
+
 // One block's delivery of the iq run: the cs16 conversion, the driver clock's jump check, the stale drop, the iq frame
 // and, at the trace rate, the trace frame. The caller has seen the stop and checked the read's result.
 void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
@@ -594,6 +619,7 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
   if(cs16) {
     convert_cs16(count);
   }
+  watch_for_constant(sink, count);
   block_clipped = block_clips({read_buffer.data(), count}); // the clipping check runs on the converted buffer
   if(mimo) {
     block_clipped = block_clipped || block_clips({read_buffer2.data(), count});

@@ -333,6 +333,11 @@ void SoapyDevice::build_schema() {
     param.access = Access::read;
     list.push_back(std::move(param));
   }
+  if(driver_key == "PlutoSDR") {
+    auto param = make("status.receiver_fault", "RX fault", "why the received data is of no use.", Type::text, "", false, "");
+    param.access = Access::read;
+    list.push_back(std::move(param));
+  }
   // The group places a parameter in its chip of the web UI; what no chip holds and no group names goes to Setup.
   schema.groups = {Group{.id = "frequency", .label = "Frequency", .parent = ""}, Group{.id = "bandwidth", .label = "Bandwidth", .parent = ""},
                    Group{.id = "amplitude", .label = "Amplitude", .parent = ""}, Group{.id = "status", .label = "Status", .parent = ""}};
@@ -491,6 +496,9 @@ Value SoapyDevice::value_of_reported(Id const &id) const {
   }
   if(id == "rf.rssi") {
     return rssi.has_value() ? Value{*rssi} : Value{};
+  }
+  if(id == "status.receiver_fault") {
+    return Value{receiver_fault};
   }
   if(id.starts_with("status.")) {
     auto const found = std::ranges::find_if(sensors, [&](Sensor const &sensor) { return sensor.id == id; });

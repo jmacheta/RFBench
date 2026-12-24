@@ -197,7 +197,8 @@ the rate configured before `activateStream` — and the read block is the FFT si
 is cancellable. A failure at any step closes what was opened and returns the mapped `Error`.
 
 **Open classification (device model §4: open reads only; close ends the session).** Open writes nothing at all:
-identity, channels, ranges, lists and the current frequency are read, and the frequency read becomes the window start's
+identity, channels, ranges, lists and the current frequency are read (the one exception: a LibreSDR radio state outside
+`fdd`, §6f), and the frequency read becomes the window start's
 reference (step 4). The rate and the bandwidth the window derives go with the acquisition that needs them (§2c above, §3):
 the plugin cannot work at whatever sample rate the device happens to run at — the derived rate must fit the USB link (a
 rate above the link's safe maximum corrupts the stream) — but that is the acquisition's business, not open's. Gain and
@@ -496,6 +497,7 @@ units and tags; its ranges and lists are the device's own, read the same way (§
 | `status.temperature` | real, °C | | r | no | | the sensor `lms7_temp` (Lime) / `ad9361-phy_temp0` (LibreSDR) | both |
 | `status.board_temperature` | real, °C | | r | no | | the sensor `xadc_temp0` | LibreSDR |
 | `status.clock_locked`, `status.lo_locked` | boolean | | r | no | | the sensors `clock_locked` / `lo_locked` (the channel sensor of the current RX channel) | Lime only |
+| `status.receiver_fault` | text | | r | no | | set while the receiver has repeated one value for 65536 samples (an AD9361 outside `fdd`, §6f), with a warning in the log; empty otherwise | LibreSDR |
 | `status.xadc_voltage0` … `status.xadc_voltage8` | real, V | | r | no | | the xadc supply sensors (`vccint`, `vccaux`, `vccbram`, `vccpint`, `vccpaux`, `vccoddr`, `vrefp`, `vrefn` and the ninth the module lists) | LibreSDR |
 | `status.adm1177_current0`, `status.adm1177_voltage0` | real, A / V | | r | no | | the adm1177 sensors | LibreSDR |
 | `status.ad9361_phy_voltage2` | real, V | | r | no | | the AD9361's own voltage sensor the module lists | LibreSDR |
@@ -1093,6 +1095,10 @@ ranges, CS16 full scale 2048 — and the driver's fake enumeration):
 
 - `ASoapyPlutoDiscoversTheUsbAndIpAddresses` — discovery lists the two URIs as two addresses with the module's labels and
   no serial.
+- `ASoapyOpenBringsAPlutoRadioBackToFdd` — a fake whose `ensm_mode` reads `alert` over libiio reads `fdd` after the open,
+  and the host got one warning naming `alert`.
+- `ASoapyAPlutoReceiverThatRepeatsOneValueIsReportedUntilItDeliversAgain` — blocks of one value set
+  `status.receiver_fault` and log one warning; a signal clears it.
 - `ASoapyPlutoDiscoveryMakesNoDevice` — discovery touches nothing but the enumeration: no call into the `Soapy` interface,
   no `make`.
 - `ASoapyPlutoBuildsTheSchemaFromItsRanges` — the schema's ranges, gain element and antenna choices come from the fake's
@@ -1191,6 +1197,13 @@ The attributes the wrapper uses, and what verifies them:
 | DC offset tracking | `bb_dc_offset_tracking_en`, `rf_dc_offset_tracking_en` | device attributes of `ad9361-phy` | the bench (2026-12-14): neither exists on the LibreSDR's firmware, so `rf.dc_offset_mode` is absent on it (§7) |
 | IQ tracking | `quadrature_tracking_en` | device attribute of `ad9361-phy` | the bench (2026-12-14): it does not exist on the LibreSDR's firmware, so `rf.iq_tracking` is absent on it (§7) |
 | RSSI | `rssi` | channel attribute, `voltage0` (input) of `ad9361-phy` | the bench (2026-12-14): `in_voltage0_rssi` of `cf-ad9361-lpc` does not exist; `rssi` of `ad9361-phy` `voltage0` does; the unit is the device's own |
+
+**Radio state.** An AD9361 whose `ensm_mode` stands outside `fdd` (the bench unit was found in `alert`) delivers constant
+data, and neither the module nor its stream calls say so or write the state back. Two programs using the unit at once,
+one over `ip:` and one over `usb:`, leave it there, also after both have ended. Over `ip:` the open reads the device
+attribute `ensm_mode` and, when it is not `fdd`, writes `fdd` and logs a warning. Over `usb:` the plugin cannot reach the
+attribute; there, and over `ip:` when the state changes while the device is open, `status.receiver_fault` (§4) reports
+the constant data, and opening the unit over `ip:` restores it.
 
 The plugin probes the attributes at open by reading them (`iio_device_attr_read` / `iio_channel_attr_read`); an
 attribute the device does not carry reads as nothing, which makes its parameter absent, so an unverified name that turns

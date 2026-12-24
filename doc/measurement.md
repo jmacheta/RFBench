@@ -1050,7 +1050,8 @@ gives a frame of each; clients with equal settings share the computation.
 
 `iq_view.demod` (`am`, `fm`, `pm`; `off` by default) demodulates each capture of the views of IQ: the same offset,
 channel filter and samples. The numbers come from all output samples of the capture, never from the points drawn. A
-demodulated capture is at most 2^21 output samples.
+demodulated capture is at most 2^21 output samples. It is computed only while a client watches `<stream>.demod` or
+`<stream>.audio` with those settings.
 
 **Signal.** With z[n] the filtered sample and fs the output rate:
 

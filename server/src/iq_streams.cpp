@@ -8,6 +8,7 @@
 #include <mutex>
 #include <stop_token>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -37,6 +38,7 @@ IqSpec spec_of(std::map<std::pair<ClientId, device::Id>, measure::Processor> con
 void DeviceManager::Impl::feed_computed(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame,
                                         std::vector<std::shared_ptr<IqJob>> &retired) {
   std::vector<IqSpec> wanted;
+  std::vector<IqSpec> demodulated; // those whose demodulated streams are watched
   for(auto const &computed : entry.cache.schema.streams) {
     if(computed.source != frame->stream) {
       continue;
@@ -45,6 +47,9 @@ void DeviceManager::Impl::feed_computed(DeviceEntry &entry, std::shared_ptr<devi
       auto const client = clients.find(watcher);
       if(client != clients.end() && client->second->queue->wants(entry.id, computed.id)) {
         auto const spec = spec_of(entry.measures, watcher, computed.id);
+        if(computed.id.ends_with(".demod") || computed.id.ends_with(".audio")) {
+          demodulated.push_back(spec);
+        }
         if(!std::ranges::contains(wanted, spec)) {
           wanted.push_back(spec);
         }
@@ -69,7 +74,7 @@ void DeviceManager::Impl::feed_computed(DeviceEntry &entry, std::shared_ptr<devi
       entry.jobs.push_back(std::move(job));
       found = std::prev(entry.jobs.end());
     }
-    (*found)->queue.push(IqBlock{.frame = frame, .schema = entry.cache.schema_of_iq});
+    (*found)->queue.push(IqBlock{.frame = frame, .schema = entry.cache.schema_of_iq, .demodulate = std::ranges::contains(demodulated, spec)});
   }
 }
 
@@ -79,7 +84,13 @@ void DeviceManager::Impl::run_job(std::stop_token const &stop, DeviceEntry &entr
       if(popped->lost) {
         computation.drop();
       }
-      for(auto const &frame : computation.add(*popped->block.frame, *popped->block.schema)) {
+      std::vector<std::shared_ptr<device::Frame const>> computed;
+      if constexpr(std::is_same_v<decltype(computation), measure::IqView>) {
+        computed = computation.add(*popped->block.frame, *popped->block.schema, popped->block.demodulate);
+      } else {
+        computed = computation.add(*popped->block.frame, *popped->block.schema);
+      }
+      for(auto const &frame : computed) {
         std::scoped_lock const lock{mutex};
         if(!stop.stop_requested()) {
           deliver_computed(entry, job, frame);
