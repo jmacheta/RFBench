@@ -3,6 +3,11 @@
   "device_label": "ADALM-PLUTO",
   "groups": [
     {
+      "id": "input",
+      "label": "Input",
+      "parent": ""
+    },
+    {
       "id": "frequency",
       "label": "Frequency",
       "parent": ""
@@ -564,6 +569,29 @@
       "access": "read_write",
       "allowed": [],
       "auto_of": "",
+      "choices": [
+        {
+          "id": "a_balanced",
+          "label": "A_BALANCED",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "the receive antenna port.",
+      "group": "input",
+      "id": "antenna",
+      "label": "Antenna",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
       "choices": [],
       "columns": [],
       "description": "the overall receive gain, distributed across the elements.",
@@ -605,52 +633,6 @@
       "tag": "",
       "type": "real",
       "unit": "dB"
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [
-        {
-          "id": "a_balanced",
-          "label": "A_BALANCED",
-          "tag_value": ""
-        }
-      ],
-      "columns": [],
-      "description": "the receive antenna port.",
-      "group": "amplitude",
-      "id": "antenna",
-      "label": "Antenna",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": true,
-      "tag": "",
-      "type": "choice",
-      "unit": ""
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "the RX channel the stream is received on.",
-      "group": "",
-      "id": "channel",
-      "label": "Channel",
-      "log_scale": false,
-      "ranges": [
-        {
-          "max": 0.0,
-          "min": 0.0,
-          "step": 1.0
-        }
-      ],
-      "shapes_data": true,
-      "tag": "",
-      "type": "integer",
-      "unit": ""
     },
     {
       "access": "read",

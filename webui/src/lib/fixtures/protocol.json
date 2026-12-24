@@ -269,6 +269,7 @@
     "iq_view.high_pass",
     "iq_view.low_pass",
     "iq_view.offset",
+    "iq_view.source",
     "iq_view.span",
     "limits",
     "limits.channel",

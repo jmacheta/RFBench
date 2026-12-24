@@ -16,6 +16,7 @@ export interface Chip {
 /** The chips in their order; the id doubles as the schema group id that places a parameter there. */
 export const chip_order: { id: string; label: string; tags: string[] }[] = [
   { id: "frequency", label: "Frequency", tags: ["spectrum.start", "spectrum.stop", "spectrum.center", "spectrum.span", "spectrum.points"] },
+  { id: "input", label: "Input", tags: [] }, // the receiver and its antenna, placed by the schema group
   { id: "bandwidth", label: "Bandwidth", tags: ["spectrum.rbw", "spectrum.vbw", "vna.if_bandwidth", "spectrum.enbw_ratio"] },
   {
     id: "amplitude",

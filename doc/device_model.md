@@ -104,6 +104,7 @@ struct Stream {
   std::string group;
   Id source;                         // set by the server only: the `iq` stream a computed spectrum comes from
   std::string y_unit;                // two-dimensional frames (§6): the unit of their y axis, "s" when the rows are time
+  std::vector<std::string> channel_labels;  // what a client calls each channel ("RX2 · LNAL"), in order; empty: by its id
 };
 
 struct Group { Id id; std::string label; std::string parent; };   // parent "" = top level; display order = schema order
@@ -359,8 +360,13 @@ sim's `trace[2]` (sim.md) — carries, per channel `trace[n]` (n ≥ 2), the swi
 `spectrum.trace_enabled` (a change of it changes the channel set and is a schema change, §7) and, where the device has
 a detector per trace, `trace[n].detector` tagged `spectrum.detector`; channel `trace[1]` is always delivered and has
 no switch, and its detector is the parameter `detector` tagged `spectrum.detector`. Layer 2's Traces tab shows these
-beside its own traces as the device's (webui.md#layer-2); a write of one is an ordinary `device.write` — layer 2's
+beside its own traces as the device's (webui.md#layer-2) — every channel `trace[n]` of a stream, with or without a
+parameter of its own; a setting that several traces share and the device holds once is shown on the others as a
+read-only `trace[n].mode`, `trace[n].detector` or `trace[n].average_count` ([soapy](plugins/soapy.md)). A write of one is an ordinary `device.write` — layer 2's
 measurement never changes device settings (measurement.md).
+
+**The input group.** A parameter of the group `input` says where the signal comes in — the receiver and its antenna
+port — and the web UI gives the group a chip of its own near the front (webui.md). It carries no tag.
 
 **One spelling per function.** The consistency rule: the same function has the same tag, parameter
 id, label, unit and behaviour on every plugin. The table fixes, per tag, the id, the label, the unit and `shapes_data` the
@@ -380,7 +386,7 @@ plugin carries yet keeps its definition above only.
 | `spectrum.enbw_ratio` | `enbw_ratio` | ENBW ratio | — | no |
 | `spectrum.detector` | `detector` (channel `trace[1]`), `trace[n].detector` (channel `trace[n]`, n ≥ 2 — Device traces above) | Detector, Trace n detector | — | yes |
 | `spectrum.trace_mode` | `trace[1].mode`, `trace[n].mode` (n ≥ 2, a device with a mode per trace: rsa.md, DPX) | Trace mode, Trace n mode | — | yes |
-| `spectrum.average_count` | `trace[1].average_count` | Sweep count | — | yes |
+| `spectrum.average_count` | `trace[1].average_count`, `trace[n].average_count` (n ≥ 2, a count per trace, or shared and read-only: soapy.md) | Sweep count | — | yes |
 | `spectrum.trace_enabled` | `trace[n].enabled` (n ≥ 2; channel `trace[1]` is always delivered) | Trace n | — | yes |
 | `spectrum.sweep_time` | `sweep_time` | Sweep time | s | yes |
 | `spectrum.level_unit` | `unit.power` | Unit | — | yes |

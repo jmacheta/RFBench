@@ -17,6 +17,7 @@
   import { measureOf } from "./lib/measure.svelte";
   import { applies, dataKind } from "./lib/data_kind";
   import { deviceTraceParameters, inForce, traceStreams } from "./lib/rendered";
+  import { channelLabel } from "./lib/views";
   import type { SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import type { Tile } from "./lib/layout";
@@ -34,7 +35,15 @@
   const streams = $derived(traceStreams(schema));
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
-  const channels = $derived(streams.find((candidate) => candidate.id === stream)?.channels ?? []);
+  const current = $derived(streams.find((candidate) => candidate.id === stream));
+  const channels = $derived(current?.channels ?? []);
+
+  /** A section's summary: the name of the channel it shows, where the schema names one, then its settings. */
+  function summary(trace: TraceSetting, kind: "dev" | "srv"): string {
+    const channel = trace.source || (channels[0] ?? "");
+    const name = current?.channel_labels === undefined ? "" : channelLabel(current, channel);
+    return [name, traceSummary(trace, kind, schema, session.values)].filter((part) => part !== "").join(" · ");
+  }
   const dev = $derived(measure.devTraces(stream));
   const devNumbers = $derived(new Set(dev.map((entry) => entry.number)));
   // The sections: the device's traces first, then the server's, in trace order.
@@ -772,7 +781,7 @@
           <span class="dot" style="background: var(--uplot-trace-{trace.id})"></span>
           <span class="nm">T{trace.id}</span>
           <span class="badge">{section.kind}</span>
-          <span class="st">{traceSummary(trace, section.kind, schema, session.values)}</span>
+          <span class="st">{summary(trace, section.kind)}</span>
         </button>
         <span class="sp">
           <input
@@ -800,7 +809,7 @@
                   id={`${session.deviceId}-trace-${trace.id}-mode`}
                   aria-label={mode.label || mode.id}
                   value={(session.values[mode.id] as string) ?? ""}
-                  disabled={!session.hasControl}
+                  disabled={!session.hasControl || mode.access === "read"}
                   title={session.hasControl ? undefined : "Take control to write the device"}
                   onchange={(event) => void write(mode, event.currentTarget.value)}
                 >
@@ -817,7 +826,7 @@
                   id={`${session.deviceId}-trace-${trace.id}-det`}
                   aria-label={`Detector of trace ${trace.id}`}
                   value={(session.values[detector.id] as string) ?? ""}
-                  disabled={!session.hasControl}
+                  disabled={!session.hasControl || detector.access === "read"}
                   title={session.hasControl ? undefined : "Take control to write the device"}
                   onchange={(event) => void write(detector, event.currentTarget.value)}
                 >
@@ -836,7 +845,7 @@
                   id={`${session.deviceId}-trace-${trace.id}-count`}
                   aria-label={`Sweep count of trace ${trace.id}`}
                   value={String((session.values[count.id] as number) ?? 10)}
-                  disabled={!session.hasControl}
+                  disabled={!session.hasControl || count.access === "read"}
                   title={session.hasControl ? undefined : "Take control to write the device"}
                   onchange={(event) => commitNumber(event.currentTarget, "Sweep count", (value) => void write(count, value))}
                 />
@@ -892,7 +901,7 @@
                 onchange={(event) => void measure.updateTrace(stream, trace.id, { source: event.currentTarget.value })}
               >
                 {#each channels as channel (channel)}
-                  <option value={channel}>{channel}</option>
+                  <option value={channel}>{channelLabel(current, channel)}</option>
                 {/each}
               </select>
               {#if processing}

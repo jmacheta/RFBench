@@ -28,9 +28,10 @@ struct IqViewSpec {
   double bandwidth = 0; // Hz of the channel filter, which decimates with it; 0: no filter, the full rate
 
   Demod demod = Demod::off;
-  double low_pass = 0;   // Hz of the post-detection low-pass; 0: off
-  double high_pass = 0;  // Hz of the post-detection high-pass; 0: off
-  double deemphasis = 0; // s of the FM de-emphasis; 0: off
+  double low_pass = 0;     // Hz of the post-detection low-pass; 0: off
+  double high_pass = 0;    // Hz of the post-detection high-pass; 0: off
+  double deemphasis = 0;   // s of the FM de-emphasis; 0: off
+  std::string source = {}; // the IQ stream's channel the views are taken from; "" or one it does not carry: the first
 
   bool operator==(IqViewSpec const &other) const = default;
 };
@@ -44,7 +45,7 @@ struct IqViewSpec {
  */
 void add_iq_view_streams(device::Schema &schema);
 
-// Computes the time and constellation frames of the first channel of one IQ stream with one set of settings; not thread safe.
+// Computes the time and constellation frames of one channel of one IQ stream with one set of settings; not thread safe.
 class IqView {
 public:
   explicit IqView(IqViewSpec spec);

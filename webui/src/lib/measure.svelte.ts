@@ -75,7 +75,7 @@ export class MeasureState {
   }
 
   /**
-   * The device's own traces of a stream, from the schema.
+   * The device's own traces of a stream, from the schema's channels.
    *
    * @param stream the stream id
    *
@@ -83,7 +83,7 @@ export class MeasureState {
    */
   devTraces(stream: string): DevTrace[] {
     const channels = (this.session.schema?.streams ?? []).find((candidate) => candidate.id === stream)?.channels ?? [];
-    return devTraces(this.session.schema, channels);
+    return devTraces(channels);
   }
 
   /**

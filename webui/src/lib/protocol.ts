@@ -152,6 +152,7 @@ export const measure_set_keys: Record<SettingKey, string | null> = {
   "iq_view.low_pass": "IqControls.svelte",
   "iq_view.offset": "IqControls.svelte",
   "iq_view.span": "IqControls.svelte",
+  "iq_view.source": "IqControls.svelte",
   limits: "MeasureControls.svelte",
   "limits.channel": "MarkersControls.svelte",
   "limits.format": "MarkersControls.svelte",

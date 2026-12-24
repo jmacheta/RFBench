@@ -164,3 +164,8 @@ export function noDataText(shown: boolean, continuous: boolean | null, progress:
   }
   return shown ? "Waiting for a sweep with the new settings…" : "Waiting for the first sweep…";
 }
+
+/** What a channel of a stream is called: the schema's label of it, else its id. */
+export function channelLabel(stream: SchemaStream | undefined, channel: string): string {
+  return stream?.channel_labels?.[(stream.channels ?? []).indexOf(channel)] ?? channel;
+}

@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <complex>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -19,6 +21,11 @@ using namespace rfbench::device;
 
 namespace {
 
+// The `.re` or `.im` component of a correction, by the id's ending; no value on a device without the correction.
+Value component_of(bool offered, std::complex<double> correction, Id const &id) {
+  return offered ? Value{id.ends_with("re") ? correction.real() : correction.imag()} : Value{};
+}
+
 // The FFT sizes the trace parameter takes, powers of two; the derived size stays inside them.
 constexpr std::array<std::int64_t, 7> fft_sizes = {256, 512, 1024, 2048, 4096, 8192, 16384};
 
@@ -27,15 +34,32 @@ constexpr std::array<std::int64_t, 7> fft_sizes = {256, 512, 1024, 2048, 4096, 8
 constexpr double lime_max_input_dbm = 10.0;
 constexpr double plutosdr_max_input_dbm = 2.5;
 
+// A control's label with its receiver in front: "RX1 gain", "RX2 LNA gain".
+std::string receiver_prefixed(std::string const &receiver, std::string label) {
+  if(receiver.empty()) {
+    return label;
+  }
+  if(label.size() > 1 && std::islower(static_cast<unsigned char>(label[1])) != 0) {
+    label.front() = static_cast<char>(std::tolower(static_cast<unsigned char>(label.front())));
+  }
+  return receiver + " " + label;
+}
+
 // The schema group of one receiver parameter; "" is the top level.
 std::string group_of(std::string_view id) {
+  if(id.starts_with(second_receiver_prefix)) {
+    id.remove_prefix(second_receiver_prefix.size());
+  }
   if(id == "rf.frequency") {
     return "frequency";
   }
   if(id.starts_with("rf.sample_rate") || id.starts_with("rf.bandwidth") || id.starts_with("trace.") || id == "rf.oversampling" || id == "rf.gfir") {
     return "bandwidth";
   }
-  if(id == "gain" || id.starts_with("gain.") || id == "antenna" || id == "agc.mode") {
+  if(id == "receiver" || id == "antenna") {
+    return "input";
+  }
+  if(id == "gain" || id.starts_with("gain.") || id == "agc.mode") {
     return "amplitude";
   }
   if(id.starts_with("status.") || id.starts_with("info.") || id == "rf.rssi" || id == "clock.master_rate" || id == "max_input_level") {
@@ -56,8 +80,8 @@ std::optional<double> SoapyDevice::max_input_level_dbm() const {
   return std::nullopt;
 }
 
-// rf.mimo is offered on the Lime with two RX channels: the driver gate max_input_level uses and the channel count the
-// feature needs. The LibreSDR reports one channel, so it never offers it.
+// Both receivers at once are offered on the Lime with two RX channels: the driver gate max_input_level uses and the
+// channel count the feature needs. The LibreSDR reports one channel, so it never offers it.
 bool SoapyDevice::offers_mimo() const { return driver == "lime" && num_channels >= 2; }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): a flat table of the schema's parameters and rows, one block per id; splitting it would scatter the table
@@ -68,6 +92,19 @@ void SoapyDevice::build_schema() {
   auto make = [](Id const &id, std::string const &label, std::string description, Type type, std::string unit, bool shapes, std::string tag) {
     return described(param(id, label, type, std::move(unit), std::move(tag), shapes), std::move(description));
   };
+  // One control of every running receiver: the first one's under its id, the second's beside it, both named by their
+  // receiver then.
+  auto per_receiver = [&](Id const &id, std::string const &label, std::string const &description, Type type, std::string const &unit,
+                          auto const &shape) {
+    for(auto const &[entry_index, channel_index] : enumerate(stream_channels())) {
+      auto const receiver = mimo ? "RX" + std::to_string(channel_index + 1) : std::string{};
+      auto param = make((entry_index == 0 ? "" : std::string{second_receiver_prefix}) + id, receiver_prefixed(receiver, label), description, type,
+                        unit, true, "");
+      shape(param);
+      list.push_back(std::move(param));
+    }
+  };
+  auto const plain = [](Parameter & /*param*/) {};
 
   // The sweep window and the RBW are the settings; the labels and tags are the analyzers'.
   {
@@ -126,6 +163,18 @@ void SoapyDevice::build_schema() {
     param.ranges = {Range{.min = 1, .max = 1000, .step = 1}};
     list.push_back(std::move(param));
   }
+  if(mimo) {
+    // The one detector, mode and count act on both receivers' traces: the second trace shows them.
+    for(auto const &[id, label] : {std::pair{"detector", "Detector (as T1)"}, std::pair{"trace[1].mode", "Trace mode (as T1)"},
+                                   std::pair{"trace[1].average_count", "Sweep count (as T1)"}}) {
+      Parameter param = *find_parameter(list, id);
+      param.id = id == std::string_view{"detector"} ? "trace[2].detector" : "trace[2]" + std::string{id}.substr(std::string_view{"trace[1]"}.size());
+      param.label = label;
+      param.description = "shared by both receivers: set it on the first trace.";
+      param.access = Access::read;
+      list.push_back(std::move(param));
+    }
+  }
   {
     auto param = make("sweep_time", "Sweep time", "the length of one zero-span sweep; the envelope over it is the frame.", Type::real, "s", true,
                       "spectrum.sweep_time");
@@ -180,11 +229,6 @@ void SoapyDevice::build_schema() {
     param.auto_of = "rf.bandwidth";
     list.push_back(std::move(param));
   }
-  if(offers_mimo()) {
-    auto param = make("rf.mimo", "MIMO", "the stream runs on both RX channels at once, sharing the LO, the rate and the bandwidth.", Type::boolean,
-                      "", true, "");
-    list.push_back(std::move(param));
-  }
   if(has_oversampling) {
     auto param = make("rf.oversampling", "Oversampling", "the chip's oversampling ratio; 0 is the auto choice.", Type::integer, "", true, "");
     for(std::int64_t ratio : oversampling_ratios) {
@@ -197,21 +241,16 @@ void SoapyDevice::build_schema() {
     list.push_back(std::move(param));
   }
   if(has_dc_offset_mode || pluto_dc_offset_mode) {
-    auto param = make("rf.dc_offset_mode", "DC offset mode", "automatic DC offset tracking (Lime) or the chip's DC offset tracking (LibreSDR).",
-                      Type::boolean, "", true, "");
-    list.push_back(std::move(param));
+    per_receiver("rf.dc_offset_mode", "DC offset mode", "automatic DC offset tracking (Lime) or the chip's DC offset tracking (LibreSDR).",
+                 Type::boolean, "", plain);
   }
   if(has_dc_offset) {
-    auto param = make("rf.dc_offset.re", "DC offset I", "the real part of the chip's manual DC offset (Lime).", Type::real, "", true, "");
-    list.push_back(std::move(param));
-    auto imag = make("rf.dc_offset.im", "DC offset Q", "the imaginary part of the chip's manual DC offset (Lime).", Type::real, "", true, "");
-    list.push_back(std::move(imag));
+    per_receiver("rf.dc_offset.re", "DC offset I", "the real part of the chip's manual DC offset (Lime).", Type::real, "", plain);
+    per_receiver("rf.dc_offset.im", "DC offset Q", "the imaginary part of the chip's manual DC offset (Lime).", Type::real, "", plain);
   }
   if(has_iq_balance) {
-    auto param = make("rf.iq_balance.re", "IQ balance I", "the real part of the chip's IQ balance (Lime).", Type::real, "", true, "");
-    list.push_back(std::move(param));
-    auto imag = make("rf.iq_balance.im", "IQ balance Q", "the imaginary part of the chip's IQ balance (Lime).", Type::real, "", true, "");
-    list.push_back(std::move(imag));
+    per_receiver("rf.iq_balance.re", "IQ balance I", "the real part of the chip's IQ balance (Lime).", Type::real, "", plain);
+    per_receiver("rf.iq_balance.im", "IQ balance Q", "the imaginary part of the chip's IQ balance (Lime).", Type::real, "", plain);
   }
   {
     // The libiio rows (Pluto over ip:): present when the attribute read at open.
@@ -220,14 +259,14 @@ void SoapyDevice::build_schema() {
       list.push_back(std::move(param));
     }
     if(agc_libiio || has_gain_mode) {
-      auto param = make("agc.mode", "AGC mode", "the receive chain's automatic gain control.", Type::choice, "", true, "");
-      param.choices = {Choice{.id = "manual", .label = "Manual", .tag_value = ""},
-                       Choice{.id = "slow_attack", .label = "Slow attack", .tag_value = ""}};
-      if(agc_libiio) {
-        param.choices.push_back(Choice{.id = "fast_attack", .label = "Fast attack", .tag_value = ""});
-        param.choices.push_back(Choice{.id = "hybrid", .label = "Hybrid", .tag_value = ""});
-      }
-      list.push_back(std::move(param));
+      per_receiver("agc.mode", "AGC mode", "the receive chain's automatic gain control.", Type::choice, "", [this](Parameter &param) {
+        param.choices = {Choice{.id = "manual", .label = "Manual", .tag_value = ""},
+                         Choice{.id = "slow_attack", .label = "Slow attack", .tag_value = ""}};
+        if(agc_libiio) {
+          param.choices.push_back(Choice{.id = "fast_attack", .label = "Fast attack", .tag_value = ""});
+          param.choices.push_back(Choice{.id = "hybrid", .label = "Hybrid", .tag_value = ""});
+        }
+      });
     }
     if(has_clocking) {
       auto source = make("clock.source", "Clock source", "the device's reference clock source.", Type::choice, "", false, "");
@@ -254,29 +293,33 @@ void SoapyDevice::build_schema() {
       list.push_back(std::move(param));
     }
   }
-  {
-    auto param = make("gain", "Gain", "the overall receive gain, distributed across the elements.", Type::real, "dB", true, "");
-    param.ranges = {Range{.min = gain_range.min, .max = gain_range.max, .step = gain_range.step}};
+  if(num_channels >= 2) {
+    auto param = make("receiver", "Receiver", "the RX channel the stream is received on, or both sharing the LO, the rate and the bandwidth.",
+                      Type::choice, "", true, "");
+    for(std::size_t const index : iota(std::size_t{0}, num_channels)) {
+      auto const number = std::to_string(index + 1);
+      param.choices.push_back(Choice{.id = "rx" + number, .label = "RX" + number, .tag_value = ""});
+    }
+    if(offers_mimo()) {
+      param.choices.push_back(Choice{.id = "both", .label = "RX1 + RX2", .tag_value = ""});
+    }
     list.push_back(std::move(param));
   }
-  for(auto const &[entry_index, element] : enumerate(gain_elements)) {
-    auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
-    auto param = make("gain." + gain_ids[index], element + " gain", "the gain of the " + element + " element.", Type::real, "dB", true, "");
-    param.ranges = {Range{.min = gain_element_ranges[index].min, .max = gain_element_ranges[index].max, .step = gain_element_ranges[index].step}};
-    list.push_back(std::move(param));
-  }
-  {
-    auto param = make("antenna", "Antenna", "the receive antenna port.", Type::choice, "", true, "");
+  per_receiver("antenna", "Antenna", "the receive antenna port.", Type::choice, "", [this](Parameter &param) {
     for(auto const &[entry_index, antenna_name] : enumerate(antennas)) {
       auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
       param.choices.push_back(Choice{.id = antenna_ids[index], .label = antenna_name, .tag_value = ""});
     }
-    list.push_back(std::move(param));
-  }
-  {
-    auto param = make("channel", "Channel", "the RX channel the stream is received on.", Type::integer, "", true, "");
-    param.ranges = {Range{.min = 0, .max = static_cast<double>(num_channels - 1), .step = 1}};
-    list.push_back(std::move(param));
+  });
+  per_receiver("gain", "Gain", "the overall receive gain, distributed across the elements.", Type::real, "dB",
+               [this](Parameter &param) { param.ranges = {Range{.min = gain_range.min, .max = gain_range.max, .step = gain_range.step}}; });
+  for(auto const &[entry_index, element] : enumerate(gain_elements)) {
+    auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
+    per_receiver("gain." + gain_ids[index], element + " gain", "the gain of the " + element + " element.", Type::real, "dB",
+                 [this, index](Parameter &param) {
+                   SoapyRange const &range = gain_element_ranges[index];
+                   param.ranges = {Range{.min = range.min, .max = range.max, .step = range.step}};
+                 });
   }
   {
     // Untagged: the points per trace carry the spectrum.points tag (sweep.points), and the frame is cropped to the
@@ -339,8 +382,9 @@ void SoapyDevice::build_schema() {
     list.push_back(std::move(param));
   }
   // The group places a parameter in its chip of the web UI; what no chip holds and no group names goes to Setup.
-  schema.groups = {Group{.id = "frequency", .label = "Frequency", .parent = ""}, Group{.id = "bandwidth", .label = "Bandwidth", .parent = ""},
-                   Group{.id = "amplitude", .label = "Amplitude", .parent = ""}, Group{.id = "status", .label = "Status", .parent = ""}};
+  schema.groups = {Group{.id = "input", .label = "Input", .parent = ""}, Group{.id = "frequency", .label = "Frequency", .parent = ""},
+                   Group{.id = "bandwidth", .label = "Bandwidth", .parent = ""}, Group{.id = "amplitude", .label = "Amplitude", .parent = ""},
+                   Group{.id = "status", .label = "Status", .parent = ""}};
   for(Parameter &parameter : list) {
     parameter.group = group_of(parameter.id);
   }
@@ -349,23 +393,7 @@ void SoapyDevice::build_schema() {
     generator->add_to_schema(schema);
   }
 
-  Stream iq_stream;
-  iq_stream.id = "iq";
-  iq_stream.label = "IQ";
-  iq_stream.kind = StreamKind::iq;
-  iq_stream.channels = {Id{"rx[1]"}};
-  Stream trace;
-  trace.id = "trace";
-  trace.label = "Spectrum";
-  trace.kind = StreamKind::trace;
-  trace.channels = {Id{"trace[1]"}};
-  if(mimo) {
-    // The MIMO stream carries both channels in every frame, in order.
-    iq_stream.channels.emplace_back("rx[2]");
-    trace.channels.emplace_back("trace[2]");
-  }
-  schema.streams.push_back(std::move(iq_stream));
-  schema.streams.push_back(std::move(trace));
+  add_streams(schema);
 
   // The calibrate_rx action: the user starts it, on the devices that carry the CALIBRATE setting (the Lime), not
   // cancellable, no values.
@@ -380,6 +408,38 @@ void SoapyDevice::build_schema() {
   }
 
   built_schema = std::move(schema);
+}
+
+std::string SoapyDevice::receiver_label(std::size_t slot) const {
+  if(num_channels < 2) {
+    return {};
+  }
+  std::string const label = "RX" + std::to_string(stream_channels()[slot] + 1);
+  std::string const &antenna = receivers.at(slot).antenna;
+  return antenna.empty() ? label : label + " · " + antenna;
+}
+
+void SoapyDevice::add_streams(Schema &schema) const {
+  Stream iq_stream;
+  iq_stream.id = "iq";
+  iq_stream.label = "IQ";
+  iq_stream.kind = StreamKind::iq;
+  Stream trace;
+  trace.id = "trace";
+  trace.label = "Spectrum";
+  trace.kind = StreamKind::trace;
+  // With both receivers on, every frame carries both channels, in order.
+  for(std::size_t const slot : iota(std::size_t{0}, stream_channels().size())) {
+    auto const number = std::to_string(slot + 1);
+    iq_stream.channels.emplace_back("rx[" + number + "]");
+    trace.channels.emplace_back("trace[" + number + "]");
+    if(std::string const label = receiver_label(slot); !label.empty()) {
+      iq_stream.channel_labels.push_back(label);
+      trace.channel_labels.push_back(label);
+    }
+  }
+  schema.streams.push_back(std::move(iq_stream));
+  schema.streams.push_back(std::move(trace));
 }
 
 Value SoapyDevice::value_of(Id const &id) const {
@@ -409,13 +469,13 @@ Value SoapyDevice::value_of(Id const &id) const {
     // The frame's point count: the request capped by the window's bin count
     return Value{static_cast<std::int64_t>(std::min<std::int64_t>(points, static_cast<std::int64_t>(frame_bin_count())))};
   }
-  if(id == "detector") {
+  if(id == "detector" || (id == "trace[2].detector" && mimo)) {
     return Value{detector};
   }
-  if(id == "trace[1].mode") {
+  if(id == "trace[1].mode" || (id == "trace[2].mode" && mimo)) {
     return Value{trace_mode};
   }
-  if(id == "trace[1].average_count") {
+  if(id == "trace[1].average_count" || (id == "trace[2].average_count" && mimo)) {
     return Value{average_count};
   }
   if(id == "sweep_time") {
@@ -430,6 +490,9 @@ Value SoapyDevice::value_of(Id const &id) const {
 Value SoapyDevice::value_of_reported(Id const &id) const {
   if(id.starts_with("generator.")) {
     return generator != nullptr ? generator->value_of(id) : Value{};
+  }
+  if(id.starts_with(second_receiver_prefix)) {
+    return mimo ? value_of_receiver(receivers[1], id.substr(second_receiver_prefix.size())) : Value{};
   }
   if(id == "rf.frequency") {
     return Value{frequency};
@@ -446,41 +509,14 @@ Value SoapyDevice::value_of_reported(Id const &id) const {
   if(id == "rf.bandwidth.auto") {
     return Value{bandwidth_auto};
   }
-  if(id == "rf.mimo") {
-    return offers_mimo() ? Value{mimo} : Value{};
-  }
   if(id == "rf.oversampling") {
     return has_oversampling ? Value{oversampling} : Value{};
   }
   if(id == "rf.gfir") {
     return has_gfir ? Value{gfir_on} : Value{};
   }
-  if(id == "rf.dc_offset_mode") {
-    if(has_dc_offset_mode) {
-      return Value{dc_offset_mode_auto};
-    }
-    return pluto_dc_offset_mode ? Value{bb_dc_offset_tracking} : Value{};
-  }
-  if(id == "rf.dc_offset.re") {
-    return has_dc_offset ? Value{dc_offset.real()} : Value{};
-  }
-  if(id == "rf.dc_offset.im") {
-    return has_dc_offset ? Value{dc_offset.imag()} : Value{};
-  }
-  if(id == "rf.iq_balance.re") {
-    return has_iq_balance ? Value{iq_balance.real()} : Value{};
-  }
-  if(id == "rf.iq_balance.im") {
-    return has_iq_balance ? Value{iq_balance.imag()} : Value{};
-  }
   if(id == "rf.iq_tracking") {
     return iq_tracking.has_value() ? Value{*iq_tracking} : Value{};
-  }
-  if(id == "agc.mode") {
-    if(agc_libiio) {
-      return Value{agc_mode};
-    }
-    return has_gain_mode ? Value{gain_mode_auto ? "slow_attack" : "manual"} : Value{};
   }
   if(id == "clock.source") {
     return has_clocking ? Value{clock_source} : Value{};
@@ -504,25 +540,11 @@ Value SoapyDevice::value_of_reported(Id const &id) const {
     auto const found = std::ranges::find_if(sensors, [&](Sensor const &sensor) { return sensor.id == id; });
     return found == sensors.end() ? Value{} : found->value;
   }
-  if(id == "gain") {
-    return Value{gain};
-  }
-  if(id.starts_with("gain.")) {
-    auto const found = gain_id_to_name.find(id);
-    if(found != gain_id_to_name.end()) {
-      auto const gain = element_gains.find(found->second);
-      if(gain != element_gains.end()) {
-        return Value{gain->second};
-      }
+  if(id == "receiver") {
+    if(num_channels < 2) {
+      return Value{};
     }
-    return Value{};
-  }
-  if(id == "antenna") {
-    auto const found = antenna_name_to_id.find(antenna);
-    return found == antenna_name_to_id.end() ? Value{} : Value{found->second};
-  }
-  if(id == "channel") {
-    return Value{static_cast<std::int64_t>(channel)};
+    return Value{mimo ? std::string{"both"} : "rx" + std::to_string(channel + 1)};
   }
   if(id == "trace.fft_size") {
     return Value{fft_size};
@@ -558,6 +580,46 @@ Value SoapyDevice::value_of_reported(Id const &id) const {
   }
   if(id == "info.fw_version") {
     return fw_version.has_value() ? Value{*fw_version} : Value{};
+  }
+  return value_of_receiver(receivers[0], id);
+}
+
+// The value of one control of one receiver, by the first receiver's id.
+Value SoapyDevice::value_of_receiver(Receiver const &receiver, Id const &base) const {
+  if(base == "rf.dc_offset_mode") {
+    if(has_dc_offset_mode) {
+      return Value{receiver.dc_offset_mode_auto};
+    }
+    return pluto_dc_offset_mode ? Value{bb_dc_offset_tracking} : Value{};
+  }
+  if(base == "rf.dc_offset.re" || base == "rf.dc_offset.im") {
+    return component_of(has_dc_offset, receiver.dc_offset, base);
+  }
+  if(base == "rf.iq_balance.re" || base == "rf.iq_balance.im") {
+    return component_of(has_iq_balance, receiver.iq_balance, base);
+  }
+  if(base == "agc.mode") {
+    if(agc_libiio) {
+      return Value{agc_mode};
+    }
+    return has_gain_mode ? Value{receiver.gain_mode_auto ? "slow_attack" : "manual"} : Value{};
+  }
+  if(base == "gain") {
+    return Value{receiver.gain};
+  }
+  if(base.starts_with("gain.")) {
+    auto const found = gain_id_to_name.find(base);
+    if(found != gain_id_to_name.end()) {
+      auto const element = receiver.element_gains.find(found->second);
+      if(element != receiver.element_gains.end()) {
+        return Value{element->second};
+      }
+    }
+    return Value{};
+  }
+  if(base == "antenna") {
+    auto const found = antenna_name_to_id.find(receiver.antenna);
+    return found == antenna_name_to_id.end() ? Value{} : Value{found->second};
   }
   return Value{};
 }

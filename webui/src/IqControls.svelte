@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { iqKind } from "./lib/views";
+  import { channelLabel, iqKind } from "./lib/views";
   import { formatSI, parseQuantity } from "./lib/format";
   import { demod_modes } from "./lib/iq";
   import { measureOf } from "./lib/measure.svelte";
@@ -18,6 +18,8 @@
   const source = $derived(sources.includes(chosen) ? chosen : (sources[0] ?? ""));
   const setting = $derived(measure.of(`${source}.time`).iq_view ?? {});
   const demod = $derived(setting.demod ?? "off");
+  const iq = $derived(session.schema?.streams?.find((stream) => stream.id === source));
+  const channels = $derived(iq?.channels ?? []);
   let error = $state("");
 
   // The last frame of either stream, while a tile shows one.
@@ -104,6 +106,18 @@
         <select id={`${session.deviceId}-iq-source`} value={source} onchange={(event) => (chosen = event.currentTarget.value)}>
           {#each sources as id (id)}
             <option value={id}>{id}</option>
+          {/each}
+        </select>
+      {/if}
+      {#if channels.length > 1}
+        <label for={`${session.deviceId}-iq-channel`}>Input</label>
+        <select
+          id={`${session.deviceId}-iq-channel`}
+          value={channels.includes(setting.source ?? "") ? setting.source : channels[0]}
+          onchange={(event) => update({ source: event.currentTarget.value })}
+        >
+          {#each channels as channel (channel)}
+            <option value={channel}>{channelLabel(iq, channel)}</option>
           {/each}
         </select>
       {/if}

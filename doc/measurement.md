@@ -1019,7 +1019,8 @@ For an `iq` stream layer 2 also computes `<stream>.time` and `<stream>.constella
 stream's first channel, and with a [demodulation](#demodulation-of-iq) `<stream>.demod` and `<stream>.audio`. One capture
 gives a frame of each; clients with equal settings share the computation.
 
-- **Settings** (`measure.set` `iq_view`): `span`, the time of one capture (0: 5 ms; at least 16 output samples, at most
+- **Settings** (`measure.set` `iq_view`): `source`, the channel of the IQ stream (empty or absent from the block: the
+  first); `span`, the time of one capture (0: 5 ms; at least 16 output samples, at most
   10 s); `offset`, where the channel filter sits, in Hz from the center (within ± half the sample rate); `bandwidth` of
   the channel filter (0: no filter, the full rate; else 1/1000 to 0.8 of the sample rate). A value outside what the rate
   allows is brought into it.

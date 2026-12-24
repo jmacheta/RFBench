@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { SchemaJson } from "./panel";
-import { devTraces } from "./measure";
 import { colorHits, colorLevels, hitRange, isImage, traceStreamFor } from "./spectral2d";
 import { kindSignature, offersOf, startPreset } from "./views";
 import { palettes } from "./waterfall";
@@ -57,13 +56,6 @@ describe("the colours", () => {
     const pixels = new Uint32Array(4);
     colorLevels(Float32Array.of(-100, 0, 0, -100), 2, pixels, { min: -100, max: 0 }, turbo);
     expect([...pixels]).toEqual([turbo[0], turbo[255], turbo[255], turbo[0]]);
-  });
-});
-
-describe("device traces of a schema whose traces state only their mode", () => {
-  it("takes every trace, not only the first", () => {
-    const schema: SchemaJson = { parameters: [1, 2, 3].map((n) => ({ id: `trace[${n}].mode`, tag: "spectrum.trace_mode", type: "choice" })) };
-    expect(devTraces(schema, ["trace[1]", "trace[2]", "trace[3]"]).map((trace) => trace.number)).toEqual([1, 2, 3]);
   });
 });
 

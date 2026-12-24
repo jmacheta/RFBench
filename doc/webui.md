@@ -92,10 +92,11 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     tinySA's `screen.png`) and reads `saved as <id>`;
   - a collapsed "Device log" at the foot of the card holds the last 20 `device.log` lines, once there is one;
   - the card is built from the schema (`lib/groups.ts`): the keys are the common chips —
-    Frequency, Bandwidth, Amplitude, Sweep, Trigger, Position, Setup, Traces, Markers, Measure, Generator — in that
+    Frequency, Input, Bandwidth, Amplitude, Sweep, Trigger, Position, Setup, Traces, Markers, Measure, Generator — in that
     order, and a chip appears only for a schema that fills it. A parameter's place is decided by its schema group when
     the group's id names a chip (the plugin declares the groups; the FSH's `frequency`, `amplitude`, `setup`, `position`
-    and `markers` and the tinySA's `sweep`, `amplitude` and `setup` among them), else by its tag (`spectrum.center` and friends in Frequency,
+    and `markers`, the tinySA's `sweep`, `amplitude` and `setup` and the SDR's `input` — the receiver and its antenna —
+    among them), else by its tag (`spectrum.center` and friends in Frequency,
     `spectrum.rbw`/`vbw`/`vna.if_bandwidth` in Bandwidth, `spectrum.ref_level`/`attenuation`/`preamp`/
     `level_unit`/`display_range` and `correction.transducer` in Amplitude, `spectrum.sweep_time`/`continuous`/
     `single_sweep` in Sweep, `spectrum.trigger` in Trigger, `device.position` in Position, `device.mode` in Setup,
@@ -320,7 +321,8 @@ computes (`lib/views.ts`, `lib/iq.ts`); no other device offers them.
 
 The **IQ views** section of the Traces chip (`src/IqControls.svelte`) holds **Capture span**, **Filter offset** and
 **Filter bandwidth**, and **Demodulation** (Off, AM, FM, PM) with, while it is on, **Post low-pass** and **Post
-high-pass**, and for FM **De-emphasis**, sent as `measure.set` `iq_view` to all computed view streams of the IQ; empty boxes show what is in force, their tooltips
+high-pass**, and for FM **De-emphasis**, and, for an IQ stream of several channels, **Input**, the channel the views are taken from, sent as `measure.set`
+`iq_view` to all computed view streams of the IQ; empty boxes show what is in force, their tooltips
 what the sample rate allows. CSV exports the drawn channels (the constellation's points as I and Q), PNG the plot.
 
 ## Layer 2
@@ -332,7 +334,8 @@ Nothing is device-specific: it works on every trace stream.
   mode, average count, math — `traces`), the markers (each with its trace, `enabled` and `reference`) and the
   measurement, held in the browser and sent whole with `measure.set` on every change. The device's own traces
   are not stored: they are derived from the schema (`lib/measure.ts`, `devTraces`) and merged into every send at their
-  channel numbers as clear/write traces, so an SDR — whose schema carries no trace parameter — stores and sends none.
+  channel numbers as clear/write traces: every `trace[n]` channel of the stream is one, so every trace the device draws
+  has a section.
   The `measure.set` answer carries the server's effective marker list after the peak chain (doc/protocol.md#layer-2),
   which replaces the stored markers. Which traces and which memory slots are drawn is browser-side per session (the
   Traces chip's Show switches); the slots' files arrive with the answer of their store or load. A new session (the
@@ -349,7 +352,9 @@ Nothing is device-specific: it works on every trace stream.
   it. The device's sections carry the device's TRACE menu parameters as device controls (writes, needing control): its
   trace mode (`trace[n].mode`), detector (`spectrum.detector` per channel — the stream's `detector` for `trace[1]`),
   sweep count (`trace[n].average_count`) and enable switch (`spectrum.trace_enabled`, the channels but `trace[1]`,
-  which is always delivered). A device trace that is off delivers no channel and has no section; its enable switch
+  which is always delivered); a read-only one — a setting shared with another trace — is shown disabled. Where the
+  schema names the channels (`channel_labels`), the section's summary, the Source selects of the sections, the markers
+  and the limit lines and the waterfall's captions use the names. A device trace that is off delivers no channel and has no section; its enable switch
   stands above **+ Add trace**. The device's trace parameters of a stream without trace channels (a VNA's sweep average
   count) are in the Sweep chip. A server section carries the layer-2 settings: the mode (Clear/write, Average + count,
   Max hold, Min hold, View), the source (the stream's channels; the stream's first channel while the setting names none) and the math — None, `Ta − Tb`, `Ta + Tb` (power) or

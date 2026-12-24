@@ -3957,7 +3957,7 @@ nlohmann::json full_settings() {
     "fixtures": [{"name": "f", "mode": "deembed", "port": 1, "vna_side": 1, "enabled": true,
                   "points": [[1, 0, 0, 1, 0, 1, 0, 0, 0], [2, 0, 0, 1, 0, 1, 0, 0, 0]]}],
     "spectrum": {"rbw": 0, "window": "hann", "detector": "peak"},
-    "iq_view": {"span": 0.001, "offset": 0, "bandwidth": 0, "demod": "fm", "low_pass": 0, "high_pass": 0, "deemphasis": 0}
+    "iq_view": {"span": 0.001, "offset": 0, "bandwidth": 0, "demod": "fm", "low_pass": 0, "high_pass": 0, "deemphasis": 0, "source": "rx[1]"}
   })json");
 }
 

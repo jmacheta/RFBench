@@ -1,6 +1,7 @@
 // The conformance suite on the soapy plugin's offline device: the Lime behind the fake Soapy of fake_soapy.hpp. The fake's
 // call log is the calls the plugin made, each with its direction, and the fixture reads it.
 
+#include <gtest/gtest.h>
 #include <memory>
 #include <string>
 #include <vector>
@@ -73,7 +74,7 @@ std::vector<Fixture> fixtures() {
   fixture.module = RFBENCH_UT_MODULE_SOAPY;
   fixture.open = [](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
     fake().reset();
-    return rfbench::plugins::soapy::open_soapy(rfbench::plugins::soapy::fake::make(), host, progress, clock);
+    return rfbench::plugins::soapy::open_soapy(rfbench::plugins::soapy::fake::make(), host, progress, clock, "CF32", "lime");
   };
   fixture.sent = [] {
     std::vector<std::string> log;
@@ -103,7 +104,21 @@ std::vector<Fixture> fixtures() {
     fake().set_pluto();
     return rfbench::plugins::soapy::open_soapy(rfbench::plugins::soapy::fake::make(), host, progress, clock);
   };
-  return {fixture, pluto};
+  // Both receivers on: the second's controls, the second trace and the channel names
+  Fixture both = fixture;
+  both.label = "soapy_lime_mimo";
+  both.golden = "soapy_lime_mimo";
+  both.opt_outs.push_back({rfbench::conformance::Check::open_close, "", "the receiver choice is written after the open"});
+  both.open = [](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
+    fake().reset();
+    auto opened = rfbench::plugins::soapy::open_soapy(rfbench::plugins::soapy::fake::make(), host, progress, clock, "CF32", "lime");
+    if(opened.has_value()) {
+      auto const written = (*opened)->write({{rfbench::device::Id{"receiver"}, Value{std::string{"both"}}}}, progress);
+      EXPECT_TRUE(written.has_value() && written->results.front().outcome == rfbench::device::Outcome::applied);
+    }
+    return opened;
+  };
+  return {fixture, pluto, both};
 }
 
 } // namespace

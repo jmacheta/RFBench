@@ -386,6 +386,7 @@ export interface IqViewSetting {
   offset?: number;
   bandwidth?: number;
   demod?: "off" | "am" | "fm" | "pm";
+  source?: string; // the IQ stream's channel; unset: the first
   low_pass?: number; // Hz of the post-detection low-pass, 0 or unset: off
   high_pass?: number; // Hz of the post-detection high-pass, 0 or unset: off
   deemphasis?: number; // s of the FM de-emphasis: 0, 50e-6 or 75e-6
@@ -1603,32 +1604,18 @@ export interface DevTrace {
 }
 
 /**
- * The device's own traces of a stream: the channels that carry a trace parameter in the schema — `trace[n]` with its own
- * detector, trace mode or enable switch, `trace[1]` also with the stream's detector or its average count. An SDR's schema
- * carries none, so it has no device traces.
+ * The device's own traces of a stream: its `trace[n]` channels. Every one is drawn, so every one has a section, with or
+ * without a parameter of its own.
  *
- * @param schema the device schema
  * @param channels the stream's channel ids
  *
  * @return the device traces, in channel order
  */
-export function devTraces(schema: SchemaJson | null, channels: string[]): DevTrace[] {
-  const parameters = schema?.parameters ?? [];
-  const has = (id: string): boolean => parameters.some((parameter) => parameter.id === id);
-  const out: DevTrace[] = [];
-  for (const channel of channels) {
+export function devTraces(channels: string[]): DevTrace[] {
+  return channels.flatMap((channel) => {
     const match = /^trace\[(\d+)\]$/.exec(channel);
-    if (match === null) {
-      continue;
-    }
-    const number = Number.parseInt(match[1], 10);
-    const own = has(`${channel}.detector`) || has(`${channel}.enabled`) || has(`${channel}.mode`);
-    const stream_level = number === 1 && (has("detector") || has("trace[1].average_count"));
-    if (own || stream_level) {
-      out.push({ number, channel });
-    }
-  }
-  return out;
+    return match === null ? [] : [{ number: Number.parseInt(match[1], 10), channel }];
+  });
 }
 
 /**

@@ -582,14 +582,13 @@ describe("device and server trace sections", () => {
     ],
     streams: [{ id: "spectrum", channels: ["trace[1]", "trace[2]", "i"] }],
   } as SchemaJson;
-  it("lists the channels that carry a trace parameter, in channel order", () => {
-    expect(devTraces(analyzer, ["trace[1]", "trace[2]", "i"])).toEqual([
+  it("lists every trace channel of the stream, with or without a parameter of its own, in channel order", () => {
+    expect(devTraces(["trace[1]", "trace[2]", "trace[10]", "xTrace[1]", "trace[1]x", "i"])).toEqual([
       { number: 1, channel: "trace[1]" },
       { number: 2, channel: "trace[2]" },
+      { number: 10, channel: "trace[10]" },
     ]);
-    // An SDR's schema carries no trace parameter: it has no device traces, and a channel that is not a trace is none.
-    expect(devTraces(null, ["trace[1]"])).toEqual([]);
-    expect(devTraces(analyzer, ["i", "q"])).toEqual([]);
+    expect(devTraces(["i", "q"])).toEqual([]);
   });
   it("offers the switch of a device trace that is off, and none where no channel is a trace", () => {
     const off = { parameters: [{ id: "trace[2].enabled", type: "boolean" }] } as SchemaJson;
@@ -1421,16 +1420,6 @@ describe("limit line sampling and verdict texts", () => {
 
 describe("device traces and their captions", () => {
   const schema = (ids: string[]): SchemaJson => ({ parameters: ids.map((id) => ({ id })) });
-  it("counts a channel with a trace parameter of its own, the first also with the stream's", () => {
-    const channels = ["trace[1]", "trace[2]", "trace[10]", "xTrace[1]", "trace[1]x", "other"];
-    expect(devTraces(schema(["trace[2].enabled", "trace[10].mode", "xTrace[1].mode", "trace[1]x.mode", "other.mode"]), channels)).toEqual([
-      { number: 2, channel: "trace[2]" }, { number: 10, channel: "trace[10]" },
-    ]);
-    expect(devTraces(schema(["detector"]), ["trace[1]", "trace[2]"])).toEqual([{ number: 1, channel: "trace[1]" }]);
-    expect(devTraces(schema(["trace[1].average_count"]), ["trace[1]"])).toHaveLength(1);
-    expect(devTraces(schema(["trace[1].detector"]), ["trace[1]"])).toHaveLength(1);
-    expect(devTraces(null, ["trace[1]"])).toEqual([]);
-  });
   it("lists the switches of traces that deliver no channel, on a stream of traces only", () => {
     const switches = schema(["trace[1].enabled", "trace[12].enabled", "trace[2].enabled.x", "xTrace[3].enabled"]);
     expect(offTraceSwitches(switches, ["trace[1]"]).map((entry) => entry.id)).toEqual(["trace[12].enabled"]);

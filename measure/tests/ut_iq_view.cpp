@@ -10,6 +10,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -53,7 +54,7 @@ double number(device::Frame const &frame, std::string const &id) {
 
 // The time frame of a first capture of these samples.
 std::shared_ptr<device::Frame const> capture(IqViewSpec spec, Samples samples) {
-  IqView view{spec};
+  IqView view{std::move(spec)};
   Source source;
   auto frames = run(view, source, std::move(samples));
   EXPECT_GE(frames.size(), 2U);
@@ -100,6 +101,18 @@ TEST(IqViewTone, AShortCaptureShowsItsSamplesWithTheTonesAmplitudeFrequencyAndPh
   EXPECT_EQ(frame->channels[0].unit, "FS");
   EXPECT_EQ(frame->channels[3].unit, "dBFS");
   EXPECT_DOUBLE_EQ(number(*frame, "iqv.bandwidth"), rate);
+}
+
+TEST(IqViewTone, TheViewsAreTakenFromTheChannelTheSpecNamesElseTheFirst) {
+  Source source;
+  auto block = source.block(tone(0.5, 1000, 40000));
+  block.channels.push_back(device::Channel{.id = "rx[2]", .unit = "", .data = tone(0.25, 1000, 40000)});
+  for(auto const &[named, amplitude] : {std::pair{"rx[2]", 0.25}, std::pair{"", 0.5}, std::pair{"rx[7]", 0.5}}) {
+    IqView view{{.span = 1e-3, .source = named}};
+    auto const frames = view.add(block, iq_schema());
+    ASSERT_FALSE(frames.empty()) << named;
+    EXPECT_NEAR(channel(*frames.front(), "amplitude").front(), amplitude, 1e-5) << named;
+  }
 }
 
 TEST(IqViewTone, TheUnwrappedPhaseStartsWithinHalfATurnAndRunsOnOverManyTurns) {

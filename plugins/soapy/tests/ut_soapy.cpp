@@ -492,7 +492,8 @@ TEST_F(Soapy, ASoapyCloseOfAnIdleDeviceMakesNoDeviceCall) {
 
 TEST_F(Soapy, ASoapyReadsBackEverySetting) {
   open();
-  auto const report = written({{Id{"sweep.center"}, Value{200e6}},
+  auto const report = written({{Id{"receiver"}, Value{std::string{"rx2"}}},
+                               {Id{"sweep.center"}, Value{200e6}},
                                {Id{"sweep.span"}, Value{4e6}},
                                {Id{"sweep.start"}, Value{197e6}},
                                {Id{"sweep.stop"}, Value{203e6}},
@@ -502,8 +503,7 @@ TEST_F(Soapy, ASoapyReadsBackEverySetting) {
                                {Id{"antenna"}, Value{std::string{"lnaw"}}},
                                {Id{"ref_level"}, Value{-20.0}},
                                {Id{"display.range"}, Value{60.0}},
-                               {Id{"trace.window"}, Value{std::string{"hann"}}},
-                               {Id{"channel"}, Value{std::int64_t{1}}}});
+                               {Id{"trace.window"}, Value{std::string{"hann"}}}});
   for(auto const &result : report.results) {
     EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
   }
@@ -517,7 +517,7 @@ TEST_F(Soapy, ASoapyReadsBackEverySetting) {
   EXPECT_DOUBLE_EQ(real(back, "gain"), 30.0);
   EXPECT_DOUBLE_EQ(real(back, "gain.lna"), 25.0);
   EXPECT_EQ(std::get<std::string>(*find(back, "antenna")), "lnaw");
-  EXPECT_EQ(std::get<std::int64_t>(*find(back, "channel")), 1);
+  EXPECT_EQ(std::get<std::string>(*find(back, "receiver")), "rx2");
   EXPECT_DOUBLE_EQ(real(back, "ref_level"), -20.0);
   EXPECT_DOUBLE_EQ(real(back, "display.range"), 60.0);
   EXPECT_EQ(std::get<std::string>(*find(back, "trace.window")), "hann");
@@ -966,7 +966,7 @@ TEST_F(Soapy, ASoapyARefusedCorrectionReadsBackUnchanged) {
 
 TEST_F(Soapy, ASoapyGfirReachesBothChannelsOfMimo) {
   open("lime");
-  ASSERT_EQ(written({{Id{"rf.mimo"}, Value{true}}}).results.front().outcome, Outcome::applied);
+  ASSERT_EQ(written({{Id{"receiver"}, Value{std::string{"both"}}}}).results.front().outcome, Outcome::applied);
   auto const before = fake::fake().calls().size();
   auto const report = written({{Id{"rf.gfir"}, Value{true}}});
   EXPECT_EQ(report.results.front().outcome, Outcome::applied) << report.results.front().message;
@@ -992,40 +992,35 @@ TEST_F(Soapy, ASoapyRewritesTheGfirPassbandWithEveryNewBandwidth) {
   }
 }
 
-TEST_F(Soapy, ASoapyMimoSwitchedOnLaterGivesBothChannelsTheReceiveSettings) {
+TEST_F(Soapy, ASoapySwitchingTheReceiverAndBackKeepsEachChannelsSettings) {
   open("lime");
-  (void)written({{Id{"channel"}, Value{std::int64_t{1}}}});
-  (void)written({{Id{"gain"}, Value{33.0}},
-                 {Id{"gain.lna"}, Value{11.0}},
-                 {Id{"antenna"}, Value{std::string{"lnaw"}}},
-                 {Id{"rf.dc_offset_mode"}, Value{true}},
-                 {Id{"rf.dc_offset.re"}, Value{0.125}},
-                 {Id{"rf.iq_balance.im"}, Value{-0.25}},
-                 {Id{"rf.gfir"}, Value{true}}});
-  fake::fake().gain_answers[0] = 10.0; // the channel the stream starts on holds its own gain
-  auto const before = fake::fake().calls().size();
-  auto const report = written({{Id{"rf.mimo"}, Value{true}}});
+  (void)written({{Id{"gain"}, Value{33.0}}, {Id{"antenna"}, Value{std::string{"lnaw"}}}, {Id{"rf.dc_offset.re"}, Value{0.125}}});
+  (void)written({{Id{"receiver"}, Value{std::string{"rx2"}}}});
+  (void)written({{Id{"gain"}, Value{11.0}}, {Id{"gain.lna"}, Value{7.0}}});
+  // a driver that forgets a channel's settings on the rebuild gets them again
+  fake::fake().gain = 1.0;
+  fake::fake().antenna = "BX";
+  fake::fake().dc_offset = {};
+  auto const report = written({{Id{"receiver"}, Value{std::string{"rx1"}}}});
   EXPECT_EQ(report.results.front().message, "");
-  auto const calls = fake::fake().calls();
-  for(char const *method :
-      {"set_gain", "set_gain_element", "set_antenna", "set_dc_offset_mode", "set_dc_offset", "set_iq_balance", "write_setting"}) {
-    for(std::size_t const channel : {std::size_t{0}, std::size_t{1}}) {
-      EXPECT_TRUE(std::ranges::any_of(calls | std::views::drop(before),
-                                      [&](fake::Call const &call) { return call.method == method && call.channel == channel; }))
-          << method << " did not reach channel " << channel;
-    }
-  }
-  EXPECT_DOUBLE_EQ(fake::fake().gain, 33.0) << "the settings were replaced by the new first channel's";
+  EXPECT_DOUBLE_EQ(real(values(), "gain"), 33.0);
+  EXPECT_EQ(std::get<std::string>(*find(values(), "antenna")), "lnaw");
+  EXPECT_DOUBLE_EQ(real(values(), "rf.dc_offset.re"), 0.125);
+  EXPECT_DOUBLE_EQ(fake::fake().second.gain, 11.0) << "the first receiver's gain reached the second";
+  (void)written({{Id{"receiver"}, Value{std::string{"both"}}}});
+  EXPECT_DOUBLE_EQ(real(values(), "gain"), 33.0);
+  EXPECT_DOUBLE_EQ(real(values(), "rx[2].gain"), 11.0);
+  EXPECT_DOUBLE_EQ(real(values(), "rx[2].gain.lna"), 7.0);
 }
 
-TEST_F(Soapy, ASoapyMimoDoesNotWriteWhatWasNeverSet) {
+TEST_F(Soapy, ASoapyTheReceiverChoiceDoesNotWriteWhatWasNeverSet) {
   open("lime");
   auto const before = fake::fake().calls().size();
-  (void)written({{Id{"rf.mimo"}, Value{true}}});
+  (void)written({{Id{"receiver"}, Value{std::string{"both"}}}});
   auto const calls = fake::fake().calls();
   EXPECT_TRUE(std::ranges::none_of(calls | std::views::drop(before), [](fake::Call const &call) {
-    return call.method == "set_dc_offset" || call.method == "set_iq_balance" || call.method == "set_gain";
-  })) << "rf.mimo overwrote a channel's own settings";
+    return call.method == "set_dc_offset" || call.method == "set_iq_balance" || call.method == "set_gain" || call.method == "set_antenna";
+  })) << "the receiver choice overwrote a channel's own settings";
 }
 
 TEST_F(Soapy, ASoapyARejectedEntryCarriesTheValueTheDeviceHolds) {
@@ -1047,7 +1042,7 @@ TEST_F(Soapy, ASoapyKeepsTheReceiverControlsApartFromTheReadOuts) {
   open();
   Schema const schema = dev().schema();
   for(auto const &[id, group] :
-      {std::pair{"gain", "amplitude"}, std::pair{"gain.lna", "amplitude"}, std::pair{"antenna", "amplitude"}, std::pair{"rf.bandwidth", "bandwidth"},
+      {std::pair{"gain", "amplitude"}, std::pair{"gain.lna", "amplitude"}, std::pair{"antenna", "input"}, std::pair{"rf.bandwidth", "bandwidth"},
        std::pair{"status.temperature", "status"}, std::pair{"info.serial", "status"}}) {
     auto const *param = find_param(schema, id);
     ASSERT_NE(param, nullptr) << id;
@@ -1560,7 +1555,7 @@ TEST_F(Soapy, ASoapyMakesNoTransmitCall) {
                        {Id{"gain"}, Value{30.0}},
                        {Id{"gain.lna"}, Value{10.0}},
                        {Id{"antenna"}, Value{std::string{"lnaw"}}},
-                       {Id{"channel"}, Value{std::int64_t{1}}}, // the channel write rebuilds the stream
+                       {Id{"receiver"}, Value{std::string{"rx2"}}}, // the receiver write rebuilds the stream
                        {Id{"trace.window"}, Value{std::string{"hann"}}},
                        // Every receive control the Lime fake carries (the invariants: no TX call, skipCal)
                        {Id{"rf.sample_rate.auto"}, Value{false}},
@@ -1620,11 +1615,6 @@ TEST_F(Soapy, ASoapyCoercesNumbersOutsideTheRanges) {
   ASSERT_TRUE(count.has_value());
   EXPECT_EQ(count->results[0].outcome, Outcome::coerced);
   EXPECT_EQ(std::get<std::int64_t>(count->results[0].value), 1000);
-
-  auto const channel = write({{Id{"channel"}, Value{std::int64_t{5}}}});
-  ASSERT_TRUE(channel.has_value());
-  EXPECT_EQ(channel->results[0].outcome, Outcome::coerced);
-  EXPECT_EQ(std::get<std::int64_t>(channel->results[0].value), 1); // the device's last channel
 }
 
 TEST_F(Soapy, ASoapyRejectsWritesToReadOnlyParameters) {
@@ -1673,24 +1663,24 @@ TEST_F(Soapy, ASoapyRateWriteDoesNotRebuildTheStream) {
   EXPECT_EQ(fake::fake().activate_count, 1) << "the rate write activated a second stream";
 }
 
-TEST_F(Soapy, ASoapyChannelWriteRebuildsTheSchemaOfTheNewChannel) {
+TEST_F(Soapy, ASoapyReceiverWriteRebuildsTheSchemaOfTheNewChannel) {
   open();
   ASSERT_EQ(find_param(dev().schema(), "gain.vga"), nullptr) << "the first channel has no VGA element";
-  auto const report = written({{Id{"channel"}, Value{std::int64_t{1}}}});
+  auto const report = written({{Id{"receiver"}, Value{std::string{"rx2"}}}});
   EXPECT_TRUE(report.schema_changed) << "the write changed the schema and did not say so";
   Schema const schema = dev().schema();
   EXPECT_NE(find_param(schema, "gain.vga"), nullptr) << "the new channel's gain element is missing";
   auto const *antenna = find_param(schema, "antenna");
   ASSERT_NE(antenna, nullptr);
   EXPECT_EQ(antenna->choices.size(), 4U) << "the new channel's antennas are missing";
-  EXPECT_EQ(std::get<std::int64_t>(*find(values(), "channel")), 1);
+  EXPECT_EQ(std::get<std::string>(*find(values(), "receiver")), "rx2");
 }
 
 TEST_F(Soapy, ASoapyWriteWhileIdleKeepsTheStreamIdle) {
   open();
   acquire_until_idle(2); // the stream is deactivated, nobody watches
   int const activates = fake::fake().activate_count;
-  (void)written({{Id{"channel"}, Value{std::int64_t{1}}}}); // a channel write rebuilds the stream
+  (void)written({{Id{"receiver"}, Value{std::string{"rx2"}}}}); // a receiver write rebuilds the stream
   EXPECT_EQ(fake::fake().setup_count, 2) << "the rebuild did not set the stream up again";
   EXPECT_EQ(fake::fake().activate_count, activates) << "a rebuild while idle activated the stream";
   probe.pause_after_frames(probe.frames().size() + 1);
@@ -2107,39 +2097,79 @@ std::size_t calls_on(char const *method, std::size_t channel) {
       std::ranges::count_if(fake::fake().calls(), [&](fake::Call const &call) { return call.method == method && call.channel == channel; }));
 }
 
-// rf.mimo is offered on the Lime with two RX channels only: the one-channel fake and the LibreSDR's fake carry no
-// such parameter, and the offered one is a boolean that reads back false.
-TEST_F(Soapy, ASoapyMimoIsOfferedOnlyOnATwoChannelLime) {
+// The receiver is a choice on a device with two RX channels, with both at once on the Lime only; a device with one
+// receiver does not carry it.
+TEST_F(Soapy, ASoapyOffersTheReceiverChoiceItsDeviceHas) {
   struct Case {
     char const *driver = nullptr;
     bool pluto = false;
     std::size_t num_channels = 2;
+    std::vector<std::string> expected;
   };
-  for(auto const &[driver, pluto, num_channels] :
-      {Case{.driver = "lime"}, Case{.driver = "lime", .num_channels = 1}, Case{.driver = "plutosdr", .pluto = true}}) {
+  for(auto const &[driver, pluto, num_channels, expected] :
+      {Case{.driver = "lime", .expected = {"rx1", "rx2", "both"}}, Case{.driver = "lime", .num_channels = 1, .expected = {}},
+       Case{.driver = "other", .expected = {"rx1", "rx2"}}, Case{.driver = "plutosdr", .pluto = true, .expected = {}}}) {
     fake::fake().reset();
     if(pluto) {
       fake::fake().set_pluto();
+    } else {
+      fake::fake().num_channels = num_channels;
     }
-    fake::fake().num_channels = num_channels;
     open(driver);
     auto const schema = dev().schema(); // param points into it
-    auto const *param = find_param(schema, "rf.mimo");
-    EXPECT_EQ(param != nullptr, std::string_view{driver} == "lime" && num_channels >= 2) << driver;
+    auto const *param = find_param(schema, "receiver");
+    std::vector<std::string> choices;
     if(param != nullptr) {
-      EXPECT_EQ(param->type, Type::boolean);
-      EXPECT_EQ(param->access, Access::read_write);
-      EXPECT_TRUE(param->shapes_data);
-      EXPECT_FALSE(std::get<bool>(*find(values(), "rf.mimo")));
+      EXPECT_EQ(param->group, "input");
+      for(auto const &choice : param->choices) {
+        choices.push_back(choice.id);
+      }
     }
+    EXPECT_EQ(choices, expected) << driver << " " << num_channels;
   }
 }
 
-// The rf.mimo write sets the stream up on both channels, in the wire format and with skipCal like every stream; the
+// The stream channels are named by their receiver and antenna, and an antenna write renames them.
+TEST_F(Soapy, ASoapyNamesTheStreamChannelsByReceiverAndAntenna) {
+  open("lime");
+  auto const labels = [this](char const *stream_id) {
+    auto const schema = dev().schema();
+    return std::ranges::find(schema.streams, Id{stream_id}, &Stream::id)->channel_labels;
+  };
+  EXPECT_EQ(labels("trace"), (std::vector<std::string>{"RX1 · LNAP"}));
+  auto const report = written({{Id{"receiver"}, Value{std::string{"both"}}}, {Id{"rx[2].antenna"}, Value{std::string{"lnaw"}}}});
+  EXPECT_TRUE(report.schema_changed);
+  EXPECT_EQ(labels("trace"), (std::vector<std::string>{"RX1 · LNAP", "RX2 · LNAW"}));
+  EXPECT_EQ(labels("iq"), labels("trace"));
+  auto const renamed = written({{Id{"antenna"}, Value{std::string{"bx"}}}});
+  EXPECT_TRUE(renamed.schema_changed) << "the antenna write renamed a channel and did not say so";
+  EXPECT_EQ(labels("trace"), (std::vector<std::string>{"RX1 · BX", "RX2 · LNAW"}));
+  // one receiver: nothing to tell apart
+  fake::fake().reset();
+  fake::fake().num_channels = 1;
+  open("lime");
+  EXPECT_TRUE(labels("trace").empty());
+}
+
+// With both receivers on the one trace mode, detector and count show on the second trace too, read-only.
+TEST_F(Soapy, ASoapyShowsTheSharedTraceSettingsOnTheSecondTrace) {
+  open("lime");
+  ASSERT_EQ(find_param(dev().schema(), "trace[2].mode"), nullptr);
+  (void)written({{Id{"receiver"}, Value{std::string{"both"}}}, {Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
+  auto const schema = dev().schema();
+  for(char const *id : {"trace[2].mode", "trace[2].detector", "trace[2].average_count"}) {
+    auto const *param = find_param(schema, id);
+    ASSERT_NE(param, nullptr) << id;
+    EXPECT_EQ(param->access, Access::read) << id;
+  }
+  EXPECT_EQ(std::get<std::string>(*find(values(), "trace[2].mode")), "max_hold");
+}
+
+// The write of both receivers sets the stream up on both channels, in the wire format and with skipCal like every stream; the
 // schema's streams carry both channels in order, and the write reports schema_changed.
 TEST_F(Soapy, ASoapyMimoWriteSetsTheStreamUpOnBothChannels) {
   open("lime");
-  auto const report = written({{Id{"rf.mimo"}, Value{true}}});
+  auto const report = written({{Id{"receiver"}, Value{std::string{"both"}}}});
   ASSERT_EQ(report.results.size(), 1U);
   EXPECT_EQ(report.results[0].outcome, Outcome::applied);
   EXPECT_TRUE(report.schema_changed) << "the toggle changed the schema and did not say so";
@@ -2155,7 +2185,7 @@ TEST_F(Soapy, ASoapyMimoWriteSetsTheStreamUpOnBothChannels) {
   auto const trace = std::ranges::find_if(schema.streams, [](Stream const &stream) { return stream.id == "trace"; });
   ASSERT_NE(trace, schema.streams.end());
   EXPECT_EQ(trace->channels, (std::vector<Id>{Id{"trace[1]"}, Id{"trace[2]"}}));
-  EXPECT_TRUE(std::get<bool>(*find(values(), "rf.mimo")));
+  EXPECT_EQ(std::get<std::string>(*find(values(), "receiver")), "both");
 }
 
 // Both channels' frames carry their own tone: the iq frame's channels hold each channel's block sample for sample,
@@ -2169,7 +2199,7 @@ TEST_F(Soapy, ASoapyMimoFramesCarryBothChannelTones) {
   fake::fake().second_tone_bin = 600;
   fake::fake().second_tone_amplitude = 0.5;
   open("lime");
-  (void)written({{Id{"rf.mimo"}, Value{true}}});
+  (void)written({{Id{"receiver"}, Value{std::string{"both"}}}});
   (void)written({{Id{"sweep.start"}, Value{96e6}}, {Id{"sweep.stop"}, Value{104e6}}});
   acquire_until(2); // one iq and one trace frame
   auto const back = values();
@@ -2231,86 +2261,45 @@ TEST_F(Soapy, ASoapyMimoFramesCarryBothChannelTones) {
   EXPECT_NEAR(*peak2, 20.0 * std::log10(0.5), 0.1); // the half-amplitude tone reads −6 dBFS
 }
 
-// While rf.mimo is on, the gain, its elements and the antenna are written to both channels and read back from both;
-// the agreeing read-back reports applied with the value.
-TEST_F(Soapy, ASoapyMimoWritesGainAndAntennaToBothChannels) {
+// With both receivers on, every control of the second has a parameter of its own, named RX2; a write reaches its own
+// channel only and reads back from it.
+TEST_F(Soapy, ASoapyWritesEachReceiversControlsToItsOwnChannel) {
   open("lime");
-  (void)written({{Id{"rf.mimo"}, Value{true}}});
-  auto const gain_report = written({{Id{"gain"}, Value{30.0}}});
-  ASSERT_EQ(gain_report.results.size(), 1U);
-  EXPECT_EQ(gain_report.results[0].outcome, Outcome::applied) << gain_report.results[0].message;
-  EXPECT_DOUBLE_EQ(std::get<double>(gain_report.results[0].value), 30.0);
-  EXPECT_EQ(calls_on("set_gain", 0), 1U);
-  EXPECT_EQ(calls_on("set_gain", 1), 1U);
-  EXPECT_DOUBLE_EQ(real(values(), "gain"), 30.0);
-  auto const element_report = written({{Id{"gain.lna"}, Value{10.0}}});
-  ASSERT_EQ(element_report.results.size(), 1U);
-  EXPECT_EQ(element_report.results[0].outcome, Outcome::applied) << element_report.results[0].message;
-  EXPECT_EQ(calls_on("set_gain_element", 0), 1U);
-  EXPECT_EQ(calls_on("set_gain_element", 1), 1U);
-  EXPECT_DOUBLE_EQ(real(values(), "gain.lna"), 10.0);
-  auto const antenna_report = written({{Id{"antenna"}, Value{std::string{"lnaw"}}}});
-  ASSERT_EQ(antenna_report.results.size(), 1U);
-  EXPECT_EQ(antenna_report.results[0].outcome, Outcome::applied) << antenna_report.results[0].message;
-  EXPECT_EQ(calls_on("set_antenna", 0), 1U);
-  EXPECT_EQ(calls_on("set_antenna", 1), 1U);
-  EXPECT_EQ(std::get<std::string>(*find(values(), "antenna")), "lnaw");
-}
-
-// The second channel reading back differently makes the write coerced, and the result carries the first channel's
-// value: the gain and the antenna alike.
-TEST_F(Soapy, ASoapyMimoReportsCoercedWhenTheChannelReadBacksDiffer) {
-  open("lime");
-  (void)written({{Id{"rf.mimo"}, Value{true}}});
-  fake::fake().gain_answers[1] = 21.5; // the second channel answers another gain
-  auto const gain_report = written({{Id{"gain"}, Value{20.0}}});
-  ASSERT_EQ(gain_report.results.size(), 1U);
-  EXPECT_EQ(gain_report.results[0].outcome, Outcome::coerced);
-  EXPECT_DOUBLE_EQ(std::get<double>(gain_report.results[0].value), 20.0); // the first channel's read-back
-  EXPECT_DOUBLE_EQ(real(values(), "gain"), 20.0);
-  fake::fake().antenna_answers[1] = "LNAW"; // the second channel answers another port
-  auto const antenna_report = written({{Id{"antenna"}, Value{std::string{"lnap"}}}});
-  ASSERT_EQ(antenna_report.results.size(), 1U);
-  EXPECT_EQ(antenna_report.results[0].outcome, Outcome::coerced);
-  auto const *value = std::get_if<std::string>(&antenna_report.results[0].value);
-  ASSERT_NE(value, nullptr);
-  EXPECT_EQ(*value, "lnap"); // the first channel's read-back
-}
-
-// While rf.mimo is on, the DC/IQ corrections are written to both channels and read back from both.
-TEST_F(Soapy, ASoapyMimoWritesTheCorrectionsToBothChannels) {
-  open("lime");
-  (void)written({{Id{"rf.mimo"}, Value{true}}});
-  auto const mode = written({{Id{"rf.dc_offset_mode"}, Value{true}}});
-  ASSERT_EQ(mode.results.size(), 1U);
-  EXPECT_EQ(mode.results[0].outcome, Outcome::applied) << mode.results[0].message;
-  EXPECT_EQ(calls_on("set_dc_offset_mode", 0), 1U);
-  EXPECT_EQ(calls_on("set_dc_offset_mode", 1), 1U);
-  auto const offset = written({{Id{"rf.dc_offset.re"}, Value{0.3}}});
-  ASSERT_EQ(offset.results.size(), 1U);
-  EXPECT_EQ(offset.results[0].outcome, Outcome::applied) << offset.results[0].message;
-  EXPECT_EQ(calls_on("set_dc_offset", 0), 1U);
-  EXPECT_EQ(calls_on("set_dc_offset", 1), 1U);
-  auto const balance = written({{Id{"rf.iq_balance.im"}, Value{-0.25}}});
-  ASSERT_EQ(balance.results.size(), 1U);
-  EXPECT_EQ(balance.results[0].outcome, Outcome::applied) << balance.results[0].message;
-  EXPECT_EQ(calls_on("set_iq_balance", 0), 1U);
-  EXPECT_EQ(calls_on("set_iq_balance", 1), 1U);
-}
-
-// While rf.mimo is on, a channel write is rejected with the reason and rebuilds nothing; the channel reads back as
-// the plugin holds it.
-TEST_F(Soapy, ASoapyMimoRejectsChannelWrites) {
-  open("lime");
-  (void)written({{Id{"rf.mimo"}, Value{true}}});
-  int const setups_before = fake::fake().setup_count;
-  auto const report = written({{Id{"channel"}, Value{std::int64_t{1}}}});
-  ASSERT_EQ(report.results.size(), 1U);
-  EXPECT_EQ(report.results[0].outcome, Outcome::rejected);
-  EXPECT_FALSE(report.results[0].message.empty()) << "the rejection carries no reason";
-  EXPECT_FALSE(report.schema_changed);
-  EXPECT_EQ(fake::fake().setup_count, setups_before) << "the rejected write rebuilt the stream";
-  EXPECT_EQ(std::get<std::int64_t>(*find(values(), "channel")), 0);
+  ASSERT_EQ(find_param(dev().schema(), "rx[2].gain"), nullptr);
+  (void)written({{Id{"receiver"}, Value{std::string{"both"}}}});
+  auto const schema = dev().schema();
+  for(std::string const base : {"gain", "gain.lna", "antenna", "rf.dc_offset_mode", "rf.dc_offset.re", "rf.iq_balance.im"}) {
+    auto const *first = find_param(schema, base);
+    auto const *second = find_param(schema, "rx[2]." + base);
+    ASSERT_NE(first, nullptr) << base;
+    ASSERT_NE(second, nullptr) << base;
+    EXPECT_TRUE(first->label.starts_with("RX1 ")) << first->label;
+    EXPECT_TRUE(second->label.starts_with("RX2 ")) << second->label;
+    EXPECT_EQ(second->group, first->group) << base;
+  }
+  Values const changes{{Id{"rx[2].gain"}, Value{30.0}},
+                       {Id{"rx[2].gain.lna"}, Value{10.0}},
+                       {Id{"rx[2].antenna"}, Value{std::string{"lnaw"}}},
+                       {Id{"rx[2].rf.dc_offset_mode"}, Value{true}},
+                       {Id{"rx[2].rf.dc_offset.re"}, Value{0.3}},
+                       {Id{"rx[2].rf.iq_balance.im"}, Value{-0.25}}};
+  auto const report = written(changes);
+  for(auto const &result : report.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  for(char const *method : {"set_gain", "set_gain_element", "set_antenna", "set_dc_offset_mode", "set_dc_offset", "set_iq_balance"}) {
+    EXPECT_EQ(calls_on(method, 0), 0U) << method;
+    EXPECT_EQ(calls_on(method, 1), 1U) << method;
+  }
+  EXPECT_DOUBLE_EQ(real(values(), "rx[2].gain"), 30.0);
+  EXPECT_DOUBLE_EQ(real(values(), "gain"), 20.0) << "the second receiver's gain moved the first";
+  EXPECT_EQ(std::get<std::string>(*find(values(), "rx[2].antenna")), "lnaw");
+  EXPECT_EQ(std::get<std::string>(*find(values(), "antenna")), "lnap");
+  (void)written({{Id{"gain"}, Value{12.0}}});
+  EXPECT_DOUBLE_EQ(real(values(), "rx[2].gain"), 30.0) << "the first receiver's gain moved the second";
+  // back on one receiver the second's parameters are gone
+  (void)written({{Id{"receiver"}, Value{std::string{"rx1"}}}});
+  EXPECT_EQ(find_param(dev().schema(), "rx[2].gain"), nullptr);
 }
 
 // The toggle rebuilds the stream the way a channel write does — deactivate, close, set up, activate when it runs —
@@ -2319,7 +2308,7 @@ TEST_F(Soapy, ASoapyMimoToggleRebuildsTheStream) {
   open("lime");
   acquire_until(2); // the first acquire set up and activated the stream
   ASSERT_EQ(fake::fake().setup_count, 1);
-  auto const on_report = written({{Id{"rf.mimo"}, Value{true}}});
+  auto const on_report = written({{Id{"receiver"}, Value{std::string{"both"}}}});
   EXPECT_TRUE(on_report.schema_changed);
   EXPECT_EQ(fake::fake().setup_count, 2) << "the toggle did not set the stream up again";
   EXPECT_EQ(fake::fake().activate_count, 2) << "the toggle did not re-activate the running stream";
@@ -2328,7 +2317,7 @@ TEST_F(Soapy, ASoapyMimoToggleRebuildsTheStream) {
   auto const frames = probe.frames();
   ASSERT_GE(frames.size(), 3U);
   EXPECT_EQ(frames.back().channels.size(), 2U);
-  auto const off_report = written({{Id{"rf.mimo"}, Value{false}}});
+  auto const off_report = written({{Id{"receiver"}, Value{std::string{"rx1"}}}});
   EXPECT_TRUE(off_report.schema_changed);
   EXPECT_EQ(fake::fake().setup_count, 3);
   EXPECT_EQ(fake::fake().activate_count, 3);
@@ -2340,12 +2329,13 @@ TEST_F(Soapy, ASoapyMimoToggleRebuildsTheStream) {
 // When the stream cannot be set up on a new channel set, the previous set runs on and the values say so.
 TEST_F(Soapy, ASoapyAFailedStreamRebuildKeepsThePreviousChannelSet) {
   open("lime");
-  for(auto const &[id, value] : {std::pair{Id{"rf.mimo"}, Value{true}}, std::pair{Id{"channel"}, Value{std::int64_t{1}}}}) {
+  for(auto const &wanted : {std::string{"both"}, std::string{"rx2"}}) {
+    Id const id{"receiver"};
+    Value const value{wanted};
     fake::fake().fail_setups = 1;
     auto const report = write({{id, value}});
     ASSERT_FALSE(report.has_value()) << id;
-    EXPECT_FALSE(std::get<bool>(*find(values(), "rf.mimo"))) << id;
-    EXPECT_EQ(std::get<std::int64_t>(*find(values(), "channel")), 0) << id;
+    EXPECT_EQ(std::get<std::string>(*find(values(), "receiver")), "rx1") << wanted;
     EXPECT_EQ(fake::fake().setup_calls().back().channels, std::vector<std::size_t>{0}) << id;
     Probe probe;
     probe.pause_after_frames(1);
@@ -2357,10 +2347,10 @@ TEST_F(Soapy, ASoapyAFailedStreamRebuildKeepsThePreviousChannelSet) {
 TEST_F(Soapy, ASoapyAFailedRebuildAndRestoreRecoverAtTheNextAcquire) {
   open("lime");
   fake::fake().fail_setups = 2;
-  auto const report = write({{Id{"rf.mimo"}, Value{true}}});
+  auto const report = write({{Id{"receiver"}, Value{std::string{"both"}}}});
   ASSERT_FALSE(report.has_value());
   EXPECT_NE(report.error().message.find("restoring"), std::string::npos) << report.error().message;
-  EXPECT_FALSE(std::get<bool>(*find(values(), "rf.mimo")));
+  EXPECT_EQ(std::get<std::string>(*find(values(), "receiver")), "rx1");
   Probe probe;
   probe.pause_after_frames(1);
   ASSERT_TRUE(dev().acquire(probe).has_value());
@@ -2373,7 +2363,7 @@ TEST_F(Soapy, ASoapyMimoConvertsBothChannelsOfACs16Stream) {
   auto opened = open_soapy(fake::make(), host, probe, clock, "CS16", "lime");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   Device &device = **opened;
-  ASSERT_TRUE(device.write({{Id{"rf.mimo"}, Value{true}}}, probe).has_value());
+  ASSERT_TRUE(device.write({{Id{"receiver"}, Value{std::string{"both"}}}}, probe).has_value());
   fake::fake().full_scale = 2048;
   Probe continuous;
   continuous.pause_after_frames(1);
@@ -2414,7 +2404,7 @@ TEST_F(Soapy, ASoapyMimoSteppedSweepDeliversBothChannels) {
   fake::fake().second_tone_bin = 1400;
   fake::fake().second_tone_amplitude = 0.5;
   open("lime");
-  (void)written({{Id{"rf.mimo"}, Value{true}}});
+  (void)written({{Id{"receiver"}, Value{std::string{"both"}}}});
   double const step_hz = (0.8 * 30.72e6 / 2) - 6e6; // the link carries two channels at half the highest rate
   double const span = 4.5 * step_hz;
   double const start = 200e6;
@@ -2459,7 +2449,10 @@ TEST_F(Soapy, ASoapyMimoSteppedSweepDeliversBothChannels) {
 // time axis, at the level its tone's amplitude gives.
 TEST_F(Soapy, ASoapyMimoZeroSpanFrameCarriesBothChannels) {
   open("lime");
-  (void)written({{Id{"rf.mimo"}, Value{true}}, {Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{0.1}}});
+  (void)written({{Id{"receiver"}, Value{std::string{"both"}}},
+                 {Id{"sweep.center"}, Value{100e6}},
+                 {Id{"sweep.span"}, Value{0.0}},
+                 {Id{"sweep_time"}, Value{0.1}}});
   auto const back = values();
   // Each channel's tone at the bin the zero-span crop picks: amplitude 1.0 reads 0 dBFS, 0.5 reads −6 dBFS
   fake::fake().tone_bin =
@@ -2496,7 +2489,7 @@ TEST_F(Soapy, ASoapyMimoHoldsEachChannelSeparately) {
   fake::fake().second_tone_bin = 600;
   fake::fake().second_tone_amplitude = 0.5;
   open("lime");
-  (void)written({{Id{"rf.mimo"}, Value{true}},
+  (void)written({{Id{"receiver"}, Value{std::string{"both"}}},
                  {Id{"trace[1].mode"}, Value{std::string{"max_hold"}}},
                  {Id{"sweep.start"}, Value{96e6}},
                  {Id{"sweep.stop"}, Value{104e6}}});
@@ -2526,10 +2519,10 @@ TEST_F(Soapy, ASoapyMimoHoldsEachChannelSeparately) {
   EXPECT_LT((*magnitude)[peak1], -20.0) << "the first channel's frame holds the second channel's peak";
 }
 
-// While rf.mimo is on, calibrate_rx writes the setting on both channels of the stream.
+// With both receivers on, calibrate_rx writes the setting on both channels of the stream.
 TEST_F(Soapy, ASoapyMimoCalibrateRxWritesBothChannels) {
   open("lime");
-  (void)written({{Id{"rf.mimo"}, Value{true}}});
+  (void)written({{Id{"receiver"}, Value{std::string{"both"}}}});
   auto const run = dev().run("calibrate_rx", {}, probe);
   ASSERT_TRUE(run.has_value()) << (run.has_value() ? "" : run.error().message);
   ASSERT_EQ(fake::fake().setting_writes.size(), 2U);
@@ -2595,10 +2588,7 @@ TEST_F(Soapy, ASoapyPlutoBuildsTheSchemaFromItsRanges) {
   ASSERT_EQ(antenna->choices.size(), 1U);
   EXPECT_EQ(antenna->choices[0].id, "a_balanced");
   EXPECT_EQ(antenna->choices[0].label, "A_BALANCED");
-  auto const *channel = find_param(schema, "channel");
-  ASSERT_NE(channel, nullptr);
-  EXPECT_DOUBLE_EQ(channel->ranges[0].min, 0);
-  EXPECT_DOUBLE_EQ(channel->ranges[0].max, 0) << "the module exposes one channel";
+  EXPECT_EQ(find_param(schema, "receiver"), nullptr) << "the module exposes one channel";
 }
 
 // A wide RBW raises the rate so the smallest FFT resolves it, but never the plutosdr's above the 8 MS/s its link
@@ -2622,7 +2612,6 @@ TEST_F(Soapy, ASoapyPlutoMakesNoTransmitCall) {
                        {Id{"gain"}, Value{30.0}},
                        {Id{"gain.pga"}, Value{25.0}},
                        {Id{"antenna"}, Value{std::string{"a_balanced"}}},
-                       {Id{"channel"}, Value{std::int64_t{0}}},
                        {Id{"trace.window"}, Value{std::string{"hann"}}}};
   (void)written(changes);
   acquire_until(2);
@@ -3008,7 +2997,7 @@ TEST_F(Generator, ASoapyAFailedWriteSwitchesTheOutputOff) {
   (void)written({{Id{"generator.gain.pad"}, Value{10.0}}});
   ASSERT_EQ(output(true).outcome, Outcome::applied);
   fake::fake().fail_setups = 2; // the rebuild and the restore
-  EXPECT_FALSE(write({{Id{"rf.mimo"}, Value{true}}}).has_value());
+  EXPECT_FALSE(write({{Id{"receiver"}, Value{std::string{"both"}}}}).has_value());
   EXPECT_FALSE(fake::fake().tx_stream_open);
   EXPECT_DOUBLE_EQ(fake::fake().tx_gains.at("PAD"), 0.0);
   EXPECT_DOUBLE_EQ(fake::fake().tx_gains.at("IAMP"), -12.0);
@@ -3166,7 +3155,7 @@ TEST_F(Generator, ASoapyWritesTheRateAfterRebuildingTheReceiverUnderTheOutput) {
   acquire_until(1);
   ASSERT_EQ(output(true).outcome, Outcome::applied);
   fake::fake().clear_calls();
-  auto const report = written({{Id{"rf.mimo"}, Value{true}}});
+  auto const report = written({{Id{"receiver"}, Value{std::string{"both"}}}});
   ASSERT_EQ(report.results.front().outcome, Outcome::applied) << report.results.front().message;
   auto const calls = fake::fake().calls();
   auto const activated = std::ranges::find(calls, std::string{"activate_stream"}, &fake::Call::method);

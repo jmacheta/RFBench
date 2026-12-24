@@ -7,10 +7,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { coverage_exceptions } from "./coverage_exceptions";
 import { demod_modes, demod_results } from "./iq";
-import { marker_kinds, measurements, trace_modes, zero_span_measurements } from "./measure";
+import { devTraces, marker_kinds, measurements, trace_modes, zero_span_measurements } from "./measure";
 import type { SchemaJson } from "./panel";
 import { frame_header_keys, measure_result_keys, measure_set_keys, protocol_events, protocol_methods } from "./protocol";
-import { drawnWhileOff, markerArguments, renderedIn } from "./rendered";
+import { drawnWhileOff, markerArguments, renderedIn, traceStreams } from "./rendered";
+import { channelLabel } from "./views";
 
 const fixtures = new URL("./fixtures/", import.meta.url);
 const read = <T>(name: string): T => JSON.parse(readFileSync(new URL(name, fixtures), "utf8")) as T;
@@ -96,6 +97,27 @@ describe("the web UI covers the core", () => {
   it("names nothing the server does not speak", () => {
     for (const { list, names, record } of lists) {
       expect(Object.keys(record).filter((name) => !names.includes(name)), list).toEqual([]);
+    }
+  });
+
+  it("has a Traces section for every trace channel a stream delivers", () => {
+    for (const { name, schema } of schemas) {
+      for (const stream of traceStreams(schema)) {
+        const drawn = (stream.channels ?? []).filter((channel) => channel.startsWith("trace["));
+        expect(devTraces(stream.channels ?? []).map((trace) => trace.channel), `${name}: ${stream.id}`).toEqual(drawn);
+      }
+    }
+  });
+
+  it("names the receiver and the antenna of both of the Lime's traces", () => {
+    const { schema } = schemas.find((entry) => entry.name === "soapy_lime_mimo")!;
+    const trace = schema.streams!.find((stream) => stream.id === "trace")!;
+    expect(trace.channels!.map((channel) => channelLabel(trace, channel))).toEqual(["RX1 · LNAP", "RX2 · LNAP"]);
+    for (const id of ["receiver", "antenna", "rx[2].antenna", "rx[2].gain"]) {
+      expect(renderedIn(schema, id), id).toBe("Panel");
+    }
+    for (const id of ["trace[2].mode", "trace[2].detector", "trace[2].average_count"]) {
+      expect(renderedIn(schema, id), id).toBe("TracesControls");
     }
   });
 

@@ -98,7 +98,7 @@ Result<void> SoapyDevice::teardown_stream() {
 }
 
 // The read's buffer list: one entry per stream channel — the CS16 buffer on the module's int16 path, the second
-// channel's float buffer when rf.mimo is on, and no second entry otherwise.
+// channel's float buffer when the stream runs on both, and no second entry otherwise.
 std::array<void *, 2> SoapyDevice::read_buffers(std::size_t offset) {
   void *const first = cs16 ? static_cast<void *>(cs16_buffer.data() + (2 * offset)) : static_cast<void *>(read_buffer.data() + offset);
   void *second = nullptr;

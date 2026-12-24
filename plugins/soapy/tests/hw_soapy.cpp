@@ -438,7 +438,7 @@ protected:
     auto sdr = make_soapy_sdr("lime", serial.empty() ? std::nullopt : std::optional<std::string>{serial});
     ASSERT_TRUE(sdr.has_value()) << sdr.error().message;
     chip = sdr->get();
-    // The driver name the production path passes: it selects the maximum safe input level and the rf.mimo offer.
+    // The driver name the production path passes: it selects the maximum safe input level and the offer of both receivers.
     auto opened = open_soapy(std::move(*sdr), host, progress, clock, "CF32", "lime");
     ASSERT_TRUE(opened.has_value()) << opened.error().message;
     device = std::move(*opened);
@@ -563,7 +563,7 @@ TEST_F(SoapyHardware, ALimeSdrReadsBackEverySetting) {
   if(!antenna.empty()) {
     check_one("antenna", Value{antenna});
   }
-  check_one("channel", Value{std::int64_t{0}});
+  check_one("receiver", Value{std::string{"rx1"}});
   check_one("ref_level", Value{-20.0});
   check_one("display.range", Value{80.0});
   check_one("trace.window", Value{std::string{"hann"}});
@@ -1174,21 +1174,23 @@ TEST_F(SoapyHardware, ALimeSdrDcOffsetModeChangesTheCentreBin) {
       << "the DC offset mode does not move the centre bin: on |" << std::abs(on_mean) << "|, off |" << std::abs(off_mean) << "|";
 }
 
-// Basic tier: both RX channels at once — rf.mimo on, every iq frame carries both channels, the stream delivers at the
+// Basic tier: both RX channels at once, every iq frame carries both channels, the stream delivers at the
 // configured rate, and the two channels' noise floors agree within a few dB. The inputs are terminated (no external
 // signal), so their floors are comparable; the test signal on the second channel alone shows that the channels are not
 // mixed.
 TEST_F(SoapyHardware, ALimeSdrMimoDeliversBothChannels) {
   open();
   auto const schema = dev().schema();
-  ASSERT_NE(find_param(schema, "rf.mimo"), nullptr) << "rf.mimo is not offered on the LimeSDR";
+  ASSERT_NE(find_param(schema, "receiver"), nullptr) << "the receiver choice is not offered on the LimeSDR";
   StartState const guard{dev(), progress, {Id{"antenna"}, Id{"gain"}, Id{"sweep.center"}, Id{"sweep.span"}}};
   // The same gain and antenna port on both channels, so the two noise floors are comparable
-  Values const changes{{Id{"rf.mimo"}, Value{true}},
+  Values const changes{{Id{"receiver"}, Value{std::string{"both"}}},
                        {Id{"gain"}, Value{fit(20.0, span_of(schema, "gain"))}},
+                       {Id{"rx[2].gain"}, Value{fit(20.0, span_of(schema, "gain"))}},
                        {Id{"sweep.center"}, Value{100e6}},
                        {Id{"sweep.span"}, Value{span_for_rate(10e6)}},
-                       {Id{"antenna"}, Value{std::string{"lnaw"}}}};
+                       {Id{"antenna"}, Value{std::string{"lnaw"}}},
+                       {Id{"rx[2].antenna"}, Value{std::string{"lnaw"}}}};
   auto const report = written(changes);
   ASSERT_EQ(report.results.size(), changes.size());
   EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
@@ -1259,6 +1261,55 @@ TEST_F(SoapyHardware, ALimeSdrMimoDeliversBothChannels) {
                levels->size());
   EXPECT_GT(peak_of(*swept.last_trace(), 1).level, -3.0);
   EXPECT_LT(smeared, static_cast<std::ptrdiff_t>(levels->size() / 10));
+}
+
+// The median of one channel of a trace frame: its noise floor.
+double floor_of(Frame const &frame, std::size_t channel) {
+  auto levels = std::get<std::vector<float>>(frame.channels.at(channel).data);
+  std::ranges::sort(levels);
+  return levels[levels.size() / 2];
+}
+
+// Each receiver's gain and antenna are its own on the chip: a write of one leaves the other's read-back and noise floor,
+// and they survive a switch to one receiver and back.
+TEST_F(SoapyHardware, ALimeSdrControlsEachReceiverOnItsOwn) {
+  open();
+  StartState const guard{dev(), progress, {Id{"receiver"}, Id{"antenna"}, Id{"gain"}, Id{"sweep.center"}, Id{"sweep.span"}}};
+  (void)written({{Id{"receiver"}, Value{std::string{"both"}}}, {Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{2e6}}});
+  auto const read = [this](char const *id) {
+    auto const back = dev().read(std::vector<Id>{Id{id}}, progress);
+    return back.has_value() ? back->front().second : Value{};
+  };
+  auto const floors = [this](double first_db, double second_db) {
+    (void)written({{Id{"gain"}, Value{first_db}}, {Id{"rx[2].gain"}, Value{second_db}}});
+    auto const frame = one_trace(dev());
+    EXPECT_TRUE(frame.has_value() && frame->channels.size() == 2);
+    return frame.has_value() && frame->channels.size() == 2 ? std::pair{floor_of(*frame, 0), floor_of(*frame, 1)} : std::pair{0.0, 0.0};
+  };
+  auto const low = floors(10.0, 10.0);
+  auto const second_up = floors(10.0, 60.0);
+  auto const first_up = floors(60.0, 10.0);
+  std::println("[receivers] floors rx1/rx2: 10/10 dB {:.1f}/{:.1f}, 10/60 dB {:.1f}/{:.1f}, 60/10 dB {:.1f}/{:.1f} dBFS", low.first, low.second,
+               second_up.first, second_up.second, first_up.first, first_up.second);
+  EXPECT_GT(second_up.second, low.second + 6.0) << "RX2's gain does not move RX2's floor";
+  EXPECT_LT(std::abs(second_up.first - low.first), 3.0) << "RX2's gain moved RX1's floor";
+  EXPECT_GT(first_up.first, low.first + 6.0) << "RX1's gain does not move RX1's floor";
+  EXPECT_LT(std::abs(first_up.second - low.second), 3.0) << "RX1's gain moved RX2's floor";
+
+  (void)written({{Id{"antenna"}, Value{std::string{"lnal"}}}, {Id{"rx[2].antenna"}, Value{std::string{"lnaw"}}}});
+  EXPECT_EQ(std::get<std::string>(read("antenna")), "lnal");
+  EXPECT_EQ(std::get<std::string>(read("rx[2].antenna")), "lnaw");
+  (void)written({{Id{"rx[2].antenna"}, Value{std::string{"lnah"}}}});
+  EXPECT_EQ(std::get<std::string>(read("antenna")), "lnal") << "RX2's antenna moved RX1's";
+  (void)written({{Id{"gain"}, Value{20.0}}, {Id{"rx[2].gain"}, Value{40.0}}});
+  double const gain_first = std::get<double>(read("gain"));
+  double const gain_second = std::get<double>(read("rx[2].gain"));
+  (void)written({{Id{"receiver"}, Value{std::string{"rx2"}}}});
+  EXPECT_EQ(std::get<double>(read("gain")), gain_second);
+  EXPECT_EQ(std::get<std::string>(read("antenna")), "lnah");
+  (void)written({{Id{"receiver"}, Value{std::string{"rx1"}}}});
+  EXPECT_EQ(std::get<double>(read("gain")), gain_first);
+  EXPECT_EQ(std::get<std::string>(read("antenna")), "lnal");
 }
 
 TEST_F(SoapyHardware, ALimeSdrCloseDuringAReadStreamReturnsWithin200Ms) {
@@ -1411,7 +1462,6 @@ TEST_P(PlutoHardware, APlutoSdrReadsBackEverySetting) {
   if(!antenna.empty()) {
     check_one("antenna", Value{antenna});
   }
-  check_one("channel", Value{std::int64_t{0}});
   check_one("ref_level", Value{-20.0});
   check_one("display.range", Value{80.0});
   check_one("trace.window", Value{std::string{"hann"}});
@@ -2036,17 +2086,17 @@ TEST_F(LimeTransmit, TheTwoChannelReceiverAndTheOutputSwitchInEitherOrder) {
   window_at(100e6);
   TestTone const first(*chip, 0, "8");
   TestTone const second(*chip, 1, "4");
-  write_all({{Id{"rf.mimo"}, Value{true}}});
+  write_all({{Id{"receiver"}, Value{std::string{"both"}}}});
   expect_tones({0, 1});
   switch_on(); // under the running two-channel receiver
   expect_tones({0, 1});
-  write_all({{Id{"rf.mimo"}, Value{false}}}); // rebuilds under the running output
+  write_all({{Id{"receiver"}, Value{std::string{"rx1"}}}}); // rebuilds under the running output
   expect_tones({0});
   expect_no_fault();
-  write_all({{Id{"channel"}, Value{std::int64_t{1}}}});
+  write_all({{Id{"receiver"}, Value{std::string{"rx2"}}}});
   expect_tones({1});
   expect_no_fault();
-  write_all({{Id{"rf.mimo"}, Value{true}}});
+  write_all({{Id{"receiver"}, Value{std::string{"both"}}}});
   expect_tones({0, 1});
   expect_no_fault();
   write_all({{Id{"sweep.span"}, Value{span_for_rate(4e6)}}});
@@ -2079,7 +2129,7 @@ TEST_F(LimeTransmit, TheOutputIsOffAfterCloseWhileReceiving) {
   auto held = make_soapy_sdr("lime", serial.empty() ? std::nullopt : std::optional<std::string>{serial});
   ASSERT_TRUE(held.has_value()) << held.error().message;
   window_at(100e6);
-  write_all({{Id{"rf.mimo"}, Value{true}}});
+  write_all({{Id{"receiver"}, Value{std::string{"both"}}}});
   (void)trace();
   switch_on({{Id{"generator.gain.pad"}, Value{30.0}}, {Id{"generator.gain.iamp"}, Value{0.0}}});
   (void)trace();

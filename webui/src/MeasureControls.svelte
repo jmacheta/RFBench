@@ -1,5 +1,6 @@
 <script lang="ts">
   import { traceStreams } from "./lib/rendered";
+  import { channelLabel } from "./lib/views";
   import { commaNumber, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { addLimitPoint, distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
   import {
@@ -38,7 +39,8 @@
   const measure = $derived(measureOf(session));
   const schema = $derived(session.schema);
   const streams = $derived(traceStreams(schema));
-  const channels = $derived(streams.find((candidate) => candidate.id === stream)?.channels ?? []);
+  const current = $derived(streams.find((candidate) => candidate.id === stream));
+  const channels = $derived(current?.channels ?? []);
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
   // The unit of the measurement's Hz fields: the schema's start parameter's unit, Hz when it carries none.
@@ -639,7 +641,7 @@
                     >
                       <option value="">The trace's</option>
                       {#each channels as channel (channel)}
-                        <option value={channel}>{channel}</option>
+                        <option value={channel}>{channelLabel(current, channel)}</option>
                       {/each}
                     </select>
                   {/if}

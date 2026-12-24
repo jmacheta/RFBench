@@ -209,6 +209,28 @@ struct WindowEntry {
   WindowEdge kind = WindowEdge::start;
 };
 
+// The ids of the second receiver's controls carry this prefix in front of the first receiver's id.
+constexpr std::string_view second_receiver_prefix = "rx[2].";
+
+// The controls each receiver channel holds for itself, as the device reads them back.
+struct Receiver {
+  double gain = 0;
+  std::map<std::string, double> element_gains; // by device element name
+  std::string antenna;
+  bool dc_offset_mode_auto = false; // the DC offset mode: true = automatic
+  std::complex<double> dc_offset{};
+  std::complex<double> iq_balance{};
+  bool gain_mode_auto = false; // the gain mode (AGC) through the module
+};
+
+// One control of one receiver that a write entry names: its schema id, the first receiver's id of the same control, and
+// the receiver's place in the stream.
+struct Control {
+  device::Id id;
+  device::Id base;
+  std::size_t slot = 0;
+};
+
 // The state one write accumulates while its entries are applied in request order: the window and RBW entries the
 // derivation runs on, the channel and trace flags, and the entries whose results the derivation fills in.
 struct WriteState {
@@ -229,9 +251,7 @@ struct WriteState {
   bool window_rejected = false; // a negative span: every window entry is rejected and nothing is sent
   bool window_touched = false;
   bool rbw_touched = false;
-  std::size_t new_channel = 0;
-  bool channel_changed = false;
-  bool mimo_changed = false; // the rf.mimo toggle rebuilt the stream on another channel set
+  bool receiver_changed = false; // the stream was rebuilt on another channel set
   bool trace_changed = false;
   std::optional<std::size_t> output_on_entry; // a generator.output true entry: applied last, on the final rate
   // A generator.tracking entry that changed the mode: its slot and the mode held before, for a refused derivation.
@@ -253,11 +273,11 @@ public:
   // The maximum safe input level of the driver's SDR in dBm; nothing for a driver without a documented one.
   [[nodiscard]] std::optional<double> max_input_level_dbm() const;
 
-  // rf.mimo is offered on the Lime with two RX channels: the driver gate the schema uses for max_input_level and the
-  // channel count the feature needs.
+  // Both receivers at once are offered on the Lime with two RX channels: the driver gate the schema uses for
+  // max_input_level and the channel count the feature needs.
   [[nodiscard]] bool offers_mimo() const;
 
-  // The RX channels the stream runs on: both {0, 1} when rf.mimo is on, the selected channel otherwise.
+  // The RX channels the stream runs on: both {0, 1}, or the selected one.
   [[nodiscard]] std::vector<std::size_t> stream_channels() const { return mimo ? std::vector<std::size_t>{0, 1} : std::vector<std::size_t>{channel}; }
 
   device::Schema schema() override { return built_schema; }
@@ -313,14 +333,18 @@ private:
   void poll_sensors(device::Sink &sink);
   // Moves the stream to another channel set; a failed rebuild restores the previous one.
   [[nodiscard]] device::Result<void> switch_stream(std::size_t new_channel, bool both_channels);
-  // The stream rebuild a channel write and the rf.mimo toggle run: the stream is set up again on the channels it now
-  // runs on and everything the new channel set reports is re-read.
+  // The stream rebuild a receiver write runs: the stream is set up again on the channels it now runs on and everything
+  // the new channel set reports is re-read.
   [[nodiscard]] device::Result<void> rebuild_stream();
   // The schema and the values (schema.cpp).
   void build_schema();
+  void add_streams(device::Schema &schema) const;
+  // The name of one stream channel: its receiver and antenna, "" on a device with one receiver.
+  [[nodiscard]] std::string receiver_label(std::size_t slot) const;
+  [[nodiscard]] device::Value value_of_receiver(Receiver const &receiver, device::Id const &base) const;
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
   // The values the device reports or the derivation shows: the rf.*, the gain and its elements, the antenna, the
-  // channel, the FFT size and window, and the info values read at open.
+  // receiver, the FFT size and window, and the info values read at open.
   [[nodiscard]] device::Value value_of_reported(device::Id const &id) const;
   [[nodiscard]] device::Values provenance_now();
   // The write of one entry, dispatched by what the entry is; each returns what the device did with it, and the channel
@@ -330,11 +354,12 @@ private:
   [[nodiscard]] device::WriteResult write_window_entry(std::size_t index, device::Id const &id, device::Value const &value, WriteState &state);
   static device::WriteResult write_rbw(std::size_t index, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_display_value(device::Id const &id, device::Value const &value);
-  [[nodiscard]] device::WriteResult write_gain(device::Value const &value, WriteState &state);
-  [[nodiscard]] device::WriteResult write_element_gain(device::Id const &id, device::Value const &value, WriteState &state);
-  [[nodiscard]] device::WriteResult write_antenna(device::Value const &value, WriteState &state);
-  device::Result<device::WriteResult> write_channel(device::Value const &value, WriteState &state);
-  device::Result<device::WriteResult> write_mimo(device::Value const &value, WriteState &state);
+  // One control of one receiver (write_receiver.cpp): written to its channel only and read back from it.
+  [[nodiscard]] device::WriteResult write_receiver_control(Control const &control, device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_gain(Control const &control, device::Value const &value);
+  [[nodiscard]] device::WriteResult write_element_gain(Control const &control, device::Value const &value);
+  [[nodiscard]] device::WriteResult write_antenna(Control const &control, device::Value const &value);
+  device::Result<device::WriteResult> write_receiver(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_trace_window(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_points(std::size_t index, device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_detector(device::Value const &value);
@@ -349,11 +374,11 @@ private:
   [[nodiscard]] device::WriteResult write_auto(std::size_t index, device::Id const &flag_id, device::Value const &value, WriteState &state);
   static device::WriteResult write_oversampling(std::size_t index, device::Value const &value, WriteState &state);
   static device::WriteResult write_gfir(std::size_t index, device::Value const &value, WriteState &state);
-  [[nodiscard]] device::WriteResult write_dc_offset_mode(device::Value const &value, WriteState &state);
-  [[nodiscard]] device::WriteResult write_dc_offset_component(device::Id const &id, device::Value const &value, WriteState &state);
-  [[nodiscard]] device::WriteResult write_iq_balance_component(device::Id const &id, device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_dc_offset_mode(Control const &control, device::Value const &value);
+  [[nodiscard]] device::WriteResult write_dc_offset_component(Control const &control, device::Value const &value);
+  [[nodiscard]] device::WriteResult write_iq_balance_component(Control const &control, device::Value const &value);
   [[nodiscard]] device::WriteResult write_iq_tracking(device::Value const &value, WriteState &state);
-  [[nodiscard]] device::WriteResult write_agc_mode(device::Value const &value, WriteState &state);
+  [[nodiscard]] device::WriteResult write_agc_mode(Control const &control, device::Value const &value);
   [[nodiscard]] device::WriteResult write_freq_correction(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_clock_source(device::Value const &value);
   [[nodiscard]] device::WriteResult write_clock_reference_rate(device::Value const &value);
@@ -367,7 +392,7 @@ private:
   void apply_gfir(bool requested, device::WriteResult &result);
   // While rf.gfir is on, writes its passband again with the bandwidth the receiver holds (derive.cpp).
   [[nodiscard]] device::Result<void> write_gfir_passband();
-  // The receive settings rf.mimo writes again, on both channels (write_receiver.cpp).
+  // The settings written on each channel, written again when the stream comes back to it (write_receiver.cpp).
   void remember_receive_setting(device::Id const &id, device::Value const &value);
   [[nodiscard]] std::string replay_receive_settings();
   [[nodiscard]] device::Result<std::optional<std::string>> write_attribute(std::string const &attribute, std::string const &text);
@@ -469,20 +494,14 @@ private:
   double frequency = 0;
   double sample_rate = 0;
   double bandwidth = 0;
-  double gain = 0;
-  std::map<std::string, double> element_gains; // by device element name
-  std::string antenna;
+  std::array<Receiver, 2> receivers; // one per stream channel
 
   // The receive controls the device carries, read back at open and by read
-  bool has_dc_offset_mode = false;   // the device's DC offset mode (Lime, through SoapySDR)
-  bool dc_offset_mode_auto = false;  // its value: true = automatic
-  bool has_dc_offset = false;        // the device's manual DC offset (Lime)
-  std::complex<double> dc_offset{};  // its value
-  bool has_iq_balance = false;       // the device's IQ balance (Lime)
-  std::complex<double> iq_balance{}; // its value
-  bool has_gain_mode = false;        // the Pluto's gain mode (AGC) through the module
-  bool gain_mode_auto = false;       // its value
-  bool has_clocking = false;         // the Lime's clocking parameters
+  bool has_dc_offset_mode = false; // the device's DC offset mode (Lime, through SoapySDR)
+  bool has_dc_offset = false;      // the device's manual DC offset (Lime)
+  bool has_iq_balance = false;     // the device's IQ balance (Lime)
+  bool has_gain_mode = false;      // the Pluto's gain mode (AGC) through the module
+  bool has_clocking = false;       // the Lime's clocking parameters
   std::vector<std::string> clock_sources;
   std::string clock_source;
   double reference_clock_rate_hz = 0;
@@ -510,8 +529,10 @@ private:
   // The libiio context info the module's getHardwareInfo carries
   std::optional<std::string> hw_serial;
   std::optional<std::string> fw_version;
-  // The per-channel receive settings as last written, in that order: what rf.mimo writes on both channels.
-  device::Values receive_settings;
+  // The receive settings as last written on each channel, in that order, under the first receiver's ids; the GFIR LPF is
+  // one for all of them.
+  std::map<std::size_t, device::Values> receive_settings;
+  std::optional<bool> wanted_gfir;
   // The sensors and their poll
   std::vector<Sensor> sensors;
   // the last poll's host time; the minimum marks "never polled", so the first acquire's poll is due whatever the clock
@@ -564,12 +585,12 @@ private:
   // The stream and its buffers, reused across frames
   void *stream = nullptr;
   bool stream_active = false;
-  bool mimo = false;                             // rf.mimo: the stream runs on both RX channels {0, 1} as one stream
+  bool mimo = false;                             // the stream runs on both RX channels {0, 1} as one stream
   std::size_t read_block = 0;                    // samples read per read_stream call, == fft_size
   std::vector<std::complex<float>> read_buffer;  // the first stream channel's block
-  std::vector<std::complex<float>> read_buffer2; // the second stream channel's block, when rf.mimo is on
+  std::vector<std::complex<float>> read_buffer2; // the second stream channel's block, when the stream runs on both
   std::vector<std::int16_t> cs16_buffer;         // the CS16 read buffer: 2 * read_block interleaved I/Q int16
-  std::vector<std::int16_t> cs16_buffer2;        // the second stream channel's, when rf.mimo is on
+  std::vector<std::int16_t> cs16_buffer2;        // the second stream channel's, when it runs on both
   std::vector<std::complex<float>> fft_buffer;
   std::vector<float> window_coefficients; // the window's coefficients of the current size, computed once
   double window_gain = 1.0;               // the sum of window_coefficients, the trace's normalisation

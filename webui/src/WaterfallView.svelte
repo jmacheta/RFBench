@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { channelLabel } from "./lib/views";
   import { getContext, onMount } from "svelte";
   import { holdRange, outside, shiftRange, zoomRange, type Range } from "./lib/axis";
   import { measureOfFrame } from "./lib/measure";
@@ -361,7 +362,7 @@
       y: py,
       flipX: px * 2 > rect.width,
       flipY: py * 2 > rect.height,
-      text: cursorText(channels[pointer.index], freq, data.xUnit, row.time, level, row.unit),
+      text: cursorText(channelLabel(stream, channels[pointer.index]), freq, data.xUnit, row.time, level, row.unit),
     };
   }
 
@@ -429,7 +430,7 @@
       {/if}
       <div class="wf-block" style:flex="{blockSizes[index]} 1 0">
         {#if multi}
-          <div class="wf-label">{channel}</div>
+          <div class="wf-label">{channelLabel(stream, channel)}</div>
         {/if}
         <div class="canvas-box">
           <canvas data-waterfall={stream.id} data-channel={channel}></canvas>

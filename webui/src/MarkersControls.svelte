@@ -24,6 +24,7 @@
   import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
   import { markerActions as actionsOf, markerArguments, traceStreams } from "./lib/rendered";
+  import { channelLabel } from "./lib/views";
   import { actionModel, type JsonValue, type SchemaAction, type SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
@@ -35,7 +36,8 @@
   const measure = $derived(measureOf(session));
   const schema = $derived(session.schema);
   const streams = $derived(traceStreams(schema));
-  const channels = $derived(streams.find((candidate) => candidate.id === stream)?.channels ?? []);
+  const current = $derived(streams.find((candidate) => candidate.id === stream));
+  const channels = $derived(current?.channels ?? []);
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
   const active = $derived(measure.active(stream));
@@ -298,7 +300,7 @@
               >
                 <option value="">The trace's</option>
                 {#each channels as channel (channel)}
-                  <option value={channel}>{channel}</option>
+                  <option value={channel}>{channelLabel(current, channel)}</option>
                 {/each}
               </select>
             {/if}

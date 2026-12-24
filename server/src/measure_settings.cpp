@@ -180,6 +180,9 @@ Parsed<measure::IqViewSpec> parse_iq_view(Fields const &json) {
   if(!read_number(json, "high_pass", spec.high_pass) || !(spec.high_pass >= 0)) {
     return std::unexpected("iq_view.high_pass is not a number of at least 0");
   }
+  if(!read_string(json, "source", spec.source)) {
+    return std::unexpected("iq_view.source is not a string");
+  }
   static constexpr std::array<double, 3> time_constants = {0, 50e-6, 75e-6};
   if(!read_number(json, "deemphasis", spec.deemphasis) || !std::ranges::contains(time_constants, spec.deemphasis)) {
     return std::unexpected("iq_view.deemphasis is not 0, 50e-6 or 75e-6");

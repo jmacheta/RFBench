@@ -244,6 +244,9 @@ void Generator::add_to_schema(Schema &schema) const {
   add("generator.output", "Output", "the transmitter on TX1; off at every open.", Type::boolean, "", 0, 0).tag = "generator.output";
   add("generator.tracking", "Tracking",
       "the output follows the receiver's sweep: the trace is the response between the transmitter and the receiver.", Type::boolean, "", 0, 0);
+  if(antennas.size() > 1) {
+    choices(add("generator.antenna", "TX antenna", "the transmit antenna port.", Type::choice, "", 0, 0), antenna_ids, antennas);
+  }
   AppliesWhen const fixed_carrier{.id = "generator.tracking", .values = {"false"}};
   Parameter &carrier = add("generator.frequency", "Frequency", "the carrier: the TX LO plus the offset.", Type::real, "Hz", span_min(frequency_range),
                            span_max(frequency_range));
@@ -266,9 +269,6 @@ void Generator::add_to_schema(Schema &schema) const {
   for(std::size_t index = 0; index < elements.size(); ++index) {
     add("generator.gain." + element_ids[index], elements[index] + " gain", "the transmit gain; more is stronger.", Type::real, "dB",
         element_ranges[index].min, element_ranges[index].max);
-  }
-  if(antennas.size() > 1) {
-    choices(add("generator.antenna", "TX antenna", "the transmit antenna port.", Type::choice, "", 0, 0), antenna_ids, antennas);
   }
   if(!bandwidth_range.empty()) {
     add("generator.bandwidth", "TX bandwidth", "the analogue bandwidth of the transmit filter.", Type::real, "Hz", span_min(bandwidth_range),

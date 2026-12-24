@@ -322,7 +322,7 @@ function spectrumColumns(input: CsvInput): Column[] {
   }
   const header = measureOfFrame(input.frame);
   const hiddenDev = new Set(
-    devTraces(input.schema, input.channels)
+    devTraces(input.channels)
       .filter((dev) => input.hidden.includes(dev.number))
       .map((dev) => dev.channel),
   );

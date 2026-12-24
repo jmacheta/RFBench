@@ -324,6 +324,14 @@ Result<Stream> stream_from_json(nlohmann::json const &json) {
     return std::unexpected(y_unit.error());
   }
   stream.y_unit = *y_unit;
+  if(json.contains("channel_labels")) {
+    auto labels =
+        field_array_of<std::string>(json, "channel_labels", [](nlohmann::json const &item) { return string_element(item, "a channel label"); });
+    if(!labels.has_value()) {
+      return std::unexpected(labels.error());
+    }
+    stream.channel_labels = std::move(*labels);
+  }
   return stream;
 }
 
@@ -425,6 +433,9 @@ nlohmann::json to_json(Schema const &schema) {
     }
     if(!stream.y_unit.empty()) {
       streams.back()["y_unit"] = stream.y_unit;
+    }
+    if(!stream.channel_labels.empty()) {
+      streams.back()["channel_labels"] = stream.channel_labels;
     }
   }
   return nlohmann::json{

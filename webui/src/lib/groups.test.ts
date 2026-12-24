@@ -83,7 +83,7 @@ describe("chips", () => {
 
   it("keeps the chip order", () => {
     const order = chip_order.map((entry) => entry.id);
-    expect(order).toEqual(["frequency", "bandwidth", "amplitude", "sweep", "trigger", "position", "setup", "traces", "markers", "measure", "generator"]);
+    expect(order).toEqual(["frequency", "input", "bandwidth", "amplitude", "sweep", "trigger", "position", "setup", "traces", "markers", "measure", "generator"]);
     const list = chips({
       parameters: [
         { id: "gps.receiver", group: "position" },

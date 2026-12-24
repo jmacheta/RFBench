@@ -119,7 +119,7 @@ export function renderedIn(schema: SchemaJson, id: string): "Panel" | "TracesCon
         channels.push(channel);
       }
     }
-    for (const trace of devTraces(schema, channels)) {
+    for (const trace of devTraces(channels)) {
       if (Object.values(deviceTraceParameters(schema, trace.channel)).some((parameter) => parameter?.id === id)) {
         return "TracesControls";
       }

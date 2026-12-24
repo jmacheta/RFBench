@@ -217,6 +217,7 @@ void add_iq_view_streams(device::Schema &schema) {
     time.kind = device::StreamKind::trace;
     time.source = stream.id;
     time.channels = {"i", "q", "amplitude", "level", "frequency", "phase"};
+    time.channel_labels.clear();
     device::Stream constellation = time;
     constellation.id = stream.id + std::string{constellation_suffix};
     constellation.label = label + " constellation";
@@ -236,7 +237,6 @@ void add_iq_view_streams(device::Schema &schema) {
   std::ranges::move(computed, std::back_inserter(schema.streams));
 }
 
-// ponytail: only the stream's first channel; a channel setting when a MIMO receiver needs the second one
 struct IqView::State {
   IqViewSpec spec;
   IqRun input;
@@ -500,9 +500,15 @@ struct IqView::State {
     return frame;
   }
 
+  // The channel the spec names, else the block's first.
+  [[nodiscard]] device::Channel const &channel_of(device::Frame const &block) const {
+    auto const found = std::ranges::find(block.channels, spec.source, &device::Channel::id);
+    return found == block.channels.end() ? block.channels.front() : *found;
+  }
+
   void finish(device::Frame const &block, device::Schema const &schema, std::vector<std::shared_ptr<device::Frame const>> &out) {
     ++emitted;
-    auto const &source = block.channels[0];
+    auto const &source = channel_of(block);
     bool const volts = source.unit == "V";
     std::string const linear = source.unit.empty() ? std::string{"FS"} : source.unit;
     bool const pairs = buckets != outputs;
@@ -590,7 +596,7 @@ struct IqView::State {
   }
 };
 
-IqView::IqView(IqViewSpec spec) : state(std::make_unique<State>()) { state->spec = spec; }
+IqView::IqView(IqViewSpec spec) : state(std::make_unique<State>()) { state->spec = std::move(spec); }
 IqView::IqView(IqView &&) noexcept = default;
 IqView &IqView::operator=(IqView &&) noexcept = default;
 IqView::~IqView() = default;
@@ -615,7 +621,7 @@ std::vector<std::shared_ptr<device::Frame const>> IqView::add(device::Frame cons
   run.lost = run.lost || block.gap;
 
   std::size_t const count = run.input.count;
-  auto const *const samples = std::get<std::vector<std::complex<float>>>(block.channels[0].data).data();
+  auto const *const samples = std::get<std::vector<std::complex<float>>>(run.channel_of(block).data).data();
   std::vector<std::shared_ptr<device::Frame const>> out;
   for(std::size_t offset = 0; offset < count;) {
     if(run.into < run.need) {

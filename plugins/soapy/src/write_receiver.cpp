@@ -1,4 +1,4 @@
-// The receiver half of a write of the soapy plugin: the gains, the antenna, the channel set, the corrections, the AGC, the
+// The receiver half of a write of the soapy plugin: the gains, the antenna, the receiver choice, the corrections, the AGC, the
 // clock and the receive-chain settings. Every entry has passed the schema's check before it gets here.
 
 #include "soapy_internal.hpp"
@@ -24,34 +24,6 @@ using namespace rfbench::device;
 
 namespace {
 
-// What one control reads back: the first channel's value, and whether every other channel reads the same.
-template <typename T> struct ReadBack {
-  T value;
-  bool agree = true;
-};
-
-// Sets one control on every channel of the stream, reads it back from the first and compares the rest with it. The
-// first refused set ends it with the device's error.
-template <typename Set, typename Get>
-auto set_on_channels(std::span<std::size_t const> channels, Set const &set, Get const &get)
-    -> Result<ReadBack<std::invoke_result_t<Get const &, std::size_t>>> {
-  for(std::size_t const channel_index : channels) {
-    if(auto const done = set(channel_index); !done.has_value()) {
-      return std::unexpected(done.error());
-    }
-  }
-  ReadBack<std::invoke_result_t<Get const &, std::size_t>> back{.value = get(channels.front())};
-  for(std::size_t const channel_index : channels.subspan(1)) {
-    auto const other = get(channel_index);
-    if constexpr(std::is_same_v<std::remove_const_t<decltype(other)>, double>) {
-      back.agree = back.agree && values_equal(other, back.value);
-    } else {
-      back.agree = back.agree && other == back.value;
-    }
-  }
-  return back;
-}
-
 WriteResult rejected(Id id, std::string message) {
   return WriteResult{.id = std::move(id), .outcome = Outcome::rejected, .value = {}, .message = std::move(message)};
 }
@@ -64,124 +36,130 @@ bool attribute_on(std::string const &text) { return text == "true" || text == "1
 
 } // namespace
 
-// The overall gain, clamped into the device's range.
-WriteResult SoapyDevice::write_gain(Value const &value, WriteState &state) {
-  double const number = as_number(value).value_or(0);
-  auto const back = set_on_channels(
-      stream_channels(),
-      [&](std::size_t channel_index) { return sdr->set_gain(soapysdr_rx, channel_index, std::clamp(number, gain_range.min, gain_range.max)); },
-      [&](std::size_t channel_index) { return sdr->get_gain(soapysdr_rx, channel_index); });
-  if(!back.has_value()) {
-    return rejected("gain", back.error().message);
+// One control of one receiver: written to its channel only and read back from it.
+WriteResult SoapyDevice::write_receiver_control(Control const &control, Value const &value, WriteState &state) {
+  state.settings_moved = true; // the receive chain moved: the buffered samples are stale
+  if(control.base == "gain") {
+    return write_gain(control, value);
   }
-  gain = back->value;
-  state.settings_moved = true;
-  return read_back_result("gain", back->agree && std::abs(gain - number) <= value_tolerance_abs, Value{gain});
+  if(control.base.starts_with("gain.")) {
+    return write_element_gain(control, value);
+  }
+  if(control.base == "antenna") {
+    return write_antenna(control, value);
+  }
+  if(control.base == "agc.mode") {
+    return write_agc_mode(control, value);
+  }
+  if(control.base == "rf.dc_offset_mode") {
+    return write_dc_offset_mode(control, value);
+  }
+  return control.base.starts_with("rf.dc_offset.") ? write_dc_offset_component(control, value) : write_iq_balance_component(control, value);
+}
+
+// The overall gain, clamped into the device's range.
+WriteResult SoapyDevice::write_gain(Control const &control, Value const &value) {
+  double const number = as_number(value).value_or(0);
+  std::size_t const channel_index = stream_channels()[control.slot];
+  if(auto const set = sdr->set_gain(soapysdr_rx, channel_index, std::clamp(number, gain_range.min, gain_range.max)); !set.has_value()) {
+    return rejected(control.id, set.error().message);
+  }
+  double const back = sdr->get_gain(soapysdr_rx, channel_index);
+  receivers.at(control.slot).gain = back;
+  return read_back_result(control.id, std::abs(back - number) <= value_tolerance_abs, Value{back});
 }
 
 // One gain element: its id maps to the device's element name, the request is clamped into the element's range.
-WriteResult SoapyDevice::write_element_gain(Id const &id, Value const &value, WriteState &state) {
+WriteResult SoapyDevice::write_element_gain(Control const &control, Value const &value) {
   double const number = as_number(value).value_or(0);
-  std::string const &element = gain_id_to_name.at(id);
+  std::string const &element = gain_id_to_name.at(control.base);
   SoapyRange const &bounds = gain_element_ranges[static_cast<std::size_t>(std::ranges::find(gain_elements, element) - gain_elements.begin())];
-  auto const back = set_on_channels(
-      stream_channels(),
-      [&](std::size_t channel_index) { return sdr->set_gain(soapysdr_rx, channel_index, element, std::clamp(number, bounds.min, bounds.max)); },
-      [&](std::size_t channel_index) { return sdr->get_gain(soapysdr_rx, channel_index, element); });
-  if(!back.has_value()) {
-    return rejected(id, back.error().message);
+  std::size_t const channel_index = stream_channels()[control.slot];
+  if(auto const set = sdr->set_gain(soapysdr_rx, channel_index, element, std::clamp(number, bounds.min, bounds.max)); !set.has_value()) {
+    return rejected(control.id, set.error().message);
   }
-  element_gains[element] = back->value;
-  state.settings_moved = true;
-  return read_back_result(id, back->agree && std::abs(back->value - number) <= value_tolerance_abs, Value{back->value});
+  double const back = sdr->get_gain(soapysdr_rx, channel_index, element);
+  receivers.at(control.slot).element_gains[element] = back;
+  return read_back_result(control.id, std::abs(back - number) <= value_tolerance_abs, Value{back});
 }
 
 // The antenna: the choice id maps to the device's antenna name; the read-back decides, not the request alone.
-WriteResult SoapyDevice::write_antenna(Value const &value, WriteState &state) {
+WriteResult SoapyDevice::write_antenna(Control const &control, Value const &value) {
   auto const &wanted = std::get<std::string>(value);
-  auto const back = set_on_channels(
-      stream_channels(), [&](std::size_t channel_index) { return sdr->set_antenna(soapysdr_rx, channel_index, antenna_id_to_name.at(wanted)); },
-      [&](std::size_t channel_index) { return sdr->get_antenna(soapysdr_rx, channel_index); });
-  if(!back.has_value()) {
-    return rejected("antenna", back.error().message);
+  std::size_t const channel_index = stream_channels()[control.slot];
+  if(auto const set = sdr->set_antenna(soapysdr_rx, channel_index, antenna_id_to_name.at(wanted)); !set.has_value()) {
+    return rejected(control.id, set.error().message);
   }
-  antenna = back->value;
-  state.settings_moved = true;
-  Value const now = value_of("antenna");
-  return read_back_result("antenna", back->agree && same_value(now, Value{wanted}), now);
+  receivers.at(control.slot).antenna = sdr->get_antenna(soapysdr_rx, channel_index);
+  Value const now = value_of(control.id);
+  return read_back_result(control.id, same_value(now, Value{wanted}), now);
 }
 
-// The settings a user writes on the receiver that each channel holds for itself; rf.mimo writes them again.
+// The settings a user writes that the channel holds for itself; they are written again when the stream comes back to it.
 void SoapyDevice::remember_receive_setting(Id const &id, Value const &value) {
-  bool const per_channel = id == "gain" || id.starts_with("gain.") || id == "antenna" || id == "agc.mode" || id == "rf.gfir" ||
-                           id.starts_with("rf.dc_offset") || id.starts_with("rf.iq_balance.");
+  if(id == "rf.gfir") {
+    wanted_gfir = std::get<bool>(value);
+    return;
+  }
+  bool const second = id.starts_with(second_receiver_prefix);
+  Id const base = second ? id.substr(second_receiver_prefix.size()) : id;
+  bool const per_channel = base == "gain" || base.starts_with("gain.") || base == "antenna" || base == "agc.mode" ||
+                           base.starts_with("rf.dc_offset") || base.starts_with("rf.iq_balance.");
   if(!per_channel) {
     return;
   }
-  std::erase_if(receive_settings, [&](auto const &entry) { return entry.first == id; });
-  receive_settings.emplace_back(id, value); // in the order last written: an element's gain stays after the overall one
+  Values &settings = receive_settings[stream_channels()[second ? 1 : 0]];
+  std::erase_if(settings, [&](auto const &entry) { return entry.first == base; });
+  settings.emplace_back(base, value); // in the order last written: an element's gain stays after the overall one
 }
 
-// Writes the remembered receive settings to every channel of the stream. Returns what did not take, empty when all did.
+// Writes the remembered settings of the stream's channels to them. Returns what did not take, empty when all did.
 std::string SoapyDevice::replay_receive_settings() {
   std::string failed;
-  for(auto const &[id, value] : Values{receive_settings}) {
-    if(find_parameter(built_schema.parameters, id) == nullptr) {
-      continue; // the channel the stream starts on has no such element
-    }
-    WriteState state;
-    WriteResult result = rejected(id, {});
-    if(id == "rf.gfir") {
-      apply_gfir(std::get<bool>(value), result);
-    } else if(auto applied = apply_change(0, id, value, state); applied.has_value()) {
-      result = std::move(*applied);
-    }
+  auto const note = [&failed](Id const &id, WriteResult const &result) {
     if(result.outcome == Outcome::rejected) {
       failed += (failed.empty() ? "" : "; ") + id + ": " + result.message;
     }
+  };
+  for(auto const &[entry_index, channel_index] : enumerate(stream_channels())) {
+    for(auto const &[base, value] : Values{receive_settings[channel_index]}) {
+      Id const id = (entry_index == 0 ? "" : std::string{second_receiver_prefix}) + base;
+      if(find_parameter(built_schema.parameters, id) == nullptr) {
+        continue; // this channel has no such element
+      }
+      WriteState state;
+      auto applied = apply_change(0, id, value, state);
+      note(id, applied.has_value() ? *applied : rejected(id, applied.error().message));
+    }
+  }
+  if(wanted_gfir.has_value() && has_gfir) {
+    WriteResult result = rejected("rf.gfir", {});
+    apply_gfir(*wanted_gfir, result);
+    note("rf.gfir", result);
   }
   read_settings();
   return failed;
 }
 
-// The write of rf.mimo: the toggle rebuilds the stream on both channels or back to the one, like a channel write; a
-// write of the value the stream already runs reads back applied and rebuilds nothing.
-Result<WriteResult> SoapyDevice::write_mimo(Value const &value, WriteState &state) {
-  bool const both = std::get<bool>(value);
-  WriteResult result = read_back_result("rf.mimo", true, Value{both});
-  if(both == mimo) {
+// The write of the receiver: the stream is rebuilt here, so the entries after it in the same write reach the new
+// receiver (in order); a write of the set the stream already runs rebuilds nothing.
+Result<WriteResult> SoapyDevice::write_receiver(Value const &value, WriteState &state) {
+  auto const &wanted = std::get<std::string>(value);
+  bool const both = wanted == "both";
+  std::size_t const new_channel = both ? 0 : static_cast<std::size_t>(parse_int(wanted.substr(2)).value_or(1) - 1);
+  WriteResult result = read_back_result("receiver", true, value);
+  if(both == mimo && new_channel == channel) {
     return result;
   }
-  if(auto const switched = switch_stream(channel, both); !switched.has_value()) {
+  if(auto const switched = switch_stream(new_channel, both); !switched.has_value()) {
     return std::unexpected(switched.error());
   }
-  state.mimo_changed = true;
-  if(both) {
-    if(std::string const failed = replay_receive_settings(); !failed.empty()) {
-      result.message = "not set on both channels: " + failed;
-    }
-    state.settings_moved = true;
+  state.receiver_changed = true;
+  state.settings_moved = true;
+  if(std::string const failed = replay_receive_settings(); !failed.empty()) {
+    result.message = "not restored: " + failed;
   }
   return result;
-}
-
-// The write of the channel: clamped into the device's channels, and the stream is rebuilt here, so the entries after it
-// in the same write reach the new channel (in order). While rf.mimo is on the stream runs on both channels and the
-// write is rejected: the channel is ignored.
-Result<WriteResult> SoapyDevice::write_channel(Value const &value, WriteState &state) {
-  if(mimo) {
-    return rejected("channel", "the stream runs on both channels while rf.mimo is on");
-  }
-  auto const wanted = std::get<std::int64_t>(value);
-  std::int64_t const clamped = std::clamp<std::int64_t>(wanted, 0, static_cast<std::int64_t>(num_channels) - 1);
-  state.new_channel = static_cast<std::size_t>(clamped);
-  if(state.new_channel != channel) {
-    if(auto const switched = switch_stream(state.new_channel, false); !switched.has_value()) {
-      return std::unexpected(switched.error());
-    }
-    state.channel_changed = true;
-  }
-  return read_back_result("channel", clamped == wanted, Value{clamped});
 }
 
 // The write of rf.oversampling: one of the allowed ratios; the device write follows the derivation and
@@ -213,68 +191,58 @@ Result<std::optional<std::string>> SoapyDevice::write_attribute(std::string cons
 
 // The write of rf.dc_offset_mode: the Lime's through SoapySDR, the Pluto's through the libiio tracking attributes — one
 // switch writes both and reads the first.
-WriteResult SoapyDevice::write_dc_offset_mode(Value const &value, WriteState &state) {
-  Id const id = "rf.dc_offset_mode";
+WriteResult SoapyDevice::write_dc_offset_mode(Control const &control, Value const &value) {
   bool const wanted = std::get<bool>(value);
-  bool agree = true;
   if(has_dc_offset_mode) {
-    auto const back = set_on_channels(
-        stream_channels(), [&](std::size_t channel_index) { return sdr->set_dc_offset_mode(soapysdr_rx, channel_index, wanted); },
-        [&](std::size_t channel_index) { return sdr->get_dc_offset_mode(soapysdr_rx, channel_index); });
-    if(!back.has_value()) {
-      return rejected(id, back.error().message);
+    std::size_t const channel_index = stream_channels()[control.slot];
+    if(auto const set = sdr->set_dc_offset_mode(soapysdr_rx, channel_index, wanted); !set.has_value()) {
+      return rejected(control.id, set.error().message);
     }
-    dc_offset_mode_auto = back->value;
-    agree = back->agree;
+    receivers.at(control.slot).dc_offset_mode_auto = sdr->get_dc_offset_mode(soapysdr_rx, channel_index);
   } else {
     char const *const text = wanted ? "true" : "false";
     auto const back = write_attribute("bb_dc_offset_tracking_en", text);
     if(!back.has_value()) {
-      return rejected(id, back.error().message);
+      return rejected(control.id, back.error().message);
     }
     // NOLINTNEXTLINE(bugprone-unused-return-value): the first attribute carries the read-back; the second follows it
     (void)sdr->iio_device_attr_write("ad9361-phy", "rf_dc_offset_tracking_en", text);
     bb_dc_offset_tracking = back->has_value() && attribute_on(**back);
   }
-  state.settings_moved = true; // the receive chain moved: the buffered samples are stale
-  bool const now = has_dc_offset_mode ? dc_offset_mode_auto : bb_dc_offset_tracking;
-  return read_back_result(id, agree && now == wanted, Value{now});
+  bool const now = has_dc_offset_mode ? receivers.at(control.slot).dc_offset_mode_auto : bb_dc_offset_tracking;
+  return read_back_result(control.id, now == wanted, Value{now});
 }
 
 // The write of one manual DC offset component (rf.dc_offset.re/.im): the complex value is set and read back.
-WriteResult SoapyDevice::write_dc_offset_component(Id const &id, Value const &value, WriteState &state) {
+WriteResult SoapyDevice::write_dc_offset_component(Control const &control, Value const &value) {
   double const number = as_number(value).value_or(0);
-  bool const real_part = id == "rf.dc_offset.re";
-  std::complex<double> wanted = dc_offset; // the held value moves only with the device's read-back
+  bool const real_part = control.base.ends_with("re");
+  std::size_t const channel_index = stream_channels()[control.slot];
+  std::complex<double> &held = receivers.at(control.slot).dc_offset;
+  std::complex<double> wanted = held; // the held value moves only with the device's read-back
   real_part ? wanted.real(number) : wanted.imag(number);
-  auto const back = set_on_channels(
-      stream_channels(), [&](std::size_t channel_index) { return sdr->set_dc_offset(soapysdr_rx, channel_index, wanted); },
-      [&](std::size_t channel_index) { return sdr->get_dc_offset(soapysdr_rx, channel_index); });
-  if(!back.has_value()) {
-    return rejected(id, back.error().message);
+  if(auto const set = sdr->set_dc_offset(soapysdr_rx, channel_index, wanted); !set.has_value()) {
+    return rejected(control.id, set.error().message);
   }
-  dc_offset = back->value;
-  double const component = real_part ? dc_offset.real() : dc_offset.imag();
-  state.settings_moved = true; // the receive chain moved: the buffered samples are stale
-  return read_back_result(id, back->agree && values_equal(component, number), Value{component});
+  held = sdr->get_dc_offset(soapysdr_rx, channel_index);
+  double const component = real_part ? held.real() : held.imag();
+  return read_back_result(control.id, values_equal(component, number), Value{component});
 }
 
 // The write of one IQ balance component (rf.iq_balance.re/.im): the complex value is set and read back.
-WriteResult SoapyDevice::write_iq_balance_component(Id const &id, Value const &value, WriteState &state) {
+WriteResult SoapyDevice::write_iq_balance_component(Control const &control, Value const &value) {
   double const number = as_number(value).value_or(0);
-  bool const real_part = id == "rf.iq_balance.re";
-  std::complex<double> wanted = iq_balance; // the held value moves only with the device's read-back
+  bool const real_part = control.base.ends_with("re");
+  std::size_t const channel_index = stream_channels()[control.slot];
+  std::complex<double> &held = receivers.at(control.slot).iq_balance;
+  std::complex<double> wanted = held; // the held value moves only with the device's read-back
   real_part ? wanted.real(number) : wanted.imag(number);
-  auto const back = set_on_channels(
-      stream_channels(), [&](std::size_t channel_index) { return sdr->set_iq_balance(soapysdr_rx, channel_index, wanted); },
-      [&](std::size_t channel_index) { return sdr->get_iq_balance(soapysdr_rx, channel_index); });
-  if(!back.has_value()) {
-    return rejected(id, back.error().message);
+  if(auto const set = sdr->set_iq_balance(soapysdr_rx, channel_index, wanted); !set.has_value()) {
+    return rejected(control.id, set.error().message);
   }
-  iq_balance = back->value;
-  double const component = real_part ? iq_balance.real() : iq_balance.imag();
-  state.settings_moved = true; // the receive chain moved: the buffered samples are stale
-  return read_back_result(id, back->agree && values_equal(component, number), Value{component});
+  held = sdr->get_iq_balance(soapysdr_rx, channel_index);
+  double const component = real_part ? held.real() : held.imag();
+  return read_back_result(control.id, values_equal(component, number), Value{component});
 }
 
 // The write of rf.iq_tracking: the libiio quadrature_tracking_en attribute.
@@ -292,28 +260,22 @@ WriteResult SoapyDevice::write_iq_tracking(Value const &value, WriteState &state
 
 // The write of agc.mode: over ip: the libiio gain_control_mode attribute carries all four choices, over usb the
 // module's gain mode its two.
-WriteResult SoapyDevice::write_agc_mode(Value const &value, WriteState &state) {
-  Id const id = "agc.mode";
+WriteResult SoapyDevice::write_agc_mode(Control const &control, Value const &value) {
   auto const &wanted = std::get<std::string>(value);
-  bool agree = true;
   if(agc_libiio) {
     if(auto const written = sdr->iio_channel_attr_write("ad9361-phy", "voltage0", "gain_control_mode", wanted); !written.has_value()) {
-      return rejected(id, written.error().message);
+      return rejected(control.id, written.error().message);
     }
     agc_mode = sdr->iio_channel_attr_read("ad9361-phy", "voltage0", "gain_control_mode").value_or(wanted);
   } else {
-    auto const back = set_on_channels(
-        stream_channels(), [&](std::size_t channel_index) { return sdr->set_gain_mode(soapysdr_rx, channel_index, wanted == "slow_attack"); },
-        [&](std::size_t channel_index) { return sdr->get_gain_mode(soapysdr_rx, channel_index); });
-    if(!back.has_value()) {
-      return rejected(id, back.error().message);
+    std::size_t const channel_index = stream_channels()[control.slot];
+    if(auto const set = sdr->set_gain_mode(soapysdr_rx, channel_index, wanted == "slow_attack"); !set.has_value()) {
+      return rejected(control.id, set.error().message);
     }
-    gain_mode_auto = back->value;
-    agree = back->agree;
+    receivers.at(control.slot).gain_mode_auto = sdr->get_gain_mode(soapysdr_rx, channel_index);
   }
-  state.settings_moved = true; // the receive chain moved: the buffered samples are stale
-  Value const now = value_of(id);
-  return read_back_result(id, agree && same_value(now, Value{wanted}), now);
+  Value const now = value_of(control.id);
+  return read_back_result(control.id, same_value(now, Value{wanted}), now);
 }
 
 // The write of rf.freq_correction: the libiio xo_correction attribute, written to the driver at run time only and read

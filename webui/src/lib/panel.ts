@@ -69,6 +69,7 @@ export interface SchemaStream {
   label?: string;
   kind?: string;
   channels?: string[];
+  channel_labels?: string[]; // what each channel is called, in channel order; unset: by its id
   group?: string;
   source?: string; // set on a stream the server computes from the `iq` stream of this id
   y_unit?: string; // two-dimensional frames: the unit of their y axis, "s" when the rows are time

@@ -18,7 +18,7 @@ using namespace rfbench::device;
 // ---- read ----
 
 Result<Values> SoapyDevice::read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) {
-  // Read from the device what it reports; fft_size, window and channel are plugin copies. The receive controls and the
+  // Read from the device what it reports; fft_size, window and receiver are plugin copies. The receive controls and the
   // sensors are refreshed with it.
   read_settings();
   refresh_sensors();
@@ -134,7 +134,7 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     mark_stale();
   }
 
-  report_changes(report, before, state.channel_changed || state.mimo_changed);
+  report_changes(report, before, state.receiver_changed);
   return report;
 }
 
@@ -149,6 +149,12 @@ Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, V
   }
   if(id.starts_with("generator.")) {
     return write_generator(index, id, value, state);
+  }
+  bool const second = id.starts_with(second_receiver_prefix);
+  Control const control{.id = id, .base = second ? id.substr(second_receiver_prefix.size()) : id, .slot = second ? std::size_t{1} : std::size_t{0}};
+  if(control.base == "gain" || control.base.starts_with("gain.") || control.base == "antenna" || control.base == "agc.mode" ||
+     control.base.starts_with("rf.dc_offset") || control.base.starts_with("rf.iq_balance.")) {
+    return write_receiver_control(control, value, state);
   }
   if(is_window_id(id)) {
     return write_window_entry(index, id, value, state);
@@ -168,20 +174,8 @@ Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, V
   if(id == "rf.gfir") {
     return write_gfir(index, value, state);
   }
-  if(id == "rf.dc_offset_mode") {
-    return write_dc_offset_mode(value, state);
-  }
-  if(id == "rf.dc_offset.re" || id == "rf.dc_offset.im") {
-    return write_dc_offset_component(id, value, state);
-  }
-  if(id == "rf.iq_balance.re" || id == "rf.iq_balance.im") {
-    return write_iq_balance_component(id, value, state);
-  }
   if(id == "rf.iq_tracking") {
     return write_iq_tracking(value, state);
-  }
-  if(id == "agc.mode") {
-    return write_agc_mode(value, state);
   }
   if(id == "rf.freq_correction") {
     return write_freq_correction(value, state);
@@ -198,20 +192,8 @@ Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, V
   if(id == "ref_level" || id == "display.range") {
     return write_display_value(id, value);
   }
-  if(id == "gain") {
-    return write_gain(value, state);
-  }
-  if(id.starts_with("gain.")) {
-    return write_element_gain(id, value, state);
-  }
-  if(id == "antenna") {
-    return write_antenna(value, state);
-  }
-  if(id == "rf.mimo") {
-    return write_mimo(value, state);
-  }
-  if(id == "channel") {
-    return write_channel(value, state);
+  if(id == "receiver") {
+    return write_receiver(value, state);
   }
   if(id == "trace.window") {
     return write_trace_window(value, state);
@@ -385,6 +367,14 @@ WriteResult SoapyDevice::write_sweep_time(Value const &value) {
 
 // Report what changed, by id: a stream rebuild changed the schema, so the old schema's order and size are not it.
 void SoapyDevice::report_changes(WriteReport &report, Values const &before, bool stream_changed) {
+  // The stream channels are named by their antennas: a new one is a new schema.
+  for(char const *const id : {"antenna", "rx[2].antenna"}) {
+    Value const *const was = find_value(before, id);
+    stream_changed = stream_changed || (was != nullptr && !same_value(value_of(id), *was));
+  }
+  if(stream_changed) {
+    build_schema();
+  }
   bool shapes_changed = false;
   for(Parameter const &param : built_schema.parameters) {
     Value const now = value_of(param.id);
@@ -394,7 +384,7 @@ void SoapyDevice::report_changes(WriteReport &report, Values const &before, bool
       shapes_changed = shapes_changed || param.shapes_data;
     }
   }
-  report.schema_changed = stream_changed; // the stream runs on another channel set: its rows and the new channels' ranges are in the schema
+  report.schema_changed = stream_changed; // the channel set or a channel's name, with their rows and ranges, is in the schema
   if(shapes_changed) {
     ++settings_sequence;
     provenance_valid = false; // the frames of the new run carry the new values
@@ -416,12 +406,12 @@ Result<Values> SoapyDevice::run(Id const &action, [[maybe_unused]] Values const 
     return std::unexpected{Error{.code = Code::unsupported, .message = "soapy: the calibrate_rx action is not offered on this device", .id = action}};
   }
   // The bandwidth is the current rf.bandwidth clamped into the CALIBRATE setting's range; the action returns no values.
-  // Every channel of the stream is calibrated: while rf.mimo is on, both of them.
+  // Every running receiver is calibrated.
   double const calibration_bandwidth_hz = std::clamp(bandwidth, calibrate_rx_min_hz, calibrate_rx_max_hz);
-  // The calibration replaces the manual corrections: rf.mimo does not write them back over it.
-  std::erase_if(receive_settings,
-                [](auto const &entry) { return entry.first.starts_with("rf.dc_offset.") || entry.first.starts_with("rf.iq_balance."); });
+  // The calibration replaces the manual corrections: they are not written back over it.
   for(std::size_t const channel_index : stream_channels()) {
+    std::erase_if(receive_settings[channel_index],
+                  [](auto const &entry) { return entry.first.starts_with("rf.dc_offset.") || entry.first.starts_with("rf.iq_balance."); });
     if(auto const written = sdr->write_setting(soapysdr_rx, channel_index, "CALIBRATE_RX", std::to_string(calibration_bandwidth_hz));
        !written.has_value()) {
       return std::unexpected(written.error());

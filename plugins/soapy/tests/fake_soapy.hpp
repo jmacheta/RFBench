@@ -176,6 +176,33 @@ struct Fake {
   std::map<std::size_t, std::string> antenna_answers;
   long long stream_time_ns = 1000000000; // the fake stream's clock, advanced by every read
 
+  // What RX channel 1 holds; the members above are channel 0's.
+  struct Receiver {
+    double gain = 20;
+    std::map<std::string, double> element_gains{{"LNA", 20}, {"TIA", 0}};
+    std::string antenna = "LNAP";
+    bool dc_offset_mode_auto = false;
+    std::complex<double> dc_offset{};
+    std::complex<double> iq_balance{};
+    bool gain_mode_auto = false;
+  } second;
+  struct Held {
+    double &gain;
+    std::map<std::string, double> &element_gains;
+    std::string &antenna;
+    bool &dc_offset_mode_auto;
+    std::complex<double> &dc_offset;
+    std::complex<double> &iq_balance;
+    bool &gain_mode_auto;
+  };
+  Held held(std::size_t channel) {
+    if(channel == 0) {
+      return {gain, element_gains, antenna, dc_offset_mode_auto, dc_offset, iq_balance, gain_mode_auto};
+    }
+    return {second.gain,      second.element_gains, second.antenna,       second.dc_offset_mode_auto,
+            second.dc_offset, second.iq_balance,    second.gain_mode_auto};
+  }
+
   void reset() {
     std::scoped_lock const lock{mutex};
     call_log.clear();
@@ -278,6 +305,7 @@ struct Fake {
     second_tone_bin = 8;
     second_tone_amplitude = 0.5;
     gain_answers.clear();
+    second = {};
     antenna_answers.clear();
     stream_time_ns = 1000000000;
   }
@@ -648,11 +676,11 @@ public:
   double get_gain(int direction, std::size_t channel) override {
     fake().log("get_gain", direction, channel);
     auto const answered = fake().gain_answers.find(channel);
-    return answered != fake().gain_answers.end() ? answered->second : fake().gain;
+    return answered != fake().gain_answers.end() ? answered->second : fake().held(channel).gain;
   }
   device::Result<void> set_gain(int direction, std::size_t channel, double gain_db) override {
     fake().log("set_gain", direction, channel);
-    fake().gain = gain_db;
+    (direction == s::soapysdr_tx ? fake().gain : fake().held(channel).gain) = gain_db;
     return {};
   }
   double get_gain(int direction, std::size_t channel, std::string const &element) override {
@@ -662,8 +690,9 @@ public:
       auto const floor = fake().tx_gain_floor.find(element);
       return floor != fake().tx_gain_floor.end() ? std::max(held, floor->second) : held;
     }
-    auto const found = fake().element_gains.find(element);
-    return found != fake().element_gains.end() ? found->second : 0;
+    auto &gains = fake().held(channel).element_gains;
+    auto const found = gains.find(element);
+    return found != gains.end() ? found->second : 0;
   }
   device::Result<void> set_gain(int direction, std::size_t channel, std::string const &element, double gain_db) override {
     if(direction == s::soapysdr_tx) {
@@ -674,7 +703,7 @@ public:
       return done;
     }
     fake().log("set_gain_element", direction, channel);
-    fake().element_gains[element] = gain_db;
+    fake().held(channel).element_gains[element] = gain_db;
     return {};
   }
   std::string get_antenna(int direction, std::size_t channel) override {
@@ -683,7 +712,7 @@ public:
       return fake().tx_antenna;
     }
     auto const answered = fake().antenna_answers.find(channel);
-    return answered != fake().antenna_answers.end() ? answered->second : fake().antenna;
+    return answered != fake().antenna_answers.end() ? answered->second : fake().held(channel).antenna;
   }
   device::Result<void> set_antenna(int direction, std::size_t channel, std::string const &name) override {
     if(direction == s::soapysdr_tx) {
@@ -694,7 +723,7 @@ public:
       return done;
     }
     fake().log("set_antenna", direction, channel);
-    fake().antenna = name;
+    fake().held(channel).antenna = name;
     return {};
   }
   device::Result<void *> setup_stream(int direction, std::string const &format, std::vector<std::size_t> const &channels,
@@ -772,11 +801,11 @@ public:
   }
   bool get_dc_offset_mode(int direction, std::size_t channel) override {
     fake().log("get_dc_offset_mode", direction, channel);
-    return fake().dc_offset_mode_auto;
+    return fake().held(channel).dc_offset_mode_auto;
   }
   device::Result<void> set_dc_offset_mode(int direction, std::size_t channel, bool automatic) override {
     fake().log("set_dc_offset_mode", direction, channel);
-    fake().dc_offset_mode_auto = automatic;
+    fake().held(channel).dc_offset_mode_auto = automatic;
     return {};
   }
   bool has_dc_offset(int direction, std::size_t channel) override {
@@ -785,14 +814,14 @@ public:
   }
   std::complex<double> get_dc_offset(int direction, std::size_t channel) override {
     fake().log("get_dc_offset", direction, channel);
-    return fake().dc_offset;
+    return fake().held(channel).dc_offset;
   }
   device::Result<void> set_dc_offset(int direction, std::size_t channel, std::complex<double> offset) override {
     fake().log("set_dc_offset", direction, channel);
     if(fake().refuse_corrections) {
       return std::unexpected{device::Error{.code = device::Code::device_error, .message = "correction refused", .id = ""}};
     }
-    fake().dc_offset = offset;
+    fake().held(channel).dc_offset = offset;
     return {};
   }
   bool has_iq_balance(int direction, std::size_t channel) override {
@@ -801,14 +830,14 @@ public:
   }
   std::complex<double> get_iq_balance(int direction, std::size_t channel) override {
     fake().log("get_iq_balance", direction, channel);
-    return fake().iq_balance;
+    return fake().held(channel).iq_balance;
   }
   device::Result<void> set_iq_balance(int direction, std::size_t channel, std::complex<double> balance) override {
     fake().log("set_iq_balance", direction, channel);
     if(fake().refuse_corrections) {
       return std::unexpected{device::Error{.code = device::Code::device_error, .message = "correction refused", .id = ""}};
     }
-    fake().iq_balance = balance;
+    fake().held(channel).iq_balance = balance;
     return {};
   }
   bool has_gain_mode(int direction, std::size_t channel) override {
@@ -817,11 +846,11 @@ public:
   }
   bool get_gain_mode(int direction, std::size_t channel) override {
     fake().log("get_gain_mode", direction, channel);
-    return fake().gain_mode_auto;
+    return fake().held(channel).gain_mode_auto;
   }
   device::Result<void> set_gain_mode(int direction, std::size_t channel, bool automatic) override {
     fake().log("set_gain_mode", direction, channel);
-    fake().gain_mode_auto = automatic;
+    fake().held(channel).gain_mode_auto = automatic;
     return {};
   }
   std::vector<std::string> list_clock_sources() override {
