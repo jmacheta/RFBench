@@ -204,7 +204,7 @@ void SoapyDevice::derive_fft_size(Derivation &derived, double enbw, double rbw) 
 }
 
 // Sets the receive filter; one the device cannot tune gets the next wider one. The LMS7002M fails now and then to lock the
-// clock it tunes the filter with between 30 and 34 MHz (doc/plugins/soapy.md, bench measurements).
+// clock it tunes the filter with between 30 and 34 MHz.
 Result<void> SoapyDevice::set_receive_bandwidth(std::size_t channel_index, double wanted) {
   constexpr double wider = 1.2; // from anywhere in that band to beyond it
   auto const set = sdr->set_bandwidth(soapysdr_rx, channel_index, wanted);

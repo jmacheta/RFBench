@@ -36,22 +36,21 @@ The files are untrusted input: the parser has a fuzz target (`sdk/device/fuzz/fu
 
 ## 4. Schema
 
-| Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Status |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `iq.center` | real, Hz | — | read | yes | `iq.center` | the current segment | implemented |
-| `iq.sample_rate` | real, Hz | — | read | yes | `iq.sample_rate` | the current segment | implemented |
-| `position` | real, s | 0 to the length | rw | no | | seeks; outside the range is `coerced`; reported every 250 ms | implemented |
-| `loop` | boolean | default true | rw | no | | at the end without it, `continuous` turns off | implemented |
-| `continuous` | boolean | default true | rw | no | `spectrum.continuous` | Run / Stop | implemented |
-| `recording.length` | real, s | — | read | no | | | implemented |
-| `recording.device`, `recording.date`, `recording.datatype` | text | — | read | no | | | implemented |
-| action `single_sweep` | | | | | `spectrum.single_sweep` | plays the next 0.1 s | implemented |
-| stream `rx` | iq, channel `rx[1]`, unit "" (full scale) | | | | | | implemented |
+| Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set |
+| --- | --- | --- | --- | --- | --- | --- |
+| `iq.center` | real, Hz | — | read | yes | `iq.center` | the current segment |
+| `iq.sample_rate` | real, Hz | — | read | yes | `iq.sample_rate` | the current segment |
+| `position` | real, s | 0 to the length | rw | no | | seeks; outside the range is `coerced`; reported every 250 ms |
+| `loop` | boolean | default true | rw | no | | at the end without it, `continuous` turns off |
+| `continuous` | boolean | default true | rw | no | `spectrum.continuous` | Run / Stop |
+| `recording.length` | real, s | — | read | no | | |
+| `recording.device`, `recording.date`, `recording.datatype` | text | — | read | no | | |
+| action `single_sweep` | | | | | `spectrum.single_sweep` | plays the next 0.1 s |
+| stream `rx` | iq, channel `rx[1]`, unit "" (full scale) | | | | | |
 
 Not offered: playback speed.
 
 ## 5. Tests
 
 `plugins/file/tests/`: `ut_file` on recordings the tests write, and the conformance suite (`rfbench_conformance_file`).
-Recording and playback through the server are in `server/tests/ut_record.cpp` and `webui/e2e/recording.spec.ts`. No
-bench hardware.
+Recording and playback through the server are in `server/tests/ut_record.cpp` and `webui/e2e/recording.spec.ts`.

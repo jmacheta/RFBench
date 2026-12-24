@@ -34,7 +34,6 @@
  "generator_level_dbm": -20,
  "device": "RSA507A",
  "api": "1.0.0014",
- "captured": "2026-12-15",
  "preamp": false,
  "reference_level_dbm": -30,
  "bitmap_file": "dpx_cw_span10M_rbw100k_w801.bitmap_c384.f32",

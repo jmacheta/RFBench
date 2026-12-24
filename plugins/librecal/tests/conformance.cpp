@@ -50,8 +50,8 @@ std::vector<Fixture> fixtures() {
                           .out_of_range = std::nullopt,
                           .doc = "switching a standard is the module's purpose and changes nothing stored"}};
   fixture.opt_outs = {
-      {Check::acquire, "", "librecal.md section 4: the module has no stream, so acquire delivers no frame"},
-      {Check::stop, "", "librecal.md section 4: the module has no stream, so there is no frame to stop after; ut_librecal.cpp covers the stops"},
+      {Check::acquire, "", "the module has no stream, so acquire delivers no frame"},
+      {Check::stop, "", "the module has no stream, so there is no frame to stop after; ut_librecal.cpp covers the stops"},
   };
   return {fixture};
 }

@@ -36,15 +36,22 @@
 
 - Describe the current state only. No history ("was", "no longer", "now"), no comparisons with earlier designs.
 - A comment is at most two sentences and says why, not what. It explains the code in place: it does not refer to a file
-  in doc/, to a plan step id or to a working convention (a document's section number, a measurement row id like M37).
-- A document describes the current state only: no plan step ids, no commit hashes, no decision dates or authors, no
-  history, no paths outside the repository. A decision is written as the rule it set, in the present tense.
-  Cross-references between documents (links and section anchors inside doc/) stay.
-- Documents state facts precisely: names, numbers with units, file paths. A missing fact is written as an open question.
+  in doc/, to a plan or task id or to a working convention.
+- A document holds what a reader needs to use, build, extend or debug the current program: no dates, plans, history,
+  commit hashes or paths outside the repository, and at most 1000 lines. A decision is written as the rule it set.
+- One place per fact; other documents link to it. Facts are precise (names, numbers with units, file paths); a missing
+  fact is written as an open question.
+
+## Changes
+
+- A change does what was asked and no more. A contradiction between documents and code is reported, not silently resolved.
+- Before it is finished a change passes the presets `native-linux`, `-asan` and `-tsan`, the formatters and clang-tidy.
 
 ## Tests
 
-- Every behavior a step adds has a unit test that fails without it. Plugins test against recorded sessions.
+- Every new behavior has a unit test that fails when it breaks: break it once, see the test fail, restore. Plugins test
+  against recorded sessions.
+- Tests use the device's own resources, terminated inputs or a named setup, never signals from the air.
 - Hardware tests follow [the bench rules](hardware_bench.md).
 - A test name says what is expected: `ATinySaScanOfTwoMinutesReportsBusyUntilItsEnd`.
 
@@ -77,6 +84,5 @@ Everything the core offers has a control in the web UI, and the UI offers nothin
 
 ## Commits
 
-- One commit per verified step, made by the reviewer: message `<area>: <what changes>` (`fsh`, `measure`, `webui`, `docs`,
-  `plan`, ...).
+- One commit per reviewed change, made by the reviewer: message `<area>: <what changes>` (`fsh`, `measure`, `webui`, `docs`, ...).
 - No co-author or tool attribution lines.

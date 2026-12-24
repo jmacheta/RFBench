@@ -1,7 +1,8 @@
 # Plugin `sim`: simulated devices
 
-The simulated devices stand in for hardware in unit tests of the server and the web UI, and in CI. They behave like real
-instruments in everything the server and the UI must handle: long sweeps, busy periods, mode changes, coerced values.
+Stand-ins for hardware in unit tests of the server and the web UI and in CI. They behave like instruments in what the server
+and the UI must handle: long sweeps, busy periods, mode changes, coerced values. Tests construct them with `make_sim_analyzer`
+and `make_sim_vna` (`rfbench/plugins/sim/sim_device.hpp`) on an injected clock.
 
 ## Discovery and address
 
@@ -25,12 +26,6 @@ the `ecal` option is listed with that VNA's serial. Address options:
 
 An option that is not in the table, a `speed` that is not above 0, a `seed` or `disconnect_after` that is not a whole number and a `fail_open` or
 `calibrated` other than 0 or 1 make `open` fail with `Error{Code::invalid_argument}`.
-
-Unit tests construct the device with `std::unique_ptr<device::Device> make_sim_analyzer(device::Clock const &clock,
-SimOptions const &options)` from `plugins/sim/src/include/rfbench/plugins/sim/sim_device.hpp`, where
-`struct SimOptions { std::uint64_t seed = 1; double speed = 1; std::uint64_t disconnect_after = 0; bool fail_open =
-false; bool calibrated = false; };` holds the options above; `make_sim_vna` with the same arguments creates `sim:vna`. `Driver::open` fills it from the address and calls it with the driver's member
-`device::SteadyClock clock` (the driver outlives its devices).
 
 ## Device `sim:analyzer`
 
@@ -69,74 +64,27 @@ false; bool calibrated = false; };` holds the options above; `make_sim_vna` with
 | `sweep.center`, `sweep.span` in dpx mode | real, Hz | the DPX window | rw | yes | `spectrum.center`, `.span` |
 | streams `spectrum`, `persistence`, `spectrogram` in dpx mode | trace; `trace[1]` in dBm; two-dimensional `persistence` (101 columns x 51 rows, 0 to -100 dBm) and `spectrogram` (101 columns, up to 20 lines, y in s) | dpx mode only | | | |
 
-Behavior:
+Behaviour (the general rules of [device model §4.2](../device_model.md#42-read-and-write) apply: out-of-range values are
+coerced, a negative span is rejected, a start above the stop moves the other edge onto the written one):
 
-- Defaults after open: analyzer mode, 88–108 MHz, 1001 points, RBW auto, detector `peak`, trace mode `clear_write`, sweep
-  time auto, tone 100 MHz at −40 dBm, generator 100 MHz at −30 dBm with output off, reference level −20 dBm, display range
-  100 dB. There is no device behind the simulation: open reads and sets nothing (device model §4 "open reads, close ends
-  the session" holds vacuously), the device is born in its defaults, and close leaves nothing behind. The two display
-  defaults are plugin-side values that put the default trace inside the axis −120…−20 dBm: the tone peaks at −40 dBm
-  and the noise floor sits at −119 dBm (RBW 30 kHz from span / 500, coerced to the ladder).
-  `display.range` outside 10–200 is `coerced` to the nearest limit (device model §4.2); `ref_level` takes any number.
-- Auto sweep time = 2 × span / RBW² (span and RBW in Hz, result in s), clamped to 0.01–600 s; 1 GHz span at RBW 1 kHz gives
-  600 s. `sweep_time` written by the user turns `sweep_time.auto` off.
-- Parameters per mode: analyzer: `sweep.*`, `rbw`, `rbw.auto`, `detector`, `trace[1].mode`, `sweep_time`, `sweep_time.auto`,
-  `unit.power`, `ref_level`, `display.range`, `max_input_level`, `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`, `tone.modulation` and its settings; dpx: `sweep.center`, `sweep.span`, `noise_floor`, `enbw_ratio`; generator: `generator.*`; every mode: `mode`, `tone.frequency`, `tone.level`,
-  `noise_floor`, `enbw_ratio`, `self_test`.
-- `unit.power` follows the Units rule of device model §5: the `unit` of `ref_level` is the selected symbol, frames carry the
-  selected unit (the trace is converted from the dBm it is generated in: 0 dBm is 223.6 mV at 50 Ω, so dBµV = dBm + 106.99,
-  dBmV = dBm + 46.99, V and W linear),
-  `provenance` carries it, the settings sequence rises, and a write of it sets `schema_changed`. As the FSH does (§3 of
-  plugins/fsh.md), the reference-level number converts with the unit, so the display axis stays on the trace. The sim
-  declares no range for `ref_level`, so only its value converts; the FSH converts its declared range with the same unit
-  conversion (§4 of plugins/fsh.md).
-- RBW requests are coerced to the nearest allowed value on a log scale (`coerced`); a written `rbw` turns `rbw.auto` off;
-  `rbw.auto` sets RBW = span / 500 coerced. A number outside a range is `coerced` to the nearest limit and the result
-  carries the value applied (device model §4.2). A write that would leave `sweep.start`
-  above `sweep.stop` is `coerced`, not rejected (device model §4.2): the written edge wins and the other edge moves to it
-  — the sim's smallest span is 0, so the window collapses onto the written edge; a window ending with start equal to stop
-  is a zero-span window and applies. The window entries of a coerced write are `coerced` with the window the device holds.
-  A negative `sweep.span` inverts the window without a written edge entry to keep: every window entry of the write is
-  `rejected` and the window stands (device model §4.2).
-- A sweep lasts `max(sweep_time / speed, 10 ms)` on the clock (timed waits, device model §8). `acquire` calls
-  `busy_until(start + that duration)` only when the duration exceeds 2 s, like the tinySA. IQ blocks are not scaled by
-  `speed`: they come at the real sample rate (4096 samples at 1 MS/s = 4.1 ms). On `pause` or
-  `idle` it returns at once and the sweep stays pending; the next `acquire` waits for its end and delivers it. On `close`
-  it returns at once. `read`, `run` and a write that changes no `shapes_data` value wait for the end of a pending sweep, like
-  a deaf device, and keep its frame for the next `acquire`. A write that changes a `shapes_data` value drops the pending sweep at once and calls `not_busy` (the
-  simulator can abort). It follows the busy rule of device model §4.5: `not_busy` when the output of a sweep that called `busy_until` is delivered,
-  unless the next sweep calls `busy_until` at once.
-- Trace value at frequency f, in dBm: noise floor + detector offset + Gaussian noise, power-summed with the tone.
-  - noise floor = −174 + 10·log10(RBW · 1.065) + 10 dB (noise figure), also reported as `noise_floor`;
-  - detector: `peak` +5 dB offset, σ 1 dB; `sample` −2.51 dB offset, σ 5.6 dB; `rms` 0 dB, σ 0.5 dB;
-  - tone: Gaussian filter shape, level `tone.level` − 3.01·((f − tone.frequency) / (RBW / 2))² dB.
-- Zero span (a window ending with start equal to stop, device model §6): the frame's `x` is `Grid{0, sweep_time, points}`
-  in `s` — the level at the center against time — and the tone carries a fixed AM envelope (depth 0.5 at 100 Hz) so the
-  envelope is visible in the frame; the spectrum view is unchanged (no sidebands are modelled). At span 0 the RBW auto
-  gives the smallest ladder value and the sweep time auto its minimum (0.01 s).
-- `trace[1].mode` `max_hold` and `average` (power, 10 sweeps) are done inside the simulator, so frames are already held.
-- `tone.*` are not `shapes_data`: they change the simulated signal, not the measurement settings, so they do not increment
-  the settings sequence. `generator.*` are the opposite: they carry the §5 tags, which fix the tagged generator parameters
-  as `shapes_data` on every plugin (the generated signal is part of the measurement path, as on the RSA's tracking
-  generator), so a write of one increments the settings sequence.
-- **Overload and the input warning.** `max_input_level` is +20 dBm, a plugin-side constant: the simulated device
-  has no data sheet, and the constant lets the server and e2e tests reach the input warning of
-  [measurement.md#input-warning](../measurement.md#input-warning). A frame carries `overload` when the tone's level
-  stands more than 10 dB above the reference level (converted to dBm in the selected unit) — the simulated ADC
-  overranges, and the web UI's OVLD badge (webui.md) has something to show; the flag follows each frame and is not
-  sticky.
-- `device_sweep_count` counts sweeps since open; `enbw_ratio` 1.065 is a read-only parameter tagged `spectrum.enbw_ratio`.
-- Changing `mode` or `trace[2].enabled` sets `schema_changed`. In generator mode `acquire` has no stream and returns at once.
-- In dpx mode `acquire` delivers a `spectrum`, a `persistence` and a `spectrogram` frame every 100 ms: the noise floor with
-  the tone, the bitmap's hits decaying by 0.9 a frame; a settings change clears both histories.
-- In iq mode `acquire` delivers blocks of 4096 samples at the sample rate: the tone at `tone.frequency − iq.center` (when
-  within ± rate / 2) plus noise at −60 dBFS; `x` continues across blocks (§6.3 of the device model). Every
-  `iq.overflow_every`-th block skips one block of time and sets `gap`.
-  `tone.modulation` modulates the tone: AM (scaled so that its peak stays at the tone's level), FM and PM by a sine, or
-  QPSK with a symbol sequence that is the same in every run.
-- `continuous` false: `acquire` delivers the armed sweep, otherwise returns at once.
-- `self_test` takes 5 s / `speed`, reports progress every tenth of that, and returns `result` (type `text`) `pass` (declared in `Action::results`);
-  `single_sweep` arms one sweep.
+- Defaults: analyzer mode, 88-108 MHz, 1001 points, RBW auto, `peak`, `clear_write`, sweep time auto, tone 100 MHz at -40 dBm,
+  generator 100 MHz at -30 dBm off, reference level -20 dBm, display range 100 dB.
+- RBW coerces to the nearest allowed value on a log scale; `rbw.auto` is span / 500 coerced. Auto sweep time is
+  2 x span / RBW^2, clamped to 0.01-600 s.
+- A sweep lasts `max(sweep_time / speed, 10 ms)` and calls `busy_until` when over 2 s. IQ blocks come at the real sample rate.
+  A write of a `shapes_data` value drops the pending sweep; other writes, `read` and `run` wait for it and keep its frame.
+- Trace value: noise floor (-174 + 10 log10(RBW x 1.065) + 10 dB, also `noise_floor`) plus detector offset and Gaussian noise
+  (`peak` +5 dB, sigma 1; `sample` -2.51 dB, sigma 5.6; `rms` 0, sigma 0.5), power-summed with a Gaussian-filtered tone.
+- Zero span: `x` is `0..sweep_time` in s, the tone carries an AM envelope (depth 0.5 at 100 Hz).
+- `max_hold` and `average` (power, 10 sweeps) are held inside the simulator.
+- `unit.power` converts frames and `ref_level` and changes the schema.
+- `tone.*` change the signal and are not `shapes_data`; `generator.*` are. `max_input_level` is +20 dBm; a frame carries
+  `overload` when the tone is more than 10 dB above the reference level
+  ([input warning](../measurement.md#input-warning)).
+- IQ mode: 4096-sample blocks, the tone at `tone.frequency - iq.center` plus -60 dBFS noise; `tone.modulation` adds AM, FM, PM
+  or QPSK; every `iq.overflow_every`-th block skips one and sets `gap`.
+- DPX mode: a `spectrum`, `persistence` and `spectrogram` frame every 100 ms.
+- `self_test` takes 5 s / `speed`, reports progress and returns `result` `pass`.
 
 ## Device `sim:vna`
 
@@ -154,22 +102,15 @@ below with the LibreVNA's tags, a subset of its parameters. Its device label is 
 | `continuous`; action `single_sweep` | boolean, default true | | rw | no | `spectrum.continuous`, `spectrum.single_sweep` |
 | stream `s_parameters` | trace, channels `s11`, `s21` (and `s12`, `s22` with `full`), complex linear, unit `""`, vs Hz | | | | |
 
-Behavior:
+Behaviour (coercion as above):
 
-- Defaults after open: 1.5–3.5 GHz, 501 points, IF bandwidth 1 kHz, stimulus −40 dBm, `forward`, continuous.
-- A number outside its range is `coerced` to the nearest limit; a window edge written past the other edge moves that
-  edge onto it; a negative span is `rejected`; `calibration.active` and unknown ids are `rejected`. A write that changes
-  a `shapes_data` value raises the settings sequence and drops the running sweep; a change of `s_parameters.select` sets
-  `schema_changed` (the stream's channels follow it).
-- A sweep lasts `max(points / if_bandwidth / speed, 10 ms)` on the clock. The device answers reads and writes during a
-  sweep, as the LibreVNA-GUI does, so it never reports busy. `continuous` false: only an armed sweep runs.
-- The frame carries every `shapes_data` value as provenance and `uncalibrated` true while `calibration.active` is `None`.
-- The device under test (`vna_model.cpp`) is a 5-pole Chebyshev band-pass filter, 0.1 dB ripple, centre 2.45 GHz,
-  fractional bandwidth 12 %, resonator Q 300, between two 60 ps lines of 50 Ω. Its S-parameters come from one ABCD
-  matrix, so it is passive and reciprocal (S12 = S21) and magnitude, phase, Smith chart, VSWR and group delay agree:
-  in band S21 > −1.5 dB and S11 < −12 dB, at 1.5 and 3.5 GHz S21 < −60 dB and S11 > −0.5 dB.
-- Noise: complex Gaussian, its level 110 dB below full reflection at −40 dBm and 1 kHz, falling 1 dB per dB of stimulus
-  and rising with √(IF bandwidth / 1 kHz).
+- Defaults: 1.5-3.5 GHz, 501 points, IF bandwidth 1 kHz, -40 dBm, `forward`, continuous.
+- A sweep lasts `max(points / if_bandwidth / speed, 10 ms)`; the device answers reads and writes meanwhile and never reports
+  busy. A change of `s_parameters.select` changes the stream's channels.
+- Frames carry every `shapes_data` value and `uncalibrated` while `calibration.active` is `None`.
+- The device under test (`vna_model.cpp`) is a passive, reciprocal 5-pole Chebyshev band-pass at 2.45 GHz (fractional bandwidth
+  12 %) between two 60 ps lines, so magnitude, phase, Smith chart, VSWR and group delay agree.
+- Noise: complex Gaussian 110 dB below full reflection at -40 dBm and 1 kHz, following stimulus and IF bandwidth.
 
 ## Device `sim:ecal`
 
@@ -179,47 +120,3 @@ A four-port electronic calibration module for the server's calibration tests: `p
 tags of the LibreCAL. The standards are lossy delays, far from ideal. Its switches are one state per process, which a
 `sim:vna` with the `ecal` option measures through a two-port error box: with every cabled port `none` that VNA sees its
 filter, otherwise the standards. A sweep sees the switches as they were when it started.
-
-## Commands per frame and per write
-
-The simulated devices have no device stream to talk to: there are no commands to audit. A frame is a timed wait on the
-clock (`busy_until` only past 2 s, see the behavior list above), a write is a copy plus the coercion rules, a read answers
-from the device's state.
-
-| | Per frame (`acquire`) | Per write |
-| --- | --- | --- |
-| Commands | none — a timed wait on the clock | none — a copy plus the coercion rules |
-
-Test names: `ASimAnalyzerCoercesRbwToTheNearestAllowedValue`, `ASimSweepOfTenMinutesIsBusyUntilItsEnd`,
-`ASimBusyEndsWhenTheSweepEnds`, `ASimModeChangeChangesTheSchema`, `ASimFrameCarriesProvenanceAndSequence`,
-`ASimWriteAbortsAPendingSweep`, `ASimWriteRejectsNonFiniteValues`, `ASimArmedSweepDoesNotSurviveAModeChange`,
-`ADriverDiscoversTheAnalyzerWithItsIdentityAndInUseFlag`, `ADriverOpenReadsTheAddressOptionsAndRejectsBadOnes`,
-`ADriverFailOpenMakesOnlyTheFirstReadFail`, `ASimAcquireEndsItsBusyStateWhenAStopArrivesWithNoSweepPending`,
-`ASimAutoSweepTimeFollowsSpanAndRbw`, `ASimWriteThatClampsTheWindowReportsTheReadBackValue`,
-`ASimWriteOfAnUnchangedShapingValueWaitsOutOfTheSweep`, `ASimTraceHoldsTheToneAboveTheNoiseFloor`,
-`ASimSelfTestCanBeCancelled`, `ASimSelfTestRunsToItsEndAndReportsPass`,
-`ASimSecondTraceIsASecondChannelOfTheSameFrame`, `ASimIqBlocksAreContiguousInTime`, `ASimIqOverflowSetsGap`,
-`ASimStoppedAnalyzerSweepsOnlyWhenArmed`, `ASimReadDuringASweepWaitsForItsEnd`,
-`ASimSweepPendingAfterPauseIsDeliveredByTheNextAcquire`, `ASimDisconnectAfterEndsAcquireWithDisconnected`,
-`TheSimModuleLoads`, `ASimCloseDuringASweepReturnsWithin200Ms`;
-`ASimWindowWithStartAboveStopIsCoerced` (a `sweep.start` above `sweep.stop` and a `sweep.stop` below `sweep.start` are
-`coerced` onto the written edge with span 0; a zero-span window applies),
-`ASimRefLevelAndDisplayRangeArePluginSideValues` (defaults −20 dBm and 100 dB; writes apply and read back; a
-`display.range` outside 10–200 is coerced to the limit); `ASimCoercesNumbersOutsideTheirRanges` (a `sweep_time`,
-`sweep.points`, `sweep.start` and frequency outside the range is coerced to the nearest limit and carries the value
-applied); `ASimUnitWriteChangesTheSchemaAndTheFrameUnit` (a write of `unit.power`
-`dBµV` sets `schema_changed`, the schema's `ref_level` unit is `dBµV` and its value converts by +106.99, the frame's
-channel unit is `dBµV` and `provenance` carries `unit.power`; `DBM` converts back);
-`AWriteOfSweepTimeTurnsItsAutoSwitchOff` (a written `sweep_time` turns `sweep_time.auto` off);
-`ASimNegativeSpanRejectsEveryWindowEntry` (a negative `sweep.span` rejects every window entry of the write, the window
-stands); `ASimWriteOfRbwReportsTheNoiseFloorItMoves` (an `rbw` write reports the noise floor it moves in `changed`,
-device model §4.2); `ASimZeroSpanFrameCarriesATimeAxis` (the zero-span frame's `x` is `Grid{0, sweep_time, points}` in
-`s` and the provenance carries the sweep's settings), `ASimZeroSpanFrameShowsTheToneEnvelope` (the fixed AM envelope gives
-the tone's level an 8–12 dB spread over the sweep); `SimVna.ASimVnaHasTheLibreVnaSchemaAndTags`,
-`SimVna.ASimVnaFrameIsComplexLinearVsHzAndUncalibrated`, `SimVnaCalibrated.ASimVnaWithCalibrationDeliversCalibratedFrames`,
-`SimVna.ASimVnaMeasuresABandPassFilterThatIsPassive` (the band limits above and |S11|² + |S21|² ≤ 1 at every point),
-`SimVna.ASimVnaWindowWriteChangesTheNextFrame`, `SimVna.ASimVnaCoercesNumbersOutsideTheirRanges`,
-`SimVna.ASimVnaFullSelectionAddsS12AndS22AndChangesTheSchema`, `SimVna.ASimVnaStoppedSweepsOnlyWhenArmed`;
-`ASimToneMoreThanTenDbAboveTheReferenceLevelOverloadsTheFrame` (the tone at 0 dBm with the −20 dBm reference level puts
-`overload` on the frames, the tone back at −40 dBm takes it off, and a reference level written up takes it off too),
-`ASimMaxInputLevelIsAReadOnlyConstant` (it reads back +20 dBm and a write to it is `rejected`).

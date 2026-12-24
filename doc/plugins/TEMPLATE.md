@@ -2,7 +2,7 @@
 
 ## 1. Identity and connection
 
-USB IDs and product strings, network ports, address format `<name>:<locator>`, the bench unit's model and firmware.
+USB IDs and product strings, network ports, address format `<name>:<locator>`, the models and firmware supported.
 
 ## 2. Command protocol
 
@@ -16,11 +16,11 @@ device does not report, firmware bugs and their workarounds.
 
 ## 4. Schema
 
-| Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Status |
-| --- | --- | --- | --- | --- | --- | --- | --- |
+| Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set |
+| --- | --- | --- | --- | --- | --- | --- |
 
-Every function of the device has a row; the Status column says whether it is implemented and, where it is not, why.
+One row per parameter, action and stream. A device function deliberately not offered is named below the table with its reason.
 
 ## 5. Tests
 
-Recordings, hardware tests, what the bench provides for this device.
+Recordings, hardware tests and the setups they need.

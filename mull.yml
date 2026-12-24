@@ -1,4 +1,4 @@
-# Mutation testing (doc/development/building_and_testing.md). Read by the Mull compiler plugin and by mull-runner.
+# Mutation testing. Read by the Mull compiler plugin and by mull-runner.
 mutators:
   - cxx_comparison
   - cxx_boundary

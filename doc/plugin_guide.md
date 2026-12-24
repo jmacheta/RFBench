@@ -39,7 +39,7 @@ pass `transport::replay(file)`.
    connection, the command set, and the quirks known so far. Ask the device itself where it can tell (`help`, `*IDN?`,
    `SYST:HELP:HEAD?`); never send commands from the document's "never send" list.
 2. **Schema.** List every function of the device in the schema table of the document: id, type, unit, range, access,
-   `shapes_data`, tag, the command that reads it and the one that sets it. The Status column marks what is not implemented yet.
+   `shapes_data`, tag, the command that reads it and the one that sets it.
    A parameter without a tag that should sit in one of the web UI's chips (doc/webui.md#screens) names that chip's id
    — `frequency`, `bandwidth`, `amplitude`, `sweep`, `trigger`, `position`, `setup`, `traces`, `markers`, `measure`,
    `generator` — as its group, and the group must be declared in `schema.groups`; everything else lands in Setup.
@@ -53,7 +53,7 @@ pass `transport::replay(file)`.
 5. **Tests.** Record sessions on the device (`?record=<file>` in the address) and replay them in unit tests; write hardware
    tests for what replay cannot show (timing, real levels). Follow [the hardware bench rules](development/hardware_bench.md).
    A plugin on a vendor library has no byte stream to record: it calls the library through a struct of function pointers,
-   and its unit tests run on a scripted fake of that struct (until device model §12's recording of any device exists).
+   and its unit tests run on a scripted fake of that struct.
 6. **Coverage.** Keep the schema table of the document in step with the code.
 
 ## Transport
@@ -100,8 +100,7 @@ server for a debugger.
 
 ## Rules
 
-- Everything the device can do goes into the schema eventually; the document's schema table shows the rest as not
-  implemented.
+- Everything the device can do belongs in the schema; the plugin document names what is left out and why.
 - No limits beyond the device's own: a value the device accepts is sent. Reject only what the device would silently
   misinterpret.
 - Never block longer than the plugin's I/O timeout without calling `busy_until` first.

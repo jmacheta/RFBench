@@ -1069,7 +1069,7 @@ struct Calls {
       return s;
     }
     if(!fake().generator_on) {
-      return v::errorFailed; // 3004 while the generator is off (SoapyRSA rsa507a.md)
+      return v::errorFailed; // 3004 while the generator is off
     }
     fake().generator_level = std::max(x, -43.0); // the library clamps below -43 dBm
     return v::noError;
