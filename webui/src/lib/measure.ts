@@ -900,12 +900,8 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
       if (readout.fundamental_x !== undefined && readout.carrier !== undefined) {
         rows.push({ label: "Carrier", value: siText(readout.fundamental_x, xUnit) }, { label: "Carrier level", value: quantity(readout.carrier, levelUnit) });
       }
-      for (const point of readout.noise_points ?? []) {
-        const value = point.level === undefined ? point.reason : `${point.at_most ? "at most " : ""}${quantity(point.level, "dBc/Hz")}`;
-        rows.push({ label: `L ${siText(point.offset, "Hz")}`, value });
-      }
       if (readout.jitter_deg !== undefined && readout.int_start !== undefined && readout.int_stop !== undefined) {
-        const most = readout.jitter_at_most === true ? "at most " : "";
+        const most = readout.jitter_at_most === true ? "≤ " : "";
         const time = readout.jitter_s === undefined ? "" : `, ${siText(Number(readout.jitter_s.toPrecision(3)), "s")}`;
         rows.push(
           { label: "RMS jitter", value: `${most}${commaNumber(Number(readout.jitter_deg.toPrecision(3)))}°${time}` },
@@ -919,13 +915,6 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
       if (readout.carrier !== undefined) {
         rows.push({ label: "Reference", value: quantity(readout.carrier, levelUnit) });
       }
-      (readout.segments ?? []).forEach((segment, index) => {
-        const value =
-          segment.margin === undefined || segment.x === undefined
-            ? segment.reason
-            : `${quantity(segment.margin, "dB")} at ${siText(segment.x, xUnit)}${segment.reason === "" ? "" : `, ${segment.reason}`}`;
-        rows.push({ label: `S${index + 1} margin`, value });
-      });
       break;
     }
     case "spurious": {
@@ -953,6 +942,96 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
     }
   }
   return rows;
+}
+
+/** One line of the panel's limits: a mask segment, a spurious range or a phase noise offset. */
+export interface LimitLineRow {
+  name: string; // the segment's or range's place, or the offset
+  value: string; // the limit, or L at the offset
+  margin: string; // the worst margin, or why there is none
+  verdict: "PASS" | "FAIL" | "";
+  worst: number; // the margin in dB the lines are ordered by; Infinity without one
+}
+
+/** Two x values as one range, the unit said once where both share it. */
+function rangeText(from: number, to: number, unit: string): string {
+  const [low, high] = [siText(from, unit), siText(to, unit)];
+  const [number, prefix] = low.split(" ");
+  return `${prefix === high.split(" ")[1] || from === 0 ? number : low}–${high}`;
+}
+
+/** A level limit in the panel's short form: no decimals it does not have. */
+function limitText(value: number, unit: string): string {
+  return `${commaNumber(value)} ${unit}`;
+}
+
+/**
+ * The lines under a mask, a spurious search or phase noise: the mask's segments and the ranges worst first, the offsets
+ * in their order.
+ *
+ * @param readout the frame's measurement result, or null when the frame carries none
+ * @param setting the measurement's settings
+ * @param xUnit the frame's x unit
+ * @param levelUnit the frame's channel unit
+ *
+ * @return the lines
+ */
+export function limitLines(readout: MeasurementReadout | null, setting: MeasurementSetting, xUnit: string, levelUnit: string): LimitLineRow[] {
+  const result = readout?.id === setting.id ? readout : null;
+  if (setting.id === "phase_noise") {
+    return (result?.noise_points ?? []).map((point) => ({
+      name: siText(point.offset, "Hz"),
+      value: point.level === undefined ? point.reason : `${point.at_most ? "≤ " : ""}${quantity(point.level, "dBc/Hz")}`,
+      margin: "",
+      verdict: "",
+      worst: Infinity,
+    }));
+  }
+  const margined = (margin: number): { margin: string; verdict: "PASS" | "FAIL"; worst: number } => ({
+    margin: `margin ${quantity(margin, "dB")}`,
+    verdict: margin < 0 ? "FAIL" : "PASS",
+    worst: margin,
+  });
+  const none = (margin: string): { margin: string; verdict: ""; worst: number } => ({ margin, verdict: "", worst: Infinity });
+  let lines: LimitLineRow[] = [];
+  if (setting.id === "sem") {
+    lines = (setting.segments ?? []).map((segment, index) => {
+      const read = result?.segments?.[index];
+      const limits = [
+        segment.dbc === undefined ? "" : limitText(segment.dbc, "dBc"),
+        segment.dbm === undefined ? "" : limitText(segment.dbm, levelUnit),
+      ].filter((text) => text !== "");
+      return {
+        name: `${segment.side === "lower" ? "−" : segment.side === "upper" ? "+" : "±"}${rangeText(segment.start, segment.stop, xUnit)}`,
+        value: limits.join(", "),
+        ...(read?.margin === undefined ? none(read?.reason ?? "") : margined(read.margin)),
+      };
+    });
+  } else if (setting.id === "spurious") {
+    // the spurs come worst first and only so many of them: a range without one says so only when all are listed
+    const listed = result?.spurs ?? [];
+    const all = listed.length === (result?.found ?? 0);
+    lines = (setting.ranges ?? []).map((range, index) => {
+      const margins = listed.filter((spur) => spur.range === index + 1).map((spur) => spur.margin);
+      const outside = result?.warnings.find((warning) => warning.startsWith(`range ${index + 1} is `));
+      // where ranges overlap a spur counts for the first of them alone, so the others cannot claim a pass
+      const elsewhere = listed.find((spur) => spur.range !== index + 1 && spur.x >= range.start && spur.x <= range.stop);
+      let verdict;
+      if (margins.length > 0) {
+        verdict = margined(Math.min(...margins));
+      } else if (elsewhere !== undefined) {
+        verdict = none(`see range ${elsewhere.range}`);
+      } else if (result === null) {
+        verdict = none("");
+      } else if (outside !== undefined || !all) {
+        verdict = none(outside?.replace(/^range \d+ is /, "") ?? "not listed");
+      } else {
+        verdict = { margin: `margin > ${quantity(setting.margin ?? 6, "dB")}`, verdict: "PASS" as const, worst: Number.MAX_VALUE };
+      }
+      return { name: rangeText(range.start, range.stop, xUnit), value: limitText(range.limit, levelUnit), ...verdict };
+    });
+  }
+  return lines.sort((a, b) => (a.worst === b.worst ? 0 : a.worst - b.worst));
 }
 
 /** The words of a verdict. */

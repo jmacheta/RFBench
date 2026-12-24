@@ -59,6 +59,14 @@ async function offset(page: Page, text: string): Promise<void> {
   await box.press("Enter");
 }
 
+test("the Traces header names what the spectrum draws, both receivers", async ({ page }) => {
+  const [device] = await server.open(`${address}?rx_channels=2`);
+  await writeSettings(server, device, [["mode", "iq"]]);
+  await page.goto(`/#/device/${device}`);
+  await expect(plot(page)).toHaveAttribute("data-series", "2");
+  await expect(page.getByRole("button", { name: "Traces", exact: true })).toHaveAccessibleDescription(/^RX1 ?, RX2$/);
+});
+
 test("an AM tone has I and Q, its envelope against time and a still axis; the chip sets the span", async ({ page }) => {
   await open(page, "am");
   await show(page, "rx.time|iq_iq");

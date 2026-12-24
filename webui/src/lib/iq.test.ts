@@ -20,7 +20,7 @@ const offered = (index: number): string[] => viewsFor(schema, schema.streams![in
 describe("the views of IQ", () => {
   it("are offered for their streams and for no other", () => {
     expect(offered(0)).toEqual([]);
-    expect(offered(1)).toEqual(["trace", "waterfall"]);
+    expect(offered(1)).toEqual(["trace", "waterfall", "phase_noise"]);
     expect(offered(2)).toEqual(["iq_iq", "iq_amplitude", "iq_frequency", "iq_phase"]);
     expect(offered(3)).toEqual(["iq_constellation"]);
     expect(offered(4)).toEqual(["iq_demod"]);

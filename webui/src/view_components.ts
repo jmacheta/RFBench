@@ -7,6 +7,7 @@ import PersistenceView from "./PersistenceView.svelte";
 import SpectrogramView from "./SpectrogramView.svelte";
 import IqTimeView from "./IqTimeView.svelte";
 import ConstellationView from "./ConstellationView.svelte";
+import PhaseNoiseView from "./PhaseNoiseView.svelte";
 
 /**
  * The Svelte component of each view id of `lib/views.ts`; every view takes `session`, `stream`, `settings`,
@@ -33,4 +34,5 @@ export const viewComponents: Record<string, Component<any>> = {
   vna_time: VnaPlot,
   vna_smith: VnaChart,
   vna_polar: VnaChart,
+  phase_noise: PhaseNoiseView,
 };

@@ -491,7 +491,9 @@ export const presets: Preset[] = [
  *
  * @return the tree; the single tile for an unknown id
  */
-export function applyPreset(id: string, device: string, offers: Offer[]): LayoutNode {
+export function applyPreset(id: string, device: string, offered: Offer[]): LayoutNode {
+  // L(f) shows nothing until its measurement is chosen: no preset puts it in a tile on its own.
+  const offers = offered.filter((offer) => offer.view !== "phase_noise");
   const pick = (index: number): Tile => {
     const offer = offers.length === 0 ? { stream: "", view: "" } : offers[index % offers.length];
     return makeTile(device, offer.stream, offer.view);

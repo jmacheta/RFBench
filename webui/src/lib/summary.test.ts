@@ -38,6 +38,15 @@ describe("section summaries", () => {
     expect(measureSummary({ ...settings, measurement: { id: "channel_power" }, limits: [{} as never] })).toEqual(["channel power", "1 limit line"]);
   });
 
+  it("counts every channel the plot draws, the ones no trace takes by name", () => {
+    const stream = { id: "rx.spectrum", channels: ["rx[1]", "rx[2]"], channel_labels: ["RX1", "RX2"] };
+    const none = { traces: [], excursion: 6, markers: [] };
+    expect(traceSummary(none, [], stream)).toEqual(["RX1", "RX2"]);
+    // a trace takes its source away from the raw channels, one without a source the first
+    expect(traceSummary({ ...none, traces: [{ id: 1, mode: "max_hold" as const }] }, [], stream)).toEqual(["T1 max hold", "RX2"]);
+    expect(traceSummary({ ...none, traces: [{ id: 1, mode: "clear_write" as const, source: "rx[2]" }] }, [1], stream)).toEqual(["RX1"]);
+  });
+
   it("leaves out what the name of the section says, the expert settings and repeats", () => {
     const input: SchemaJson = {
       parameters: [

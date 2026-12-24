@@ -6,7 +6,8 @@
 import { commaQuantity, display_digits, formatValue } from "./format";
 import { chip_order, type Chip } from "./groups";
 import { shownTraces, type StreamSettings } from "./measure";
-import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
+import { channelLabel } from "./views";
+import type { JsonValue, SchemaJson, SchemaParameter, SchemaStream } from "./panel";
 import { isFault } from "./rail";
 import { inForce } from "./rendered";
 
@@ -114,13 +115,20 @@ export function chipSummary(schema: SchemaJson, values: Record<string, JsonValue
   return typeof value === "boolean" ? [value ? "continuous" : "single sweeps"] : [];
 }
 
-/** The traces a header names: each drawn one with its mode, the plain clear-write left unsaid. */
-export function traceSummary(settings: StreamSettings, hidden: number[]): string[] {
+/**
+ * The traces a header names, as the plot draws them: each shown trace with its mode, the plain clear-write left unsaid,
+ * then by name every channel of the stream no trace takes — a computed spectrum's receivers, an S-parameter.
+ */
+export function traceSummary(settings: StreamSettings, hidden: number[], stream?: SchemaStream): string[] {
   const shown = shownTraces(settings.traces, hidden).map((id) => {
     const mode = settings.traces.find((trace) => trace.id === id)?.mode ?? "clear_write";
     return mode === "clear_write" ? `T${id}` : `T${id} ${mode.replace("_", " ")}`;
   });
-  return shown.length > 0 ? shown : ["none"];
+  const channels = stream?.channels ?? [];
+  // A trace without a source takes the stream's first channel.
+  const taken = new Set(settings.traces.filter((trace) => trace.mode !== "blank").map((trace) => trace.source || channels[0]));
+  const drawn = [...shown, ...channels.filter((channel) => !taken.has(channel)).map((channel) => channelLabel(stream, channel))];
+  return drawn.length > 0 ? drawn : ["none"];
 }
 
 /** The markers that are on, or "none". */

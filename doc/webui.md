@@ -69,6 +69,7 @@ that the controls are in the panel.
 - A header says the values alone, the most important first ("88 – 108 MHz", "RX1, LNAP", "ref −20 dBm, att 10 dB");
   a value that does not fit is left out whole (`lib/summary.ts`). Read-only values do not fill a header, except the IQ
   centre and rate of a playback.
+- The Traces header counts what the plot draws: the traces with their modes, then the channels no trace takes, by name.
 - A group of read-only values with a `device.fault` flag among them is one line, "Status ok" or the faults, that opens.
   An active fault is also a red chip at the top of the card.
 - A sub-heading (a schema group, Transducers for `correction.transducer`) shows only where a section has at least two.
@@ -135,7 +136,7 @@ of silence the page asks `devices.list`; 15 s later the connection counts as los
 
 | Kind | Measurements | Markers | Traces | Other |
 | --- | --- | --- | --- | --- |
-| spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table, phase noise (with L(f) on a log axis), emission mask (editable, JSON/CSV files), spurious | every kind, the schema's marker actions | every mode and math | transducers, limit lines, ripple |
+| spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table, phase noise, emission mask, spurious | every kind, the schema's marker actions | every mode and math | transducers, limit lines, ripple |
 | zero span (power against s) | burst, gate, AM depth | every kind | every mode and math | transducers, limit lines, ripple |
 | S-parameters (complex) | cable loss (against Hz) | every kind but noise | Clear/write and View | data math, smoothing, delay, time domain, limit format, ripple, de-embedding |
 | demodulated IQ | none | every kind but noise | Clear/write and View | |
@@ -147,6 +148,12 @@ capture: I/Q, amplitude (linear or dB), frequency and phase against time (`src/I
 and the demodulated signal and its spectrum. The **IQ views** part of the Traces section sets capture span, filter offset
 and bandwidth, demodulation (AM, FM, PM) with post filters and de-emphasis, and the input channel
 ([measurement](measurement.md#demodulation-of-iq)); an empty box shows what is in force.
+
+### Phase noise view
+
+A spectrum stream offers **Phase noise** (`src/PhaseNoiseView.svelte`): L(f) of the measurement in dBc/Hz against the
+offset from the carrier on a log axis in whole decades, the offsets marked. Its level axis is held like any value axis.
+Layout presets do not put it in a tile.
 
 ## Layer 2
 
@@ -163,9 +170,12 @@ its results. Settings are held per session and stream (`lib/measure.svelte.ts`) 
 - **Markers**: **+ Add marker** (the server places it on the next free peak), Clear all, peak excursion, → Center and →
   Ref level. One row per marker with kind, frequency and level; it opens to kind, trace or memory, position, channel,
   search base, delta reference, tracking and the peak functions. The schema's marker actions run at the marker.
-- **Measure**: the measurement of the data's kind with its settings and result rows; **Limit lines** (add, import,
-  export, points, format, stop on fail), **Ripple**, **Transducers** and, for a VNA, **De-embedding** with port
-  extension. A measurement or noise marker the data no longer answers is dropped.
+- **Measure**: the measurement of the data's kind with its settings and result rows. The emission mask's segments, the
+  spurious ranges and the phase noise offsets are tables in a dialog (`src/MeasureTableDialog.svelte`; add, duplicate,
+  delete; the mask also imports and exports JSON and CSV). The section shows one line each: a segment or range with
+  its limit, margin and PASS/FAIL, worst first, and an offset with its L(f), `≤` where the noise floor is near;
+  **Limit lines** (add, import, export, points, format, stop on fail), **Ripple**, **Transducers** and, for a VNA,
+  **De-embedding** with port extension. A measurement or noise marker the data no longer answers is dropped.
 
 Keys on a focused plot: arrows move the active marker (Shift: a tenth of the window), up and down to the next peak, `p`
 peak, `n` next peak, `c` to centre, Delete removes it. A context menu holds the same actions and the exports.

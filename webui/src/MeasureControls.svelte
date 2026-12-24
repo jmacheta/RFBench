@@ -569,8 +569,10 @@
       id={`${session.deviceId}-measure`}
       setting={settings.measurement}
       {result}
+      xUnit={pointUnit}
       {edgeUnit}
       {levelUnit}
+      serverError={measure.error}
       onchange={(next) => void measure.update(stream, { measurement: next })}
       {results}
     />
@@ -1220,6 +1222,8 @@
   /* A result-table row has no unit column of its own: its value spans the box and unit columns. */
   .rowval {
     grid-column: 2 / 4;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
   .bar.two {
     display: grid;

@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { card, openGroup, openSim, OwnServer, writeSettings } from "./helpers";
 
 // Phase noise, the emission mask and the spurious search on the sim analyzer (a tone at 100 MHz, −40 dBm, over a noise
-// floor): their tables, the L(f) plot, and the mask's export and import. The spec runs its own server.
+// floor): their table dialogs, their lines in the panel, the L(f) view, and the mask's export and import. The spec
+// runs its own server.
 
 const server = new OwnServer(19260);
 const address = "sim:analyzer";
@@ -35,33 +36,78 @@ test("phase noise, the emission mask and the spurious search show their results"
   const rows = page.locator('[data-testid="measurement-row"]');
   const value = page.getByTestId("measurement-value");
 
+  const lines = page.getByTestId("measurement-line");
+  const dialog = page.getByRole("dialog");
+  const plot = page.locator('section[aria-label="Tile 1"] .plot-canvas');
+
+  // The view says what to do before the measurement is chosen.
+  await page.getByLabel("View of tile 1").selectOption("spectrum|phase_noise");
+  await expect(page.getByText("Choose Phase noise in the Measure section")).toBeVisible();
+
   await select.selectOption("phase_noise");
-  await setField(page, "Offsets of the measurement", "10k; 1M; 5M");
+  await page.getByRole("button", { name: "Edit offsets…" }).click();
+  await expect(dialog.locator("tbody tr")).toHaveCount(4);
+  await dialog.getByRole("button", { name: "Remove offset 4" }).click();
+  await expect(dialog.locator("tbody tr")).toHaveCount(3);
+  await setField(page, "Offset 1", "10k");
+  await setField(page, "Offset 2", "1M");
+  await setField(page, "Offset 3", "5M");
+  await dialog.getByRole("button", { name: "Close" }).click();
   // RBW = span / 500 = 30 kHz on the 1-3-10 ladder: 10 kHz is too near the carrier, the far offsets sit on the floor.
-  await expect(rows.filter({ hasText: "below 3 RBW" })).toHaveCount(1);
-  await expect(rows.filter({ hasText: "at most" }).first()).toBeVisible();
+  await expect(lines).toHaveCount(3);
+  await expect(lines.filter({ hasText: "below 3 RBW" })).toHaveCount(1);
+  await expect(lines.filter({ hasText: /≤ −\d+,\d\d dBc\/Hz/ }).first()).toBeVisible();
   await expect(page.getByRole("img", { name: "Phase noise against offset" })).toBeVisible();
   await expect(value).toContainText("dBc/Hz");
+
+  // L(f) in the tile: a log axis of the offset, dBc/Hz, and an axis that stays from sweep to sweep.
+  await expect(plot).toHaveAttribute("data-y-unit", "dBc/Hz");
+  const axis = () => plot.evaluate((element: HTMLElement) => [element.dataset.yMin, element.dataset.yMax, element.dataset.xMin, element.dataset.xMax].join());
+  const held = await axis();
+  const [, , low, high] = held.split(",").map(Number);
+  expect(Math.log10(low) % 1).toBe(0);
+  expect(Math.log10(high) % 1).toBe(0);
+  await page.waitForTimeout(1500);
+  expect(await axis()).toBe(held);
   await page.screenshot({ path: "test-results/phase-noise-1920x1080.png" });
 
+  await page.getByLabel("View of tile 1").selectOption("spectrum|trace");
   await select.selectOption("sem");
   await expect(rows.first()).toHaveText("pass");
-  await setField(page, "Segment 1 limit dBc", "-90");
+  await expect(lines).toHaveCount(2);
+  await page.getByRole("button", { name: "Edit mask…" }).click();
+  await setField(page, "Segment 2 limit dBc", "-90");
   await expect(rows.first()).toHaveText("FAIL");
+  await expect(lines.first()).toContainText("−90 dBc"); // the failing segment leads
+  await expect(lines.first()).toContainText("FAIL");
+  await dialog.getByRole("button", { name: "Duplicate segment 2" }).click();
+  await expect(lines).toHaveCount(3);
+  await dialog.getByRole("button", { name: "Remove segment 3" }).click();
+  await dialog.getByRole("button", { name: "+ Add segment" }).click();
+  await expect(lines).toHaveCount(3);
+  await dialog.getByRole("button", { name: "Remove segment 3" }).click();
+  await expect(lines).toHaveCount(2);
   await page.screenshot({ path: "test-results/sem-1920x1080.png" });
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export mask CSV" }).click();
+  await dialog.getByRole("button", { name: "Export mask CSV" }).click();
   const file = await (await download).path();
   const csv = readFileSync(file, "utf8");
   expect(csv).toContain("start,stop,side,dbc,dbm,ibw");
   await page.getByLabel("Mask file").setInputFiles({ name: "mask.csv", mimeType: "text/csv", buffer: Buffer.from(csv.replace("-90", "-20")) });
   await expect(rows.first()).toHaveText("pass");
+  // Escape closes the dialog and leaves the section open.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(lines).toHaveCount(2);
 
   await select.selectOption("spurious");
   await setField(page, "Exclude ± of the measurement", "0");
+  await page.getByRole("button", { name: "Edit ranges…" }).click();
   await setField(page, "Range 1 limit", "-60");
+  await dialog.getByRole("button", { name: "Close" }).click();
   await expect(rows.first()).toHaveText("FAIL");
   await expect(rows.filter({ hasText: "100 MHz" })).toHaveCount(1);
+  await expect(lines).toHaveText([/90–110 MHz\s*−60 dBm\s*margin −\d+,\d\d dB\s*FAIL/]);
   await page.screenshot({ path: "test-results/spurious-1920x1080.png" });
   expect(problems).toEqual([]);
 });
