@@ -272,6 +272,7 @@ words:
 - libad
 - libc
 - libcpp
+- bufflen
 - libcxx
 - libcyusb
 - libdbus

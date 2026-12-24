@@ -808,6 +808,31 @@ TEST(Measure, TheMemoryMathIsRefusedWhenTheChannelsDoNotMatch) {
   EXPECT_EQ(result->memory_math_reason, "the memory's channels do not match the frame's");
 }
 
+TEST(Measure, ATrackingReferenceIsRefusedOnceASettingChanged) {
+  // A reference stored with the generator's output on normalises only frames taken with the same settings.
+  auto const with = [](std::shared_ptr<Frame const> const &taken, bool output, double gain) {
+    Frame copy = *taken;
+    copy.provenance = {{"generator.output", rfbench::device::Value{output}}, {"generator.gain.pga", rfbench::device::Value{gain}}};
+    return std::make_shared<Frame const>(std::move(copy));
+  };
+  Memory memory;
+  Settings settings = mode(TraceMode::clear_write);
+  settings.memory_math = "MEM1";
+  Processor processor{settings};
+  auto const reason = [&](std::shared_ptr<Frame const> const &live) {
+    auto const result = processor.process(live, schema(), 1, &memory);
+    EXPECT_TRUE(result.has_value());
+    return result.has_value() ? result->memory_math_reason : std::string{"failed"};
+  };
+  memory.slots[0] = Memory::Slot{.frame = with(frame({-20.0F, -20.0F}), true, 10), .mode = TraceMode::clear_write};
+  EXPECT_EQ(reason(with(frame({-10.0F, -30.0F}), true, 10)), "");
+  EXPECT_EQ(reason(with(frame({-10.0F, -30.0F}), true, 20)), "the settings changed since the reference was stored with the output on");
+  EXPECT_EQ(reason(with(frame({-10.0F, -30.0F}), false, 10)), "the settings changed since the reference was stored with the output on");
+  // any other memory keeps comparing across a settings change
+  memory.slots[0] = Memory::Slot{.frame = with(frame({-20.0F, -20.0F}), false, 10), .mode = TraceMode::clear_write};
+  EXPECT_EQ(reason(with(frame({-10.0F, -30.0F}), false, 20)), "");
+}
+
 TEST(Measure, TheMemoryMathIsRefusedWhenTheSlotHoldsNoTrace) {
   Memory const memory;
   Settings settings = mode(TraceMode::clear_write);

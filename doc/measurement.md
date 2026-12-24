@@ -510,6 +510,12 @@ memory trace is a bitmap and modifications to measurement settings like span or 
 (Operating Manual §3.2.5.4), so a mismatched memory is a refusal, not a resample. A slot that holds no trace carries the
 reason `memory MEM1 holds no trace` (the slot's name in place of MEM1).
 
+**A reference taken with a generator's output on** holds only for the settings it was taken with: it is the response of
+the setup, which the settings shape. When the memory's provenance has `generator.output` true and a setting that both the
+memory and the frame carry differs — the output switched off included — the math is not applied and the reason is
+`the settings changed since the reference was stored with the output on`. A tracking generator's normalisation is this
+memory math: store the trace with a through connected, then show the live trace minus the memory.
+
 ### Markers on a memory
 
 A marker may sit on a memory trace: its `trace` field names the slot (`""` — the default — is the live trace). The

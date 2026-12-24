@@ -15,6 +15,8 @@
 
 #include "rfbench/device/helpers.hpp"
 
+#include "fft.hpp"
+
 namespace rfbench::plugins::soapy {
 
 using namespace rfbench::device;
@@ -122,7 +124,43 @@ void WaveformSource::set(Modulation const &wanted, double sample_rate) {
   modulator_step = phase_step(wanted.waveform == Waveform::two_tone ? wanted.spacing_hz / 2 : wanted.rate_hz, sample_rate);
 }
 
+void WaveformSource::repeat(std::vector<std::complex<float>> samples) {
+  period = std::move(samples);
+  position = 0;
+}
+
+std::vector<std::complex<float>> comb_samples(Comb const &comb, double amplitude) {
+  std::vector<std::complex<float>> samples(comb.size);
+  if(comb.size == 0 || comb.last < comb.first || comb.last >= comb.size) {
+    return samples;
+  }
+  std::size_t const tones = comb.last - comb.first + 1;
+  for(std::size_t tone = 0; tone < tones; ++tone) {
+    double const phase = std::numbers::pi * static_cast<double>(tone) * static_cast<double>(tone) / static_cast<double>(tones);
+    // The spectrum is conjugated, so the forward transform and a second conjugation make the inverse one.
+    samples[(comb.size - comb.last + tone + (comb.size / 2)) % comb.size] = {static_cast<float>(std::cos(phase)),
+                                                                             static_cast<float>(-std::sin(phase))};
+  }
+  radix2_fft(samples);
+  float peak = 0;
+  for(std::complex<float> const &sample : samples) {
+    peak = std::max(peak, std::abs(sample));
+  }
+  float const scale = static_cast<float>(amplitude) / peak;
+  for(std::complex<float> &sample : samples) {
+    sample = std::conj(sample) * scale;
+  }
+  return samples;
+}
+
 void WaveformSource::fill(std::span<std::complex<float>> block) {
+  if(!period.empty()) {
+    for(std::complex<float> &sample : block) {
+      sample = period[position];
+      position = (position + 1) % period.size();
+    }
+    return;
+  }
   auto const amplitude = static_cast<float>(modulation.amplitude);
   auto const depth = static_cast<float>(modulation.depth);
   // The FM index in turns of the phase.
@@ -204,13 +242,19 @@ void Generator::add_to_schema(Schema &schema) const {
   };
   schema.groups.push_back(Group{.id = "generator", .label = "Generator", .parent = ""});
   add("generator.output", "Output", "the transmitter on TX1; off at every open.", Type::boolean, "", 0, 0).tag = "generator.output";
-  add("generator.frequency", "Frequency", "the carrier: the TX LO plus the offset.", Type::real, "Hz", span_min(frequency_range),
-      span_max(frequency_range))
-      .tag = "generator.frequency";
-  add("generator.offset", "LO offset", "the carrier's baseband frequency, which keeps the LO leakage off the carrier.", Type::real, "Hz", 0, 0);
+  add("generator.tracking", "Tracking",
+      "the output follows the receiver's sweep: the trace is the response between the transmitter and the receiver.", Type::boolean, "", 0, 0);
+  AppliesWhen const fixed_carrier{.id = "generator.tracking", .values = {"false"}};
+  Parameter &carrier = add("generator.frequency", "Frequency", "the carrier: the TX LO plus the offset.", Type::real, "Hz", span_min(frequency_range),
+                           span_max(frequency_range));
+  carrier.tag = "generator.frequency";
+  carrier.applies_when = fixed_carrier;
+  add("generator.offset", "LO offset", "the carrier's baseband frequency, which keeps the LO leakage off the carrier.", Type::real, "Hz", 0, 0)
+      .applies_when = fixed_carrier;
   add("generator.digital_level", "Digital level", "the waveform's peak against the converter's full scale.", Type::real, "dBFS", level_floor_dbfs, 0);
-  choices(add("generator.waveform", "Waveform", "what the carrier is modulated with.", Type::choice, "", 0, 0),
-          {std::string{"cw"}, "am", "fm", "two_tone"}, {std::string{"CW"}, "AM", "FM", "Two tones"});
+  Parameter &shape = add("generator.waveform", "Waveform", "what the carrier is modulated with.", Type::choice, "", 0, 0);
+  shape.applies_when = fixed_carrier;
+  choices(shape, {std::string{"cw"}, "am", "fm", "two_tone"}, {std::string{"CW"}, "AM", "FM", "Two tones"});
   add("generator.mod_rate", "Modulation rate", "the modulating sine of AM and FM.", Type::real, "Hz", 1, modulation_limit_hz).applies_when =
       AppliesWhen{.id = "generator.waveform", .values = {"am", "fm"}};
   add("generator.depth", "AM depth", "the depth of the amplitude modulation.", Type::real, "%", 0, 100).applies_when =
@@ -241,6 +285,9 @@ void Generator::add_to_schema(Schema &schema) const {
 Value Generator::value_of(Id const &id) const {
   if(id == "generator.output") {
     return Value{reads_on()};
+  }
+  if(id == "generator.tracking") {
+    return Value{tracking};
   }
   if(id == "generator.frequency") {
     return Value{frequency_hz};
@@ -378,7 +425,7 @@ WriteResult Generator::write(Id const &id, Value const &value) {
       sent = sdr.set_antenna(soapysdr_tx, tx_channel, antenna);
     }
     if(sent.has_value()) {
-      source.set(modulation, rate);
+      load_source();
       launch();
     } else {
       fail(sent.error().message);
@@ -402,10 +449,11 @@ WriteResult Generator::write(Id const &id, Value const &value) {
   return result;
 }
 
-std::optional<std::string> Generator::refusal(Modulation const &wanted, double sample_rate) {
-  if(wanted.reach_hz() > usable_half_band * sample_rate) {
+std::optional<std::string> Generator::refusal(Modulation const &wanted, double sample_rate) const {
+  // The tracked tones are the receiver's own bins, inside its band by construction.
+  if(!tracking && wanted.reach_hz() > usable_half_band * sample_rate) {
     return "the waveform reaches " + std::to_string(std::llround(wanted.reach_hz())) + " Hz from the TX LO, more than the sample rate " +
-           std::to_string(std::llround(sample_rate)) + " S/s holds; widen the span or lower the offset and the modulation";
+           std::to_string(std::llround(sample_rate)) + " S/s holds; lower the offset and the modulation, or widen the span";
   }
   return std::nullopt;
 }
@@ -471,9 +519,48 @@ Result<void> Generator::start(double sample_rate) {
     return activated;
   }
   on = true;
-  source.set(modulation, rate);
+  load_source();
   launch();
   return {};
+}
+
+void Generator::load_source() {
+  source.set(modulation, rate);
+  source.repeat(tracking ? comb_samples(comb, modulation.amplitude) : std::vector<std::complex<float>>{});
+}
+
+Result<void> Generator::set_tracking(bool wanted) {
+  if(wanted == tracking) {
+    return {};
+  }
+  if(auto const stopped = off(); !stopped.has_value()) {
+    return stopped;
+  }
+  tracking = wanted;
+  return {};
+}
+
+void Generator::track(double receiver_lo, Comb const &wanted) {
+  bool const moved = receiver_lo != tracked_lo_hz || wanted != comb;
+  bool const reshaped = wanted != comb;
+  tracked_lo_hz = receiver_lo;
+  comb = wanted;
+  if(!is_on() || !moved) {
+    return;
+  }
+  pause();
+  if(!is_on()) {
+    return; // the thread switched off before the join
+  }
+  if(auto const set = set_lo(); !set.has_value()) {
+    fail(set.error().message);
+    (void)off(); // NOLINT(bugprone-unused-return-value): the fault says why, or that the off failed
+    return;
+  }
+  if(reshaped) {
+    load_source();
+  }
+  launch();
 }
 
 Result<void> Generator::set_rate(double sample_rate) {
@@ -585,12 +672,15 @@ Result<void> Generator::resume(double sample_rate) {
     return {}; // the thread switched off before the join
   }
   auto set = set_rate(sample_rate); // NOLINT(bugprone-unused-return-value): nothing to report it to
+  if(set.has_value() && tracking) {
+    set = set_lo(); // the tracked LO stands a number of bins off the receiver's, so it moves with the rate
+  }
   if(!set.has_value()) {
     fail(set.error().message);
     (void)off(); // NOLINT(bugprone-unused-return-value): the rate's error is the one to report
     return set;
   }
-  source.set(modulation, rate);
+  load_source();
   launch();
   return {};
 }

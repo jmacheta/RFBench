@@ -86,6 +86,17 @@ constexpr std::array<std::int64_t, 7> oversampling_ratios = {0, 1, 2, 4, 8, 16, 
 constexpr double calibrate_rx_min_hz = 2.5e6;
 constexpr double calibrate_rx_max_hz = 120e6;
 
+// The highest rate at which the plutosdr's transmitter gets its samples in time: SoapyPlutoSDR sends buffers of 4096
+// samples one transfer each, and above this rate the carrier has holes (measured 2026-12-24).
+constexpr double plutosdr_tx_rate_hz = 2.5e6;
+// The rate of a LimeSDR's tracking sweep: both directions on the USB link.
+constexpr double lime_tracking_rate_hz = 10e6;
+// The buffers of the plutosdr's receive stream that can still hold the previous LO after a retune: four queued ones and
+// the one being filled.
+constexpr std::size_t plutosdr_stale_buffers = 5;
+// No buffer length: what a rate write left of the stream's.
+constexpr std::size_t stale_buffer = ~std::size_t{0};
+
 // The equivalent noise bandwidth of the supported windows in bins.
 constexpr double enbw_rectangle = 1.0;
 constexpr double enbw_hann = 1.5;
@@ -163,6 +174,16 @@ struct SweepPlan {
   double span = 0;
   std::size_t n_steps = 1;
   double lo_dist = 0;
+  // Tracking: the tones of the steps with the LO below their sub-window, and of those with it above.
+  Comb below{};
+  Comb above{};
+};
+
+// One step of the sweep: its sub-window and the LO outside it.
+struct SweepStep {
+  double start = 0;
+  double stop = 0;
+  double lo = 0;
 };
 
 // Which edge of the sweep window a write entry names.
@@ -209,7 +230,9 @@ struct WriteState {
   bool mimo_changed = false; // the rf.mimo toggle rebuilt the stream on another channel set
   bool trace_changed = false;
   std::optional<std::size_t> output_on_entry; // a generator.output true entry: applied last, on the final rate
-  bool settings_moved = false;                // a frequency, gain or antenna write: the buffered samples are stale
+  // A generator.tracking entry that changed the mode: its slot and the mode held before, for a refused derivation.
+  std::optional<std::pair<std::size_t, bool>> tracking_entry;
+  bool settings_moved = false; // a frequency, gain or antenna write: the buffered samples are stale
 };
 
 // The device: one SoapySDR RX stream delivered as an iq and a trace stream, and the generator. Every method runs on the
@@ -371,6 +394,27 @@ private:
   // running.
   [[nodiscard]] device::Result<void> finish_run(device::StopReason stop);
   [[nodiscard]] SweepPlan sweep_plan() const;
+  [[nodiscard]] SweepStep step_of(SweepPlan const &plan, std::size_t step) const;
+  // The sweep follows the transmitter.
+  [[nodiscard]] bool tracking() const { return generator != nullptr && generator->is_tracking(); }
+  // The window of the FFT: the tracked tones are periodic in the block, so a tracking sweep takes none.
+  [[nodiscard]] Window effective_window() const { return tracking() ? Window::rectangle : window; }
+  // The rate must stay where the transmitter gets its samples: the output is on, about to be, or tracking.
+  [[nodiscard]] bool rate_limited_by_output() const {
+    return driver_key == "PlutoSDR" && generator != nullptr && (switching_on || generator->is_on() || generator->is_tracking());
+  }
+  // The samples of one buffer of the plutosdr's receive stream in a stepped sweep, short enough that the stale ones of a
+  // retune pass quickly; 0 keeps the driver's own.
+  [[nodiscard]] std::size_t wanted_buffer() const;
+  // SoapyPlutoSDR gives a receive stream its own buffer length again at every rate write: a stream set up with a short
+  // one is set up anew before the next acquisition.
+  void forget_stream_buffer() {
+    if(stream_buffer != 0) {
+      stream_buffer = stale_buffer;
+    }
+  }
+  // Derives the window the plugin holds again and takes it over.
+  [[nodiscard]] device::Result<void> derive_again();
   // One step of the sweep: its LO placed outside the sub-window, the block read and its FFT cropped to the sub-window,
   // appended to the frame's bins, the step's progress to the sink. `dropped` says a stop ended the step; the error
   // carries set_frequency's or the read's failure.
@@ -476,6 +520,9 @@ private:
   std::int64_t fft_size = 0;
   Window window = Window::rectangle;
   bool stepped = false; // the window is wider than one capture and is swept in LO steps
+  bool switching_on = false;
+  std::size_t stream_buffer = 0; // the buffer length the receive stream was set up with
+  std::size_t stale_samples = 0; // to drop before the step's block, of a driver without a stream time
 
   // The trace settings, plugin-side: the point count, the detector, the trace mode and the average count
   std::int64_t points = default_sweep_points;

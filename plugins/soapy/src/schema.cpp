@@ -292,6 +292,9 @@ void SoapyDevice::build_schema() {
     auto param = make("trace.window", "Window", "the FFT window of the trace.", Type::choice, "", true, "");
     param.choices = {Choice{.id = "rectangle", .label = "Rectangle", .tag_value = ""}, Choice{.id = "hann", .label = "Hann", .tag_value = ""},
                      Choice{.id = "blackman_harris", .label = "Blackman-Harris", .tag_value = ""}};
+    if(generator != nullptr) {
+      param.applies_when = AppliesWhen{.id = "generator.tracking", .values = {"false"}}; // a tracking sweep takes no window
+    }
     list.push_back(std::move(param));
   }
   if(max_input_level_dbm().has_value()) {
@@ -389,7 +392,7 @@ Value SoapyDevice::value_of(Id const &id) const {
   }
   if(id == "rbw") {
     // The resolved RBW: ENBW × rate / FFT size, always the number
-    return Value{sample_rate > 0 && fft_size > 0 ? enbw_of(window) * sample_rate / static_cast<double>(fft_size) : 0.0};
+    return Value{sample_rate > 0 && fft_size > 0 ? enbw_of(effective_window()) * sample_rate / static_cast<double>(fft_size) : 0.0};
   }
   if(id == "ref_level") {
     return Value{ref_level};

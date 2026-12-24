@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commaNumber, display_digits, field_digits, formatParts, formatQuantity, formatReadonly, formatSI, outcomeText, parseQuantity } from "./format";
+import { readAlike, commaNumber, display_digits, field_digits, formatParts, formatQuantity, formatReadonly, formatSI, outcomeText, parseQuantity } from "./format";
 
 // The prefix rules and the display examples of the UI.
 
@@ -175,6 +175,18 @@ describe("the SI input rule", () => {
     expect(formatSI(868.5e6, "Hz")).toEqual({ mantissa: "868,5", unit: "MHz" });
     expect(formatSI(100e3, "Hz")).toEqual({ mantissa: "100", unit: "kHz" });
     expect(formatSI(0, "Hz")).toEqual({ mantissa: "0", unit: "Hz" });
+  });
+
+  it("shows a long mantissa as a fraction of the next unit", () => {
+    expect(formatSI(502_326_000, "Hz")).toEqual({ mantissa: "502,326", unit: "MHz" });
+    expect(formatSI(9999e3, "Hz")).toEqual({ mantissa: "9999", unit: "kHz" });
+  });
+
+  it("tells values apart only as far as a field shows them", () => {
+    expect(readAlike(500e6, 500e6 - 0.3, "Hz")).toBe(true);
+    expect(readAlike(500e6, 500e6 + 1e3, "Hz")).toBe(false);
+    expect(readAlike(-20, -20.0000000001, "dBm")).toBe(true);
+    expect(readAlike(-20, -20.5, "dBm")).toBe(false);
   });
 
   it("shows a time value the same way", () => {

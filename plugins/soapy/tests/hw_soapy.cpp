@@ -2280,6 +2280,92 @@ TEST_P(PlutoTransmit, TheRssiMovesWithTheTone) {
   EXPECT_GT(quiet - loud, 10.0);
 }
 
+// The tracking generator over the loopback: two sweeps of one window agree point by point, the response stands far above
+// the sweep with the output off, and the output goes off when the sweep stops. A narrow window and one of many steps.
+TEST_P(PlutoTransmit, TheTrackingSweepRepeatsAndStandsAboveTheOutputOff) {
+  struct Window {
+    double start_hz;
+    double stop_hz;
+    double rbw_hz;
+  };
+  for(Window const window :
+      {Window{.start_hz = 500e6, .stop_hz = 502e6, .rbw_hz = 10e3}, Window{.start_hz = 485e6, .stop_hz = 515e6, .rbw_hz = 30e3}}) {
+    written({{Id{"sweep.start"}, Value{window.start_hz}},
+             {Id{"sweep.stop"}, Value{window.stop_hz}},
+             {Id{"rbw"}, Value{window.rbw_hz}},
+             {Id{"sweep.points"}, Value{std::int64_t{201}}},
+             {Id{"detector"}, Value{std::string{"rms"}}},
+             {Id{"gain"}, Value{50.0}},
+             {Id{"generator.tracking"}, Value{true}}});
+    auto sweep = [this] {
+      CountingSink sink;
+      sink.stop_after_trace_frames(1);
+      sink.leave_running(); // an idle stop would switch the tracking output off
+      sink.deadline(std::chrono::steady_clock::now() + 60s);
+      auto const result = dev().acquire(sink);
+      EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+      EXPECT_TRUE(sink.last_trace().has_value()) << "no trace frame arrived";
+      return sink.last_trace().value_or(Frame{});
+    };
+    auto levels = [](Frame const &frame) {
+      EXPECT_EQ(frame.channels.size(), 1U);
+      EXPECT_FALSE(frame.overload);
+      auto const *values = frame.channels.empty() ? nullptr : std::get_if<std::vector<float>>(&frame.channels[0].data);
+      return values == nullptr ? std::vector<float>{} : *values;
+    };
+    auto const off = levels(sweep());
+    switch_on(tx_gain_limit_db);
+    auto const start = std::chrono::steady_clock::now();
+    auto const first = levels(sweep());
+    double const sweep_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    auto const second = levels(sweep());
+    ASSERT_EQ(first.size(), off.size());
+    ASSERT_EQ(first.size(), second.size());
+    ASSERT_FALSE(first.empty());
+    double worst_db = 0;
+    double least_above_db = 1000;
+    for(std::size_t index = 0; index < first.size(); ++index) {
+      worst_db = std::max(worst_db, std::abs(static_cast<double>(first[index] - second[index])));
+      least_above_db = std::min(least_above_db, static_cast<double>(first[index] - off[index]));
+    }
+    std::println("[tracking {}] {:.0f} MHz span: {:.2f} s a sweep, repeats within {:.2f} dB, at least {:.1f} dB above the output off", GetParam(),
+                 (window.stop_hz - window.start_hz) / 1e6, sweep_s, worst_db, least_above_db);
+    EXPECT_LT(worst_db, 1.0);
+    EXPECT_GT(least_above_db, 20.0);
+    CountingSink idle;
+    idle.stop_after_trace();
+    idle.deadline(std::chrono::steady_clock::now() + 60s);
+    EXPECT_TRUE(dev().acquire(idle).has_value());
+    EXPECT_FALSE(output_is_on()) << "the output outlived the sweep";
+    EXPECT_DOUBLE_EQ(chip_gain(), 0.0);
+  }
+}
+
+// A carrier while the receiver sweeps a window of many steps: it stands at its frequency, so no step reads what the
+// buffers held of the step before, and the rate stays where the transmitter gets its samples.
+TEST_P(PlutoTransmit, ASteppedSweepShowsTheCarrierAtItsFrequency) {
+  written({{Id{"sweep.start"}, Value{carrier_hz - 3.2e6}},
+           {Id{"sweep.stop"}, Value{carrier_hz + 1.8e6}},
+           {Id{"rbw"}, Value{10e3}},
+           {Id{"sweep.points"}, Value{std::int64_t{32768}}},
+           {Id{"gain"}, Value{40.0}}});
+  switch_on(tx_gain_db);
+  auto const back = dev().read(std::vector<Id>{"rf.sample_rate"}, progress);
+  ASSERT_TRUE(back.has_value());
+  EXPECT_LE(real(*back, "rf.sample_rate"), 2.5e6);
+  for(int repeat = 0; repeat < 3; ++repeat) {
+    CountingSink sink;
+    sink.stop_after_trace();
+    sink.deadline(std::chrono::steady_clock::now() + 60s);
+    ASSERT_TRUE(dev().acquire(sink).has_value());
+    ASSERT_TRUE(sink.first_trace().has_value());
+    std::println("[stepped carrier {}] highest {:.1f} dBFS at {:.4f} MHz", GetParam(), peak_of(*sink.first_trace()).level,
+                 peak_of(*sink.first_trace()).hz / 1e6);
+    // the TX LO stands 100 kHz below the carrier: the highest point is the carrier's
+    EXPECT_NEAR(peak_of(*sink.first_trace()).hz, carrier_hz, 20e3);
+  }
+}
+
 TEST_P(PlutoTransmit, TheOutputIsOffAfterClose) {
   look_at_the_carrier();
   double const floor_db = level_at(trace(), carrier_hz);

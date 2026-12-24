@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type TableValue } from "./lib/panel";
-  import { display_digits, field_digits, formatParts, formatReadonly, formatSI, errorMessage, outcomeText } from "./lib/format";
+  import { display_digits, field_digits, fieldParts, formatReadonly, readAlike, errorMessage, outcomeText } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
   // One parameter row of a chip: the grid `label | value box | unit column`, the auto switch under its label, and the
@@ -101,7 +101,7 @@
     if (typeof current !== "number") {
       return { mantissa: typeof current === "string" ? current : "", unit: parameter.unit };
     }
-    return si ? formatSI(current, parameter.unit, digits) : formatParts(current, parameter.unit, digits);
+    return fieldParts(current, parameter.unit, digits);
   }
 
   /** The text of one id's field: what is typed, else the value's mantissa. */
@@ -133,7 +133,9 @@
       .then((result) => {
         pending[id] = false;
         for (const entry of result.results) {
-          if (entry.id === id) {
+          // A value coerced by less than the box can show needs no notice.
+          const same = entry.outcome === "coerced" && typeof next === "number" && typeof entry.value === "number" && readAlike(next, entry.value, parameter.unit, digits);
+          if (entry.id === id && !same) {
             outcomes[id] = { outcome: entry.outcome, value: entry.value, message: entry.message };
             refused = entry.outcome === "rejected" ? entry.message : undefined;
           }

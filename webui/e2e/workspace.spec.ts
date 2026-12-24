@@ -258,7 +258,7 @@ test("a layout file exports and imports, and a wrong file is refused", async ({ 
   const file = await download;
   const text = await (await import("node:fs/promises")).readFile((await file.path())!, "utf8");
   const exported = JSON.parse(text);
-  expect(exported.version).toBe(2);
+  expect(exported.version).toBe(3);
   expect(exported.tabs).toHaveLength(1);
   // The same file with a 2 side by side layout replaces the workspace.
   const tile = (view: string) => ({ ...exported.tabs[0].root.kids[0].kids[0], view });

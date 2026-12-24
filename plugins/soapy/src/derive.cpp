@@ -50,10 +50,14 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
   Derivation derived;
   derived.center = center;
   derived.span = span;
-  double const enbw = enbw_of(window);
+  double const enbw = enbw_of(effective_window());
   double const guard = lo_guard_hz + (lo_guard_bins * rbw / enbw);
   // The smallest FFT must still resolve the RBW, so a narrow window with a wide RBW raises the rate
   double const rbw_rate = static_cast<double>(1U << static_cast<unsigned>(fft_size_min_exp)) * rbw / enbw;
+  if(tracking() && span <= 0) {
+    derived.rejection = "tracking needs a frequency span";
+    return derived;
+  }
   if(!derive_rate(derived, guard, rbw_rate)) {
     return derived;
   }
@@ -75,6 +79,9 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the guard and the RBW rate are named at the one call
 bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate) const {
   auto rate_bounds = bounds_of(sample_rate_range);
+  if(rate_bounds.has_value() && rate_limited_by_output()) {
+    rate_bounds->max = std::min(rate_bounds->max, plutosdr_tx_rate_hz);
+  }
   if(!sample_rate_auto) {
     derived.rate = rate_bounds.has_value() ? std::clamp(fixed_sample_rate, rate_bounds->min, rate_bounds->max) : fixed_sample_rate;
     if(derived.rate <= 0) {
@@ -82,7 +89,8 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
       return false;
     }
     double const max_span = std::max(0.0, (derived.rate * usable_band_fraction / 2) - guard);
-    if(derived.span > max_span) {
+    derived.stepped = tracking(); // a tracking sweep steps at any rate
+    if(!derived.stepped && derived.span > max_span) {
       derived.span = max_span;
       derived.span_coerced = true;
     }
@@ -90,6 +98,11 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
   }
   if(mimo && rate_bounds.has_value() && driver == "lime") {
     rate_bounds->max = std::min(rate_bounds->max, lime_mimo_rate_hz);
+  }
+  if(tracking() && rate_bounds.has_value()) {
+    derived.stepped = true;
+    derived.rate = driver == "lime" ? std::min(rate_bounds->max, lime_tracking_rate_hz) : rate_bounds->max;
+    return true;
   }
   if(rate_bounds.has_value() && derived.span > std::max(0.0, (rate_bounds->max * usable_band_fraction / 2) - guard)) {
     derived.stepped = true;
@@ -244,6 +257,7 @@ bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error
       (void)resume(error_message); // NOLINT(bugprone-unused-return-value): the Set failed already
       return false;
     }
+    forget_stream_buffer();
     if(auto const set = sdr->set_sample_rate(soapysdr_rx, channel_index, derived.rate); !set.has_value()) {
       error_message = set.error().message;
       (void)resume(error_message); // NOLINT(bugprone-unused-return-value): the Set failed already
@@ -303,7 +317,7 @@ std::size_t SoapyDevice::frame_bin_count() const {
     return crop.last - crop.first + 1;
   }
   // The stepped sweep's LO placement — the same arithmetic acquire_stepped uses.
-  double const enbw = enbw_of(window);
+  double const enbw = enbw_of(effective_window());
   double const guard = lo_guard_hz + (lo_guard_bins * rbw_target_hz / enbw);
   double const lo_dist = sample_rate * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
   double const sub_width = (sample_rate * usable_band_fraction / 2) - lo_dist;

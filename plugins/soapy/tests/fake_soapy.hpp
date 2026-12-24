@@ -741,7 +741,7 @@ public:
   }
   long long stream_time_ns(void *) override {
     std::scoped_lock const lock{fake().mutex};
-    return fake().stream_time_ns;
+    return fake().no_stream_time ? 0 : fake().stream_time_ns;
   }
   long write_stream(void *stream, void const *const *buffs, std::size_t num_elems, long timeout_us) override {
     return stream == &tx_handle ? fake().write(buffs, num_elems, timeout_us) : -5;

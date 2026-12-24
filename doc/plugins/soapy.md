@@ -134,6 +134,13 @@ the LMS7002M are below 30 Hz) stops the switch-on, or switches a running output 
   `ALimeSdrTraceFrameShowsTheTestToneAtItsFrequency`, `ALimeSdrTracesAWindowWiderThanOneCapture` and
   `ALimeSdrMimoDeliversBothChannels` then fail (seen 2026-12-23): `lsusb -t` must show it at 5000M.
 
+**The plutosdr's rate while transmitting.** SoapyPlutoSDR 0.2.2 sends the transmit stream in buffers of 4096 samples, one
+libiio transfer each, whatever is asked for. Above 2.5 MS/s the link does not keep them coming and the output drops out
+(§6, "Bench measurements"), and USB carries no second libiio context for a cyclic buffer or the chip's DDS. So while the
+output is on, and while the generator tracks (§4a), the derived rate is at most `plutosdr_tx_rate_hz` = 2.5 MS/s: a wider
+window is swept in steps (§3b step 8), the `iq` stream is at most that wide, and a waveform that needs more is refused. A
+fixed `rf.sample_rate` above it is written as asked. Switching the output off gives the rate back.
+
 The unit tests (`ASoapyMakesNoTransmitCall` for the lime fake, `ASoapyPlutoMakesNoTransmitCall` for the plutosdr fake,
 §6e) assert that with the output never switched on the fake saw no transmit call (on the plutosdr, only the switch-off at
 open) and that every stream it set up carried `skipCal=true`.
@@ -442,6 +449,11 @@ open places the default window around the LO it reads and writes nothing):
    stream delivers no frames while the window is stepped (§3); `rf.frequency` reads back the first step's LO, and
    `rf.sample_rate`, `rf.bandwidth` and `trace.fft_size` stay the read-only results of the window.
 
+   **A plutosdr step reads old samples.** The module sets no stream time and its receive buffers hold samples from before
+   the retune. For a stepped window the stream is set up with `bufflen` = the power of two at or above `rate / 500` (at
+   least 4096; 2 ms), and every step drops `plutosdr_stale_buffers` = 5 buffers after its retune. The module resets the
+   buffer length on every rate write, so the next start of a stream whose rate was written sets it up anew.
+
 ## 4. Schema
 
 Ranges "from the device" are read at open (`getSampleRateRange`, `getBandwidthRange`, `getFrequencyRange`, `getGainRange`,
@@ -585,6 +597,7 @@ SDR has no absolute level calibration.
 | Parameter | Type | Meaning |
 | --- | --- | --- |
 | `generator.output` | boolean, tag `generator.output` | the output; off at every open; in one `write` it is applied last, on the final rate |
+| `generator.tracking` | boolean, label "Tracking" | the output follows the receiver's sweep (below); `generator.frequency`, `.offset` and `.waveform` do not apply while it is on |
 | `generator.frequency` | real, Hz, tag `generator.frequency` | the carrier: the TX LO plus the offset |
 | `generator.offset` | real, Hz | the carrier's baseband frequency, default 100 kHz: the TX LO's leakage then stands apart from the carrier |
 | `generator.digital_level` | real, dBFS, −90…0, default −6 | the waveform's peak against full scale |
@@ -610,6 +623,26 @@ thread pauses, the TX rate is written and the phase steps follow it. A rate that
 **Underruns** are the stream's `SOAPY_SDR_UNDERFLOW` answers plus an estimate from the host clock (SoapyPlutoSDR reports
 none): a write that comes more than 10 ms after the written samples have run out counts one. Shorter gaps are not seen.
 
+### Tracking
+
+With `generator.tracking` on, the `trace` stream is the response between the transmitter and the receiver. The window is
+swept in steps (§3b step 8), also when one capture would hold it, at a rate both directions hold: the plutosdr's 2.5 MS/s
+(§2b), 10 MS/s on the LimeSDR (`lime_tracking_rate_hz`). It needs a span and the automatic sample rate.
+
+- **One capture per step.** The output is a multi-tone on the bins the step reads, one tone per bin (Newman phases, a period
+  of one FFT, peak at `generator.digital_level`), built by an inverse FFT, so a step measures all its bins at once with no
+  window leakage: `trace.window` does not apply, the FFT is rectangular and the RBW is the bin width.
+- **The two LOs are apart.** The TX LO stands above the RX LO (below, where the step's RX LO is above its bins) and the
+  tones are sent from the other side of it, so what the TX baseband leaks into the receiver, which adds with a phase that
+  changes at every retune, falls outside the bins read.
+- **Order per step:** RX LO, TX LO (read back, §2b), the new waveform, then the stale samples are dropped.
+- **Output.** The write of `generator.tracking` switches the output off; only a write of `generator.output` switches it on.
+  It goes off when the sweep stops or pauses with no watcher, and on every off path of §2b. Switching it on puts the TX LO
+  on the first step.
+- **Level.** The received level follows the TX gain elements and `gain`; a clipped step carries `overload`. The levels are
+  dBFS; the gain of a device under test is the difference to a stored through
+  ([trace math](../measurement.md#trace-math)).
+
 **Unverified on the LimeSDR:** what leaves the TX ports (frequency, level, waveform, the effect of the gain elements and
 of the antenna choice) — nothing is cabled to them; §2b has what the device does on the digital side.
 
@@ -630,7 +663,9 @@ of the antenna choice) — nothing is cabled to them; §2b has what the device d
 
 The generator's tests (suite `Generator`, plutosdr fake) cover each off path of §2b, the switch-on order, the refusals,
 the rate change with the output on, the waveforms' sidebands and levels, the underrun count, the switch-off at open and
-the plutosdr's lowest rate. On the lime fake they cover the
+the plutosdr's lowest rate. The suite `Tracking` (plutosdr fake) covers the rate, the output staying off until written,
+the two LOs and the tones per step, a window at the band's edge, a changed span with the output on, the output going off,
+the plutosdr's rate cap under a carrier and the samples a step drops. On the lime fake they cover the
 LimeSDR's behaviour of §2b: the RX LO written again after the TX LO, the RX stream inactive at every TX stream setup, the
 rate write after a rebuild and after `rf.oversampling`, the gain read-back limits and the unset TX bandwidth.
 
@@ -928,6 +963,9 @@ with the window table, the in-place shift and the trace bound (§3) the host kee
   every frame the plugin delivers, `iq` included: 517 frames/s at 2 MS/s (488 blocks + 29 traces) and 12237 frames/s at
   50 MS/s.
 - **Close during a read:** 43 ms, within 200 ms.
+- **Tracking (2026-12-24, TX not cabled, RX terminated):** 10 MS/s with no underrun; 21 ms a sweep of 2 MHz, about 3 s
+  one of 100 MHz; the output goes off when the sweep stops. What the receiver reads is the chip's own leakage, so level,
+  flatness and settling after a retune of the two LOs are unverified.
 
 ## 6. The `plutosdr` driver (LibreSDR)
 
@@ -1095,6 +1133,8 @@ has a time limit. The rate tests are measured in a Release build (§5's note hol
 | `TwoTonesStandAtTheSpacing` | two equal tones, nothing between them |
 | `ReceivingKeepsItsRateWhileTransmitting` | 10 s at 2.56 MS/s: the receive rate holds and no underrun is counted |
 | `TheZeroSpanAtTheToneAgreesWithTheSpectrumPeak` | the zero-span median within 3 dB of the spectrum's peak |
+| `TheTrackingSweepRepeatsAndStandsAboveTheOutputOff` | tracking over 500–502 MHz (RBW 10 kHz) and 485–515 MHz (RBW 30 kHz): later sweeps repeat within 1 dB at every point and stand more than 20 dB above the same sweep with the output off; the output is off after the sweep stops |
+| `ASteppedSweepShowsTheCarrierAtItsFrequency` | a carrier under a 5 MHz window swept in steps: each of three sweeps peaks within 20 kHz of it |
 | `TheRssiMovesWithTheTone` | `ip:` only: `rf.rssi` changes by more than 10 |
 | `TheOutputIsOffAfterClose` | reopened, the receiver sees no tone |
 | `AKilledProcessLeavesNoSignal` | a child transmits and is killed; after the next open the TX gain is the lowest and no tone is seen |
@@ -1180,6 +1220,20 @@ Measured on the bench unit (LibreSDR, SoapyPlutoSDR 0.2.2, libiio 0.26, SoapySDR
   frames/s client-side at 2 MS/s — the bound of §3, the same as the LimeSDR. The server's own statistics line counts every
   frame the plugin delivers, `iq` included: 514–518 frames/s at 2 MS/s (488 blocks + ~28 traces).
 - **Close during a read:** 3 ms on both transports, within 200 ms.
+- **Transmit drop-outs (2026-12-24, a carrier over the loopback).** Over USB 0.6–2 MS/s lost nothing in the short runs,
+  3 MS/s 0–1.35 %, 4 MS/s 12–19 %, 6 MS/s about half; over Ethernet 2 and 3 MS/s were clean, 4 MS/s 8.8 %, 6 MS/s 37 %. Over
+  10 s: 2 MS/s 0.015 %, 2.5 MS/s 0–0.049 %. So the transmitting rate is capped at 2.5 MS/s (§2b) and a rare short gap
+  remains.
+- **Tracking over the loopback** (TX1A → 25 dB → RX1A, TX attenuation 40 dB, `gain` 50, USB, through the server, Release,
+  the trace normalised to a reference stored at the start):
+
+  | Window | Sweep time | Per-point standard deviation over 5 min (median) | Mean offset from the reference | Output on above off |
+  | --- | --- | --- | --- | --- |
+  | 500–502 MHz, RBW 10 kHz | 0.05 s | 0.083 dB | −0.30…+0.19 dB | 39.6 dB median, 25 dB at the worst point |
+  | 485–515 MHz, RBW 10 kHz | 0.83 s | 0.020 dB | −0.14…+0.04 dB | 37.9 dB median, 31 dB at the worst point |
+
+  A drop-out of the transmit stream shows as one step of one sweep without signal: 2 of 6019 sweeps in the narrow window,
+  3 of 363 in the wide one, with no underrun counted. With the host busy compiling there were more.
 - **Second open is busy:** with one plutosdr device open, a second open of any plutosdr address returns `Error{Code::busy}`
   naming the module's single context (§6a).
 
