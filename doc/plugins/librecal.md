@@ -4,7 +4,9 @@
 
 - USB `1209:4122` (also `0483:4122`), product string `LibreCAL`, serial number of 12 characters. A composite device: one
   CDC serial port, one vendor bulk interface and two mass-storage drives. The plugin uses the serial port.
-- Address: `librecal:<serial>[?record=<file>]`, e.g. `librecal:5mOUNssjiikA`. Discovery reads sysfs and opens nothing.
+- Address: `librecal:<serial>[?record=<file>]`, e.g. `librecal:5mOUNssjiikA`. Discovery finds the module in sysfs. It reports one this
+  program has open as in use without touching it; every other one it opens and closes again, sending nothing, and reports
+  as in use when another program holds the port.
 - The serial port is opened exclusively; the baud rate is ignored.
 - Firmware 0.2.1 or newer (the whole-file coefficient read). Bench unit: serial `5mOUNssjiikA`, firmware 0.3.0, 4 ports.
 - One program at a time: the vendor interface takes the same commands and shares the firmware's line buffer, so

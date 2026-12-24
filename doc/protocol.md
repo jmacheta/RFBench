@@ -9,7 +9,9 @@ Protocol version: `1`. Fields not described here are ignored by both sides.
 
 The same port answers plain HTTP: `GET /` serves the web UI's files from its directory, directory listing is off, and a
 path that is no file of that directory is not served — 404 for a missing file, 403 for a directory. `GET /ws` with a
-WebSocket upgrade opens the protocol's connection; the server has no other endpoint.
+WebSocket upgrade opens the protocol's connection. `GET /recordings/<name>.sigmf-data` and `.sigmf-meta` download the
+files of an [IQ recording](#iq-recordings) as attachments; any other name under `/recordings/` is 404. The server has no
+other endpoint.
 
 ## Text messages
 
@@ -61,6 +63,10 @@ call was not carried out; a write entry the device refused is not an error but a
 | `measure.fixture.import` | `{"device", "stream", "port", "name", "file": "<base64>"}` | `{"fixtures": [...]}`; parses a Touchstone two-port file into a fixture of port 1 or 2, checks the list and answers with the effective one ([Fixture files](#fixture-files)) |
 | `measure.extension.auto` | `{"device", "stream", "port"}` | `{"delay", "loss", "loss_hz", "dc_loss", "max_delay"}`: the [auto extension](measurement.md#port-extension-and-fixtures) of the port from the device's last frame; `max_delay` is the alias-free limit of the delay in s. It changes nothing |
 | `measure.transducer.export` | `{"device", "stream", "name", "format"}` | `{"file": "<base64>"}`; the factor `name` as JSON (its `measure.set` object) or CSV (`format`, `json` the default, or `csv`) |
+| `record.start` | `{"device", "stream"?, "seconds"?, "bytes"?}` | `{"name": "<recording>"}`; controller only ([IQ recordings](#iq-recordings)) |
+| `record.stop` | `{"device"}` | `{}`; controller only; also `{}` when nothing is being recorded |
+| `recordings.list` | `{}` | `{"recordings": [...]}` ([IQ recordings](#iq-recordings)) |
+| `recordings.delete` | `{"name"}` | `{}`; removes both files of a recording |
 
 A device id is `<plugin>_<serial>`: the plugin's name and the serial of the device's `devices.discover` entry, with
 every character of the serial outside `[A-Za-z0-9_-]` as `-`, so an id is safe in links and URLs (`fsh_55030`). A device
@@ -93,7 +99,7 @@ connected while it takes some data every 10 s.
 
 ### Refusals
 
-Every method but `hello`, `devices.discover`, `devices.list`, `device.open` and `operation.cancel` reads a `device`; one
+Every method but `hello`, `devices.discover`, `devices.list`, `device.open`, `operation.cancel`, `recordings.list` and `recordings.delete` reads a `device`; one
 that is missing or no string is `bad_request`. A device that is not open — or still opening — answers `no_such_device`.
 
 | Method | Refusals beyond that |
@@ -119,6 +125,9 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `measure.ripple.import`, `measure.ripple.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and table refusals ([Ripple files](#ripple-files)); the export also refuses `id is not a string`, `the stream has no ripple table <id>` and `format is not json or csv` |
 | `measure.transducer.import`, `measure.transducer.export` | `bad_request` when `stream` names no trace stream of the device; `transducers do not apply to an S-parameter stream`; the file, size and factor refusals ([Transducer files](#transducer-files)); the export also refuses `the stream has no transducer <name>` and `format is not json or csv` |
 | `measure.fixture.import`, `measure.extension.auto` | `bad_request` when `stream` names no trace stream of the device; `port extension and fixtures apply only to an S-parameter stream`; `port is not 1 or 2`; the import also refuses `name is not a non-empty string`, `the file is too large`, a parser's `line <n>: …` and a list that breaks a rule; the auto extension `no frame yet` and the fit's reason |
+| `record.start` | `not_controller`; `busy` while the device records; `bad_request` when both `seconds` and `bytes` are given or one is no positive number (`bytes` at least 8); `unsupported` when the device delivers no IQ stream or one of more than one channel; `io_error` when the files cannot be created or the free disk space is less than the limit and the reserve |
+| `record.stop` | `not_controller` |
+| `recordings.delete` | `bad_request` when there is no recording of the name; `busy` while it is recorded or open as a device; `io_error` when a file cannot be removed |
 
 ### Events
 
@@ -130,11 +139,34 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `device.opening` | `{"address", "until": ISO 8601 or null, "fraction", "note"}` — to the clients that asked to open, while `Driver::open` runs |
 | `device.unresponsive` | `{"device", "since": "<ISO 8601 UTC>" or null (null: responsive again)}` |
 | `device.control` | `{"device", "controller": client id or null}` |
+| `device.recording` | `{"device", "name", "active", "bytes", "seconds", "gaps", "reason", "limit_seconds" or "limit_bytes"}` — to the watchers: when a recording starts, every 500 ms, when it ends (`active` false, `reason` says why), and to a client that starts watching a recording device |
 | `device.closed` | `{"device", "reason": error object, or null when closed on request}` |
 | `device.log` | `{"device", "level", "message"}` — levels `debug` and above; `trace` stays in the server log |
 | `operation.progress` | `{"operation", "fraction" (null when unknown), "note"}` |
 | `device.progress` | `{"device", "fraction" (null when unknown), "note"}` — sweep progress reported by `acquire` |
 | `operation.done` | `{"operation", "result": {id: value}}` or `{"operation", "error": {...}}`; a calibration's may carry `restore_problem` beside either ([Calibration](#calibration)) |
+
+## IQ recordings
+
+The server records the IQ stream of a device as the plugin delivers it, whatever its clients watch, into two
+[SigMF](https://sigmf.org) files in its data directory: `<name>.sigmf-data` (`cf32_le`, one channel) and
+`<name>.sigmf-meta`. The server chooses the name, `<serial or device id>_<yyyymmdd-hhmmss>` in UTC. A device records one
+stream at a time, `stream` or its first IQ stream.
+
+A recording has a limit: `seconds` or `bytes` of data, 10 s without either. It ends at the limit, on `record.stop`, when
+the device closes or its mode has no IQ stream any more, when the free disk space reaches the reserve of 1 GiB, and when
+the stream no longer carries one channel, and after 20 000 gaps and settings changes. A controller that disconnects does not end it. Writing never holds up the
+device: frames that the disk does not take in time, like frames the device lost, are a gap.
+
+The metadata is written when the recording starts, renewed while it runs and completed at its end
+(`rfbench:complete`), so a recording of a server that died is readable. A new capture segment starts at every gap
+(`rfbench:gap`, and a jump of `core:global_index` by the samples known to be lost) and at every change of the device's
+settings (`core:frequency`, `rfbench:settings` with the frame's provenance, and `rfbench:sample_rate` when the rate
+differs from the global `core:sample_rate`, which other SigMF readers use for the whole file).
+
+An entry of `recordings.list` is `{"name", "address", "device", "datetime", "center", "sample_rate", "datatype",
+"samples", "seconds", "bytes", "gaps", "recording": bool}`, or `{"name", "address", "error", "recording"}` for files that
+cannot be read. `address` opens the recording as a device of the [file plugin](plugins/file.md).
 
 ## Calibration
 

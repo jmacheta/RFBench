@@ -16,10 +16,17 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#ifndef _WIN32
+#include <cstdlib>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 #include "spy.hpp"
 
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/plugins/librecal/librecal_device.hpp"
+#include "rfbench/transport/serial_port.hpp"
 
 namespace {
 
@@ -325,10 +332,10 @@ TEST(LibreCal, TheCoefficientParserRefusesWhatIsNotThatFile) {
 TEST(LibreCal, ALibreCalIsFoundByItsUsbIdentity) {
   DiscoveryContext context;
   context.serial_ports = {
-      {.path = "/dev/ttyACM0", .vendor_id = 0x1209, .product_id = 0x4122, .serial = "AAA", .product = "LibreCAL", .manufacturer = ""},
-      {.path = "/dev/ttyACM1", .vendor_id = 0x0483, .product_id = 0x4122, .serial = "BBB", .product = "LibreCAL", .manufacturer = ""},
-      {.path = "/dev/ttyACM2", .vendor_id = 0x1209, .product_id = 0x4121, .serial = "VNA", .product = "LibreCAL", .manufacturer = ""},
-      {.path = "/dev/ttyACM3", .vendor_id = 0x1209, .product_id = 0x4122, .serial = "CCC", .product = "Other", .manufacturer = ""}};
+      {.path = "/nowhere/ttyACM0", .vendor_id = 0x1209, .product_id = 0x4122, .serial = "AAA", .product = "LibreCAL", .manufacturer = ""},
+      {.path = "/nowhere/ttyACM1", .vendor_id = 0x0483, .product_id = 0x4122, .serial = "BBB", .product = "LibreCAL", .manufacturer = ""},
+      {.path = "/nowhere/ttyACM2", .vendor_id = 0x1209, .product_id = 0x4121, .serial = "VNA", .product = "LibreCAL", .manufacturer = ""},
+      {.path = "/nowhere/ttyACM3", .vendor_id = 0x1209, .product_id = 0x4122, .serial = "CCC", .product = "Other", .manufacturer = ""}};
   context.open = {"librecal:BBB"};
   LibreCalDriver driver;
   auto const found = driver.discover(context);
@@ -337,6 +344,31 @@ TEST(LibreCal, ALibreCalIsFoundByItsUsbIdentity) {
   EXPECT_FALSE(found[0].in_use);
   EXPECT_TRUE(found[1].in_use);
 }
+
+#ifndef _WIN32 // a port is stood in for by a pseudo-terminal
+TEST(LibreCal, ALibreCalAnotherProgramHoldsIsListedAsInUse) {
+  int const master = ::posix_openpt(O_RDWR | O_NOCTTY);
+  ASSERT_GE(master, 0);
+  ASSERT_EQ(::grantpt(master), 0);
+  ASSERT_EQ(::unlockpt(master), 0);
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): this test owns the terminal and no other thread calls ptsname
+  std::string const slave = ::ptsname(master);
+  DiscoveryContext context;
+  context.serial_ports = {{.path = slave, .vendor_id = 0x1209, .product_id = 0x4122, .serial = "AAA", .product = "LibreCAL", .manufacturer = ""}};
+  LibreCalDriver driver;
+  {
+    auto const holder = transport::SerialPort::open(slave, 115200);
+    ASSERT_TRUE(holder.has_value());
+    EXPECT_TRUE(driver.discover(context).at(0).in_use);
+    EXPECT_EQ(::fcntl(master, F_SETFL, O_NONBLOCK), 0); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): fcntl is variadic
+    char byte = 0;
+    EXPECT_LT(::read(master, &byte, 1), 0) << "nothing is sent to a held module";
+  }
+  EXPECT_FALSE(driver.discover(context).at(0).in_use);
+  EXPECT_TRUE(transport::SerialPort::open(slave, 115200).has_value()) << "discovery lets the port go";
+  ::close(master);
+}
+#endif
 
 TEST(LibreCal, TheLibreCalModuleLoads) {
   auto module = PluginLibrary::load(RFBENCH_UT_MODULE_LIBRECAL);

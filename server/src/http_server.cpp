@@ -14,6 +14,8 @@
 #include <nlohmann/json.hpp>
 
 #include "civetweb.h"
+#include "rfbench/device/helpers.hpp"
+#include "rfbench/device/sigmf.hpp"
 #include "rfbench/server/logging.hpp"
 
 namespace rfbench::server {
@@ -50,6 +52,34 @@ std::string peer_of(struct mg_connection *conn) {
     return "unknown";
   }
   return std::string{info->remote_addr} + ":" + std::to_string(info->remote_port);
+}
+
+constexpr int http_ok = 200;
+constexpr int http_not_found = 404;
+
+/**
+ * GET /recordings/<name>.sigmf-data and .sigmf-meta: the files of the recordings directory, for a download. Any other
+ * path under /recordings/ is 404.
+ *
+ * @param conn the connection
+ *
+ * @return the status sent
+ */
+int send_recording(struct mg_connection *conn, void * /*cbdata*/) {
+  std::string_view file{mg_get_request_info(conn)->local_uri};
+  file.remove_prefix(std::string_view{"/recordings/"}.size());
+  bool const known = file.ends_with(device::sigmf_data_extension) || file.ends_with(device::sigmf_meta_extension);
+  std::error_code failed;
+  if(known && device::is_safe_file_name(file)) {
+    auto const path = device::recording_path(device::user_data_directory("recordings"), file, "");
+    if(std::filesystem::is_regular_file(path, failed)) {
+      std::u8string const utf8 = path.u8string(); // as civetweb takes a path on every system
+      mg_send_mime_file2(conn, std::string{utf8.begin(), utf8.end()}.c_str(), "application/octet-stream", "Content-Disposition: attachment\r\n");
+      return http_ok;
+    }
+  }
+  mg_send_http_error(conn, http_not_found, "%s", "there is no such file"); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): civetweb's API
+  return http_not_found;
 }
 
 } // namespace
@@ -263,6 +293,7 @@ device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string
     return std::unexpected(device::Error{.code = device::Code::io_error, .message = "civetweb reports no listening port for " + listening, .id = {}});
   }
   auto impl = std::make_unique<Impl>(manager, ctx, static_cast<std::uint16_t>(bound[0].port));
+  mg_set_request_handler(ctx, "/recordings/", &send_recording, nullptr);
   mg_set_websocket_handler(ctx, "/ws", nullptr, &Impl::ws_ready, &Impl::ws_data, &Impl::ws_close, impl.get());
   return HttpServer(std::move(impl));
 }

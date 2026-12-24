@@ -54,6 +54,25 @@ DetectorShape detector_shape(std::string_view detector) {
 
 } // namespace
 
+std::complex<double> modulated_tone(ToneModulation const &modulation, double offset_hz, double time_s) {
+  double phase = two_pi * offset_hz * time_s;
+  double amplitude = 1;
+  if(modulation.kind == "am") {
+    double const depth = modulation.am_depth / 100;
+    amplitude = (1 + (depth * std::sin(two_pi * modulation.am_rate_hz * time_s))) / (1 + depth);
+  } else if(modulation.kind == "fm") {
+    // The phase is the integral of the frequency offset deviation * cos.
+    phase += modulation.fm_deviation_hz / modulation.fm_rate_hz * std::sin(two_pi * modulation.fm_rate_hz * time_s);
+  } else if(modulation.kind == "pm") {
+    phase += modulation.pm_deviation_rad * std::sin(two_pi * modulation.pm_rate_hz * time_s);
+  } else if(modulation.kind == "psk") {
+    auto const symbol = static_cast<std::uint64_t>(std::floor(time_s * modulation.psk_rate_hz));
+    auto const quadrant = (symbol * 0x9E3779B97F4A7C15ULL) >> 62U; // the same symbols in every run
+    phase += two_pi * (static_cast<double>(quadrant) + 0.5) / 4;
+  }
+  return std::polar(amplitude, phase);
+}
+
 void SimDevice::set_busy(Progress &progress, SteadyTime until) {
   busy_set = true;
   progress.busy_until(until, "sweep in progress");
@@ -282,8 +301,9 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
     samples.reserve(iq_block_samples);
     for(auto sample_index : iota(std::uint32_t{0}, iq_block_samples)) {
       double const time_s = iq_time_s + (static_cast<double>(sample_index) / iq_sample_rate_hz);
-      double const real_part = noise(rng) + (tone_on ? std::cos(two_pi * delta_hz * time_s) : 0.0);
-      double const imaginary_part = noise(rng) + (tone_on ? std::sin(two_pi * delta_hz * time_s) : 0.0);
+      std::complex<double> const tone = tone_on ? modulated_tone(modulation, delta_hz, time_s) : std::complex<double>{};
+      double const real_part = noise(rng) + tone.real();
+      double const imaginary_part = noise(rng) + tone.imag();
       samples.emplace_back(static_cast<float>(real_part), static_cast<float>(imaginary_part));
     }
     frame.channels.push_back(Channel{.id = Id{"rx[1]"}, .unit = "", .data = std::move(samples)}); // complex samples are linear, unit ""

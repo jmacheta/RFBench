@@ -19,8 +19,6 @@ namespace {
 
 [[nodiscard]] double nan() { return std::numeric_limits<double>::quiet_NaN(); }
 
-Error stopped() { return Error{.code = Code::cancelled, .message = "librevna: stopped", .id = ""}; }
-
 // Grows the cycle's per-point arrays to `size`; the frequencies and times of a point that has not arrived are NaN.
 void grow_cycle(Cycle &cycle, std::size_t size) {
   if(cycle.counts.size() < size) {
@@ -48,66 +46,58 @@ void grow_cycle(Cycle &cycle, std::size_t size) {
   }
 }
 
+// What a datapoint and an analyzer result share: the point's place in the cycle, its count, frequency and time and the
+// count of the passes; nothing when the cycle takes no such point.
+std::optional<std::size_t> take_point(Cycle &cycle, std::uint16_t point_num, double frequency_or_us) {
+  if(cycle.passes >= cycle.settings.average_count) {
+    return std::nullopt; // the mean is over the cycle's passes; passes beyond it do not join
+  }
+  if(!std::cmp_less(point_num, cycle.points)) {
+    cycle.lost = true;
+    return std::nullopt;
+  }
+  auto const index = static_cast<std::size_t>(point_num);
+  if(point_num != cycle.next_point) {
+    cycle.lost = true;
+  }
+  cycle.next_point = static_cast<std::uint16_t>(point_num + 1);
+  grow_cycle(cycle, index + 1);
+  cycle.counts.at(index) += 1;
+  cycle.frequencies.at(index) = frequency_or_us;
+  if(cycle.zero_span) {
+    cycle.times_us.at(index) = frequency_or_us;
+  }
+  if(point_num + 1 == cycle.points) {
+    cycle.passes += 1;
+    cycle.next_point = 0;
+  }
+  return index;
+}
+
 } // namespace
 
 void LibreVnaDevice::accumulate_datapoint(VnaDatapoint const &point, Cycle &cycle) {
-  if(cycle.passes >= cycle.settings.average_count) {
-    return; // the mean is over the cycle's passes; passes beyond it do not join
-  }
-  if(!std::cmp_less(point.point_num, cycle.points)) {
-    cycle.lost = true;
-    return;
-  }
-  auto const index = static_cast<std::size_t>(point.point_num);
-  if(point.point_num != cycle.next_point) {
-    cycle.lost = true;
-  }
-  cycle.next_point = static_cast<std::uint16_t>(point.point_num + 1);
   if(cycle.sums.empty()) {
     cycle.sums.resize(cycle.channels.size());
   }
-  grow_cycle(cycle, index + 1);
-  cycle.counts.at(index) += 1;
-  cycle.frequencies.at(index) = static_cast<double>(point.frequency_or_us);
-  cycle.power_dbm.at(index) = static_cast<double>(point.cdbm) / 100.0; // the excitation the firmware reports per point
-  if(cycle.zero_span) {
-    cycle.times_us.at(index) = static_cast<double>(point.frequency_or_us);
+  auto const index = take_point(cycle, point.point_num, static_cast<double>(point.frequency_or_us));
+  if(!index.has_value()) {
+    return;
   }
+  cycle.power_dbm.at(*index) = static_cast<double>(point.cdbm) / 100.0; // the excitation the firmware reports per point
   auto const values = sparameters_of(point, excited_ports(cycle.settings.sparameters));
   for(std::size_t channel = 0; channel < cycle.sums.size(); ++channel) {
-    cycle.sums.at(channel).at(index) += values.at(channel);
-  }
-  if(point.point_num + 1 == cycle.points) {
-    cycle.passes += 1;
-    cycle.next_point = 0;
+    cycle.sums.at(channel).at(*index) += values.at(channel);
   }
 }
 
 void LibreVnaDevice::accumulate_result(SpectrumAnalyzerPoint const &point, Cycle &cycle) {
-  if(cycle.passes >= cycle.settings.average_count) {
+  auto const index = take_point(cycle, point.point_num, static_cast<double>(point.frequency_or_us));
+  if(!index.has_value()) {
     return;
   }
-  if(!std::cmp_less(point.point_num, cycle.points)) {
-    cycle.lost = true;
-    return;
-  }
-  auto const index = static_cast<std::size_t>(point.point_num);
-  if(point.point_num != cycle.next_point) {
-    cycle.lost = true;
-  }
-  cycle.next_point = static_cast<std::uint16_t>(point.point_num + 1);
-  grow_cycle(cycle, index + 1);
-  cycle.counts.at(index) += 1;
-  cycle.frequencies.at(index) = static_cast<double>(point.frequency_or_us);
-  if(cycle.zero_span) {
-    cycle.times_us.at(index) = static_cast<double>(point.frequency_or_us);
-  }
-  cycle.level_sums.at(index) += point.levels.at(0);  // port 1, linear, the device's receiver correction applied
-  cycle.level2_sums.at(index) += point.levels.at(1); // port 2, trace[2]
-  if(point.point_num + 1 == cycle.points) {
-    cycle.passes += 1;
-    cycle.next_point = 0;
-  }
+  cycle.level_sums.at(*index) += point.levels.at(0);  // port 1, linear, the device's receiver correction applied
+  cycle.level2_sums.at(*index) += point.levels.at(1); // port 2, trace[2]
 }
 
 bool LibreVnaDevice::acquisition_limit_reached() const { return continuous && acquisition_limit > 0 && frames_delivered >= acquisition_limit; }
@@ -158,11 +148,7 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   cycle.sequence = settings_sequence;
   cycle.settings = active();
   cycle.provenance = provenance_now();
-  if(mode == Mode::vna) {
-    cycle.channels = sparameter_channels(cycle.settings.sparameters);
-  } else {
-    cycle.channels = cycle.settings.port2_trace ? std::vector<std::string>{"trace[1]", "trace[2]"} : std::vector<std::string>{"trace[1]"};
-  }
+  cycle.channels = channels_of(mode, cycle.settings);
   // The firmware's zero-span rule: the edges equal and the two excitations equal (FW VNA.cpp:217); in a power sweep the
   // edges always are, so the rule is the power endpoints' equality.
   cycle.zero_span = cycle.settings.power_sweep ? cycle.settings.power_start_dbm == cycle.settings.power_stop_dbm

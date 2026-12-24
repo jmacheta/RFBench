@@ -359,4 +359,26 @@ TEST_F(Http, StaticFilesAreServed) {
   EXPECT_EQ(body.find("a.js"), std::string::npos) << body;
 }
 
+TEST_F(Http, TheFilesOfARecordingAreDownloadedAndNothingElse) {
+  std::string const data = webui.string();
+#ifdef _WIN32
+  _putenv_s("XDG_DATA_HOME", data.c_str());
+#else
+  setenv("XDG_DATA_HOME", data.c_str(), 1); // NOLINT(concurrency-mt-unsafe): the server has no request yet
+#endif
+  std::filesystem::create_directories(webui / "rfbench" / "recordings");
+  std::ofstream{webui / "rfbench" / "recordings" / "a b.sigmf-data"} << "samples";
+  std::ofstream{webui / "rfbench" / "recordings" / "other.txt"} << "secret";
+  std::ofstream{webui / "rfbench" / "secret.sigmf-data"} << "secret";
+
+  std::string body;
+  EXPECT_EQ(http_get(server->port(), "/recordings/a%20b.sigmf-data", body), 200);
+  EXPECT_EQ(body, "samples");
+  for(char const *path : {"/recordings/other.txt", "/recordings/absent.sigmf-data", "/recordings/..%2Fsecret.sigmf-data", "/recordings/"}) {
+    body.clear();
+    EXPECT_EQ(http_get(server->port(), path, body), 404) << path;
+    EXPECT_EQ(body.find("secret"), std::string::npos) << path;
+  }
+}
+
 } // namespace

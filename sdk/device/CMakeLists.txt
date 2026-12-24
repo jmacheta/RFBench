@@ -13,6 +13,7 @@ add_library(
   src/helpers.cpp
   src/plugin.cpp
   src/runner.cpp
+  src/sigmf.cpp
 )
 target_include_directories(
   rfbench_device PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
@@ -31,6 +32,7 @@ target_sources(
          src/include/rfbench/device/json.hpp
          src/include/rfbench/device/plugin.hpp
          src/include/rfbench/device/runner.hpp
+         src/include/rfbench/device/sigmf.hpp
 )
 target_compile_features(rfbench_device PUBLIC cxx_std_26)
 find_package(Threads REQUIRED)
@@ -46,4 +48,5 @@ endif ()
 if (UNIX)
   rfbench_add_fuzzer(address LIBRARY rfbench_device)
   rfbench_add_fuzzer(frame LIBRARY rfbench_device)
+  rfbench_add_fuzzer(sigmf LIBRARY rfbench_device)
 endif ()

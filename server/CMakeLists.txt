@@ -16,6 +16,8 @@ add_library(
   src/logging.cpp
   src/measure_requests.cpp
   src/open_close.cpp
+  src/record.cpp
+  src/recorder.cpp
   src/request_log.cpp
   src/send_queue.cpp
   src/spectrum.cpp
@@ -40,7 +42,7 @@ add_dependencies(rfb rfb-plugin-host)
 if (RFBENCH_TESTS)
   # The test-only plugin of the event and id tests: it stays in this directory, so `rfb` never loads it and no normal discovery finds it.
   rfbench_add_plugin(evtest SOURCES tests/evtest_plugin.cpp OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-  add_executable(rfbench_ut_server tests/ut_rfb.cpp tests/ut_server.cpp tests/ut_server_calibration.cpp)
+  add_executable(rfbench_ut_server tests/ut_record.cpp tests/ut_rfb.cpp tests/ut_server.cpp tests/ut_server_calibration.cpp)
   # The calibration tests compare corrected frames with the simulated device under test, so they link its model.
   target_link_libraries(
     rfbench_ut_server
@@ -68,7 +70,7 @@ if (RFBENCH_TESTS)
             # The drift check compares the server's method and event names to doc/protocol.md (server/tests/ut_server.cpp).
             RFBENCH_PROJECT_DOC="${CMAKE_CURRENT_SOURCE_DIR}/../doc"
   )
-  add_dependencies(rfbench_ut_server rfbench_plugin_sim rfbench_plugin_evtest rfb)
+  add_dependencies(rfbench_ut_server rfbench_plugin_sim rfbench_plugin_file rfbench_plugin_evtest rfb)
   gtest_discover_tests(rfbench_ut_server)
 
   add_executable(rfbench_ut_http tests/ut_http.cpp)

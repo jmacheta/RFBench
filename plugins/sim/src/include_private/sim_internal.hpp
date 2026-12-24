@@ -60,6 +60,30 @@ constexpr double max_input_level_dbm = 20.0;
 // A frame carries overload while the tone's level stands more than this above the reference level in dBm.
 constexpr double overload_margin_db = 10.0;
 
+// The modulation of the tone in iq mode; the defaults are within reach of the lowest sample rate.
+struct ToneModulation {
+  std::string kind = "none"; // none, am, fm, pm or psk
+  double am_depth = 50;      // %
+  double am_rate_hz = 1e3;
+  double fm_deviation_hz = 5e3;
+  double fm_rate_hz = 1e3;
+  double pm_deviation_rad = 1;
+  double pm_rate_hz = 1e3;
+  double psk_rate_hz = 1e4; // symbols per second
+};
+
+/**
+ * The modulated tone's complex baseband at a time: AM scaled so that its peak is full scale, FM and PM a sine of the
+ * given deviation, PSK four phases with rectangular symbols from a fixed pseudo-random sequence.
+ *
+ * @param modulation the modulation
+ * @param offset_hz the carrier's distance from the center
+ * @param time_s the stream time
+ *
+ * @return the sample, of magnitude 1 except for AM
+ */
+[[nodiscard]] std::complex<double> modulated_tone(ToneModulation const &modulation, double offset_hz, double time_s);
+
 // The device mode; a change of it changes the schema.
 enum class Mode { analyzer, generator, iq, dpx };
 
@@ -384,6 +408,7 @@ private:
   double iq_center_hz = 100e6;
   double iq_sample_rate_hz = 1e6;
   std::int64_t iq_overflow_every = 0;
+  ToneModulation modulation;
   // bookkeeping
   std::uint64_t settings_sequence = 1; // increments on every shapes_data change
   std::uint64_t sweeps_done = 0;       // device_sweep_count

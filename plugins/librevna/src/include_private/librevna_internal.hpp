@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "rfbench/device/device.hpp"
@@ -68,7 +69,7 @@ inline constexpr std::array<Option, 5> detectors{{{"peak", "+PEAK", "peak", 0},
 inline constexpr std::array<Option, 4> dft_windows{
     {{"none", "NONE", "", 0}, {"kaiser", "KAISER", "", 1}, {"hann", "HANN", "", 2}, {"flattop", "FLATTOP", "", 3}}};
 inline constexpr std::array<Option, 3> trace_modes{
-    {{"clear_write", "OVERWRITE", "clear_write", 0}, {"max_hold", "MAXHOLD", "max_hold", 0}, {"min_hold", "MINHOLD", "min_hold", 0}}};
+    {{"clear_write", "Clear/write", "clear_write", 0}, {"max_hold", "Max hold", "max_hold", 0}, {"min_hold", "Min hold", "min_hold", 0}}};
 
 [[nodiscard]] Option const *option_by_id(std::span<Option const> options, std::string_view id);
 
@@ -138,6 +139,40 @@ struct Cycle {
   std::uint16_t next_point = 0;                        // the point number the next packet should carry
 };
 
+// The member of ModeSettings that holds a setting. A choice over a bool takes the second choice for true, a choice over
+// an integer counts its choices from 1.
+using Member = std::variant<double ModeSettings::*, std::int64_t ModeSettings::*, bool ModeSettings::*, std::string ModeSettings::*>;
+
+// One setting a mode holds: what the schema says about it and where its value is. A setting that differs between the
+// modes has one row per mode.
+struct Setting {
+  unsigned modes = 0; // the bits of the modes that have it, see in_mode
+  std::string_view id;
+  std::string_view label;
+  Member member;
+  std::string_view description;
+  std::string_view unit{};
+  std::string_view tag{};
+  std::string_view group{};                                 // empty: the tag places it in the web UI
+  std::span<Option const> choices{};                        // a choice when not empty
+  device::Range (*range)(DeviceInfo const &info) = nullptr; // a number's limits; a write is clamped into them
+  std::string_view only_in_sweep_type{};                    // in force only in this sweep.type
+  std::string_view auto_of{};
+  bool log_scale = false;
+};
+
+[[nodiscard]] constexpr unsigned in_mode(Mode mode) { return 1U << static_cast<unsigned>(mode); }
+
+// The settings in the order of the schema, which is also the order a write applies them in (settings.cpp).
+[[nodiscard]] std::span<Setting const> setting_table();
+[[nodiscard]] Setting const *setting_of(std::string_view id, Mode mode); // nullptr when the mode has no such setting
+[[nodiscard]] device::Value held_value(Setting const &setting, ModeSettings const &held);
+// Puts a checked value into the copy, a number rounded and clamped as the setting says.
+void hold_value(Setting const &setting, ModeSettings &held, device::Value const &value, DeviceInfo const &info);
+
+// The frame channels of a mode's stream.
+[[nodiscard]] std::vector<std::string> channels_of(Mode mode, ModeSettings const &held);
+
 // The window a write's start, stop, center and span entries end with (window.cpp).
 struct WindowPlan {
   std::vector<std::size_t> indices; // the entries, in request order
@@ -154,6 +189,7 @@ struct HzRange {
 [[nodiscard]] WindowPlan plan_window(device::Values const &changes, std::vector<bool> const &valid, HzRange held, HzRange allowed);
 
 // The Error factories of the plugin's messages.
+inline device::Error stopped() { return device::Error{.code = device::Code::cancelled, .message = "librevna: stopped", .id = ""}; }
 inline device::Error device_error(std::string message, device::Id id = {}) {
   return device::Error{.code = device::Code::device_error, .message = "librevna: " + std::move(message), .id = std::move(id)};
 }
@@ -205,6 +241,9 @@ private:
   // The packet layer (librevna_device.cpp): every send passes the never-send guard.
   [[nodiscard]] device::Result<void> command(Packet const &packet, device::Sink *sink = nullptr);
   [[nodiscard]] device::Result<Packet> request(PacketType type, PacketType data_type, device::Sink *sink = nullptr);
+  // The next packet of one of the wanted types before the deadline, nothing when the deadline passes; every other packet
+  // is handled on the way.
+  [[nodiscard]] device::Result<std::optional<Packet>> wait_for(SteadyTime deadline, std::initializer_list<PacketType> wanted, device::Sink *sink);
   // Dispatches one received packet: datapoints join the pending cycle, a status packet updates the copies.
   void handle_packet(Packet const &packet, device::Sink *sink);
   [[nodiscard]] bool stop_requested() const;
@@ -235,13 +274,10 @@ private:
 
   // The values and the schema (schema.cpp).
   [[nodiscard]] device::Schema build_schema(Mode target) const;
-  [[nodiscard]] std::optional<device::Value> state_value(device::Id const &id) const; // the values of the device state, nothing for the other ids
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
-  [[nodiscard]] device::Value shape_value(device::Id const &id) const;
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values provenance_now() const;
-  [[nodiscard]] bool known_in_any_mode(device::Id const &id) const;
-  [[nodiscard]] std::vector<std::string> channels() const;
+  [[nodiscard]] static bool known_in_any_mode(device::Id const &id);
 
   // Write (read_write.cpp).
   struct WriteState;
@@ -252,15 +288,13 @@ private:
   device::Result<void> apply_sparameters(WriteState &state);
   device::Result<void> apply_window(WriteState &state);
   device::Result<void> apply_entries(WriteState &state);
-  bool apply_choice(std::string_view id, device::Value const &value);
-  void apply_number(std::string_view id, double number);
   // The packet that sets the write's entries: a Nack refuses them.
   device::Result<void> send_setting_packet(Packet const &packet, WriteState &state, std::span<std::size_t const> indices);
   void conclude(WriteState &state);
   [[nodiscard]] bool validate_entries(WriteState &state);
   [[nodiscard]] device::WriteReport report_of(WriteState &state);
-  [[nodiscard]] std::optional<std::string> reject_reason(device::Id const &id, device::Value const &value, Mode target,
-                                                         device::Schema const &target_schema) const;
+  [[nodiscard]] static std::optional<std::string> reject_reason(device::Id const &id, device::Value const &value, Mode target,
+                                                                device::Schema const &target_schema);
 
   // Acquire (acquire.cpp).
   [[nodiscard]] bool acquisition_limit_reached() const; // the continuous run delivered its frames

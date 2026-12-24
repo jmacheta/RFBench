@@ -11,12 +11,6 @@ namespace rfbench::plugins::librevna {
 using namespace rfbench::device;
 using namespace std::chrono_literals;
 
-namespace {
-
-Error stopped() { return Error{.code = Code::cancelled, .message = "librevna: stopped", .id = ""}; }
-
-} // namespace
-
 LibreVnaDevice::LibreVnaDevice(std::unique_ptr<PacketLink> link_, Host &host_, LibreVnaOptions options_)
     : link{std::move(link_)}, host{host_}, options{options_} {
   apply_defaults();
@@ -46,31 +40,17 @@ Result<void> LibreVnaDevice::command(Packet const &packet, device::Sink *sink) {
     if(auto const sent = link->send(packet); !sent.has_value()) {
       return std::unexpected{sent.error()};
     }
-    auto const deadline = steady_now() + options.command_limit;
-    while(true) {
-      if(stop_requested()) {
-        return std::unexpected{stopped()};
-      }
-      auto const now = steady_now();
-      if(now >= deadline) {
-        break; // no Ack arrived: the send goes out once more
-      }
-      auto const received = link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now)));
-      if(!received.has_value()) {
-        return std::unexpected{received.error()};
-      }
-      if(!received->has_value()) {
-        continue;
-      }
-      Packet const &got = received->value();
-      if(got.type == PacketType::Ack) {
+    auto const answer = wait_for(steady_now() + options.command_limit, {PacketType::Ack, PacketType::Nack}, sink);
+    if(!answer.has_value()) {
+      return std::unexpected{answer.error()};
+    }
+    if(answer->has_value()) {
+      if((*answer)->type == PacketType::Ack) {
         return {};
       }
-      if(got.type == PacketType::Nack) {
-        return std::unexpected{device_error("the device refused " + std::string{packet_name(packet.type)} + " (Nack)")};
-      }
-      handle_packet(got, sink); // what arrives beside the answer: datapoints join a pending cycle, status updates the copies
+      return std::unexpected{device_error("the device refused " + std::string{packet_name(packet.type)} + " (Nack)")};
     }
+    // no Ack arrived: the send goes out once more
   }
   return std::unexpected{
       Error{.code = Code::timeout, .message = "librevna: the device did not answer " + std::string{packet_name(packet.type)}, .id = ""}};
@@ -91,30 +71,39 @@ Result<Packet> LibreVnaDevice::request(PacketType type, PacketType data_type, de
         return std::unexpected{resent.error()};
       }
     }
-    auto const deadline = steady_now() + options.command_limit;
-    while(true) {
-      if(stop_requested()) {
-        return std::unexpected{stopped()};
-      }
-      auto const now = steady_now();
-      if(now >= deadline) {
-        break; // no data packet arrived: the request goes out once more
-      }
-      auto const received = link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now)));
-      if(!received.has_value()) {
-        return std::unexpected{received.error()};
-      }
-      if(!received->has_value()) {
-        continue;
-      }
-      Packet const &got = received->value();
-      if(got.type == data_type) {
-        return got;
-      }
-      handle_packet(got, sink);
+    auto answer = wait_for(steady_now() + options.command_limit, {data_type}, sink);
+    if(!answer.has_value()) {
+      return std::unexpected{answer.error()};
     }
+    if(answer->has_value()) {
+      return std::move(**answer);
+    }
+    // no data packet arrived: the request goes out once more
   }
   return std::unexpected{Error{.code = Code::timeout, .message = "librevna: the device did not answer " + std::string{packet_name(type)}, .id = ""}};
+}
+
+Result<std::optional<Packet>> LibreVnaDevice::wait_for(SteadyTime deadline, std::initializer_list<PacketType> wanted, device::Sink *sink) {
+  while(true) {
+    if(stop_requested()) {
+      return std::unexpected{stopped()};
+    }
+    auto const now = steady_now();
+    if(now >= deadline) {
+      return std::nullopt;
+    }
+    auto received = link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now)));
+    if(!received.has_value()) {
+      return std::unexpected{received.error()};
+    }
+    if(!received->has_value()) {
+      continue;
+    }
+    if(std::ranges::contains(wanted, (*received)->type)) {
+      return std::move(*received);
+    }
+    handle_packet(**received, sink); // what arrives beside the answer: datapoints join a pending cycle, status updates the copies
+  }
 }
 
 void LibreVnaDevice::handle_packet(Packet const &packet, device::Sink *sink) {
@@ -170,26 +159,14 @@ Result<std::vector<CalPoint>> LibreVnaDevice::read_cal_points(PacketType request
   std::vector<CalPoint> rows;
   auto const deadline = steady_now() + options.command_limit;
   while(true) {
-    if(stop_requested()) {
-      return std::unexpected{stopped()};
+    auto const got = wait_for(deadline, {point_type}, sink);
+    if(!got.has_value()) {
+      return std::unexpected{got.error()};
     }
-    auto const now = steady_now();
-    if(now >= deadline) {
+    if(!got->has_value()) {
       break;
     }
-    auto const received = link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now)));
-    if(!received.has_value()) {
-      return std::unexpected{received.error()};
-    }
-    if(!received->has_value()) {
-      continue;
-    }
-    Packet const &got = received->value();
-    if(got.type != point_type) {
-      handle_packet(got, sink); // what arrives beside the table: datapoints join a pending cycle, status updates the copies
-      continue;
-    }
-    auto const point = parse_cal_point(got.payload);
+    auto const point = parse_cal_point((*got)->payload);
     if(!point.has_value()) {
       return std::unexpected{point.error()};
     }
@@ -232,29 +209,13 @@ Result<void> LibreVnaDevice::read_identity() {
 Result<void> LibreVnaDevice::observe() {
   // The passive look at what the device is doing: no packet is sent, the window is 100 ms.
   auto const deadline = steady_now() + observation_window;
-  while(steady_now() < deadline) {
-    if(stop_requested()) {
-      return std::unexpected{stopped()};
-    }
-    auto const received = link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - steady_now())));
-    if(!received.has_value()) {
-      return std::unexpected{received.error()};
-    }
-    if(!received->has_value()) {
-      continue;
-    }
-    Packet const &got = received->value();
-    if(got.type == PacketType::VNADatapoint) {
-      mode = Mode::vna;
-      sweeping = true;
-      return {};
-    }
-    if(got.type == PacketType::SpectrumAnalyzerResult) {
-      mode = Mode::sa;
-      sweeping = true;
-      return {};
-    }
-    handle_packet(got, nullptr);
+  auto const seen = wait_for(deadline, {PacketType::VNADatapoint, PacketType::SpectrumAnalyzerResult}, nullptr);
+  if(!seen.has_value()) {
+    return std::unexpected{seen.error()};
+  }
+  if(seen->has_value()) {
+    mode = (*seen)->type == PacketType::VNADatapoint ? Mode::vna : Mode::sa;
+    sweeping = true;
   }
   return {}; // anything else or nothing: the plugin's default mode, not sweeping
 }

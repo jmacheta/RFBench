@@ -15,6 +15,9 @@ using namespace rfbench::device;
 
 namespace {
 
+constexpr double max_fm_deviation_hz = 2e6;
+constexpr double max_symbol_rate_hz = 2e6;
+
 /// A choice option whose tag_value is its id.
 /// @param id the option id.
 /// @param label the text the user reads; the id when empty.
@@ -202,6 +205,26 @@ Schema SimDevice::schema_for(Mode mode) const {
     overflow.description = "Every n-th block skips one block of time and sets gap; 0 never.";
     overflow.ranges = {{0, 1000, 0}};
     add(overflow);
+    Parameter kind = grouped("tone.modulation", "Modulation", Type::choice, "", "tone");
+    kind.description = "How the tone is modulated.";
+    kind.choices = {option("none", "None"), option("am", "AM"), option("fm", "FM"), option("pm", "PM"), option("psk", "PSK")};
+    add(kind);
+    // One setting of one modulation, in force only while that modulation is chosen.
+    auto const setting = [&](std::string_view id, std::string_view label, std::string parameter_unit, std::string modulation, double min,
+                             double max) {
+      Parameter parameter = grouped(id, label, Type::real, std::move(parameter_unit), "tone");
+      parameter.description = "A setting of the tone's modulation.";
+      parameter.ranges = {{min, max, 0}};
+      parameter.applies_when = AppliesWhen{.id = "tone.modulation", .values = {std::move(modulation)}};
+      add(parameter);
+    };
+    setting("tone.am.depth", "AM depth", "%", "am", 0, 100);
+    setting("tone.am.rate", "AM rate", "Hz", "am", 1, 1e6);
+    setting("tone.fm.deviation", "FM deviation", "Hz", "fm", 0, max_fm_deviation_hz);
+    setting("tone.fm.rate", "FM rate", "Hz", "fm", 1, 1e6);
+    setting("tone.pm.deviation", "PM deviation", "rad", "pm", 0, 100);
+    setting("tone.pm.rate", "PM rate", "Hz", "pm", 1, 1e6);
+    setting("tone.psk.symbol_rate", "Symbol rate", "Hz", "psk", 1, max_symbol_rate_hz);
     Stream rx_stream{};
     rx_stream.id = "rx";
     rx_stream.label = "IQ receiver";

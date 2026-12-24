@@ -56,7 +56,6 @@ private:
   // Reads one value from the device into its copy; values the plugin keeps itself need no command.
   [[nodiscard]] device::Result<void> refresh(device::Id const &id, device::Progress &progress);
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
-  [[nodiscard]] device::Parameter const *parameter(device::Id const &id) const;
 
   std::unique_ptr<transport::Stream> stream;
   bool stale = false; // a reply may still be on its way

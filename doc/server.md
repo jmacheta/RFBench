@@ -10,6 +10,7 @@ The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` 
 | `rfb` | `build/<preset>/<Config>/rfb` | — |
 | plugin modules `rfbench_plugin_<name>.so` (Windows: `.dll`) | `build/<preset>/<Config>/plugins/` | `<directory of rfb>/plugins/`, or every `--plugins <dir>` given |
 | saved calibrations `<VNA serial>.json` | `$XDG_DATA_HOME/rfbench/calibration/` (`~/.local/share/...`; Windows: `%LOCALAPPDATA%\rfbench\calibration\`) | `calibration.load` without a file |
+| IQ recordings `<name>.sigmf-data`, `.sigmf-meta` | `$XDG_DATA_HOME/rfbench/recordings/` (Windows: `%LOCALAPPDATA%\rfbench\recordings\`) | `record.start` writes them, the [file plugin](plugins/file.md) plays them, `GET /recordings/<file>` downloads them |
 | web UI files | `build/<preset>/<Config>/webui/` | `<directory of rfb>/webui/`, or `--webui <dir>` |
 
 - `cmake/rfbench_plugin.cmake` (included by the root `CMakeLists.txt`) defines
@@ -101,7 +102,7 @@ civetweb v1.16 needs
 ## Layout
 
 `server/` builds the static library `rfbench_server` — public headers under `server/src/include/rfbench/server/`
-(`device_manager.hpp` for the core API, `http_server.hpp` for the HTTP and WebSocket layer, `logging.hpp` for the log), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp`, the layer-2 requests and the processed frames in `server/src/measure_requests.cpp` over the library `rfbench_measure` (`measure/`, doc/measurement.md) — and the executable `rfb` (`server/src/main.cpp`). `HttpServer`:
+(`device_manager.hpp` for the core API, `http_server.hpp` for the HTTP and WebSocket layer, `logging.hpp` for the log), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp`, the IQ recordings in `server/src/record.cpp` (requests and events) and `server/src/recorder.cpp` (the writer), the layer-2 requests and the processed frames in `server/src/measure_requests.cpp` over the library `rfbench_measure` (`measure/`, doc/measurement.md) — and the executable `rfb` (`server/src/main.cpp`). `HttpServer`:
 
 ```cpp
 class HttpServer {        // civetweb in-process: /ws on the DeviceManager, static files from webui
@@ -195,6 +196,7 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
 | one per device | `DeviceRunner` watchdog | unresponsive check |
 | one per client | server | sends that client's messages |
 | one per calibration | server | switches the module, sweeps the VNA, restores both (`server/src/calibration.cpp`) |
+| one per recording | server | writes the IQ frames and the metadata (`server/src/recorder.cpp`) |
 | one per computed spectrum | server | the FFTs of one `iq` stream with one set of spectrum settings, then layer 2 of its clients (`server/src/spectrum.cpp`) |
 
 - **Request handling.** A civetweb data handler decodes the JSON and calls the device manager. `read`, `write`, `run` and
@@ -242,6 +244,13 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
   the next spectrum has `gap`, so a slow computation never delays the device or other clients. A thread computes without a
   lock and takes the manager mutex to deliver. Threads are joined outside the mutex: the unused ones after the fan-out
   released it, the rest once the device's runner is closed.
+- **Recording.** A recording watches its device (`DeviceRunner::watch`), so it acquires with no client watching. The
+  frame fan-out, on the runner thread, queues the shared IQ frame for the recording's writer thread before anything a
+  client asked for. The queue holds at most 128 MiB of samples; past that a frame is dropped and the next one written
+  starts a segment with a gap, so a slow disk never delays the device. The writer replaces the metadata file through a
+  temporary one, every 500 ms while something changed. It reports to the manager under the mutex; the manager never
+  joins it while holding the mutex. The file plugin reads the same directory, so a finished recording is a device of
+  the next discovery.
 - **Send queue per client.** A text queue (never dropped) and, per (device, stream) with waiting frames, a frame queue:
   `latest` holds one frame, which a newer one replaces; `all` holds up to `SendQueue::all_max_frames` (1024) frames and
   `all_max_bytes` (64 MiB) and drops the oldest. `pop` takes one frame of the stream at the front and moves the stream to

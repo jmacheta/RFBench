@@ -76,6 +76,10 @@ export const protocol_methods = {
   "measure.transducer.export": "lib/measure.svelte.ts",
   "measure.transducer.import": "lib/measure.svelte.ts",
   "operation.cancel": "lib/session.svelte.ts",
+  "record.start": "RecordControls.svelte",
+  "record.stop": "RecordControls.svelte",
+  "recordings.delete": "Recordings.svelte",
+  "recordings.list": "Recordings.svelte",
 } satisfies Record<string, string | null>;
 
 /** The events of the protocol. */
@@ -86,6 +90,7 @@ export const protocol_events = {
   "device.log": "lib/session.svelte.ts",
   "device.opening": "Devices.svelte",
   "device.progress": "lib/session.svelte.ts",
+  "device.recording": "lib/session.svelte.ts",
   "device.schema": "lib/session.svelte.ts",
   "device.unresponsive": "lib/session.svelte.ts",
   "device.values": "lib/session.svelte.ts",

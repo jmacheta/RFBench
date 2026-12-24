@@ -4,6 +4,7 @@
   import { errorMessage } from "./lib/format";
   import { controllerName, displayName } from "./lib/name";
   import type { ProtocolClient } from "./lib/protocol";
+  import Recordings from "./Recordings.svelte";
 
   let { client, clientId }: { client: ProtocolClient; clientId: string } = $props();
 
@@ -59,7 +60,7 @@
     busy = true;
     try {
       const result = await client.request<{ devices: FoundDevice[] }>("devices.discover");
-      discovered = result.devices;
+      discovered = result.devices.filter((found) => !found.address.startsWith("file:")); // the recordings have a table of their own
       await listOpen();
       discoveryError = null;
     } finally {
@@ -253,6 +254,9 @@
     </tbody>
   </table>
 {/if}
+
+<h3>Recordings</h3>
+<Recordings {client} onOpen={open} {opening} />
 </div>
 
 <style>

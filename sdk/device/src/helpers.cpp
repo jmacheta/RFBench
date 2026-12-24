@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -138,6 +140,27 @@ std::optional<std::string> check_change(std::span<Parameter const> parameters, s
     return "read-only";
   }
   return wrong_type(*parameter, value);
+}
+
+std::filesystem::path user_data_directory(std::string_view name) {
+  char const *const xdg = std::getenv("XDG_DATA_HOME"); // NOLINT(concurrency-mt-unsafe): nothing writes the environment while the server runs
+  std::filesystem::path base;
+  if(xdg != nullptr && *xdg != '\0') {
+    base = xdg;
+  }
+#ifdef _WIN32
+  else if(wchar_t const *const local = _wgetenv(L"LOCALAPPDATA"); local != nullptr) {
+    base = local;
+  }
+#else
+  else if(char const *const home = std::getenv("HOME"); home != nullptr) { // NOLINT(concurrency-mt-unsafe): as above
+    base = std::filesystem::path{home} / ".local" / "share";
+  }
+#endif
+  auto const directory = base / "rfbench" / name;
+  std::error_code ignored;
+  std::filesystem::create_directories(directory, ignored);
+  return directory;
 }
 
 } // namespace rfbench::device

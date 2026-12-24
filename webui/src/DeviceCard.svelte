@@ -4,6 +4,7 @@
   import MarkersControls from "./MarkersControls.svelte";
   import MeasureControls from "./MeasureControls.svelte";
   import Panel from "./Panel.svelte";
+  import RecordControls from "./RecordControls.svelte";
   import TracesControls from "./TracesControls.svelte";
   import { vnaPorts } from "./lib/calibration";
   import { chip_order, chips, type Chip } from "./lib/groups";
@@ -143,6 +144,7 @@
       </span>
     {/if}
   </div>
+  <RecordControls {session} />
   {#if calibratable}
     <CalibrationDialog bind:this={calibrationDialog} {session} />
   {/if}

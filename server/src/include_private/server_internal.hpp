@@ -27,6 +27,8 @@
 #include <nlohmann/json.hpp>
 
 #include "../calibration.hpp"
+#include "../recorder.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/device/runner.hpp"
@@ -38,10 +40,11 @@
 // The server core's internal interface: the DeviceManager::Impl class, the structs and helpers more than one source
 // file shares, and the constants; everything else stays file-local. The sources are split by concern:
 // device_manager.cpp (the clients and the request dispatch), discovery.cpp, open_close.cpp, watch.cpp,
-// write_action.cpp, calibration.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
+// write_action.cpp, calibration.cpp, measure_requests.cpp, record.cpp, request_log.cpp and send_queue.cpp.
 
 namespace rfbench::server {
 
+using device::user_data_directory;
 using std::views::enumerate;
 using std::views::iota;
 
@@ -69,33 +72,10 @@ inline std::string level_name(device::Level level) {
   return "info";
 }
 
-// $XDG_DATA_HOME/rfbench/<name> (~/.local/share/rfbench/<name>, on Windows %LOCALAPPDATA%\rfbench\<name>), created when
-// missing.
-inline std::filesystem::path user_data_directory(std::string_view name) {
-  char const *const xdg = std::getenv("XDG_DATA_HOME");
-  std::filesystem::path base;
-  if(xdg != nullptr && *xdg != '\0') {
-    base = xdg;
-  }
-#ifdef _WIN32
-  else if(wchar_t const *const local = _wgetenv(L"LOCALAPPDATA"); local != nullptr) {
-    base = local;
-  }
-#else
-  else if(char const *const home = std::getenv("HOME"); home != nullptr) {
-    base = std::filesystem::path{home} / ".local" / "share";
-  }
-#endif
-  auto const directory = base / "rfbench" / name;
-  std::error_code ignored;
-  std::filesystem::create_directories(directory, ignored);
-  return directory;
-}
-
 // The events of the protocol; event() takes no other name.
-inline constexpr std::array<std::string_view, 11> event_names{"device.busy",    "device.closed",   "device.control",    "device.log",
-                                                              "device.opening", "device.progress", "device.schema",     "device.unresponsive",
-                                                              "device.values",  "operation.done",  "operation.progress"};
+inline constexpr std::array<std::string_view, 12> event_names{"device.busy",         "device.closed",    "device.control",  "device.log",
+                                                              "device.opening",      "device.recording", "device.progress", "device.schema",
+                                                              "device.unresponsive", "device.values",    "operation.done",  "operation.progress"};
 
 // An event name, checked against the list at compile time.
 struct EventName {
@@ -286,6 +266,9 @@ public:
     std::map<std::pair<ClientId, device::Id>, measure::Memory> memories;
     // The device's last frame per stream, the raw one, for the measure.load check's channel units.
     std::map<device::Id, std::shared_ptr<device::Frame const>> last_frames;
+    // The IQ recording; `recording` while it runs. Destroyed, and so joined, without the mutex (record.cpp).
+    bool recording = false;
+    std::shared_ptr<Recorder> recorder;
 
     // A device answers requests only once its first schema event filled the cache, and none after it closed itself.
     [[nodiscard]] bool ready() const { return runner != nullptr && cache.has_schema && !dead && !closing; }
@@ -473,6 +456,19 @@ public:
   void feed_spectra(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame, std::vector<std::shared_ptr<SpectrumJob>> &retired);
   void run_spectrum(std::stop_token const &stop, DeviceEntry &entry, SpectrumJob &job);
   void deliver_spectrum(DeviceEntry &entry, SpectrumJob const &job, std::shared_ptr<device::Frame const> const &frame);
+
+  // The IQ recordings (record.cpp). The mutex is held for recording_event and being_recorded.
+  void do_record_start(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
+                       nlohmann::json const &params, RequestLog const &log);
+  void do_record_stop(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
+                      RequestLog const &log);
+  void do_recordings_list(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log);
+  void do_recordings_delete(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params, RequestLog const &log);
+  void on_recording(DeviceEntry &entry, RecordStatus const &status);
+  void push_state(DeviceEntry const &entry, SendQueue &queue) const;
+  [[nodiscard]] static nlohmann::json recording_event(DeviceEntry const &entry, RecordStatus const &status);
+  [[nodiscard]] bool being_recorded(std::string const &name) const;
+  void drop_recorder(DeviceEntry &entry);
 
   // Layer 2: measure.set, measure.reset and the memory methods, and the processed frames (measure_requests.cpp).
   void do_measure(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,

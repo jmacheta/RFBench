@@ -34,6 +34,19 @@ interface ControlEvent {
   controller: string | null;
 }
 
+/** The params of the `device.recording` event: how far the device's IQ recording has come. */
+export interface RecordingState {
+  device: string;
+  name: string;
+  active: boolean;
+  bytes: number;
+  seconds: number;
+  gaps: number;
+  reason: string; // why it ended, "" while it runs
+  limit_seconds?: number;
+  limit_bytes?: number;
+}
+
 /** One entry of `devices.list`. */
 interface ListEntry {
   address: string;
@@ -134,6 +147,8 @@ export class DeviceSession {
   runPending = $state<boolean | null>(null);
   // The last lines the device logged (`device.log`), oldest first.
   log = $state<{ level: string; message: string }[]>([]);
+  // The IQ recording, running or the last one this window heard of.
+  recording = $state<RecordingState | null>(null);
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
   // The calibration this window started on this VNA: the module it uses, and its `operation.done` once it ended. It
   // lives here so the dialog finds it again after it was closed.
@@ -366,6 +381,12 @@ export class DeviceSession {
         this.log = [...this.log.slice(1 - log_lines), { level: event.level, message: event.message }];
       }
     });
+    client.on("device.recording", (params) => {
+      const event = params as RecordingState;
+      if (event.device === deviceId) {
+        this.recording = event;
+      }
+    });
     client.on("operation.done", (params) => this.onDone(params as DoneEvent));
     // Without a connection nothing is held, busy or running; the values and frames stay as last received.
     client.on("connection.lost", () => {
@@ -373,6 +394,7 @@ export class DeviceSession {
       this.setBusy(null);
       this.progress = null;
       this.unresponsive = null;
+      this.recording = null;
       this.running = {};
       if (this.calibrating) {
         this.calibration = null;
@@ -443,6 +465,7 @@ export class DeviceSession {
     // The device opened anew: its settings sequence starts over, and the server holds nothing of the old one.
     this.lastWriteSequence = 0;
     this.progress = null;
+    this.recording = null;
     this.setBusy(null);
     for (const listener of this.reviveListeners) {
       listener();

@@ -23,6 +23,22 @@ namespace {
 // The auto RBW: the span divided by this, coerced to the ladder.
 constexpr double auto_rbw_divisor = 500.0;
 
+// The modulation setting an id names, or null.
+double *modulation_setting(ToneModulation &modulation, Id const &id) {
+  for(auto const &[name, value] : std::initializer_list<std::pair<std::string_view, double *>>{{"tone.am.depth", &modulation.am_depth},
+                                                                                               {"tone.am.rate", &modulation.am_rate_hz},
+                                                                                               {"tone.fm.deviation", &modulation.fm_deviation_hz},
+                                                                                               {"tone.fm.rate", &modulation.fm_rate_hz},
+                                                                                               {"tone.pm.deviation", &modulation.pm_deviation_rad},
+                                                                                               {"tone.pm.rate", &modulation.pm_rate_hz},
+                                                                                               {"tone.psk.symbol_rate", &modulation.psk_rate_hz}}) {
+    if(id == name) {
+      return value;
+    }
+  }
+  return nullptr;
+}
+
 // A rejected entry; write fills in the value the device holds.
 WriteResult rejected(Id const &id, std::string message) {
   return WriteResult{.id = id, .outcome = Outcome::rejected, .value = Value{}, .message = std::move(message)};
@@ -179,6 +195,13 @@ WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan c
     rbw_auto = false;
     return WriteResult{.id = id, .outcome = wanted == coerced ? Outcome::applied : Outcome::coerced, .value = Value{coerced}, .message = ""};
   }
+  if(double *const setting = modulation_setting(modulation, id); setting != nullptr) {
+    Schema const now = schema_for(mode);
+    Range const range = find_parameter(now.parameters, id)->ranges.front();
+    double const clamped = std::clamp(wanted, range.min, range.max);
+    *setting = clamped;
+    return WriteResult{.id = id, .outcome = clamped == wanted ? Outcome::applied : Outcome::coerced, .value = Value{clamped}, .message = ""};
+  }
   if(id == "iq.sample_rate") {
     double const coerced = nearest_on_log_scale(wanted, iq_sample_rates);
     iq_sample_rate_hz = coerced;
@@ -330,6 +353,8 @@ WriteResult SimDevice::write_choice(Id const &id, std::string const &wanted) {
     detector = wanted;
   } else if(id == "trace[1].mode") {
     trace_mode = wanted;
+  } else if(id == "tone.modulation") {
+    modulation.kind = wanted;
   } else {
     // The reference-level number converts with the unit, as the FSH does, so the axis stays on the trace.
     ref_level = from_dbm(to_dbm(unit, ref_level), wanted);
@@ -345,7 +370,7 @@ Result<Values> SimDevice::run(Id const &action, Values const &arguments, Progres
   }
   if(action == "single_sweep") {
     if(mode != Mode::analyzer) { // an analyzer action; it is absent from the other modes' schemas
-      return std::unexpected(Error{.code = Code::unsupported, .message = "sim: single_sweep belongs to the analyzer", .id = action});
+      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: single_sweep belongs to the analyzer", .id = action});
     }
     armed_once = true; // acquire delivers the armed sweep
     return Values{};
@@ -362,7 +387,7 @@ Result<Values> SimDevice::run(Id const &action, Values const &arguments, Progres
     }
     return Values{{Id{"result"}, Value{std::string{"pass"}}}};
   }
-  return std::unexpected(Error{.code = Code::unsupported, .message = "sim: unknown action", .id = action});
+  return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown action", .id = action});
 }
 
 Value SimDevice::value_of(Id const &id) const {
@@ -422,6 +447,13 @@ Value SimDevice::value_of(Id const &id) const {
   }
   if(id == "tone.level") {
     return Value{tone_dbm};
+  }
+  if(id == "tone.modulation") {
+    return Value{modulation.kind};
+  }
+  ToneModulation settings = modulation;
+  if(double const *const setting = modulation_setting(settings, id); setting != nullptr) {
+    return Value{*setting};
   }
   if(id == "noise_floor") {
     return Value{noise_floor_dbm(rbw_hz)};
