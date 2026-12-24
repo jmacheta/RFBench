@@ -29,6 +29,7 @@
 
 #include "spy.hpp"
 
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/test_support/posix.hpp"
 
@@ -305,6 +306,10 @@ public:
   static FshOptions default_options() {
     FshOptions options;
     options.status_interval = 1h; // the hardware tests' value
+    // A replayed reply comes at once: the waits only pace what the recording does not hold.
+    options.reply_limit = 500ms;
+    options.poll_interval = 0ms;
+    options.mode_reply_wait = 1ms;
     return options;
   }
 
@@ -1081,7 +1086,7 @@ TEST(FshTrace, AHostBelowTraceSeesNoExchange) {
 }
 
 TEST(Fsh, AnFshOpens) {
-  FshOptions options;
+  FshOptions options = Session::default_options();
   options.status_interval = 1000ms;
   Session session{"AFshOpens", options};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -1274,10 +1279,10 @@ std::vector<Step> read_back_steps() {
   changes.push_back(Values{{Id{"sweep.center"}, Value{433.92e6}}, {Id{"sweep.span"}, Value{30e9}}});
   // what, results, changed ids: from the hardware log of the recorded run
   std::vector<Step> steps{
-      {"center", {{Outcome::applied, Value{433500000.0}}}, {"sweep.start", "sweep.stop", "sweep.center"}, {}},
+      {"center", {{Outcome::applied, Value{433500000.0}}}, {"sweep.center", "sweep.start", "sweep.stop"}, {}},
       {"span", {{Outcome::applied, Value{4e+06}}}, {"sweep.start", "sweep.stop", "sweep.span", "sweep_time"}, {}},
-      {"start", {{Outcome::applied, Value{4.33e+08}}}, {"sweep.start", "sweep.center", "sweep.span", "sweep_time"}, {}},
-      {"stop", {{Outcome::applied, Value{4.35e+08}}}, {"sweep.stop", "sweep.center", "sweep.span"}, {}},
+      {"start", {{Outcome::applied, Value{4.33e+08}}}, {"sweep.center", "sweep.start", "sweep.span", "sweep_time"}, {}},
+      {"stop", {{Outcome::applied, Value{4.35e+08}}}, {"sweep.center", "sweep.stop", "sweep.span"}, {}},
       {"rbw 30 kHz", {{Outcome::applied, Value{30000.0}}}, {}, {}},
       {"rbw 4 kHz", {{Outcome::coerced, Value{3000.0}}}, {"rbw", "vbw", "sweep_time"}, {}},
       {"rbw.auto true", {{Outcome::applied, Value{true}}}, {"rbw", "rbw.auto", "vbw", "sweep_time"}, {}},
@@ -1321,7 +1326,7 @@ std::vector<Step> read_back_steps() {
       {"mode analyzer", {{Outcome::applied, Value{std::string{"analyzer"}}}}, {}, {}},
       {"center 433.92 MHz, span 30 GHz",
        {{Outcome::applied, Value{433920000.0}}, {Outcome::rejected, Value{}}},
-       {"sweep.start", "sweep.stop", "sweep.center"},
+       {"sweep.center", "sweep.start", "sweep.stop"},
        {}},
   };
   EXPECT_EQ(changes.size(), steps.size());
@@ -1482,10 +1487,26 @@ TEST(Fsh, AnFshWriteThePluginRefusesSendsNothing) {
     EXPECT_FALSE(result.message.empty()) << result.id;
   }
   EXPECT_NE(report.results[0].message.find("only the analyzer and the network analyzer modes can be entered"), std::string::npos);
-  EXPECT_NE(report.results.back().message.find("not a factor the FSH holds"), std::string::npos) << report.results.back().message;
+  EXPECT_NE(report.results.back().message.find("not one of the choices"), std::string::npos) << report.results.back().message;
+  EXPECT_EQ(report.results[1].message, "read-only");
+  EXPECT_EQ(report.results[2].message, "unknown parameter");
+  EXPECT_TRUE(same_value(report.results[1].value, Value{std::string{"K40,K42,K43,K15,K16"}})) << "a rejected entry carries the value held";
   EXPECT_EQ(session.log().size(), first) << "the plugin sent or read something";
   EXPECT_TRUE(report.changed.empty());
   EXPECT_EQ(report.settings_sequence, 1U);
+}
+
+TEST(Fsh, AnFshCoercesThePointsToTheOnesItSweeps) {
+  Session session{"AFshOpens"};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const first = session.log().size();
+  auto const report = session.write({{Id{"sweep.points"}, Value{std::int64_t{101}}}, {Id{"max_input_level"}, Value{10.0}}});
+  ASSERT_EQ(report.results.size(), 2U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::coerced);
+  EXPECT_TRUE(same_value(report.results[0].value, Value{std::int64_t{631}}));
+  EXPECT_EQ(report.results[1].outcome, Outcome::rejected);
+  EXPECT_EQ(report.results[1].message, "read-only");
+  EXPECT_EQ(session.log().size(), first) << "the plugin sent or read something";
 }
 
 // The network analyzer mode's ids are not offered in the analyzer mode; the write is rejected with the mode's message
@@ -1960,7 +1981,7 @@ TEST(Fsh, AnFshWindowWithStartAboveStopIsCoerced) {
 // reads a front-panel change reports it through changed with the sequence raised by one and calls schema_changed for
 // the unit, the next reports nothing. The hardware session of the same name holds the watches the replay runs.
 TEST(Fsh, AnFshContinuousStatusPollReportsADisplayChange) {
-  FshOptions options;
+  FshOptions options = Session::default_options();
   options.status_interval = 300ms; // the hardware test's value
   Session session{"AFshContinuousStatusPollSeesADisplayChange", options};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2088,7 +2109,7 @@ TEST(Fsh, AnFshOpenWithTheReceiverOnAndConnectedReadsThePosition) {
 // The continuous watch's polls write the twelve-value line and no position query while the receiver is off, and no
 // `changed` entry holds a position id.
 TEST(Fsh, AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff) {
-  FshOptions options;
+  FshOptions options = Session::default_options();
   options.status_interval = 300ms;
   Session session{"AFshContinuousStatusPollSeesADisplayChange", options};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2118,7 +2139,7 @@ TEST(Fsh, AnFshPollSendsNoPositionQueryWhileTheReceiverIsOff) {
 // then the position line, and the first poll's `changed` carries the receiver and the five position ids with the
 // scripted values; the sequence stands (the GPS values are no shapes_data).
 TEST(Fsh, AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
-  FshOptions options;
+  FshOptions options = Session::default_options();
   options.status_interval = 300ms;
   Session session{"AFshContinuousStatusPollSeesADisplayChange.gpspoll", options};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2150,7 +2171,7 @@ TEST(Fsh, AnFshPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
 // query, the power queries, the GPS state line and then the position line, and no other position query; its `changed`
 // carries the receiver and the five position ids, and the sequence stands.
 TEST(Fsh, AnFshSingleMeasurementPollSendsThePositionQueryWhenTheReceiverIsOnAndConnected) {
-  FshOptions options;
+  FshOptions options = Session::default_options();
   options.status_interval = 1000ms;
   Session session{"AFshOpens.singlegpsfix", options};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2177,7 +2198,7 @@ TEST(Fsh, AnFshSingleMeasurementPollSendsThePositionQueryWhenTheReceiverIsOnAndC
 // The position copy resets when the fix is lost: the first read of every id holds the fix, and the watch's poll — whose
 // position reply is `VAL?` `0` — resets the copy to `none` without coordinates.
 TEST(Fsh, AnFshReadResetsThePositionCopyWhenTheFixIsLost) {
-  FshOptions options;
+  FshOptions options = Session::default_options();
   options.status_interval = 1000ms;
   Session session{"AFshOpens.gpsfix.lostfix", options};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -2352,7 +2373,9 @@ TEST(Fsh, AnFshContinuousWatchWaitsForAnExternalTriggerAndDeliversNoFrame) {
 // while the FSH waits, and the progress says "waiting for trigger". The source found back drops the waiting measurement
 // with its ABOR.
 TEST(Fsh, AnFshSingleMeasurementRunsUnderTheUsersTriggerSource) {
-  Session session{"AFshWaitsForAnExternalTriggerAndIsCancelled"};
+  FshOptions options = Session::default_options();
+  options.poll_interval = FshOptions{}.poll_interval; // the wait is reported by time
+  Session session{"AFshWaitsForAnExternalTriggerAndIsCancelled", options};
   ASSERT_TRUE(session.ok()) << session.message();
   std::vector<Id> const wanted{Id{"trigger.source"}, Id{"trigger.slope"}, Id{"input_impedance"}, Id{"clock.source"}};
   session.read(wanted);
@@ -2932,7 +2955,9 @@ struct TenSeconds {
 };
 
 TEST(Fsh, AnFshLongSweepReportsProgressAndNoBusy) {
-  Session session{"AFshSweepOfTenSecondsReportsProgress"};
+  FshOptions options = Session::default_options();
+  options.poll_interval = 2ms; // the progress is reported by time, so the sweep takes its time
+  Session session{"AFshSweepOfTenSecondsReportsProgress", options};
   ASSERT_TRUE(session.ok()) << session.message();
   TenSeconds run{session};
   run.start();
@@ -3092,7 +3117,7 @@ TEST(Fsh, AnFshCloseDuringASweepReturnsAtOnceAndTheDestructorOnlyAborts) {
 }
 
 TEST(Fsh, AnFshPollsStatusAtItsInterval) {
-  FshOptions options;
+  FshOptions options = Session::default_options();
   options.status_interval = 1000ms;
   Session session{"AFshOpens.status", options};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -3121,7 +3146,7 @@ TEST(Fsh, AnFshPollsStatusAtItsInterval) {
 }
 
 TEST(Fsh, AnUnchangedStatusReportsNothing) {
-  FshOptions options;
+  FshOptions options = Session::default_options();
   options.status_interval = 1000ms;
   Session session{"AFshOpens", options};
   ASSERT_TRUE(session.ok()) << session.message();
@@ -3137,6 +3162,8 @@ TEST(Fsh, AnUnchangedStatusReportsNothing) {
 TEST(Fsh, AnFshSweepOlderThanItsLimitReturnsATimeoutWithoutAbort) {
   FshOptions options = Session::default_options();
   options.sweep_limit_floor = 0ms;
+  options.reply_limit = FshOptions{}.reply_limit; // the sweep's own limit is the shorter one
+  options.poll_interval = FshOptions{}.poll_interval;
   Session session{"AFshSweepsInZeroSpanAndWithAnAverage.late", options};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write(standard_write());
@@ -3170,8 +3197,8 @@ TEST(Fsh, AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement) {
   double const took = seconds_since(begin);
   ASSERT_FALSE(done.has_value());
   EXPECT_EQ(done.error().code, Code::timeout) << done.error().message;
-  EXPECT_GE(took, 5.0);
-  EXPECT_LE(took, 5.2);
+  EXPECT_GE(took, 0.5); // the reply limit of the session's options
+  EXPECT_LE(took, 0.7);
   auto const mark = session.log().size();
   auto again = session.fresh_sink();
   auto const second_attempt = session.device().acquire(again); // the replay holds no further exchange: only the first write matters
@@ -3201,8 +3228,8 @@ TEST(Fsh, AnFshSettleTimeoutAfterTheStatusQueryEndsTheMeasurement) {
   double const took = seconds_since(begin);
   ASSERT_FALSE(settled.has_value());
   EXPECT_EQ(settled.error().code, Code::timeout) << settled.error().message;
-  EXPECT_GE(took, 5.0);
-  EXPECT_LE(took, 5.2);
+  EXPECT_GE(took, 0.5); // the reply limit of the session's options
+  EXPECT_LE(took, 0.7);
   auto const mark = session.log().size();
   auto again = session.fresh_sink();
   auto const second_attempt = session.device().acquire(again); // the replay holds no further exchange: only the first write matters
@@ -3212,7 +3239,14 @@ TEST(Fsh, AnFshSettleTimeoutAfterTheStatusQueryEndsTheMeasurement) {
   EXPECT_EQ(sent.front(), "INST?\n") << "the measurement ended with the flags reply; the next acquire starts a new one";
 }
 
-// The degrees-to-radians factor of the phase trace, as acquire.cpp spells it.
+TEST(Fsh, TheProductWaitsFiveSecondsForAReply) {
+  FshOptions const options;
+  EXPECT_EQ(options.reply_limit, 5s);
+  EXPECT_EQ(options.poll_interval, 20ms);
+  EXPECT_EQ(options.mode_reply_wait, 1s);
+}
+
+// The degrees-to-radians factor of the phase trace, as nan_acquire.cpp spells it.
 constexpr float deg_to_rad = std::numbers::pi_v<float> / 180.0F;
 
 // The reply the spy log holds after the nth write of `command` (1-based), without its newline; empty when there is none.
@@ -3408,7 +3442,7 @@ private:
 // sentinel reply is a device error.
 TEST(Fsh, AnFshDeliversANetworkAnalyzerFrame) {
   FshOptions options = Session::default_options();
-  options.status_interval = 1ms; // the replay runs faster than the bench's sweeps, so every poll is due as the recording holds it
+  options.status_interval = 0ms; // the replay runs faster than the bench's sweeps, so every poll is due as the recording holds it
   Session session{"AFshDeliversANetworkAnalyzerFrame", options};
   ASSERT_TRUE(session.ok()) << session.message();
   session.write({{Id{"mode"}, Value{std::string{"network_analyzer"}}}});

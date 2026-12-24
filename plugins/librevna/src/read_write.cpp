@@ -17,38 +17,6 @@ using namespace rfbench::device;
 
 namespace {
 
-// The order the entries of a write are applied in, after the mode, the S-parameter set, trace[2] and the window.
-// `continuous` and `acquisition.limit` are copy only and follow the entries.
-constexpr std::array<std::string_view, 27> entry_order{"sweep.points",
-                                                       "dwell_time",
-                                                       "sweep.spacing",
-                                                       "sweep.type",
-                                                       "sweep.stimulus_frequency",
-                                                       "sweep.power_start",
-                                                       "sweep.power_stop",
-                                                       "sweep.fixed_power",
-                                                       "sweep.suppress_peaks",
-                                                       "rbw",
-                                                       "rbw.auto",
-                                                       "if_bandwidth",
-                                                       "detector",
-                                                       "dft_window",
-                                                       "signal_id",
-                                                       "dft_mode",
-                                                       "apply_receiver_correction",
-                                                       "apply_source_correction",
-                                                       "trace[1].mode",
-                                                       "trace[1].average_count",
-                                                       "generator.frequency",
-                                                       "generator.level",
-                                                       "generator.offset",
-                                                       "generator.port",
-                                                       "generator.output",
-                                                       "clock.source",
-                                                       "reference.output"};
-
-constexpr double minimum_sweep_points = 2.0; // the schema gives sweep.points at least two points
-
 // The tolerance of a read-back comparison.
 constexpr double absolute_tolerance = 1e-6;
 constexpr double relative_tolerance = 1e-9;
@@ -59,8 +27,6 @@ std::string describe_mode(Mode mode) {
   std::ranges::replace(text, '_', ' ');
   return text;
 }
-
-double clamped(double wanted, double low, double high) { return std::clamp(wanted, low, high); }
 
 // The stored table as the schema's table value: the frequency in Hz from the 10 Hz steps, the corrections in dB from
 // the 0.01 dB steps (FW Cal.cpp:15).
@@ -105,7 +71,7 @@ struct LibreVnaDevice::WriteState {
   }
 };
 
-std::optional<std::string> LibreVnaDevice::reject_reason(Id const &id, Value const &value, Mode target, Schema const &target_schema) const {
+std::optional<std::string> LibreVnaDevice::reject_reason(Id const &id, Value const &value, Mode target, Schema const &target_schema) {
   if(find_parameter(target_schema.parameters, id) == nullptr && known_in_any_mode(id)) {
     return "the LibreVNA is in the " + describe_mode(target) + " mode";
   }
@@ -227,24 +193,19 @@ Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
 }
 
 Result<void> LibreVnaDevice::apply_sparameters(WriteState &state) {
-  // The two entries that change the stream's channels: s_parameters.select and trace[2].enabled.
-  if(auto const index = state.find("s_parameters.select"); index.has_value()) {
-    state.final.at(index.value()) = true;
-    auto const before = active().sparameters;
-    active().sparameters = std::get<std::string>(state.changes.at(index.value()).second);
-    state.results.at(index.value()).outcome = Outcome::applied;
-    if(active().sparameters != before) {
-      state.schema_changed = true; // the stream's channels change
-      rebuild_schema();
+  // The two entries that change the stream's channels.
+  for(std::string_view const id : {"s_parameters.select", "trace[2].enabled"}) {
+    auto const index = state.find(id);
+    Setting const *const setting = setting_of(id, mode);
+    if(!index.has_value() || setting == nullptr) {
+      continue;
     }
-  }
-  if(auto const index = state.find("trace[2].enabled"); index.has_value()) {
     state.final.at(index.value()) = true;
-    auto const before = active().port2_trace;
-    active().port2_trace = std::get<bool>(state.changes.at(index.value()).second);
     state.results.at(index.value()).outcome = Outcome::applied;
-    if(active().port2_trace != before) {
-      state.schema_changed = true; // the stream's channels change, as the sim's trace[2].enabled does
+    auto const before = channels_of(mode, active());
+    hold_value(*setting, active(), state.changes.at(index.value()).second, info);
+    if(channels_of(mode, active()) != before) {
+      state.schema_changed = true;
       rebuild_schema();
     }
   }
@@ -294,25 +255,32 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
     clock_source = held_clock;
     reference_output = held_output;
   };
-  for(std::string_view const id : entry_order) {
-    auto const found = state.find(id);
-    if(!found.has_value()) {
+  auto const take = [&](std::size_t index) {
+    state.final.at(index) = true;
+    state.results.at(index).outcome = Outcome::applied;
+  };
+  for(Setting const &setting : setting_table()) {
+    auto const found = state.find(setting.id);
+    if(!found.has_value() || (setting.modes & in_mode(mode)) == 0) {
       continue;
     }
-    Value const &value = state.changes.at(found.value()).second;
-    if(!apply_choice(id, value)) {
-      auto const number = as_number(value);
-      if(number.has_value()) {
-        apply_number(id, number.value()); // validate_entries refused a non-number on these ids already
-      }
+    hold_value(setting, active(), state.changes.at(found.value()).second, info);
+    if(setting.id == "rbw") {
+      active().rbw_auto = false; // a written RBW stays
+    } else if(setting.id == "rbw.auto") {
+      couple_rbw();
     }
-    state.final.at(found.value()) = true;
-    state.results.at(found.value()).outcome = Outcome::applied;
-    if(mode == Mode::gen && id.starts_with("generator.")) {
+    take(found.value());
+    if(mode == Mode::gen && setting.id.starts_with("generator.")) {
       generator_indices.push_back(found.value()); // the packet is the setter: one with all four values
     }
-    if(id == "clock.source" || id == "reference.output") {
-      reference_indices.push_back(found.value()); // one Reference packet carries both
+  }
+  // The reference is the device's, not a mode's; one Reference packet carries both.
+  for(auto const &[id, copy] : {std::pair{"clock.source", &clock_source}, std::pair{"reference.output", &reference_output}}) {
+    if(auto const found = state.find(id); found.has_value()) {
+      *copy = std::get<std::string>(state.changes.at(found.value()).second);
+      take(found.value());
+      reference_indices.push_back(found.value());
     }
   }
   if(!generator_indices.empty()) {
@@ -343,113 +311,6 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
     }
   }
   return {};
-}
-
-// The choice and flag entries of a write; nothing for the other ids, which carry a number.
-bool LibreVnaDevice::apply_choice(std::string_view id, Value const &value) {
-  if(id == "detector") {
-    active().detector = std::get<std::string>(value);
-    return true;
-  }
-  if(id == "rbw.auto") {
-    active().rbw_auto = std::get<bool>(value);
-    couple_rbw();
-    return true;
-  }
-  if(id == "dft_window") {
-    active().dft_window = std::get<std::string>(value);
-    return true;
-  }
-  if(id == "trace[1].mode") {
-    active().trace_mode = std::get<std::string>(value);
-    return true;
-  }
-  if(id == "generator.port") {
-    active().port = std::get<std::string>(value) == "port2" ? 2 : 1;
-    return true;
-  }
-  if(id == "generator.output") {
-    active().output = std::get<bool>(value);
-    return true;
-  }
-  if(id == "sweep.spacing") {
-    active().log_spacing = std::get<std::string>(value) == "log";
-    return true;
-  }
-  if(id == "sweep.type") {
-    active().power_sweep = std::get<std::string>(value) == "power";
-    return true;
-  }
-  if(id == "sweep.fixed_power") {
-    active().fixed_power = std::get<bool>(value);
-    return true;
-  }
-  if(id == "sweep.suppress_peaks") {
-    active().suppress_peaks = std::get<bool>(value);
-    return true;
-  }
-  if(id == "signal_id") {
-    active().signal_id = std::get<bool>(value);
-    return true;
-  }
-  if(id == "dft_mode") {
-    active().dft_mode = std::get<bool>(value);
-    return true;
-  }
-  if(id == "apply_receiver_correction") {
-    active().arc = std::get<bool>(value);
-    return true;
-  }
-  if(id == "apply_source_correction") {
-    active().asc = std::get<bool>(value);
-    return true;
-  }
-  if(id == "clock.source") {
-    clock_source = std::get<std::string>(value); // the device's reference is not per mode
-    return true;
-  }
-  if(id == "reference.output") {
-    reference_output = std::get<std::string>(value);
-    return true;
-  }
-  return false;
-}
-
-// The numeric entries of a write, clamped into the device's range.
-void LibreVnaDevice::apply_number(std::string_view id, double number) {
-  if(id == "sweep.points") {
-    active().points =
-        static_cast<std::int64_t>(clamped(static_cast<double>(std::llround(number)), minimum_sweep_points, static_cast<double>(info.max_points)));
-  } else if(id == "dwell_time") {
-    active().dwell_time_s = clamped(number, 0.0, static_cast<double>(info.max_dwell_time_us) / 1e6);
-  } else if(id == "sweep.stimulus_frequency") {
-    active().stimulus_freq_hz = clamped(number, static_cast<double>(info.min_freq_hz), static_cast<double>(info.max_freq_hz));
-  } else if(id == "sweep.power_start") {
-    active().power_start_dbm = clamped(number, info.cdbm_min / 100.0, info.cdbm_max / 100.0);
-  } else if(id == "sweep.power_stop") {
-    active().power_stop_dbm = clamped(number, info.cdbm_min / 100.0, info.cdbm_max / 100.0);
-  } else if(id == "rbw") {
-    active().rbw_hz = clamped(number, static_cast<double>(info.min_rbw_hz), static_cast<double>(info.max_rbw_hz));
-    active().rbw_auto = false; // a written RBW stays
-  } else if(id == "if_bandwidth") {
-    active().if_bandwidth_hz = clamped(number, static_cast<double>(info.min_ifbw_hz), static_cast<double>(info.max_ifbw_hz));
-  } else if(id == "trace[1].average_count") {
-    active().average_count =
-        static_cast<std::int64_t>(clamped(static_cast<double>(std::llround(number)), 1.0, static_cast<double>(max_average_count)));
-  } else if(id == "generator.frequency") {
-    active().frequency_hz = clamped(number, static_cast<double>(info.min_freq_hz), static_cast<double>(info.max_freq_hz));
-  } else if(id == "generator.level") {
-    auto const level = clamped(number, info.cdbm_min / 100.0, info.cdbm_max / 100.0);
-    if(mode == Mode::vna) {
-      active().stimulus_dbm = level;
-    } else if(mode == Mode::sa) {
-      active().tracking_level_dbm = level;
-    } else {
-      active().level_dbm = level;
-    }
-  } else if(id == "generator.offset") {
-    active().tracking_offset_hz = clamped(number, -static_cast<double>(info.max_freq_hz), static_cast<double>(info.max_freq_hz));
-  }
 }
 
 void LibreVnaDevice::conclude(WriteState &state) {
@@ -573,7 +434,7 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
   }
   if(auto const index = state.find("acquisition.limit"); index.has_value()) {
     acquisition_limit = static_cast<std::int64_t>(
-        clamped(as_number(changes.at(index.value()).second).value_or(0.0), 0.0, static_cast<double>(max_acquisition_limit)));
+        std::clamp(as_number(changes.at(index.value()).second).value_or(0.0), 0.0, static_cast<double>(max_acquisition_limit)));
     frames_delivered = 0;
   }
   conclude(state);

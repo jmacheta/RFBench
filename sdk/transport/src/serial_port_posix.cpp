@@ -42,6 +42,8 @@ struct SerialPort::Impl {
   Impl &operator=(Impl &&) = delete;
   ~Impl() {
     if(has_original) {
+      // The exclusive flag outlives this descriptor while anything else keeps the terminal open.
+      std::ignore = ::ioctl(descriptor, TIOCNXCL); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): ioctl's interface is variadic
       std::ignore = ::tcsetattr(descriptor, TCSANOW, &original); // a port that is gone cannot be restored
     }
     ::close(descriptor);

@@ -425,6 +425,18 @@ TEST_F(Sim, ASimSweepOfTenMinutesIsBusyUntilItsEnd) {
   }
 }
 
+TEST_F(Sim, ASimRefusesAnActionItDoesNotHaveAsAnInvalidArgument) {
+  auto const refused = [&](char const *action) {
+    auto call = post_run(*runner, action, {});
+    auto const answer = call.finish();
+    return answer.has_value() && !answer.value().has_value() && answer.value().error().code == Code::invalid_argument;
+  };
+  EXPECT_TRUE(refused("banana"));
+  auto write = post_write(*runner, {{Id{"mode"}, Value{std::string{"generator"}}}});
+  ASSERT_TRUE(post_ok(write.finish(), "generator mode"));
+  EXPECT_TRUE(refused("single_sweep"));
+}
+
 TEST_F(Sim, ASimBusyEndsWhenTheSweepEnds) {
   auto write = post_write(*runner, {{Id{"sweep_time"}, Value{3.0}}, {Id{"continuous"}, Value{false}}});
   ASSERT_TRUE(post_ok(write.finish(), "set the sweep time"));

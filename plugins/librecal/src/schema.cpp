@@ -2,6 +2,8 @@
 
 #include "librecal_internal.hpp"
 
+#include "rfbench/device/helpers.hpp"
+
 #include <string>
 #include <utility>
 
@@ -11,15 +13,11 @@ using namespace rfbench::device;
 
 namespace {
 
-Parameter param(Id id, std::string label, std::string description, Type type, Access access, std::string unit, std::string tag, std::string group) {
-  Parameter parameter;
-  parameter.id = std::move(id);
-  parameter.label = std::move(label);
-  parameter.description = std::move(description);
-  parameter.type = type;
-  parameter.access = access;
-  parameter.unit = std::move(unit);
-  parameter.tag = std::move(tag);
+// The shared builder with the group and the description.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the texts are literals at every call
+Parameter grouped(std::string_view id, std::string_view label, std::string description, Type type, std::string tag, std::string group,
+                  std::string unit = {}) {
+  Parameter parameter = described(param(id, label, type, std::move(unit), std::move(tag)), std::move(description));
   parameter.group = std::move(group);
   return parameter;
 }
@@ -34,9 +32,9 @@ Schema build_schema(std::string label, std::size_t ports, std::vector<std::strin
                    {.id = "coefficients", .label = "Coefficients", .parent = ""}};
   for(auto const port : iota(std::size_t{1}, ports + 1)) {
     std::string const number = std::to_string(port);
-    auto standard = param("port[" + number + "].standard", "Port " + number,
-                          "The standard switched to port " + number + "; a through also switches its other port.", Type::choice, Access::read_write,
-                          "", "ecal.port_standard", "ports");
+    auto standard =
+        grouped("port[" + number + "].standard", "Port " + number,
+                "The standard switched to port " + number + "; a through also switches its other port.", Type::choice, "ecal.port_standard", "ports");
     standard.choices = {{.id = "none", .label = "None", .tag_value = ""},
                         {.id = "open", .label = "Open", .tag_value = ""},
                         {.id = "short", .label = "Short", .tag_value = ""},
@@ -48,24 +46,26 @@ Schema build_schema(std::string label, std::size_t ports, std::vector<std::strin
     }
     schema.parameters.push_back(std::move(standard));
   }
-  schema.parameters.push_back(
-      param("temperature", "Temperature", "The temperature of the standards.", Type::real, Access::read, "°C", "", "temperature"));
-  schema.parameters.push_back(param("temperature.stable", "Temperature stable",
-                                    "The temperature has held its target for a minute; the coefficients are valid then.", Type::boolean, Access::read,
-                                    "", "ecal.stable", "temperature"));
-  schema.parameters.push_back(param("heater.power", "Heater power", "The power of the heater.", Type::real, Access::read, "W", "", "temperature"));
-  auto set = param("coefficients.set", "Coefficient set", "The set of stored coefficients the tables are read from.", Type::choice,
-                   Access::read_write, "", "ecal.coefficient_set", "coefficients");
+  auto const add_read = [&schema](Parameter parameter) {
+    parameter.access = Access::read;
+    schema.parameters.push_back(std::move(parameter));
+  };
+  add_read(grouped("temperature", "Temperature", "The temperature of the standards.", Type::real, "", "temperature", "°C"));
+  add_read(grouped("temperature.stable", "Temperature stable", "The temperature has held its target for a minute; the coefficients are valid then.",
+                   Type::boolean, "ecal.stable", "temperature"));
+  add_read(grouped("heater.power", "Heater power", "The power of the heater.", Type::real, "", "temperature", "W"));
+  auto set = grouped("coefficients.set", "Coefficient set", "The set of stored coefficients the tables are read from.", Type::choice,
+                     "ecal.coefficient_set", "coefficients");
   for(auto const &name : sets) {
     set.choices.push_back({.id = name, .label = name, .tag_value = ""});
   }
   schema.parameters.push_back(std::move(set));
 
-  auto const table = [&schema](std::string const &id, std::string const &label, std::vector<std::string> columns) {
-    auto entry = param("coefficients." + id, label, "The stored S-parameters of this standard; read when asked for by id.", Type::table, Access::read,
-                       "", "ecal.coefficients", "coefficients");
+  auto const table = [&add_read](std::string const &id, std::string const &label, std::vector<std::string> columns) {
+    auto entry = grouped("coefficients." + id, label, "The stored S-parameters of this standard; read when asked for by id.", Type::table,
+                         "ecal.coefficients", "coefficients");
     entry.columns = std::move(columns);
-    schema.parameters.push_back(std::move(entry));
+    add_read(std::move(entry));
   };
   for(auto const port : iota(std::size_t{1}, ports + 1)) {
     std::string const number = std::to_string(port);

@@ -370,7 +370,7 @@ Result<Values> SimDevice::run(Id const &action, Values const &arguments, Progres
   }
   if(action == "single_sweep") {
     if(mode != Mode::analyzer) { // an analyzer action; it is absent from the other modes' schemas
-      return std::unexpected(Error{.code = Code::unsupported, .message = "sim: single_sweep belongs to the analyzer", .id = action});
+      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: single_sweep belongs to the analyzer", .id = action});
     }
     armed_once = true; // acquire delivers the armed sweep
     return Values{};
@@ -387,7 +387,7 @@ Result<Values> SimDevice::run(Id const &action, Values const &arguments, Progres
     }
     return Values{{Id{"result"}, Value{std::string{"pass"}}}};
   }
-  return std::unexpected(Error{.code = Code::unsupported, .message = "sim: unknown action", .id = action});
+  return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown action", .id = action});
 }
 
 Value SimDevice::value_of(Id const &id) const {

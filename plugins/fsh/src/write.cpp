@@ -19,27 +19,6 @@ using namespace rfbench::device;
 
 namespace {
 
-constexpr double min_span_hz = 10; // the smallest span the FSH accepts (bench 2026-12-11)
-
-// The empty message when `text` is one of the table's ids, else `id` with the message.
-template <class Table> std::string check_choice(Id const &id, std::string const *text, Table const &table, std::string_view message) {
-  return text != nullptr && find_scpi(table, *text).has_value() ? "" : std::string{id} + ": " + std::string{message};
-}
-
-// One command with the entries that asked for it; a command no accepted entry asked for is not sent.
-void add_command(std::vector<WriteCommand> &commands, WriteState const &state, std::string text, std::initializer_list<char const *> ids,
-                 int transducer = -1, bool is_select = false) {
-  WriteCommand command{.text = std::move(text), .entries = {}, .transducer = transducer, .is_select = is_select};
-  for(auto const *id : ids) {
-    if(state.valid.contains(id)) {
-      command.entries.push_back(state.valid.at(id));
-    }
-  }
-  if(!command.entries.empty()) {
-    commands.push_back(std::move(command));
-  }
-}
-
 // The read-back query and the slots it covers: STAT? of every written transducer, UNIT? after a .select entry, in one
 // line (safe: a factor is selected then).
 struct TransducerReadBack {
@@ -82,411 +61,68 @@ TransducerReadBack transducer_read_back(WriteState const &state) {
 
 } // namespace
 
-// What is wrong with a requested value, "" when nothing. `write_selects` and `state_write` describe the rest of the
-// write: a `.state` entry whose factor the same write selects first, and a `unit.power` entry whose transducer the
-// write switches — the axis may move, so its unit goes against the manual's list. `nan` validates the entry against the
-// network analyzer mode's schema, the write's target mode.
-std::string FshDevice::check_entry(Id const &id, Value const &value, bool write_selects, bool state_write, bool nan) const {
-  if(nan) {
-    return check_nan_entry(id, value);
-  }
-  static std::set<std::string_view> const reals{"sweep.start",  "sweep.stop",      "sweep.center",     "sweep.span",        "rbw",
-                                                "vbw",          "ref_level",       "ref_level.offset", "display.range",     "attenuation",
-                                                "sweep_time",   "input_impedance", "freq.offset",      "sweep.center_step", "display.ref_position",
-                                                "trigger.level"};
-  static std::set<std::string_view> const flags{"rbw.auto",        "vbw.auto",   "attenuation.auto", "preamp",
-                                                "sweep_time.auto", "continuous", "gps.receiver"};
-  if(id == "options" || id == "power_source" || id == "battery_percent" || id == "gps.correction" || id.starts_with("position.")) {
-    return id + " is read-only";
-  }
-  if(id == "if_bandwidth" || id == "generator.level" || id == "s_parameters.select" || id == "calibration.active") {
-    return id + ": the analyzer mode does not offer it"; // the network analyzer mode's ids
-  }
-  if(id.starts_with("correction.transducer")) {
-    return check_transducer_entry(id, value, write_selects);
-  }
-  if(reals.contains(id)) {
-    auto const number = real_of(value);
-    if(!number.has_value()) {
-      return id + ": a number is expected";
-    }
-    return std::isfinite(*number) ? "" : id + ": the number is not finite";
-  }
-  if(flags.contains(id)) {
-    return std::holds_alternative<bool>(value) ? "" : id + ": true or false is expected";
-  }
-  if(id == "sweep.points") {
-    auto const *whole = std::get_if<std::int64_t>(&value);
-    if(whole == nullptr) {
-      return id + ": a whole number is expected";
-    }
-    return *whole == trace_points ? "" : id + ": the FSH sweeps 631 points";
-  }
-  if(id == "trace[1].average_count") {
-    return std::holds_alternative<std::int64_t>(value) ? "" : id + ": a whole number is expected";
-  }
-  return check_choice_entry(id, value, state_write);
-}
-
-// The check of a transducer entry: the `.unit` is read-only, the `.state` needs a selected factor unless the same write
-// selects one, and the `.select` needs a name the catalog holds.
-std::string FshDevice::check_transducer_entry(Id const &id, Value const &value, bool write_selects) const {
-  auto const slot = id.starts_with("correction.transducer[1]") ? std::size_t{0} : std::size_t{1};
-  if(id.ends_with(".unit")) {
-    return id + " is read-only";
-  }
-  if(id.ends_with(".state")) {
-    if(!std::holds_alternative<bool>(value)) {
-      return id + ": true or false is expected";
-    }
-    // The plugin sends no transducer command while no factor is selected: the instrument answers the state queries with
-    // an execution error there and hangs the connection.
-    return transducers[slot].select.empty() && !write_selects ? id + ": no factor is selected; select one first" : "";
-  }
+// Why a requested value is rejected, "" when it passes: the schema's check, then the rules the schema does not hold.
+// `target` is the schema of the mode the write ends in and `other` the other mode's. `write_selects` and `state_write`
+// describe the rest of the write: a `.state` entry whose factor the same write selects first, and a `unit.power` entry
+// whose transducer the write switches — the axis may move, so its unit goes against the manual's list.
+std::string FshDevice::check_entry(Schema const &target, Schema const &other, bool nan, Id const &id, Value const &value, bool write_selects,
+                                   bool state_write) const {
   auto const *text = std::get_if<std::string>(&value);
-  if(text == nullptr) {
-    return id + ": a factor name is expected";
-  }
-  return holds_factor(slot, *text) ? "" : id + ": not a factor the FSH holds";
-}
-
-// The check of an entry in the network analyzer mode: only the mode's ids are offered, everything else is rejected with
-// the mode's message.
-std::string FshDevice::check_nan_entry(Id const &id, Value const &value) {
-  auto const *text = std::get_if<std::string>(&value);
-  if(id == "mode") {
-    if(text == nullptr || (*text != "analyzer" && *text != "network_analyzer" && *text != "other")) {
-      return id + ": analyzer, network_analyzer or other is expected";
+  if(auto const why = check_change(target.parameters, id, value); why.has_value()) {
+    if(find_parameter(target.parameters, id) == nullptr && find_parameter(other.parameters, id) != nullptr) {
+      return std::string{"the "} + (nan ? "network analyzer" : "analyzer") + " mode does not offer it";
     }
-    return *text == "other" ? id + ": only the analyzer and the network analyzer modes can be entered" : "";
-  }
-  if(id == "options" || id == "power_source" || id == "battery_percent" || id == "calibration.active") {
-    return id + " is read-only";
-  }
-  if(id == "s_parameters.select") {
-    return check_choice(id, text, nan_selects, "not one of the S-parameter selections");
-  }
-  if(id == "sweep.start" || id == "sweep.stop" || id == "if_bandwidth" || id == "generator.level") {
-    auto const number = real_of(value);
-    if(!number.has_value()) {
-      return id + ": a number is expected";
+    if(id == "unit.power" && state_write && text != nullptr && find_name(units, *text).has_value()) {
+      return "";
     }
-    return std::isfinite(*number) ? "" : id + ": the number is not finite";
+    return *why;
   }
-  if(id == "sweep.points") {
-    auto const *whole = std::get_if<std::int64_t>(&value);
-    if(whole == nullptr) {
-      return id + ": a whole number is expected";
-    }
-    return *whole == trace_points ? "" : id + ": the FSH sweeps 631 points";
+  if(id == "mode" && *text == "other") {
+    return "only the analyzer and the network analyzer modes can be entered";
   }
-  if(id == "continuous") {
-    return std::holds_alternative<bool>(value) ? "" : id + ": true or false is expected";
+  // The plugin sends no transducer command while no factor is selected: the instrument answers the state queries with
+  // an execution error there and hangs the connection.
+  if(id.starts_with("correction.transducer") && id.ends_with(".state") && !write_selects &&
+     transducers[id.starts_with("correction.transducer[1]") ? 0 : 1].select.empty()) {
+    return "no factor is selected; select one first";
   }
-  return id + ": the network analyzer mode does not offer it";
-}
-
-// The check of the choice entries: the mode, the table-backed choices and the unit.
-std::string FshDevice::check_choice_entry(Id const &id, Value const &value, bool state_write) const {
-  auto const *text = std::get_if<std::string>(&value);
-  if(id == "mode") {
-    if(text == nullptr || (*text != "analyzer" && *text != "network_analyzer" && *text != "other")) {
-      return id + ": analyzer, network_analyzer or other is expected";
-    }
-    return *text == "other" ? id + ": only the analyzer and the network analyzer modes can be entered" : "";
-  }
-  if(id == "detector") {
-    return check_choice(id, text, detectors, "not one of the detectors");
-  }
-  if(id == "trace[1].mode") {
-    return check_choice(id, text, trace_modes, "not one of the trace modes");
-  }
-  if(id == "trigger.source") {
-    return check_choice(id, text, trigger_sources, "not one of the trigger sources");
-  }
-  if(id == "trigger.slope") {
-    return check_choice(id, text, trigger_slopes, "not one of the trigger slopes");
-  }
-  if(id == "clock.source") {
-    return check_choice(id, text, reference_sources, "not one of the reference sources");
-  }
-  if(id == "display.scale") {
-    return check_choice(id, text, display_scales, "not one of the Y scales");
-  }
-  if(id == "unit.power") {
-    if(state_write) {
-      // The write switches a transducer and the axis may move to its unit, so the manual's whole list goes and the
-      // instrument refuses what its final state does not accept.
-      return text != nullptr && find_name(units, *text).has_value() ? "" : id + ": not one of the units";
-    }
-    auto const allowed = unit_names();
-    return text != nullptr && std::ranges::find(allowed, *text) != allowed.end() ? "" : id + ": not one of the units";
-  }
-  return id + ": no such parameter";
+  return "";
 }
 
 // The entries the plugin accepts, in request order, against the target mode's schema. A `.state` entry is validated
-// after the selections it may need, so it waits in `deferred`.
+// after the selections it may need. A point count other than the FSH's is accepted and has no command: the report
+// carries the count it sweeps.
 void FshDevice::validate_entries(Values const &changes, WriteState &state, bool state_write, bool nan) const {
-  std::vector<std::size_t> deferred;
-  for(auto const &[entry_index, entry] : enumerate(changes)) {
-    auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
-    auto const &[id, value] = entry;
-    if(!nan && id.starts_with("correction.transducer") && id.ends_with(".state")) {
-      deferred.push_back(index);
-      state.results.push_back(
-          WriteResult{.id = id, .outcome = Outcome::applied, .value = Value{}, .message = ""}); // the placeholder; the pass below sets it
-      continue;
-    }
-    auto const problem = check_entry(id, value, false, state_write, nan);
-    state.results.push_back(
-        WriteResult{.id = id, .outcome = problem.empty() ? Outcome::applied : Outcome::rejected, .value = Value{}, .message = problem});
-    if(problem.empty()) {
-      state.valid[id] = index;
-    }
-  }
-  for(std::size_t const index : deferred) {
+  Schema const target = schema_of(nan);
+  Schema const other = schema_of(!nan);
+  auto const check = [&](std::size_t index, bool write_selects) {
     auto const &[id, value] = changes[index];
-    auto const select_id = "correction.transducer[" + std::to_string(id.starts_with("correction.transducer[1]") ? 1 : 2) + "].select";
-    auto const problem = check_entry(id, value, state.valid.contains(select_id), false, nan);
+    auto const problem = check_entry(target, other, nan, id, value, write_selects, state_write);
     state.results[index] =
         WriteResult{.id = id, .outcome = problem.empty() ? Outcome::applied : Outcome::rejected, .value = Value{}, .message = problem};
     if(problem.empty()) {
       state.valid[id] = index;
     }
-  }
-}
-
-// The window the entries of a write end with: they act in request order on the center and span of the last settings
-// query — the network analyzer mode's of fields 1–2. An edge entry that would leave the span negative collapses the
-// window onto the written edge; a negative sweep.span rejects every window entry, there is no edge to keep.
-WindowPlan FshDevice::plan_window(Values const &changes, WriteState const &state, bool nan) const {
-  WindowPlan plan{};
-  plan.center = nan ? nan_settings.center_hz : settings.center_hz; // the window the device holds now seeds the candidate
-  plan.span = nan ? nan_settings.span_hz : settings.span_hz;
-  for(auto const &[entry_index, entry] : enumerate(changes)) {
-    auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
-    auto const &id = entry.first;
-    if(!state.valid.contains(id) || state.valid.at(id) != index ||
-       !(id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span")) {
-      continue;
-    }
-    plan.entries.push_back(index);
-    auto const wanted_number = real_of(entry.second);
-    if(!wanted_number.has_value()) {
-      continue; // unreachable: the entry passed validation, and a window entry is a finite number
-    }
-    double const wanted = wanted_number.value();
-    double const start = plan.center - (plan.span / 2);
-    double const stop = plan.center + (plan.span / 2);
-    if(id == "sweep.start") {
-      if(wanted > stop) { // the written edge wins, the other edge moves toward it
-        plan.span = min_span_hz;
-        plan.center = wanted + (min_span_hz / 2);
-        plan.coerced = true;
-      } else {
-        plan.span = stop - wanted;
-        plan.center = (wanted + stop) / 2;
-        plan.coerced = false; // a later edge entry that lands as written ends the collapse
-      }
-    } else if(id == "sweep.stop") {
-      if(wanted < start) {
-        plan.span = min_span_hz;
-        plan.center = wanted - (min_span_hz / 2);
-        plan.coerced = true;
-      } else {
-        plan.coerced = false; // a later edge entry that lands as written ends the collapse
-        plan.span = wanted - start;
-        plan.center = (start + wanted) / 2;
-      }
-    } else if(id == "sweep.center") {
-      plan.center = wanted;
+  };
+  state.results.resize(changes.size());
+  std::vector<std::size_t> deferred;
+  for(std::size_t const index : iota(std::size_t{0}, changes.size())) {
+    auto const &id = changes[index].first;
+    if(id.starts_with("correction.transducer") && id.ends_with(".state")) {
+      deferred.push_back(index);
     } else {
-      if(wanted < 0) {
-        plan.rejected = true;
-      }
-      plan.span = wanted;
+      check(index, false);
     }
   }
-  return plan;
-}
-
-// The transducer commands: SELect before the state whatever the request order, and both before unit.power — a
-// field-strength factor moved the axis when it is switched on.
-void FshDevice::add_transducer_commands(Values const &changes, WriteState const &state, std::vector<WriteCommand> &commands) {
-  auto const has = [&](char const *id) { return state.valid.contains(id); };
-  auto const entry = [&](char const *id) -> Value const & { return changes[state.valid.at(id)].second; };
-  auto const on_off = [&](char const *id) { return std::get<bool>(entry(id)) ? "ON" : "OFF"; };
-  auto const add = [&](std::string text, std::initializer_list<char const *> ids, int transducer = -1, bool is_select = false) {
-    add_command(commands, state, std::move(text), ids, transducer, is_select);
-  };
-  if(has("correction.transducer[1].select")) {
-    add("CORR:TRAN1:SEL '" + std::get<std::string>(entry("correction.transducer[1].select")) + "'", {"correction.transducer[1].select"}, 0, true);
-  }
-  if(has("correction.transducer[1].state")) {
-    add(std::string{"CORR:TRAN1 "} + on_off("correction.transducer[1].state"), {"correction.transducer[1].state"}, 0);
-  }
-  if(has("correction.transducer[2].select")) {
-    add("CORR:TRAN2:SEL '" + std::get<std::string>(entry("correction.transducer[2].select")) + "'", {"correction.transducer[2].select"}, 1, true);
-  }
-  if(has("correction.transducer[2].state")) {
-    add(std::string{"CORR:TRAN2 "} + on_off("correction.transducer[2].state"), {"correction.transducer[2].state"}, 1);
+  for(std::size_t const index : deferred) {
+    auto const *const number = changes[index].first.starts_with("correction.transducer[1]") ? "1" : "2";
+    check(index, state.valid.contains(std::string{"correction.transducer["} + number + "].select"));
   }
 }
-
-// The commands of a network analyzer write: the level first, so that a lower level holds before anything else restarts
-// a sweep, then the window, the IF bandwidth and the selection.
-std::vector<WriteCommand> FshDevice::plan_nan_commands(Values const &changes, WriteState const &state, WindowPlan const &window) const {
-  auto const has = [&](char const *id) { return state.valid.contains(id); };
-  auto const entry = [&](char const *id) -> Value const & { return changes[state.valid.at(id)].second; };
-  auto const number = [&](char const *id) { return *real_of(entry(id)); };
-  std::vector<WriteCommand> commands;
-  auto const add = [&](std::string text, std::initializer_list<char const *> ids) { add_command(commands, state, std::move(text), ids); };
-  if(has("generator.level")) {
-    add("SOUR:TG:POW " + format("%g", number("generator.level")), {"generator.level"});
-  }
-  if(!window.rejected && !window.entries.empty()) {
-    // The edges go in the order that keeps the start below the stop at every point: FREQ:STOP first when the new start
-    // is not below the old stop, else FREQ:STAR; only the edges that move are sent.
-    double const new_start = window.center - (window.span / 2);
-    double const new_stop = window.center + (window.span / 2);
-    double const old_start = nan_settings.center_hz - (nan_settings.span_hz / 2);
-    double const old_stop = nan_settings.center_hz + (nan_settings.span_hz / 2);
-    auto const moved = [](double first, double second) { return std::abs(first - second) > value_tolerance_abs; };
-    auto const stop_first = new_start >= old_stop;
-    if(stop_first && moved(new_stop, old_stop)) {
-      add("FREQ:STOP " + format("%.0f", new_stop), {"sweep.start", "sweep.stop"});
-    }
-    if(moved(new_start, old_start)) {
-      add("FREQ:STAR " + format("%.0f", new_start), {"sweep.start", "sweep.stop"});
-    }
-    if(!stop_first && moved(new_stop, old_stop)) {
-      add("FREQ:STOP " + format("%.0f", new_stop), {"sweep.start", "sweep.stop"});
-    }
-  }
-  if(has("if_bandwidth")) {
-    add("BAND " + format("%.0f", number("if_bandwidth")), {"if_bandwidth"});
-  }
-  if(has("s_parameters.select")) {
-    // The choice spells its command through the table of its names; validation accepted the name, the value_or is a
-    // guard for that, no path reaches it.
-    auto const &name = std::get<std::string>(entry("s_parameters.select"));
-    add("MEAS:FUNC:SEL " + std::string{find_scpi(nan_selects, name).value_or(name)}, {"s_parameters.select"});
-  }
-  return commands;
-}
-
-// The commands of a spectrum analyzer write in their order, each belonging to the entries that asked for it.
-std::vector<WriteCommand> FshDevice::plan_commands(Values const &changes, WriteState const &state, WindowPlan const &window, bool nan) const {
-  auto const has = [&](char const *id) { return state.valid.contains(id); };
-  auto const entry = [&](char const *id) -> Value const & { return changes[state.valid.at(id)].second; };
-  auto const number = [&](char const *id) { return *real_of(entry(id)); };
-  auto const flag = [&](char const *id) { return std::get<bool>(entry(id)); };
-  auto const on_off = [&](char const *id) { return flag(id) ? "ON" : "OFF"; };
-  std::vector<WriteCommand> commands;
-  auto const add = [&](std::string text, std::initializer_list<char const *> ids, int transducer = -1, bool is_select = false) {
-    add_command(commands, state, std::move(text), ids, transducer, is_select);
-  };
-  // A choice spells its command through the table of its names; validation accepts only a name the table holds, the
-  // value_or is a guard for that, no path reaches it.
-  auto const add_choice = [&](char const *id, std::string_view prefix, auto const &table) {
-    if(!has(id)) {
-      return;
-    }
-    auto const &name = std::get<std::string>(entry(id));
-    add(std::string{prefix} + " " + std::string{find_scpi(table, name).value_or(name)}, {id});
-  };
-  if(nan) {
-    return plan_nan_commands(changes, state, window);
-  }
-  add_transducer_commands(changes, state, commands);
-  if(has("unit.power")) {
-    add("UNIT:POW " + std::get<std::string>(entry("unit.power")), {"unit.power"});
-  }
-  // The offset and the step; no coupling between them, the commands follow the list, and the offset goes before the
-  // window: with an offset set, FREQ:CENT lands the measurement center at what is written.
-  if(has("freq.offset")) {
-    add("FREQ:OFFS " + format("%.3f", number("freq.offset")), {"freq.offset"});
-  }
-  if(has("sweep.center_step")) {
-    add("FREQ:CENT:STEP " + format("%.3f", number("sweep.center_step")), {"sweep.center_step"});
-  }
-  if(!window.rejected && !window.entries.empty()) {
-    // The window parameters are the frequency-domain setters (the manual lists FREQ:SPAN under SWEep), and the
-    // instrument prints no FREQ:MODE to read: the write puts it in the mode it needs.
-    add("FREQ:MODE SWE", {"sweep.start", "sweep.stop", "sweep.span", "sweep.center"});
-    add("FREQ:SPAN " + format("%.3f", window.span), {"sweep.start", "sweep.stop", "sweep.span"});
-    add("FREQ:CENT " + format("%.3f", window.center), {"sweep.start", "sweep.stop", "sweep.center"});
-  }
-  if(has("rbw.auto")) {
-    add(std::string{"BAND:AUTO "} + on_off("rbw.auto"), {"rbw.auto"});
-  }
-  if(has("rbw")) {
-    add("BAND " + format("%.0f", number("rbw")), {"rbw"});
-  }
-  if(has("vbw.auto")) {
-    add(std::string{"BAND:VID:AUTO "} + on_off("vbw.auto"), {"vbw.auto"});
-  }
-  if(has("vbw")) {
-    add("BAND:VID " + format("%.0f", number("vbw")), {"vbw"});
-  }
-  add_choice("trace[1].mode", "DISP:TRAC:MODE", trace_modes);
-  if(has("trace[1].average_count")) {
-    add("SWE:COUN " + std::to_string(std::get<std::int64_t>(entry("trace[1].average_count"))), {"trace[1].average_count"});
-  }
-  add_choice("detector", "DET", detectors);
-  if(has("attenuation.auto") && flag("attenuation.auto")) {
-    add("INP:ATT:AUTO ON", {"attenuation.auto"});
-  }
-  if(has("ref_level.offset")) {
-    add("DISP:TRAC:Y:RLEV:OFFS " + format("%g", number("ref_level.offset")), {"ref_level.offset"});
-  }
-  if(has("ref_level")) {
-    add("DISP:TRAC:Y:RLEV " + format("%g", number("ref_level")), {"ref_level"});
-  }
-  if(has("display.range")) {
-    add("DISP:TRAC:Y " + format("%g", number("display.range")), {"display.range"});
-  }
-  // The two display settings; neither shapes data.
-  add_choice("display.scale", "DISP:TRAC:Y:SPAC", display_scales);
-  if(has("display.ref_position")) {
-    add("DISP:TRAC:Y:RPOS " + format("%g", number("display.ref_position")), {"display.ref_position"});
-  }
-  if(has("attenuation.auto") && !flag("attenuation.auto")) {
-    add("INP:ATT:AUTO OFF", {"attenuation.auto"});
-  }
-  if(has("attenuation")) {
-    add("INP:ATT " + format("%g", number("attenuation")), {"attenuation"});
-  }
-  if(has("preamp")) {
-    add(std::string{"INP:GAIN:STAT "} + on_off("preamp"), {"preamp"});
-  }
-  if(has("sweep_time.auto")) {
-    add(std::string{"SWE:TIME:AUTO "} + on_off("sweep_time.auto"), {"sweep_time.auto"});
-  }
-  if(has("sweep_time")) {
-    add("SWE:TIME " + format("%g", number("sweep_time")), {"sweep_time"});
-  }
-  // The five settings; no coupling between them, the commands follow the list.
-  if(has("input_impedance")) {
-    add("INP:IMP " + format("%g", number("input_impedance")), {"input_impedance"});
-  }
-  add_choice("trigger.source", "TRIG:SOUR", trigger_sources);
-  if(has("trigger.level")) {
-    add("TRIG:LEV:VID " + format("%g", number("trigger.level")), {"trigger.level"});
-  }
-  add_choice("trigger.slope", "TRIG:SLOP", trigger_slopes);
-  add_choice("clock.source", "ROSC:SOUR", reference_sources);
-  if(has("gps.receiver")) {
-    add(std::string{"SYST:POS:GPS "} + on_off("gps.receiver"), {"gps.receiver"});
-  }
-  return commands;
-}
-
 // Whether the schema marks this id as shaping the measured data.
 bool FshDevice::shapes_id(std::string_view id) const {
-  auto const parameter = std::ranges::find(built_schema.parameters, id, &Parameter::id);
-  return parameter != built_schema.parameters.end() && parameter->shapes_data;
+  Parameter const *const parameter = find_parameter(built_schema.parameters, id);
+  return parameter != nullptr && parameter->shapes_data;
 }
 
 // The write drops a measurement it shapes: ABOR and *CLS, and the awaited reply goes with it.
@@ -653,22 +289,21 @@ Result<void> FshDevice::reread_settings_after_write(WriteReport &report) {
   return {};
 }
 
-// The read-back of the entries: every accepted entry reports the value the settings hold now; the entries of a coerced
-// window write report the window the FSH holds, whatever the read-back equality would say.
+// The read-back of the entries: every entry reports the value the settings hold now, a rejected one too; the entries of
+// a coerced window write report the window the FSH holds, whatever the read-back equality would say.
 void FshDevice::finalize_results(Values const &changes, WriteState &state, WindowPlan const &window) const {
-  for(auto const &[entry_index, entry] : enumerate(changes)) {
-    auto const index = static_cast<std::size_t>(entry_index); // the enumerate index is signed; the list is indexed unsigned
-    if(state.results[index].outcome == Outcome::rejected) {
-      continue;
+  for(std::size_t const index : iota(std::size_t{0}, changes.size())) {
+    auto const &[id, value] = changes[index];
+    WriteResult &result = state.results[index];
+    if(find_parameter(built_schema.parameters, id) != nullptr) {
+      result.value = value_of(id);
     }
-    state.results[index].value = value_of(entry.first);
-    if((window.coerced && std::ranges::find(window.entries, index) != window.entries.end()) ||
-       !same_value(entry.second, state.results[index].value)) {
-      state.results[index].outcome = Outcome::coerced;
+    if(result.outcome != Outcome::rejected &&
+       ((window.coerced && std::ranges::find(window.entries, index) != window.entries.end()) || !matches(value, result.value))) {
+      result.outcome = Outcome::coerced;
     }
   }
 }
-
 // The changed values of the write: every value that differs from `before` goes to changed, and a shapes_data change
 // raises the sequence and drops the held frame. The two snapshots pair by id: a mode switch changes the id list itself.
 void FshDevice::report_write_changes(WriteReport &report, Values const &before, bool shapes_sent) {
@@ -676,7 +311,7 @@ void FshDevice::report_write_changes(WriteReport &report, Values const &before, 
   auto const after = snapshot();
   for(auto const &[entry_index, value] : enumerate(after)) {
     auto const found = std::ranges::find_if(before, [&](auto const &old) { return old.first == value.first; });
-    if(found == before.end() || !value_equals(found->second, value.second)) {
+    if(found == before.end() || !same_value(found->second, value.second)) {
       report.changed.push_back(value);
       shapes_changed = shapes_changed || shapes_id(value.first);
       if(value.first == "mode") {

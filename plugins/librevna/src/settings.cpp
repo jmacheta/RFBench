@@ -3,10 +3,15 @@
 
 #include "librevna_internal.hpp"
 
+#include "rfbench/device/helpers.hpp"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace rfbench::plugins::librevna {
 
@@ -36,7 +41,314 @@ constexpr double gen_level_dbm = -40;
 // The GUI's DFT RBW limit (GUI librevnausbdriver.cpp:33): the DFT bit goes out at RBW at most 3 kHz.
 constexpr double dft_rbw_limit_hz = 3e3;
 
+constexpr unsigned in_vna = in_mode(Mode::vna);
+constexpr unsigned in_sa = in_mode(Mode::sa);
+constexpr unsigned in_gen = in_mode(Mode::gen);
+
+constexpr std::array<Option, 2> spacings{{{.id = "linear", .label = "Linear", .tag_value = ""}, {.id = "log", .label = "Log", .tag_value = ""}}};
+constexpr std::array<Option, 2> sweep_types{
+    {{.id = "frequency", .label = "Frequency", .tag_value = ""}, {.id = "power", .label = "Power", .tag_value = ""}}};
+constexpr std::array<Option, 2> ports{{{.id = "port1", .label = "Port 1", .tag_value = ""}, {.id = "port2", .label = "Port 2", .tag_value = ""}}};
+constexpr std::array<Option, 2> sparameter_sets{
+    {{.id = "forward", .label = "S11, S21", .tag_value = "s11,s21"}, {.id = "full", .label = "S11, S21, S12, S22", .tag_value = "s11,s21,s12,s22"}}};
+
+Range points_range(DeviceInfo const &info) { return {.min = 2, .max = static_cast<double>(info.max_points), .step = 1}; }
+Range if_bandwidth_range(DeviceInfo const &info) {
+  return {.min = static_cast<double>(info.min_ifbw_hz), .max = static_cast<double>(info.max_ifbw_hz), .step = 0};
+}
+Range rbw_range(DeviceInfo const &info) {
+  return {.min = static_cast<double>(info.min_rbw_hz), .max = static_cast<double>(info.max_rbw_hz), .step = 0};
+}
+Range frequency_range(DeviceInfo const &info) {
+  return {.min = static_cast<double>(info.min_freq_hz), .max = static_cast<double>(info.max_freq_hz), .step = 0};
+}
+Range offset_range(DeviceInfo const &info) {
+  return {.min = -static_cast<double>(info.max_freq_hz), .max = static_cast<double>(info.max_freq_hz), .step = 0};
+}
+Range level_range(DeviceInfo const &info) { return {.min = info.cdbm_min / 100.0, .max = info.cdbm_max / 100.0, .step = 0}; }
+Range dwell_range(DeviceInfo const &info) { return {.min = 0, .max = static_cast<double>(info.max_dwell_time_us) / 1e6, .step = 0}; }
+Range average_range(DeviceInfo const & /*info*/) { return {.min = 1, .max = static_cast<double>(max_average_count), .step = 1}; }
+
+constexpr std::array table{
+    Setting{.modes = in_vna | in_sa,
+            .id = "sweep.points",
+            .label = "Points",
+            .member = &ModeSettings::points,
+            .description = "Points per trace.",
+            .tag = "spectrum.points",
+            .range = points_range},
+    Setting{.modes = in_vna,
+            .id = "if_bandwidth",
+            .label = "IF bandwidth",
+            .member = &ModeSettings::if_bandwidth_hz,
+            .description = "The IF bandwidth of a sweep.",
+            .unit = "Hz",
+            .tag = "vna.if_bandwidth",
+            .range = if_bandwidth_range,
+            .log_scale = true},
+    Setting{.modes = in_vna,
+            .id = "sweep.spacing",
+            .label = "Spacing",
+            .member = &ModeSettings::log_spacing,
+            .description = "How the point frequencies run.",
+            .group = "sweep",
+            .choices = spacings,
+            .only_in_sweep_type = "frequency"},
+    Setting{.modes = in_vna,
+            .id = "sweep.type",
+            .label = "Sweep type",
+            .member = &ModeSettings::power_sweep,
+            .description = "Frequency: the S-parameters against the window; power: against the stimulus power.",
+            .group = "sweep",
+            .choices = sweep_types},
+    Setting{.modes = in_vna,
+            .id = "sweep.stimulus_frequency",
+            .label = "Stimulus frequency",
+            .member = &ModeSettings::stimulus_freq_hz,
+            .description = "The power sweep's fixed stimulus frequency; inert in a frequency sweep.",
+            .unit = "Hz",
+            .group = "sweep",
+            .range = frequency_range,
+            .only_in_sweep_type = "power"},
+    Setting{.modes = in_vna,
+            .id = "sweep.power_start",
+            .label = "Power start",
+            .member = &ModeSettings::power_start_dbm,
+            .description = "The power sweep's first excitation; inert in a frequency sweep.",
+            .unit = "dBm",
+            .group = "sweep",
+            .range = level_range,
+            .only_in_sweep_type = "power"},
+    Setting{.modes = in_vna,
+            .id = "sweep.power_stop",
+            .label = "Power stop",
+            .member = &ModeSettings::power_stop_dbm,
+            .description = "The power sweep's last excitation; inert in a frequency sweep.",
+            .unit = "dBm",
+            .group = "sweep",
+            .range = level_range,
+            .only_in_sweep_type = "power"},
+    Setting{.modes = in_vna,
+            .id = "sweep.fixed_power",
+            .label = "Fixed power",
+            .member = &ModeSettings::fixed_power,
+            .description = "The attenuator and source power stay across the sweep.",
+            .group = "sweep"},
+    Setting{.modes = in_vna,
+            .id = "sweep.suppress_peaks",
+            .label = "Suppress peaks",
+            .member = &ModeSettings::suppress_peaks,
+            .description = "The device shifts the PLL references and the 2.LO to keep spurs out of the sweep.",
+            .group = "sweep"},
+    Setting{.modes = in_vna,
+            .id = "dwell_time",
+            .label = "Dwell time",
+            .member = &ModeSettings::dwell_time_s,
+            .description = "The settling time the device holds at every point.",
+            .unit = "s",
+            .group = "sweep",
+            .range = dwell_range},
+    // rbw stands before rbw.auto: a write of both ends with the switch.
+    Setting{.modes = in_sa,
+            .id = "rbw",
+            .label = "RBW",
+            .member = &ModeSettings::rbw_hz,
+            .description = "Resolution bandwidth; the device rounds it.",
+            .unit = "Hz",
+            .tag = "spectrum.rbw",
+            .range = rbw_range,
+            .log_scale = true},
+    Setting{.modes = in_sa,
+            .id = "rbw.auto",
+            .label = "RBW auto",
+            .member = &ModeSettings::rbw_auto,
+            .description = "The RBW follows the span: a hundredth of it.",
+            .auto_of = "rbw"},
+    Setting{.modes = in_sa,
+            .id = "detector",
+            .label = "Detector",
+            .member = &ModeSettings::detector,
+            .description = "What each point of the trace holds; the device computes it.",
+            .tag = "spectrum.detector",
+            .choices = detectors},
+    Setting{.modes = in_sa,
+            .id = "dft_window",
+            .label = "DFT window",
+            .member = &ModeSettings::dft_window,
+            .description = "The window of the analyzer's DFT.",
+            .group = "bandwidth",
+            .choices = dft_windows},
+    Setting{.modes = in_sa,
+            .id = "signal_id",
+            .label = "Signal ID",
+            .member = &ModeSettings::signal_id,
+            .description = "The device samples every point with six to eight LO and prescaler combinations and keeps the smallest.",
+            .group = "sweep"},
+    Setting{.modes = in_sa,
+            .id = "dft_mode",
+            .label = "DFT mode",
+            .member = &ModeSettings::dft_mode,
+            .description = "The device computes the RBW in the FPGA below 3 kHz with the tracking generator off.",
+            .group = "bandwidth"},
+    Setting{.modes = in_sa,
+            .id = "apply_receiver_correction",
+            .label = "Receiver correction",
+            .member = &ModeSettings::arc,
+            .description = "The device multiplies the reported levels by its stored receiver table.",
+            .group = "amplitude"},
+    Setting{.modes = in_sa,
+            .id = "apply_source_correction",
+            .label = "Source correction",
+            .member = &ModeSettings::asc,
+            .description = "The device adds its stored source table to the tracking generator's level.",
+            .group = "generator"},
+    Setting{.modes = in_sa,
+            .id = "trace[2].enabled",
+            .label = "Trace 2",
+            .member = &ModeSettings::port2_trace,
+            .description = "The stream carries the port 2 level of the same results as trace[2].",
+            .tag = "spectrum.trace_enabled"},
+    Setting{.modes = in_vna | in_sa,
+            .id = "trace[1].mode",
+            .label = "Trace mode",
+            .member = &ModeSettings::trace_mode,
+            .description = "How the plugin holds the traces across sweeps.",
+            .tag = "spectrum.trace_mode",
+            .choices = trace_modes},
+    Setting{.modes = in_vna | in_sa,
+            .id = "trace[1].average_count",
+            .label = "Sweep count",
+            .member = &ModeSettings::average_count,
+            .description = "Sweeps the plugin averages into one frame; one count for every trace.",
+            .tag = "spectrum.average_count",
+            .range = average_range},
+    Setting{.modes = in_gen,
+            .id = "generator.frequency",
+            .label = "Frequency",
+            .member = &ModeSettings::frequency_hz,
+            .description = "The output frequency.",
+            .unit = "Hz",
+            .tag = "generator.frequency",
+            .range = frequency_range},
+    Setting{.modes = in_sa,
+            .id = "generator.output",
+            .label = "Output",
+            .member = &ModeSettings::output,
+            .description = "The tracking generator is on while an analyzer sweep runs.",
+            .tag = "generator.output"},
+    Setting{.modes = in_vna,
+            .id = "generator.level",
+            .label = "Level",
+            .member = &ModeSettings::stimulus_dbm,
+            .description = "The stimulus level of a sweep, on during a sweep.",
+            .unit = "dBm",
+            .tag = "generator.level",
+            .range = level_range},
+    Setting{.modes = in_sa,
+            .id = "generator.level",
+            .label = "Level",
+            .member = &ModeSettings::tracking_level_dbm,
+            .description = "The tracking generator's output level.",
+            .unit = "dBm",
+            .tag = "generator.level",
+            .range = level_range},
+    Setting{.modes = in_gen,
+            .id = "generator.level",
+            .label = "Level",
+            .member = &ModeSettings::level_dbm,
+            .description = "The output level.",
+            .unit = "dBm",
+            .tag = "generator.level",
+            .range = level_range},
+    Setting{.modes = in_sa,
+            .id = "generator.offset",
+            .label = "Offset",
+            .member = &ModeSettings::tracking_offset_hz,
+            .description = "The tracking generator's frequency offset from the sweep.",
+            .unit = "Hz",
+            .group = "generator",
+            .range = offset_range},
+    Setting{.modes = in_sa | in_gen,
+            .id = "generator.port",
+            .label = "Port",
+            .member = &ModeSettings::port,
+            .description = "The port the output uses.",
+            .group = "generator",
+            .choices = ports},
+    Setting{.modes = in_gen,
+            .id = "generator.output",
+            .label = "Output",
+            .member = &ModeSettings::output,
+            .description = "The generator output is on until the next packet or SetIdle.",
+            .tag = "generator.output"},
+    Setting{.modes = in_vna,
+            .id = "s_parameters.select",
+            .label = "S-parameters",
+            .member = &ModeSettings::sparameters,
+            .description = "The S-parameters a sweep measures, which decide which ports transmit.",
+            .tag = "vna.parameters",
+            .group = "sweep",
+            .choices = sparameter_sets},
+};
+
 } // namespace
+
+std::span<Setting const> setting_table() { return table; }
+
+Setting const *setting_of(std::string_view id, Mode mode) {
+  for(Setting const &setting : table) {
+    if(setting.id == id && (setting.modes & in_mode(mode)) != 0) {
+      return &setting;
+    }
+  }
+  return nullptr;
+}
+
+Value held_value(Setting const &setting, ModeSettings const &held) {
+  return std::visit(
+      [&](auto const member) -> Value {
+        auto const &slot = held.*member;
+        if constexpr(std::is_same_v<std::remove_cvref_t<decltype(slot)>, bool>) {
+          if(!setting.choices.empty()) {
+            return std::string{setting.choices[slot ? 1 : 0].id};
+          }
+        } else if constexpr(std::is_same_v<std::remove_cvref_t<decltype(slot)>, std::int64_t>) {
+          if(!setting.choices.empty()) {
+            return std::string{setting.choices[static_cast<std::size_t>(slot - 1)].id};
+          }
+        }
+        return slot;
+      },
+      setting.member);
+}
+
+void hold_value(Setting const &setting, ModeSettings &held, Value const &value, DeviceInfo const &info) {
+  auto const clamped = [&](double number) {
+    Range const range = setting.range(info);
+    return std::clamp(number, range.min, range.max);
+  };
+  // The place of a written choice; the write's check let only the listed ones through.
+  auto const chosen = [&] {
+    return static_cast<std::size_t>(std::ranges::find(setting.choices, std::get<std::string>(value), &Option::id) - setting.choices.begin());
+  };
+  std::visit(
+      [&](auto const member) {
+        auto &slot = held.*member;
+        using Slot = std::remove_cvref_t<decltype(slot)>;
+        if constexpr(std::is_same_v<Slot, std::string>) {
+          slot = std::get<std::string>(value);
+        } else if constexpr(std::is_same_v<Slot, bool>) {
+          slot = setting.choices.empty() ? std::get<bool>(value) : chosen() == 1;
+        } else if constexpr(std::is_same_v<Slot, double>) {
+          slot = clamped(as_number(value).value_or(0.0));
+        } else if(setting.choices.empty()) {
+          slot = static_cast<Slot>(clamped(static_cast<double>(std::llround(as_number(value).value_or(0.0)))));
+        } else {
+          slot = static_cast<Slot>(chosen() + 1);
+        }
+      },
+      setting.member);
+}
 
 ModeSettings &LibreVnaDevice::active() { return settings.at(static_cast<std::size_t>(mode)); }
 

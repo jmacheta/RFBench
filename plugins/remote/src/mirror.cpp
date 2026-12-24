@@ -76,13 +76,12 @@ void keep_known(std::map<device::Id, device::Value> &values, device::Values deco
 }
 
 std::optional<device::Outcome> outcome_of(std::string_view name) {
-  if(name == "applied") {
-    return device::Outcome::applied;
+  for(auto const outcome : {device::Outcome::applied, device::Outcome::coerced, device::Outcome::rejected}) {
+    if(device::outcome_name(outcome) == name) {
+      return outcome;
+    }
   }
-  if(name == "coerced") {
-    return device::Outcome::coerced;
-  }
-  return name == "rejected" ? std::optional{device::Outcome::rejected} : std::nullopt;
+  return std::nullopt;
 }
 
 } // namespace
@@ -97,13 +96,9 @@ device::Result<device::Values> decode_values(json const &object, std::vector<dev
 
 device::Error decode_error(json const &object) {
   std::string const name = text_of(object, "code");
-  device::Error error{.code = device::Code::device_error, .message = text_of(object, "message"), .id = text_of(object, "target")};
-  for(auto const code : {device::Code::invalid_argument, device::Code::unsupported, device::Code::busy, device::Code::timeout,
-                         device::Code::cancelled, device::Code::device_error, device::Code::disconnected, device::Code::io_error}) {
-    if(device::enum_name(code) == name) {
-      error.code = code;
-    }
-  }
+  device::Error error{.code = device::code_from_name(name).value_or(device::Code::device_error),
+                      .message = text_of(object, "message"),
+                      .id = text_of(object, "target")};
   if(name == "not_controller") {
     error.code = device::Code::busy;
   } else if(name == "no_such_device") {
