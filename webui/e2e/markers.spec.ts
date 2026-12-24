@@ -150,6 +150,13 @@ test("a marker section carries its kind, trace, delta reference, track and peak 
   await page.getByRole("button", { name: "Set M2 to minimum" }).click();
   await expect(page.getByLabel("Kind of M2")).toHaveValue("min");
   await expect(sect(page, "M2").locator(".st")).toHaveText("Min · T1 · Δ M1");
+  // In a narrow tile the corner's lines wrap: the readout stays inside its plot.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 300, height: size.height });
+  await expect
+    .poll(() => page.getByTestId("readout-corner").first().evaluate((corner) => corner.scrollWidth - corner.clientWidth))
+    .toBeLessThanOrEqual(0);
+  await page.setViewportSize(size);
   // The on/off switch turns the marker off: it leaves the chain and carries no readout.
   await page.getByLabel("Marker M2 on").uncheck();
   await expect(sect(page, "M2").locator(".st")).toContainText("off");

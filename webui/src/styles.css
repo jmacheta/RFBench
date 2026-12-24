@@ -175,6 +175,16 @@ caption {
   padding-bottom: 0.25rem;
 }
 
+/* Read by assistive technology only: a name that a visible heading already says. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* uPlot draws on canvas: its axes and selection take their colours from the same properties; the trace and grid
    colours go into the plot options, read from the properties at build time (Plot.svelte). This file is global CSS,
    so the uPlot classes need no :global() wrapper. */

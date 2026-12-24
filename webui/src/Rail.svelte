@@ -235,10 +235,8 @@
   .cardhead h2 {
     margin: 0;
     font-size: 0.95em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .spacer {
     margin-left: auto;

@@ -101,6 +101,13 @@
      never fires): the card takes Escape before the rail's window handler, so stopping it keeps the rail standing. -->
 <svelte:window onkeydowncapture={onKeydown} />
 
+<!-- With more than one chip open each block says whose it is. -->
+{#snippet heading(id: string)}
+  {#if session.openKeys.length > 1}
+    <h3 class="group">{chipRow.find((chip) => chip.id === id)?.label}</h3>
+  {/if}
+{/snippet}
+
 <section class="card" class:rung bind:this={cardEl} style="--card-color: {color}" data-device={session.deviceId} data-address={address} aria-label="Device {session.deviceName}">
   <header class="cardhead">
     {#if onCollapse !== undefined}
@@ -177,6 +184,9 @@
           {/if}
         </span>
       {/each}
+      {#each session.writing as label, at (at)}
+        <span class="note">{label} pending</span>
+      {/each}
       {#if session.operationStatus !== null}
         <span class={session.operationStatus.error ? "operation-error" : "operation-result"}>
           {session.operationStatus.label}: {session.operationStatus.text}
@@ -200,6 +210,7 @@
           openGroup={chip.id}
           onSettingsSequence={session.noteWrite}
           onRun={(action) => session.runAction(action)}
+          onWrite={session.trackWrite}
         />
       </div>
     {/each}
@@ -217,6 +228,7 @@
   {#if session.schema !== null}
     <div class="fields">
       {#each session.openGroups as groupId (groupId)}
+        {@render heading(groupId)}
         <Panel
           client={session.client}
           deviceId={session.deviceId}
@@ -226,17 +238,21 @@
           openGroup={groupId}
           onSettingsSequence={session.noteWrite}
           onRun={(action) => session.runAction(action)}
+          onWrite={session.trackWrite}
         />
       {/each}
     </div>
   {/if}
   {#if session.measureOpen && hasTrace}
+    {@render heading("measure")}
     <MeasureControls {session} />
   {/if}
   {#if session.tracesOpen && hasTrace}
+    {@render heading("traces")}
     <TracesControls {session} timeTile={timeTile} />
   {/if}
   {#if session.markersOpen && hasTrace}
+    {@render heading("markers")}
     <MarkersControls {session} />
   {/if}
   {/if}
@@ -297,10 +313,8 @@
   .cardhead h2 {
     margin: 0;
     font-size: 0.95em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .disclose {
     flex: none;

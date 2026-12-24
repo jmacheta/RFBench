@@ -7,7 +7,7 @@ const short_serial_length = 6;
 
 /**
  * Names a device the way every view shows it: its `label` plus the last characters of its `serial`, joined by ` · `;
- * the address or the id stands in when a device has no label.
+ * a label that already holds the serial stands alone, and the address or the id stands in when a device has neither.
  *
  * @param label the device's label, undefined or empty when the device has none
  * @param serial the device's serial, undefined or empty when the device has none
@@ -17,8 +17,12 @@ const short_serial_length = 6;
  */
 export function displayName(label: string | undefined, serial: string | undefined, fallback: string): string {
   const name = label?.trim() ?? "";
+  const whole = serial?.trim() ?? "";
+  if (whole !== "" && name.includes(whole)) {
+    return name;
+  }
   // Cutting `sim-vna-1` leaves `-vna-1`: the leading separator says nothing.
-  const short = serial?.trim().slice(-short_serial_length).replace(/^[^\p{L}\p{N}]+/u, "") ?? "";
+  const short = whole.slice(-short_serial_length).replace(/^[^\p{L}\p{N}]+/u, "");
   if (name !== "" && short !== "") {
     return `${name} · ${short}`;
   }
@@ -47,8 +51,28 @@ export function controllerName(controller: string | null | undefined, own: strin
 /** The colours of the device dots; a device keeps one for as long as it is open. */
 const dot_colors = ["#0f62fe", "#d12771", "#198038", "#b28600", "#8a3ffc", "#007d79"];
 
-/** The colour index each device holds. */
-const held_colors = new Map<string, number>();
+/** Where the colour indexes are kept, so a reload and a second tab give every open device the colour it had. */
+const colors_key = "rfb:device-colors";
+
+/** The colour index each device holds, by id; the copy that serves where storage is not available. */
+let memory: Record<string, number> = {};
+
+function heldColors(): Record<string, number> {
+  try {
+    return (JSON.parse(window.localStorage.getItem(colors_key) ?? "null") as Record<string, number> | null) ?? memory;
+  } catch {
+    return memory;
+  }
+}
+
+function holdColors(held: Record<string, number>): void {
+  memory = held;
+  try {
+    window.localStorage.setItem(colors_key, JSON.stringify(held));
+  } catch {
+    // no storage: the colours last as long as the page
+  }
+}
 
 /**
  * The colour of a device's dot and of its rail card's edge and ring, shown by its tiles and its card: the first one no
@@ -59,14 +83,15 @@ const held_colors = new Map<string, number>();
  * @return a CSS colour
  */
 export function deviceColor(deviceId: string): string {
-  let index = held_colors.get(deviceId);
+  const held = heldColors();
+  let index: number | undefined = held[deviceId];
   if (index === undefined) {
-    const used = new Set(held_colors.values());
+    const used = new Set(Object.values(held));
     index = dot_colors.findIndex((_color, at) => !used.has(at));
-    index = index < 0 ? held_colors.size % dot_colors.length : index;
-    held_colors.set(deviceId, index);
+    index = index < 0 ? Object.keys(held).length % dot_colors.length : index;
+    holdColors({ ...held, [deviceId]: index });
   }
-  return dot_colors[index];
+  return dot_colors[index % dot_colors.length];
 }
 
 /**
@@ -75,9 +100,5 @@ export function deviceColor(deviceId: string): string {
  * @param open the ids of the open devices
  */
 export function keepColors(open: string[]): void {
-  for (const id of held_colors.keys()) {
-    if (!open.includes(id)) {
-      held_colors.delete(id);
-    }
-  }
+  holdColors(Object.fromEntries(Object.entries(heldColors()).filter(([id]) => open.includes(id))));
 }

@@ -83,7 +83,10 @@ export function markerArguments(action: SchemaAction, frequency: number, db: num
  *
  * @return the component's name, or null when nothing draws it
  */
-export function renderedIn(schema: SchemaJson, id: string): "Panel" | "TracesControls" | "MarkersControls" | null {
+export function renderedIn(schema: SchemaJson, id: string): "Panel" | "TracesControls" | "MarkersControls" | "DeviceCard" | null {
+  if ((schema.actions ?? []).find((action) => action.tag === "spectrum.single_sweep")?.id === id) {
+    return "DeviceCard"; // the Single button
+  }
   // An auto switch is drawn by its target.
   const target = (schema.parameters ?? []).find((parameter) => parameter.id === id)?.auto_of;
   if (target !== undefined && target !== "" && (schema.parameters ?? []).some((parameter) => parameter.id === target)) {
