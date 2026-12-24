@@ -1038,8 +1038,8 @@ TEST_F(SoapyHardware, ALimeSdrTracesAWindowWiderThanOneCapture) {
   open();
   StartState const restore{dev(), progress, {Id{"antenna"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rbw"}, Id{"sweep.points"}}};
   // The window 70–1000 MHz at RBW 100 kHz: wider than one capture at the device's highest rate, so the sweep runs in LO
-  // steps and stitches them into one trace frame.
-  auto const report = written({{Id{"antenna"}, Value{std::string{"lnaw"}}},
+  // steps and stitches them into one trace frame. No input port: what LNAW picks up on this bench (900 MHz) moves the floor.
+  auto const report = written({{Id{"antenna"}, Value{std::string{"none"}}},
                                {Id{"sweep.start"}, Value{70e6}},
                                {Id{"sweep.stop"}, Value{1000e6}},
                                {Id{"rbw"}, Value{100e3}},
@@ -1175,22 +1175,22 @@ TEST_F(SoapyHardware, ALimeSdrDcOffsetModeChangesTheCentreBin) {
 }
 
 // Basic tier: both RX channels at once, every iq frame carries both channels, the stream delivers at the
-// configured rate, and the two channels' noise floors agree within a few dB. The inputs are terminated (no external
-// signal), so their floors are comparable; the test signal on the second channel alone shows that the channels are not
+// configured rate, and the two channels' noise floors agree within a few dB. No input port is selected, so their floors
+// are comparable; the test signal on the second channel alone shows that the channels are not
 // mixed.
 TEST_F(SoapyHardware, ALimeSdrMimoDeliversBothChannels) {
   open();
   auto const schema = dev().schema();
   ASSERT_NE(find_param(schema, "receiver"), nullptr) << "the receiver choice is not offered on the LimeSDR";
   StartState const guard{dev(), progress, {Id{"antenna"}, Id{"gain"}, Id{"sweep.center"}, Id{"sweep.span"}}};
-  // The same gain and antenna port on both channels, so the two noise floors are comparable
+  // The same gain on both channels and no input port, so nothing the ports pick up is in the floors
   Values const changes{{Id{"receiver"}, Value{std::string{"both"}}},
                        {Id{"gain"}, Value{fit(20.0, span_of(schema, "gain"))}},
                        {Id{"rx[2].gain"}, Value{fit(20.0, span_of(schema, "gain"))}},
                        {Id{"sweep.center"}, Value{100e6}},
                        {Id{"sweep.span"}, Value{span_for_rate(10e6)}},
-                       {Id{"antenna"}, Value{std::string{"lnaw"}}},
-                       {Id{"rx[2].antenna"}, Value{std::string{"lnaw"}}}};
+                       {Id{"antenna"}, Value{std::string{"none"}}},
+                       {Id{"rx[2].antenna"}, Value{std::string{"none"}}}};
   auto const report = written(changes);
   ASSERT_EQ(report.results.size(), changes.size());
   EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
@@ -1223,7 +1223,7 @@ TEST_F(SoapyHardware, ALimeSdrMimoDeliversBothChannels) {
   ASSERT_NE(second, nullptr);
   ASSERT_FALSE(first->empty());
   ASSERT_FALSE(second->empty());
-  // The terminated inputs: the two channels see the same environment, so their median floors agree within a few dB
+  // The two receivers alone, without an input: their median floors agree within a few dB
   std::vector<float> sorted(first->begin(), first->end());
   std::ranges::sort(sorted);
   double const floor_first = sorted[sorted.size() / 2];
