@@ -3939,7 +3939,7 @@ nlohmann::json full_settings() {
     "fixtures": [{"name": "f", "mode": "deembed", "port": 1, "vna_side": 1, "enabled": true,
                   "points": [[1, 0, 0, 1, 0, 1, 0, 0, 0], [2, 0, 0, 1, 0, 1, 0, 0, 0]]}],
     "spectrum": {"rbw": 0, "window": "hann", "detector": "peak"},
-    "iq_view": {"span": 0.001, "offset": 0, "bandwidth": 0}
+    "iq_view": {"span": 0.001, "offset": 0, "bandwidth": 0, "demod": "fm", "low_pass": 0, "high_pass": 0, "deemphasis": 0}
   })json");
 }
 
@@ -4123,6 +4123,52 @@ TEST_F(IqServer, TheViewsOfTheSimsIqStreamReachTheClientWithItsSettingsAndItsMar
   EXPECT_DOUBLE_EQ(time["info"]["iqv.bandwidth_max"].get<double>(), 800e3);
   EXPECT_NEAR(time["measure"]["markers"][0]["y"].get<double>(), 1.0, 0.01);
   EXPECT_EQ(headers["rx.constellation"]["channels"][0]["complex"], true);
+}
+
+TEST_F(IqServer, TheDemodulationOfTheSimsModulatedToneReadsItsSettings) {
+  struct Case {
+    char const *demod;
+    char const *setting;
+    double value;
+    char const *unit;
+    double tolerance;
+  };
+  // the sim's rate of every modulation is 1 kHz; the AM depth is read against the mean envelope as the sim defines it
+  for(auto const &one :
+      {Case{"am", "tone.am.depth", 30, "%", 0.2}, Case{"fm", "tone.fm.deviation", 5000, "Hz", 20}, Case{"pm", "tone.pm.deviation", 1, "rad", 0.01}}) {
+    auto const write = [&](char const *id, nlohmann::json value) {
+      ASSERT_TRUE(
+          ask(client, "device.write", {{"changes", nlohmann::json::array({nlohmann::json::array({id, std::move(value)})})}}).contains("result"));
+    };
+    write("tone.modulation", one.demod);
+    write(one.setting, one.value);
+    nlohmann::json const view{{"span", 10e-3}, {"offset", 100e3}, {"bandwidth", 40e3}, {"demod", one.demod}};
+    ASSERT_TRUE(ask(client, "measure.set", {{"stream", "rx.demod"}, {"iq_view", view}}).contains("result"));
+    ASSERT_TRUE(ask(client, "device.watch", {{"streams", {{"rx.demod", "latest"}}}}).contains("result"));
+    nlohmann::json info;
+    auto const end = std::chrono::steady_clock::now() + limit;
+    while(std::chrono::steady_clock::now() < end) {
+      auto const message = next_message(*manager, client, std::chrono::milliseconds(200));
+      if(message && message->frame != nullptr) {
+        auto const header = frame_header(message->frame);
+        // frames of the settings before may still arrive
+        if(header["provenance"]["iqv.demod"] == one.demod && header["channels"][0]["unit"] == one.unit && header["info"].contains("demod.rate") &&
+           std::abs(header["info"]["demod.half_peak"].get<double>() - one.value) < one.tolerance) {
+          info = header["info"];
+          break;
+        }
+      }
+    }
+    ASSERT_FALSE(info.is_null()) << one.demod;
+    EXPECT_NEAR(info["demod.rate"].get<double>(), 1000, 1) << one.demod;
+    EXPECT_NEAR(info["demod.carrier_error"].get<double>(), 0, 2) << one.demod;
+  }
+}
+
+TEST_F(IqServer, ADemodulationThatIsNoneIsRefused) {
+  EXPECT_EQ(ask(client, "measure.set", {{"stream", "rx.demod"}, {"iq_view", {{"demod", "usb"}}}})["error"]["code"], "bad_request");
+  EXPECT_EQ(ask(client, "measure.set", {{"stream", "rx.demod"}, {"iq_view", {{"deemphasis", 1e-6}}}})["error"]["code"], "bad_request");
+  EXPECT_EQ(ask(client, "measure.set", {{"stream", "rx.demod"}, {"iq_view", {{"low_pass", -1}}}})["error"]["code"], "bad_request");
 }
 
 TEST_F(IqServer, TheSettingsOfOneComputedStreamAreRefusedOnTheOther) {

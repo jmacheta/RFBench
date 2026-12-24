@@ -1,34 +1,42 @@
 <script lang="ts">
   import { iqKind } from "./lib/views";
   import { formatSI, parseQuantity } from "./lib/format";
+  import { demod_modes } from "./lib/iq";
   import { measureOf } from "./lib/measure.svelte";
   import type { IqViewSetting } from "./lib/measure";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // The capture of the IQ views in the Traces chip: span, channel filter offset and bandwidth. They apply to the views
-  // over time and to the constellation of one IQ stream alike; the server says in its frames what is in force.
+  // The capture of the IQ views in the Traces chip: span, channel filter offset and bandwidth, and the demodulation with
+  // its filters. They apply to every computed view of one IQ stream alike; the server says in its frames what is in force.
   let { session }: { session: DeviceSession } = $props();
 
   const measure = $derived(measureOf(session));
   const sources = $derived((session.schema?.streams ?? []).filter((stream) => iqKind(stream) === "time").map((stream) => stream.source!));
+  const views = ["time", "constellation", "demod", "audio"];
   let chosen = $state("");
   const source = $derived(sources.includes(chosen) ? chosen : (sources[0] ?? ""));
   const setting = $derived(measure.of(`${source}.time`).iq_view ?? {});
+  const demod = $derived(setting.demod ?? "off");
   let error = $state("");
 
   // The last frame of either stream, while a tile shows one.
   let frame = $state<DecodedFrame | null>(null);
   $effect(() => {
     frame = null;
-    const offs = [`${source}.time`, `${source}.constellation`].map((id) => session.onFrame(id, (next) => (frame = next)));
+    const offs = views.map((view) => session.onFrame(`${source}.${view}`, (next) => (frame = next)));
     return () => offs.forEach((off) => off());
   });
 
-  const fields: { id: keyof IqViewSetting; label: string; unit: "s" | "Hz"; title: string }[] = [
+  type Field = { id: "span" | "offset" | "bandwidth" | "low_pass" | "high_pass"; label: string; unit: "s" | "Hz"; title: string };
+  const fields: Field[] = [
     { id: "span", label: "Capture span", unit: "s", title: "Time of one capture; empty: 5 ms" },
     { id: "offset", label: "Filter offset", unit: "Hz", title: "Where the channel filter sits, from the centre frequency" },
     { id: "bandwidth", label: "Filter bandwidth", unit: "Hz", title: "Channel filter with decimation; empty or 0: the full rate" },
+  ];
+  const post: Field[] = [
+    { id: "low_pass", label: "Post low-pass", unit: "Hz", title: "Low-pass of the demodulated signal; empty or 0: off" },
+    { id: "high_pass", label: "Post high-pass", unit: "Hz", title: "High-pass of the demodulated signal; empty or 0: off" },
   ];
 
   /** The text of a value with its SI prefix, "" for none. */
@@ -41,7 +49,7 @@
   }
 
   /** What the server allows at the current sample rate, "" before a frame told it. */
-  function limits(id: keyof IqViewSetting, unit: string): string {
+  function limits(id: Field["id"], unit: string): string {
     const info = frame?.header.info ?? {};
     if (id === "offset") {
       const max = text(info["iqv.offset_max"], unit);
@@ -51,7 +59,7 @@
     return min === "" ? "" : ` (${min} to ${text(info[`iqv.${id}_max`], unit)})`;
   }
 
-  function commit(id: keyof IqViewSetting, unit: "s" | "Hz", input: HTMLInputElement): void {
+  function commit(id: Field["id"], unit: "s" | "Hz", input: HTMLInputElement): void {
     let value = 0;
     if (input.value.trim() !== "") {
       const parsed = parseQuantity(input.value, unit);
@@ -62,11 +70,30 @@
       value = parsed.value;
     }
     error = "";
-    const iq_view = { ...setting, [id]: value };
-    void measure.update(`${source}.time`, { iq_view });
-    void measure.update(`${source}.constellation`, { iq_view });
+    update({ [id]: value });
+  }
+
+  function update(patch: IqViewSetting): void {
+    const iq_view = { ...setting, ...patch };
+    for (const view of views) {
+      void measure.update(`${source}.${view}`, { iq_view });
+    }
   }
 </script>
+
+{#snippet box(field: Field)}
+  <label for={`${session.deviceId}-iq-${field.id}`}>{field.label}</label>
+  <input
+    type="text"
+    inputmode="decimal"
+    id={`${session.deviceId}-iq-${field.id}`}
+    aria-label={field.label}
+    title={field.title + limits(field.id, field.unit)}
+    placeholder={field.id === "offset" ? "0 Hz" : field.id.endsWith("_pass") ? "Off" : text(frame?.header.provenance?.[`iqv.${field.id}`], field.unit) || "Auto"}
+    value={text(setting[field.id], field.unit)}
+    onchange={(event) => commit(field.id, field.unit, event.currentTarget)}
+  />
+{/snippet}
 
 {#if source !== ""}
   <div class="sect" data-iq-views>
@@ -81,18 +108,27 @@
         </select>
       {/if}
       {#each fields as field (field.id)}
-        <label for={`${session.deviceId}-iq-${field.id}`}>{field.label}</label>
-        <input
-          type="text"
-          inputmode="decimal"
-          id={`${session.deviceId}-iq-${field.id}`}
-          aria-label={field.label}
-          title={field.title + limits(field.id, field.unit)}
-          placeholder={field.id === "offset" ? "0 Hz" : text(frame?.header.provenance?.[`iqv.${field.id}`], field.unit) || "Auto"}
-          value={text(setting[field.id], field.unit)}
-          onchange={(event) => commit(field.id, field.unit, event.currentTarget)}
-        />
+        {@render box(field)}
       {/each}
+      <label for={`${session.deviceId}-iq-demod`}>Demodulation</label>
+      <select id={`${session.deviceId}-iq-demod`} value={demod} onchange={(event) => update({ demod: event.currentTarget.value as IqViewSetting["demod"] })}>
+        {#each demod_modes as mode (mode.id)}
+          <option value={mode.id}>{mode.label}</option>
+        {/each}
+      </select>
+      {#if demod !== "off"}
+        {#each post as field (field.id)}
+          {@render box(field)}
+        {/each}
+      {/if}
+      {#if demod === "fm"}
+        <label for={`${session.deviceId}-iq-deemphasis`}>De-emphasis</label>
+        <select id={`${session.deviceId}-iq-deemphasis`} value={String(setting.deemphasis ?? 0)} onchange={(event) => update({ deemphasis: Number(event.currentTarget.value) })}>
+          <option value="0">Off</option>
+          <option value="0.00005">50 µs</option>
+          <option value="0.000075">75 µs</option>
+        </select>
+      {/if}
     </div>
     {#if error !== ""}
       <p class="error" role="alert">{error}</p>

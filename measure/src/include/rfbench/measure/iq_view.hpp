@@ -1,12 +1,25 @@
 // The views of an IQ stream over time: the computed streams of a schema and the processor from IQ blocks to their frames.
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 #include "rfbench/device/device.hpp"
 
 namespace rfbench::measure {
+
+// The analog demodulation of a capture.
+enum class Demod : std::uint8_t { off, am, fm, pm };
+
+// The names of the demodulations, in the order of Demod.
+inline constexpr std::array<std::string_view, 4> demod_ids = {"off", "am", "fm", "pm"};
+
+// The numbers of a demodulated capture, as the frames' `info` names them after `demod.`.
+inline constexpr std::array<std::string_view, 9> demod_result_ids = {"peak_pos",      "peak_neg",      "half_peak", "rms", "rate",
+                                                                     "carrier_error", "carrier_power", "sinad",     "thd"};
 
 // The settings of one computed capture; a value outside what the sample rate allows is brought into it.
 struct IqViewSpec {
@@ -14,12 +27,18 @@ struct IqViewSpec {
   double offset = 0;    // Hz from the stream's center, where the channel filter sits
   double bandwidth = 0; // Hz of the channel filter, which decimates with it; 0: no filter, the full rate
 
+  Demod demod = Demod::off;
+  double low_pass = 0;   // Hz of the post-detection low-pass; 0: off
+  double high_pass = 0;  // Hz of the post-detection high-pass; 0: off
+  double deemphasis = 0; // s of the FM de-emphasis; 0: off
+
   bool operator==(IqViewSpec const &other) const = default;
 };
 
 /**
  * Appends, for every `iq` stream of a schema whose device tags `iq.center` and `iq.sample_rate`, the trace streams
- * `<id>.time` and `<id>.constellation` with that stream as their `source`.
+ * `<id>.time`, `<id>.constellation`, `<id>.demod` (the demodulated signal over time) and `<id>.audio` (its spectrum) with
+ * that stream as their `source`.
  *
  * @param schema the device's schema, with no computed views yet
  */
@@ -41,7 +60,7 @@ public:
    * @param schema the device's schema, for the tags of the provenance
    *
    * @return for every capture the block completed, at most 30 per second of stream time: the frame of `<stream>.time`,
-   *         then the one of `<stream>.constellation`
+   *         then the one of `<stream>.constellation` and, with a demodulation, `<stream>.demod` and `<stream>.audio`
    */
   [[nodiscard]] std::vector<std::shared_ptr<device::Frame const>> add(device::Frame const &block, device::Schema const &schema);
 

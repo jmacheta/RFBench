@@ -2,9 +2,10 @@
   import { getContext, onMount } from "svelte";
   import TracePlot from "./TracePlot.svelte";
   import PlotMenu from "./PlotMenu.svelte";
+  import ReadoutCorner from "./ReadoutCorner.svelte";
   import TraceReadout from "./TraceReadout.svelte";
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
-  import { iqRange, iqViewChannels } from "./lib/iq";
+  import { demodReadout, iqRange, iqViewChannels } from "./lib/iq";
   import { latestFrames } from "./lib/latest";
   import { measureOfFrame, placeMarker, plotLevel, plotX, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
@@ -13,7 +14,8 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
-  // One quantity of an IQ capture against time: I and Q, amplitude, frequency or phase; the view id says which.
+  // One quantity of an IQ capture against time (I and Q, amplitude, frequency, phase or the demodulated signal) or the
+  // spectrum of the demodulated signal; the view id says which.
   let {
     session,
     stream,
@@ -37,6 +39,10 @@
   const label = $derived(stream.label || stream.id);
   const autoscale = $derived(settings.autoscale === true);
   let frame = $state<DecodedFrame | null>(null);
+  const demodulated = $derived(view === "iq_demod" || view === "iq_audio");
+  // with the demodulation off no frames come, and the last one would stand as if it were current
+  const off = $derived(demodulated && (measure.of(streamId).iq_view?.demod ?? "off") === "off");
+  const readout = $derived(demodulated && frame !== null ? demodReadout((frame.header.info ?? {}) as Record<string, JsonValue>, String(frame.header.provenance?.["iqv.demod"])) : null);
   let menu = $state<PlotMenu | null>(null);
   let showProvenance = $state(false);
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
@@ -67,7 +73,8 @@
       axis = null;
     } else {
       // held until the capture's settings change, so the axis stands still from frame to frame
-      const shown = [key, yUnit, data.x[data.x.length - 1], provenance["iqv.bandwidth"], provenance["iqv.offset"], provenance["iqv.rate"]].join(":");
+      const shown = [key, yUnit, data.x[data.x.length - 1], provenance["iqv.bandwidth"], provenance["iqv.offset"], provenance["iqv.rate"],
+        provenance["iqv.low_pass"], provenance["iqv.high_pass"], provenance["iqv.deemphasis"]].join(":");
       const values = data.series.map((series) => series.values);
       axis = holdRange(`${tileId}:${key}`, shown, true, () => iqRange(view, values, provenance["iqv.bandwidth"]) ?? defaultLevelAxis(data));
     }
@@ -110,7 +117,9 @@
     </span>
   </figcaption>
   <div class="part">
-    {#if unit !== null}
+    {#if off}
+      <p class="message">Demodulation is off: choose AM, FM or PM under IQ views in the Traces chip.</p>
+    {:else if unit !== null}
       <TracePlot
         {session}
         {unit}
@@ -120,7 +129,7 @@
         label={label}
         markers={measure.of(streamId).markers}
         activeId={measure.active(streamId)}
-        frameXUnit="s"
+        frameXUnit={view === "iq_audio" ? "Hz" : "s"}
         onDown={(id) => measure.pick(streamId, id)}
         onMove={(id, x) => void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x) })}
         onUp={(id, x, dragged) => {
@@ -153,6 +162,9 @@
             resetZoom,
           })}
       />
+      {#if readout !== null}
+        <ReadoutCorner rows={[]} results={readout.rows} warnings={readout.warnings} />
+      {/if}
     {/if}
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
@@ -176,6 +188,7 @@
     flex: 1;
     min-height: 0;
     min-width: 0;
+    position: relative;
   }
   .controls {
     float: right;

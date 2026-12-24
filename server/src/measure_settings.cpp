@@ -167,6 +167,21 @@ Parsed<measure::IqViewSpec> parse_iq_view(Fields const &json) {
   if(!read_number(json, "bandwidth", spec.bandwidth) || !(spec.bandwidth >= 0)) {
     return std::unexpected("iq_view.bandwidth is not a number of at least 0");
   }
+  std::string demod{measure::demod_ids.front()};
+  auto const found = read_string(json, "demod", demod) ? std::ranges::find(measure::demod_ids, demod) : measure::demod_ids.end();
+  if(found == measure::demod_ids.end()) {
+    return std::unexpected("iq_view.demod is not off, am, fm or pm");
+  }
+  spec.demod = static_cast<measure::Demod>(found - measure::demod_ids.begin());
+  if(!read_number(json, "low_pass", spec.low_pass) || !(spec.low_pass >= 0)) {
+    return std::unexpected("iq_view.low_pass is not a number of at least 0");
+  }
+  if(!read_number(json, "high_pass", spec.high_pass) || !(spec.high_pass >= 0)) {
+    return std::unexpected("iq_view.high_pass is not a number of at least 0");
+  }
+  if(!read_number(json, "deemphasis", spec.deemphasis) || (spec.deemphasis != 0 && spec.deemphasis != 50e-6 && spec.deemphasis != 75e-6)) {
+    return std::unexpected("iq_view.deemphasis is not 0, 50e-6 or 75e-6");
+  }
   return spec;
 }
 

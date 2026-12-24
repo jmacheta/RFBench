@@ -17,6 +17,7 @@
 
 #include "rfbench/measure/iq_view.hpp"
 
+#include "iq_demod.hpp"
 #include "iq_run.hpp"
 #include "measure_internal.hpp"
 
@@ -31,6 +32,7 @@ constexpr double max_bandwidth_of_rate = 0.8; // above it the transition to the 
 constexpr double updates_per_second = 30;
 constexpr std::size_t max_time_points = 2000;
 constexpr std::size_t max_constellation_points = 4096;
+constexpr std::size_t max_audio_points = 8192;
 constexpr std::size_t chunk = 4096;        // input samples mixed at a time
 constexpr std::size_t lanes = 8;           // partial sums of the filter, so it vectorizes
 constexpr double stop_band_db = 60;        // of the channel filter
@@ -39,6 +41,10 @@ constexpr double volts_to_dbm_offset = 10; // a complex amplitude A in V at 50 o
 constexpr float amplitude_floor = 1e-15F;  // -300 dB
 constexpr std::string_view time_suffix = ".time";
 constexpr std::string_view constellation_suffix = ".constellation";
+constexpr std::string_view demod_suffix = ".demod";
+constexpr std::string_view audio_suffix = ".audio";
+// ponytail: the demodulation holds the whole capture and fits it in one pass, so a demodulated capture is bounded
+constexpr std::size_t max_demod_outputs = 1U << 21U;
 
 // The quantities of the time frame that have an envelope; the level is the amplitude's in dB.
 constexpr std::size_t in_phase = 0;
@@ -214,8 +220,17 @@ void add_iq_view_streams(device::Schema &schema) {
     constellation.id = stream.id + std::string{constellation_suffix};
     constellation.label = label + " constellation";
     constellation.channels = {"iq"};
+    device::Stream demod = time;
+    demod.id = stream.id + std::string{demod_suffix};
+    demod.label = label + " demodulated";
+    demod.channels = {"demod"};
+    device::Stream audio = demod;
+    audio.id = stream.id + std::string{audio_suffix};
+    audio.label = label + " audio spectrum";
     computed.push_back(std::move(time));
     computed.push_back(std::move(constellation));
+    computed.push_back(std::move(demod));
+    computed.push_back(std::move(audio));
   }
   std::ranges::move(computed, std::back_inserter(schema.streams));
 }
@@ -249,6 +264,7 @@ struct IqView::State {
   double unwrapped = 0; // degrees
   std::array<Envelope, quantity_count> envelopes;
   std::vector<std::complex<float>> constellation;
+  std::vector<std::complex<float>> demod_samples; // the whole capture, only with a demodulation
   bool overload = false;
   bool uncalibrated = false;
   bool lost = false; // the next frame says gap
@@ -271,6 +287,7 @@ struct IqView::State {
       envelope.buckets.assign(buckets, {});
     }
     constellation.clear();
+    demod_samples.clear();
     overload = false;
     uncalibrated = false;
   }
@@ -279,6 +296,12 @@ struct IqView::State {
     position = 0;
     into = 0;
     clear_capture();
+  }
+
+  // The longest capture at the output rate.
+  [[nodiscard]] double longest() const {
+    double const out_rate = input.rate / static_cast<double>(decimation);
+    return spec.demod == Demod::off ? max_span : std::min(max_span, static_cast<double>(max_demod_outputs) / out_rate);
   }
 
   void build() {
@@ -297,7 +320,7 @@ struct IqView::State {
     }
     double const out_rate = rate / static_cast<double>(decimation);
     double const span = spec.span > 0 ? spec.span : default_span;
-    outputs = static_cast<std::size_t>(std::llround(std::clamp(span, static_cast<double>(min_outputs) / out_rate, max_span) * out_rate));
+    outputs = static_cast<std::size_t>(std::llround(std::clamp(span, static_cast<double>(min_outputs) / out_rate, longest()) * out_rate));
     outputs = std::max(outputs, min_outputs);
     // One output more than points: the first point's frequency is the step from the output before it.
     need = (outputs * decimation) + std::max(taps.size(), std::size_t{1});
@@ -386,6 +409,12 @@ struct IqView::State {
       magnitude[index] = std::sqrt((filtered_re[index] * filtered_re[index]) + (filtered_im[index] * filtered_im[index]));
       angle[index] = angle_of(filtered_im[index], filtered_re[index]);
     }
+    if(spec.demod != Demod::off) {
+      // one more than the capture's points: the one before the first
+      for(std::size_t index = 0; index < count && demod_samples.size() <= outputs; ++index) {
+        demod_samples.emplace_back(filtered_re[index], filtered_im[index]);
+      }
+    }
     std::size_t skip = 0;
     if(made == 0) { // the output before the first point: only its angle is used
       last_angle = angle[0];
@@ -462,7 +491,7 @@ struct IqView::State {
     frame->provenance.emplace_back("iqv.samples", static_cast<std::int64_t>(outputs));
     // What the settings may be at this sample rate.
     frame->info.emplace_back("iqv.span_min", static_cast<double>(min_outputs) / out_rate);
-    frame->info.emplace_back("iqv.span_max", max_span);
+    frame->info.emplace_back("iqv.span_max", longest());
     frame->info.emplace_back("iqv.offset_max", rate / 2);
     frame->info.emplace_back("iqv.bandwidth_min", rate * min_bandwidth_of_rate);
     frame->info.emplace_back("iqv.bandwidth_max", rate * max_bandwidth_of_rate);
@@ -496,7 +525,66 @@ struct IqView::State {
                           span * static_cast<double>(constellation_count - 1) / static_cast<double>(constellation_count));
     cloud->channels.push_back(device::Channel{.id = "iq", .unit = linear, .data = constellation});
     out.push_back(std::move(cloud));
+    if(spec.demod != Demod::off) {
+      finish_demod(block, schema, out, volts, span);
+    }
     lost = false;
+  }
+
+  // The demodulated signal and its spectrum, with their numbers in both frames' `info`.
+  void finish_demod(device::Frame const &block, device::Schema const &schema, std::vector<std::shared_ptr<device::Frame const>> &out, bool volts,
+                    double span) const {
+    auto const result = demodulate(demod_samples, input.rate / static_cast<double>(decimation), spec, bandwidth, volts);
+    std::string const unit = spec.demod == Demod::am ? "%" : spec.demod == Demod::fm ? "Hz" : "rad";
+    Envelope envelope;
+    envelope.buckets.assign(buckets, {});
+    for(std::size_t done = 0; done < result.signal.size();) {
+      std::size_t const bucket = done * buckets / outputs;
+      std::size_t const take = std::min(result.signal.size() - done, ((((bucket + 1) * outputs) + buckets - 1) / buckets) - done);
+      envelope.add(bucket, result.signal.data() + done, take, static_cast<std::uint32_t>(done));
+      done += take;
+    }
+    bool const pairs = buckets != outputs;
+    std::size_t const points = pairs ? buckets * 2 : buckets;
+    auto time = frame_of(block, schema, demod_suffix, points, span * static_cast<double>(points - 1) / static_cast<double>(points));
+    time->channels.push_back(device::Channel{.id = "demod", .unit = unit, .data = envelope.points(pairs)});
+
+    // The spectrum with at most max_audio_points points: the largest bin of each.
+    std::size_t const bins = result.spectrum.size();
+    std::size_t const size = std::min(bins, max_audio_points);
+    std::vector<float> levels(size, std::numeric_limits<float>::lowest());
+    for(std::size_t bin = 0; bin < bins; ++bin) {
+      float &level = levels[bin * size / bins];
+      level = std::max(level, result.spectrum[bin]);
+    }
+    // a point stands in the middle of its bins
+    double const top = static_cast<double>(bins - 1) * result.spectrum_step;
+    double const half = (static_cast<double>(bins) / static_cast<double>(size) - 1) / 2 * result.spectrum_step;
+    auto audio = frame_of(block, schema, audio_suffix, size, 0);
+    audio->x = device::Axis{.points = device::Grid{.start = half, .stop = top - half, .count = static_cast<std::uint32_t>(size)}, .unit = "Hz"};
+    audio->channels.push_back(device::Channel{.id = "demod", .unit = "dB" + unit, .data = std::move(levels)});
+
+    for(auto const &frame : {time, audio}) {
+      frame->provenance.emplace_back("iqv.demod", std::string{demod_ids[static_cast<std::size_t>(spec.demod)]});
+      frame->provenance.emplace_back("iqv.low_pass", spec.low_pass);
+      frame->provenance.emplace_back("iqv.high_pass", spec.high_pass);
+      frame->provenance.emplace_back("iqv.deemphasis", spec.demod == Demod::fm ? spec.deemphasis : 0.0);
+      for(auto [index, value] : enumerate(result.numbers)) {
+        if(value.has_value()) {
+          frame->info.emplace_back("demod." + std::string{demod_result_ids[static_cast<std::size_t>(index)]}, *value);
+        }
+      }
+      frame->info.emplace_back("demod.power_unit", std::string{volts ? "dBm" : "dBFS"});
+      std::string warning = result.warning;
+      if(overload) {
+        warning += (warning.empty() ? "" : "; ") + std::string{"overload"};
+      }
+      if(!warning.empty()) {
+        frame->info.emplace_back("demod.warning", std::move(warning));
+      }
+    }
+    out.push_back(std::move(time));
+    out.push_back(std::move(audio));
   }
 };
 

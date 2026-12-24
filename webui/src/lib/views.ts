@@ -29,18 +29,19 @@ function isTrace(_schema: SchemaJson, stream: SchemaStream): boolean {
   return (stream.kind ?? "trace") === "trace" && (stream.channels === undefined || stream.channels.length > 0);
 }
 
+/** The computed streams of an IQ stream, by the end of their ids. */
+const iq_kinds = ["time", "constellation", "demod", "audio"] as const;
+
 /**
- * Which of the server's views of IQ a stream is: the values over time or the constellation; "" for any other stream.
+ * Which of the server's views of IQ a stream is: the values over time, the constellation, the demodulated signal or its
+ * spectrum; "" for any other stream.
  *
  * @param stream the stream
  *
- * @return "time", "constellation" or ""
+ * @return "time", "constellation", "demod", "audio" or ""
  */
-export function iqKind(stream: SchemaStream): "time" | "constellation" | "" {
-  if (stream.source === undefined) {
-    return "";
-  }
-  return stream.id === `${stream.source}.time` ? "time" : stream.id === `${stream.source}.constellation` ? "constellation" : "";
+export function iqKind(stream: SchemaStream): (typeof iq_kinds)[number] | "" {
+  return (stream.source === undefined ? undefined : iq_kinds.find((kind) => stream.id === `${stream.source}.${kind}`)) ?? "";
 }
 
 /** A one-dimensional trace stream that is no S-parameter stream and no view of IQ: those have their own views. */
@@ -64,6 +65,8 @@ export const views: ViewDef[] = [
   { id: "iq_frequency", label: "Frequency", accepts: isIqTime },
   { id: "iq_phase", label: "Phase vs time", accepts: isIqTime },
   { id: "iq_constellation", label: "Constellation", accepts: (_schema, stream) => iqKind(stream) === "constellation" },
+  { id: "iq_demod", label: "Demodulated", accepts: (_schema, stream) => iqKind(stream) === "demod" },
+  { id: "iq_audio", label: "Audio spectrum", accepts: (_schema, stream) => iqKind(stream) === "audio" },
   { id: "vna_logmag", label: "Log mag", accepts: isSParameterStream },
   { id: "vna_smith", label: "Smith", accepts: isSParameterStream },
   { id: "vna_magphase", label: "Mag + phase", accepts: isSParameterStream },

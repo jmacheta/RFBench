@@ -498,6 +498,8 @@ int main(int argc, char **argv) {
   iq_stage("spectrum from IQ, 4096 points", measure::IqSpectrum{measure::SpectrumSpec{}}, block, iq_rate, options);
   // Captures of 0.1 s are processed without a pause between them: every sample counts.
   iq_stage("IQ views at the full rate, mixed to an offset", measure::IqView{{.span = 0.1, .offset = 1e6}}, block, iq_rate, options);
+  iq_stage("IQ views with FM demodulation, 200 kHz filter",
+           measure::IqView{{.span = 0.1, .offset = 1e6, .bandwidth = 200e3, .demod = measure::Demod::fm, .low_pass = 15e3}}, block, iq_rate, options);
   iq_stage("IQ views, 1 MHz channel filter", measure::IqView{{.span = 0.1, .offset = 1e6, .bandwidth = 1e6}}, block, iq_rate, options);
   iq_stage("IQ views, 20 MHz channel filter", measure::IqView{{.span = 0.1, .offset = 1e6, .bandwidth = 20e6}}, block, iq_rate, options);
   iq_stage("IQ views, the widest channel filter", measure::IqView{{.span = 0.1, .offset = 1e6, .bandwidth = 0.8 * iq_rate}}, block, iq_rate, options);

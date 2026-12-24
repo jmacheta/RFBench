@@ -8,7 +8,7 @@
   import { cornerRows, frameX, type LimitCorner, type MarkerSetting, type MeasurementHeadline } from "./lib/measure";
   import { commaQuantity } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
-  import { drawFailing, failingPoints, tickTexts, type PlotUnit } from "./lib/plot";
+  import { axisScale, drawFailing, failingPoints, tickTexts, type PlotUnit } from "./lib/plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";
   import type { Underlay } from "./lib/spectral2d";
@@ -119,7 +119,7 @@
     plotXUnit = current.data.xUnit;
     const key = [
       current.key,
-      current.data.xUnit,
+      axisScale(current.data.x, current.data.xUnit).unit,
       ...current.data.series.map((series) => `${series.id}:${series.unit}:${series.color ?? ""}:${series.stroke ?? ""}`),
       current.axis === null ? "auto" : "fixed",
       scheme,
@@ -161,6 +161,7 @@
     el.dataset.markerPos = unit.markers.map((marker) => `${marker.id}:${Math.round(drawn.valToPos(marker.x, "x", true))},${Math.round(drawn.valToPos(marker.y, "y", true))}`).join(";");
     el.dataset.memory = current.memoryNames.map((memory) => memory.slot).join(",");
     el.dataset.series = String(current.data.series.length);
+    el.dataset.xUnit = axisScale(current.data.x, current.data.xUnit).unit; // the x axis label and its ticks' prefix
     el.dataset.yUnit = current.data.series[0]?.unit ?? ""; // the y axis label the plot shows, for the tests
   });
 
@@ -204,6 +205,10 @@
     }
     const grid = plotColor("--uplot-grid", "#c9ccd2");
     const axis_color = plotColor("--uplot-axis", "#5a6068");
+    // a time axis reads in ms or µs by its span; the values stay in s
+    const time = axisScale(data.x, data.xUnit);
+    const x_ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] =>
+      tickTexts(splits.map((value) => value / time.factor), step / time.factor);
     const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
     const hooks: { drawAxes?: ((u: uPlot) => void)[]; draw?: ((u: uPlot) => void)[]; setScale?: ((u: uPlot, key: string) => void)[] } = {
       drawAxes: [(u) => underlay?.draw(u, plotXUnit)],
@@ -241,7 +246,7 @@
         })),
       ],
       axes: [
-        { label: data.xUnit, values: ticks, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
+        { label: time.unit, values: x_ticks, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
         { label: data.series[0]?.unit ?? "", values: ticks, size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
       ],
     };

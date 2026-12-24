@@ -1,4 +1,21 @@
 {
+  "demod_modes": [
+    "off",
+    "am",
+    "fm",
+    "pm"
+  ],
+  "demod_results": [
+    "peak_pos",
+    "peak_neg",
+    "half_peak",
+    "rms",
+    "rate",
+    "carrier_error",
+    "carrier_power",
+    "sinad",
+    "thd"
+  ],
   "events": [
     "calibration.manual",
     "device.busy",
@@ -247,6 +264,10 @@
     "fixtures.vna_side",
     "iq_view",
     "iq_view.bandwidth",
+    "iq_view.deemphasis",
+    "iq_view.demod",
+    "iq_view.high_pass",
+    "iq_view.low_pass",
     "iq_view.offset",
     "iq_view.span",
     "limits",
