@@ -1,4 +1,4 @@
-// The IQ blocks waiting for one computed spectrum: the runner thread pushes, the spectrum's thread pops.
+// The IQ blocks waiting for one computation on them: the runner thread pushes, the computation's thread pops.
 #pragma once
 
 #include <complex>
@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/measure/iq_view.hpp"
 #include "rfbench/measure/spectrum.hpp"
 
 namespace rfbench::server {
@@ -79,12 +80,15 @@ private:
   bool lost = false;
 };
 
-// One computed spectrum of a device: the clients with these settings on this IQ stream share it.
-struct SpectrumJob {
+// The settings of one computation: a spectrum, or the views over time.
+using IqSpec = std::variant<measure::SpectrumSpec, measure::IqViewSpec>;
+
+// One computation on an IQ stream of a device: the clients with these settings share it.
+struct IqJob {
   static constexpr std::size_t max_queued_samples = 1U << 22U; // 32 MiB of samples
 
   device::Id source; // the iq stream
-  measure::SpectrumSpec spec;
+  IqSpec spec;
   BlockQueue queue{max_queued_samples};
   std::jthread thread; // last: joined before the rest goes
 };

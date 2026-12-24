@@ -21,6 +21,7 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import type { Tile } from "./lib/layout";
   import { shownChannels, timeBoxRule } from "./lib/vna";
+  import IqControls from "./IqControls.svelte";
 
   // The Traces chip of a device card: the device's own traces as sections set up by the schema's trace parameters, "+
   // Add trace" for the server-computed traces up to T6 in total, and the memory sections under them. The stream select
@@ -226,7 +227,7 @@
   }
 
   // The FFT settings of a spectrum the server computes from IQ; absent fields are the server's defaults.
-  const computed = $derived(streams.find((candidate) => candidate.id === stream)?.source !== undefined);
+  const computed = $derived(stream.endsWith(".spectrum") && streams.find((candidate) => candidate.id === stream)?.source !== undefined);
   const fft = $derived(settings.spectrum ?? {});
 
   /** Sends the stream's spectrum settings with one of them changed. */
@@ -523,6 +524,7 @@
       </div>
     </div>
   {/if}
+  <IqControls {session} />
   {#if applies.complex_processing.includes(kind)}
     {@const math = settings.memory_math ?? ""}
     {@const open = openSects["data"] === true}

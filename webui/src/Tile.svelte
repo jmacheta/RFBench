@@ -50,10 +50,10 @@
   const streamCount = $derived(schema?.streams?.length ?? 0);
   const computed = $derived(stream?.source === undefined ? "" : stream.id);
 
-  // The server computes a spectrum of IQ only for who asks; this tile asks while it shows one.
+  // The server computes the streams of IQ only for who asks; this tile asks while it shows one.
   $effect(() => {
     if (computed !== "") {
-      return untrack(() => session.showSpectrum(computed));
+      return untrack(() => session.showComputed(computed));
     }
   });
 
@@ -112,7 +112,7 @@
   }
 
   const isVna = $derived(tile.view.startsWith("vna_"));
-  const csvTile = $derived(tile.view === "trace" || isVna);
+  const csvTile = $derived(tile.view === "trace" || tile.view.startsWith("iq_") || isVna);
   const touchstone = $derived<TouchstonePlan>(frame === null ? { kind: null, reason: null, reflection: "", leftOut: [] } : touchstonePlan(frame));
   // Why the Touchstone action cannot run: no frame, or a frame that fits no kind. Empty when it can run.
   const touchstoneReason = $derived(frame === null ? "no frame yet" : touchstone.kind === null ? (touchstone.reason ?? "the frame fits no kind") : "");

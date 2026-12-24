@@ -27,7 +27,7 @@ import type {
   RippleReport,
   RippleTableResult,
   RippleTableSetting,
-  SpectrumSetting,
+  SpectrumSetting, IqViewSetting,
   StreamSettings,
   TimeDomainFault,
   TimeDomainReadout,
@@ -129,7 +129,8 @@ type SettingKey =
   | Below<"port_extension", ExtensionSetting>
   | Below<"port_extension.ports", Omit<PortExtensionSetting, "velocity_factor">> // the UI's own, of its length field
   | Below<"fixtures", FixtureSetting>
-  | Below<"spectrum", SpectrumSetting>;
+  | Below<"spectrum", SpectrumSetting>
+  | Below<"iq_view", IqViewSetting>;
 
 /** The fields of `measure.set`. */
 export const measure_set_keys: Record<SettingKey, string | null> = {
@@ -143,6 +144,10 @@ export const measure_set_keys: Record<SettingKey, string | null> = {
   "fixtures.points": "MeasureControls.svelte",
   "fixtures.port": "MeasureControls.svelte",
   "fixtures.vna_side": "MeasureControls.svelte",
+  iq_view: "IqControls.svelte",
+  "iq_view.bandwidth": "IqControls.svelte",
+  "iq_view.offset": "IqControls.svelte",
+  "iq_view.span": "IqControls.svelte",
   limits: "MeasureControls.svelte",
   "limits.channel": "MarkersControls.svelte",
   "limits.format": "MarkersControls.svelte",

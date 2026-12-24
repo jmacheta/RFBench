@@ -204,7 +204,7 @@ export class DeviceSession {
   private sawControlEvent = false;
   // The server queues an operation's `done` event before its `device.run` answer, so a fast operation can finish before
   // its answer arrives; the ids seen done must not register afterwards.
-  private readonly shownSpectra = new Map<string, number>(); // computed stream id → tiles showing it
+  private readonly shownComputed = new Map<string, number>(); // computed stream id → tiles showing it
   private readonly finished = new Set<string>();
   private readonly early = new Map<string, DoneEvent>();
   private readonly frameListeners = new Map<string, Set<(frame: DecodedFrame) => void>>();
@@ -291,7 +291,7 @@ export class DeviceSession {
   };
 
   /**
-   * Sends the delivery mode of every stream: each trace stream of the device "latest", a spectrum the server computes
+   * Sends the delivery mode of every stream: each trace stream of the device "latest", a stream the server computes
    * from IQ only while a tile shows it, every other stream none.
    */
   private watchStreams(): void {
@@ -301,7 +301,7 @@ export class DeviceSession {
     }
     const streams: Record<string, string> = {};
     for (const stream of this.schema.streams ?? []) {
-      const wanted = this.viewers > 0 && (stream.source === undefined || (this.shownSpectra.get(stream.id) ?? 0) > 0);
+      const wanted = this.viewers > 0 && (stream.source === undefined || (this.shownComputed.get(stream.id) ?? 0) > 0);
       streams[stream.id] = (stream.kind ?? "trace") === "trace" && wanted ? "latest" : "none";
     }
     this.client.request("device.watch", { device: this.deviceId, streams }).catch((reason: unknown) => {
@@ -328,21 +328,21 @@ export class DeviceSession {
   }
 
   /**
-   * Asks for a computed spectrum while a tile shows it.
+   * Asks for a computed stream while a tile shows it.
    *
    * @param stream the computed stream's id
    *
    * @return gives the request up again
    */
-  showSpectrum(stream: string): () => void {
-    const count = this.shownSpectra.get(stream) ?? 0;
-    this.shownSpectra.set(stream, count + 1);
+  showComputed(stream: string): () => void {
+    const count = this.shownComputed.get(stream) ?? 0;
+    this.shownComputed.set(stream, count + 1);
     if (count === 0) {
       this.watchStreams();
     }
     return () => {
-      const left = (this.shownSpectra.get(stream) ?? 1) - 1;
-      this.shownSpectra.set(stream, left);
+      const left = (this.shownComputed.get(stream) ?? 1) - 1;
+      this.shownComputed.set(stream, left);
       if (left === 0) {
         this.watchStreams();
       }

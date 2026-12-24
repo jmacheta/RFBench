@@ -96,7 +96,7 @@ resolution, given their provenance. Everything that shapes the data inside the d
 | Kind | Examples | Where |
 | --- | --- | --- |
 | Shapes the data | RBW, VBW, detector, averaging domain, points, sweep time, attenuation, reference level, VNA error correction, IFBW | device parameter; its value travels with every frame |
-| Computed from data | markers, trace averaging and hold, memory traces and trace math, limit lines, channel power, OBW, VNA formats (log magnitude, phase, group delay, SWR, Smith), spectrum and waterfall from IQ | layer 2 |
+| Computed from data | markers, trace averaging and hold, memory traces and trace math, limit lines, channel power, OBW, VNA formats (log magnitude, phase, group delay, SWR, Smith), spectrum, waterfall, views over time and constellation from IQ | layer 2 |
 | Device results | frequency counter, native ACP, phase noise marker | device action or read-only parameter, shown by layer 2 |
 
 - Markers live in layer 2 and are not mirrored on the device. The device's own markers stay reachable in its panel.

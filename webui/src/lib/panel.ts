@@ -70,7 +70,7 @@ export interface SchemaStream {
   kind?: string;
   channels?: string[];
   group?: string;
-  source?: string; // set on a spectrum the server computes from the `iq` stream of this id
+  source?: string; // set on a stream the server computes from the `iq` stream of this id
   y_unit?: string; // two-dimensional frames: the unit of their y axis, "s" when the rows are time
 }
 

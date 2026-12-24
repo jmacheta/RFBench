@@ -1007,6 +1007,38 @@ device's: traces, markers, averaging and hold, limits, transducers, measurements
   [benchmark](development/building_and_testing.md#benchmark)). Clients with equal settings on a stream share one
   computation.
 
+## Views of IQ over time
+
+For an `iq` stream layer 2 also computes `<stream>.time` and `<stream>.constellation` (`measure::IqView`), from the
+stream's first channel. One capture gives a frame of each; clients with equal settings share the computation.
+
+- **Settings** (`measure.set` `iq_view`): `span`, the time of one capture (0: 5 ms; at least 16 output samples, at most
+  10 s); `offset`, where the channel filter sits, in Hz from the center (within ± half the sample rate); `bandwidth` of
+  the channel filter (0: no filter, the full rate; else 1/1000 to 0.8 of the sample rate). A value outside what the rate
+  allows is brought into it.
+- **Channel filter.** The samples are mixed down by the offset, then pass a Kaiser-windowed sinc low-pass of 60 dB stop
+  band. With `bandwidth` B and sample rate R the output rate is `R / D`, `D = floor(R / 2B)` and at least 1, so it is at
+  least 2 B wherever B allows. The pass band, ± B/2, is flat within 0.02 dB. From `R/D - B/2` on (at `D` = 1: from the
+  smaller of B and R/2), nothing gets through above -58 dB.
+- **Time frame.** `x` in s from the capture's first sample. Channels `i`, `q`, `amplitude` (unit of the IQ, `FS` for full
+  scale), `level` (dBFS, or `20 log10 A + 10` dBm for a unit `V`), `frequency` (Hz from the offset, the phase step between
+  two samples) and `phase` (degrees, unwrapped over the capture, its first point within ±180). Frequency and phase of
+  samples without a signal are noise and are delivered as they are.
+- **Envelope.** A capture of up to 2000 output samples is delivered sample by sample. A longer one is 1000 buckets of two
+  points each, the smallest and the largest value of the bucket in the order they came, for every channel by itself: a
+  single sample's spike stays. The two points' `x` are bucket positions, not the samples' own times.
+- **Constellation frame.** The complex channel `iq` with at most 4096 samples spread evenly over the capture.
+- **Timing.** At most 30 captures per second of stream time. A capture shorter than 1/30 s is the start of each such
+  interval; a longer one is delivered when it is full, and the next starts at once.
+- **Restarts.** As for the spectrum: a capture never spans a gap, a jump or a change of settings, rate or center.
+- **Provenance and info.** The IQ block's provenance without the device's own RBW, detector and trace settings, plus what
+  ran: `iqv.span`, `iqv.offset`, `iqv.bandwidth` (the sample rate without a filter), `iqv.rate` (the output rate),
+  `iqv.samples`. `info` carries what the rate allows: `iqv.span_min`, `iqv.span_max`, `iqv.offset_max`,
+  `iqv.bandwidth_min`, `iqv.bandwidth_max`.
+- **Cost.** On one core, in MS/s of input ([benchmark](../bench/bench.cpp)): about 115 at the full rate with an offset,
+  280 with a 1 MHz filter at 61.44 MS/s, 70 with 20 MHz and 60 with the widest filter. The wider the filter, the less
+  it decimates and the more each sample costs; the widest one has no margin over 61.44 MS/s.
+
 ## Results
 
 A client with a [trace](#traces) that processes (`average`, `max_hold`, `min_hold` or `view`), at least one marker, a

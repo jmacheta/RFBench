@@ -1510,6 +1510,28 @@ std::optional<measure::SpectrumSpec> parse_spectrum(Fields const &json, std::str
   return spec;
 }
 
+// The `iq_view` object of a measure.set on a computed IQ view stream; every field has a default.
+std::optional<measure::IqViewSpec> parse_iq_view(Fields const &json, std::string &why) {
+  if(!json.is_object()) {
+    why = "iq_view is not an object";
+    return std::nullopt;
+  }
+  measure::IqViewSpec spec;
+  if(!read_number(json, "span", spec.span) || !(spec.span >= 0)) {
+    why = "iq_view.span is not a number of at least 0";
+    return std::nullopt;
+  }
+  if(!read_number(json, "offset", spec.offset) || !std::isfinite(spec.offset)) {
+    why = "iq_view.offset is not a number";
+    return std::nullopt;
+  }
+  if(!read_number(json, "bandwidth", spec.bandwidth) || !(spec.bandwidth >= 0)) {
+    why = "iq_view.bandwidth is not a number of at least 0";
+    return std::nullopt;
+  }
+  return spec;
+}
+
 /**
  * The time domain of a measure.set request: its mode, window, time grid, velocity factor, distance-to-fault threshold
  * and gate. This reads the fields and their types; check_time_domain refuses the values.
@@ -1755,6 +1777,12 @@ std::optional<measure::Settings> parse_settings(Fields const &params, std::strin
   if(auto const spectrum = params.find("spectrum"); spectrum != params.end() && !spectrum->is_null()) {
     settings.spectrum = parse_spectrum({.json = *spectrum, .scope = "spectrum."}, why);
     if(!settings.spectrum.has_value()) {
+      return std::nullopt;
+    }
+  }
+  if(auto const view = params.find("iq_view"); view != params.end() && !view->is_null()) {
+    settings.iq_view = parse_iq_view({.json = *view, .scope = "iq_view."}, why);
+    if(!settings.iq_view.has_value()) {
       return std::nullopt;
     }
   }
@@ -2684,8 +2712,10 @@ void DeviceManager::Impl::do_measure(
         }
       } else if(auto settings = parse_settings({.json = params, .scope = ""}, why); settings.has_value()) {
         measure::chain_markers(settings.value()); // the peak chain rule
-        if(settings->spectrum.has_value() && stream->source.empty()) {
+        if(settings->spectrum.has_value() && (stream->source.empty() || !stream->id.ends_with(".spectrum"))) {
           why = "spectrum applies only to a computed spectrum stream";
+        } else if(settings->iq_view.has_value() && (stream->source.empty() || stream->id.ends_with(".spectrum"))) {
+          why = "iq_view applies only to a computed IQ view stream";
         } else if(!settings->transducers.empty() && s_parameter_stream(entry.cache.schema, stream->channels)) {
           why = "transducers do not apply to an S-parameter stream";
         } else if((settings->extension.on || !settings->fixtures.empty()) && !s_parameter_stream(entry.cache.schema, stream->channels)) {
@@ -2793,7 +2823,7 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
     }
     held = entry.measures.emplace(std::pair{client, frame->stream}, measure::Processor{measure::Settings{}}).first;
   }
-  // A computed spectrum's frames name their RBW by tags only layer 2 knows.
+  // A computed stream's frames are read with the schema that has the tags only layer 2 knows.
   auto const stream = std::ranges::find(entry.cache.schema.streams, frame->stream, &device::Stream::id);
   bool const computed = stream != entry.cache.schema.streams.end() && !stream->source.empty();
   device::Schema const &schema = computed ? *entry.cache.spectrum_schema : entry.cache.schema;

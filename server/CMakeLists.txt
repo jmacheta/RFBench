@@ -17,6 +17,7 @@ add_library(
   src/device_manager.cpp
   src/discovery.cpp
   src/http_server.cpp
+  src/iq_streams.cpp
   src/logging.cpp
   src/measure_requests.cpp
   src/open_close.cpp
@@ -24,7 +25,6 @@ add_library(
   src/recorder.cpp
   src/request_log.cpp
   src/send_queue.cpp
-  src/spectrum.cpp
   src/watch.cpp
   src/write_action.cpp
 )

@@ -5,6 +5,8 @@ import VnaPlot from "./VnaPlot.svelte";
 import VnaChart from "./VnaChart.svelte";
 import PersistenceView from "./PersistenceView.svelte";
 import SpectrogramView from "./SpectrogramView.svelte";
+import IqTimeView from "./IqTimeView.svelte";
+import ConstellationView from "./ConstellationView.svelte";
 
 /**
  * The Svelte component of each view id of `lib/views.ts`; every view takes `session`, `stream`, `settings`,
@@ -15,6 +17,11 @@ export const viewComponents: Record<string, Component<any>> = {
   waterfall: WaterfallView,
   persistence: PersistenceView,
   spectrogram: SpectrogramView,
+  iq_iq: IqTimeView,
+  iq_amplitude: IqTimeView,
+  iq_frequency: IqTimeView,
+  iq_phase: IqTimeView,
+  iq_constellation: ConstellationView,
   vna_logmag: VnaPlot,
   vna_magphase: VnaPlot,
   vna_vswr: VnaPlot,
