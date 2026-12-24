@@ -1524,6 +1524,9 @@ TEST_P(PlutoHardware, APlutoSdrStreamsTenSecondsOfIqAtTwoMSpsWithNoGap) {
   EXPECT_GT(sink.iq_frames(), 0U);
   EXPECT_EQ(sink.gaps(), 0U) << "the iq stream reported a gap within 10 s at 2 MS/s";
   EXPECT_EQ(sink.discontinuities(), 0U) << "the iq x axis is not consecutive";
+  auto const fault = dev().read(std::vector<Id>{"status.receiver_fault"}, progress);
+  ASSERT_TRUE(fault.has_value());
+  EXPECT_EQ(std::get<std::string>(fault->at(0).second), "") << "the receiver stands still";
 }
 
 TEST_P(PlutoHardware, APlutoSdrFindsTheHighestSustainableSampleRate) {
