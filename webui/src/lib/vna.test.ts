@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { TimeDomainReadout } from "./measure";
 import type { SchemaJson } from "./panel";
 import {
+  buildLines,
   delayRange,
+  isTransmission,
+  type Format,
   gammaOf,
   groupDelay,
   impedance,
@@ -186,5 +189,59 @@ describe("the time domain view", () => {
     expect(Array.from(timeResponse(readout, "s11", false))[1]).toBeNaN();
     expect(Array.from(timeResponse(readout, "s11", true))[2]).toBe(-Infinity);
     expect(Array.from(timeResponse(readout, "s12", false))).toEqual([]);
+  });
+});
+
+describe("the lines of a format", () => {
+  const current = {
+    header: {} as never,
+    channels: [
+      { id: "s11", unit: "", complex: true, values: Float32Array.from([0.5, 0, 0, 0.5, -0.5, 0]) },
+      { id: "power", unit: "dB", complex: false, values: Float32Array.from([1, 2, 3]) },
+    ],
+  };
+  const hz = [1e6, 2e6, 3e6];
+  const lines = (format: Format, unwrapped = false, delays: Record<string, (number | string)[]> | null = null, unwraps: Record<string, (number | string)[]> | null = null) =>
+    buildLines(current, hz, format, ["s11", "power", "s21"], unwrapped, delays, unwraps);
+  const heads = (format: Format) => lines(format).map((line) => [line.name, line.label, line.scale, line.unit]);
+
+  it("names each line with its scale and unit, and skips a channel that is missing or not complex", () => {
+    expect(heads("logmag")).toEqual([["S11", "S11", "y", "dB"]]);
+    expect(heads("phase")).toEqual([["S11", "S11", "y", "°"]]);
+    expect(heads("magphase")).toEqual([
+      ["S11", "S11 mag", "y", "dB"],
+      ["S11", "S11 phase", "y2", "°"],
+    ]);
+    expect(heads("vswr")).toEqual([["S11", "S11", "y", ""]]);
+    expect(heads("returnloss")).toEqual([["S11", "S11", "y", "dB"]]);
+    expect(heads("delay")).toEqual([["S11", "S11", "y", "ns"]]);
+    expect(lines("vswr")[0].values[0]).toBe(3);
+    expect(lines("returnloss")[0].values[0]).toBeCloseTo(6.02, 2);
+    expect(lines("logmag")[0].values[0]).toBeCloseTo(-6.02, 2);
+  });
+
+  it("draws the frame's own unwrapped phase and group delay when it carries them, else its own", () => {
+    expect([...lines("phase")[0].values]).toEqual([0, 90, 180]);
+    expect([...lines("phase", false, null, { s11: [360, "nan", 540] })[0].values]).toEqual([0, 90, 180]); // a wrapped tile
+    expect([...lines("phase", true, null, { s11: [360, "nan", 540] })[0].values]).toEqual([360, Number.NaN, 540]);
+    expect([...lines("delay", false, { s11: [1e-9, "nan", 3e-9] })[0].values]).toEqual([1, Number.NaN, 3]);
+    // 180° over 2 MHz falling behind: a delay of -250 ns at every point
+    for (const value of lines("delay")[0].values) {
+      expect(value).toBeCloseTo(-250, 6);
+    }
+  });
+
+  it("holds its edges: no channels, a |Γ| of 1, no frequency step, a flat range", () => {
+    expect(shownChannels({}, [], false, false)).toEqual([]);
+    expect(isSParameterStream(vna, { id: "a", channels: [] })).toBe(false);
+    expect(isSParameterStream(vna, { id: "a", channels: ["s11"] })).toBe(true); // a stream is a trace unless it says else
+    expect(isTransmission("s211")).toBe(false);
+    expect(vswr([1, 0])[0]).toBe(Infinity);
+    expect([...groupDelay([0, 90], [1e6, 1e6])]).toEqual([Number.NaN, Number.NaN]);
+    expect(roundedRange([[5, 5]], 5)).toEqual({ min: 5, max: 10 });
+    // of 100 points the two highest are left out of the range, a third one sets it
+    const delays = (high: number) => Array.from({ length: 100 }, (_, index) => (index < 100 - high ? 10 : 1000));
+    expect(delayRange(delays(2), new Array(100).fill(0))).toEqual({ min: 0, max: 11 });
+    expect(delayRange(delays(3), new Array(100).fill(0))).toEqual({ min: 0, max: 1100 });
   });
 });

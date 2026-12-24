@@ -361,3 +361,50 @@ describe("ProtocolError", () => {
     expect(new ProtocolError("not_controller", "the device is controlled by nobody").message).toBe("the device is controlled by nobody");
   });
 });
+
+describe("what the client refuses or ignores", () => {
+  /** A message whose header is the given text, followed by no data. */
+  function headerOnly(header: string): ArrayBuffer {
+    const bytes = new TextEncoder().encode(header);
+    const buffer = new ArrayBuffer(4 + bytes.length);
+    new DataView(buffer).setUint32(0, bytes.length, true);
+    new Uint8Array(buffer, 4).set(bytes);
+    return buffer;
+  }
+
+  it("says what is wrong with a frame message it cannot decode", () => {
+    expect(() => decodeFrame(new ArrayBuffer(3))).toThrow("4-byte little-endian header length");
+    expect(() => decodeFrame(headerOnly("{}").slice(0, 5))).toThrow("fewer bytes than its header length");
+    expect(() => decodeFrame(headerOnly("{nonsense"))).toThrow("a JSON object");
+    expect(() => decodeFrame(headerOnly('{"x":{"count":1}}'))).toThrow("channels and an x axis");
+    expect(() => decodeFrame(headerOnly('{"channels":[]}'))).toThrow("channels and an x axis");
+    const short = buildFrame(testHeader(0), [new Float32Array(3), new Float32Array(6)]);
+    expect(() => decodeFrame(short.slice(0, short.byteLength - 4))).toThrow("fewer data bytes");
+  });
+
+  it("refuses a second connect, reports a socket that cannot open and fails what waits when it closes", async () => {
+    const { client } = await connectedClient();
+    await expect(client.connect()).rejects.toThrow("already connected");
+    const waiting = client.request("devices.list");
+    client.close();
+    await expect(waiting).rejects.toThrow("the client closed");
+
+    const socket = new FakeSocket();
+    const failing = new ProtocolClient("ws://test/ws", () => socket);
+    const hello = failing.connect();
+    socket.onerror?.({});
+    await expect(hello).rejects.toThrow("could not open");
+  });
+
+  it("ignores messages that are no response or event, and names an error that carries no code", async () => {
+    const { client, socket } = await connectedClient();
+    const waiting = client.request("devices.list");
+    for (const data of ["{nonsense", "null", "7", '{"id":99,"result":1}', new Blob([])]) {
+      socket.onmessage?.({ data });
+    }
+    socket.fail(2, {});
+    await expect(waiting).rejects.toMatchObject({ name: "ProtocolError", code: "unknown", message: "" });
+    expect(new ProtocolError("busy", "controlled by c12").message).toBe("controlled by another client");
+    client.close();
+  });
+});

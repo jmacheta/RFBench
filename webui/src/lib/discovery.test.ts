@@ -110,3 +110,38 @@ describe("scheduleDiscovery", () => {
     expect(rounds).toHaveLength(0);
   });
 });
+describe("scheduleDiscovery once stopped", () => {
+  it("reports neither the round nor the failure of the call under way, and schedules none", async () => {
+    vi.useFakeTimers();
+    for (const ends of ["well", "badly"]) {
+      let end: () => void = () => {};
+      const reported: string[] = [];
+      let calls = 0;
+      const stop = scheduleDiscovery(
+        () => {
+          ++calls;
+          return new Promise<void>((done, fail) => {
+            end = () => (ends === "well" ? done() : fail(new Error("no")));
+          });
+        },
+        () => reported.push("round"),
+        () => reported.push("error"),
+      );
+      stop();
+      end();
+      await vi.advanceTimersByTimeAsync(discover_interval_ms * 3);
+      expect(reported, ends).toEqual([]);
+      expect(calls).toBe(1);
+    }
+  });
+  it("cancels the wait for the next call", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const stop = scheduleDiscovery(async () => void ++calls, () => {}, () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(discover_interval_ms * 3);
+    expect(calls).toBe(1);
+  });
+});

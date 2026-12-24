@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, failingOf, addLimitPoint, defaultMeasurement, deleteMarker, detectorParameter, devTraces, offTraceSwitches, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, mayWrite, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, failingOf, addLimitPoint, defaultMeasurement, deleteMarker, detectorParameter, devTraces, offTraceSwitches, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, mayWrite, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, sFormatUnit, frameX, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -1253,5 +1253,271 @@ describe("addLimitPoint", () => {
 
   it("splits the last segment of a line that reaches the window's end", () => {
     expect(addLimitPoint([{ x: 0, y: -60 }, { x: 100, y: -40 }], 0, 100)).toEqual([{ x: 0, y: -60 }, { x: 50, y: -50 }, { x: 100, y: -40 }]);
+  });
+});
+
+describe("the result table, field by field", () => {
+  const rows = (over: Partial<MeasurementReadout>, x = "Hz", level = "dBm") => measurementRows(readout(over), x, level).map((row) => [row.label, row.value]);
+  it("has a row only for what the readout carries", () => {
+    for (const id of ["channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table", "burst", "gate", "am", "cable_loss"] as const) {
+      expect(rows({ id }), id).toEqual([]);
+    }
+    expect(measurementRows(null, "Hz", "dBm")).toEqual([]);
+  });
+  it("shows density, the adjacent bands and the OBW edges", () => {
+    expect(rows({ density: -120.456 })).toEqual([["Density", "−120,46 dBm/Hz"]]);
+    expect(rows({ id: "aclr", adjacent: [{ lower_power: -60, lower_ratio: -40 }, { upper_power: -50 }] as never })).toEqual([
+      ["A1 lower", "−60,00 dBm"], ["A1 lower rel", "−40,00 dBc"], ["A1 upper", "no points"],
+      ["A2 lower", "no points"], ["A2 upper", "−50,00 dBm"],
+    ]);
+    expect(rows({ id: "obw", lower: 1e6, upper: 2e6, centre: 1.5e6, offset: 0 })).toEqual([["Lower", "1 MHz"], ["Upper", "2 MHz"], ["Centre", "1,5 MHz"], ["Centre offset", "0 Hz"]]);
+    expect(rows({ id: "cnr", carrier: -10, noise: -70, density: -130, cn0: 120 })).toEqual([["Carrier", "−10,00 dBm"], ["Noise power", "−70,00 dBm"], ["Noise density", "−130,00 dBm/Hz"], ["C/N0", "120,00 dB"]]);
+  });
+  it("shows harmonics, the two tones and the peaks", () => {
+    expect(rows({ id: "harmonics", fundamental_x: 1e6, harmonics: [{ n: 2, x: 2e6, level: -30 }, { n: 3, x: 3e6, reason: "no x" }, { n: 4, level: -40, reason: "no level" }] as never, thd_percent: 1.23456, thd_db: -38 })).toEqual([
+      ["f0", "1 MHz"], ["H2", "2 MHz"], ["H2 level", "−30,00 dBc"], ["H3", "no x"], ["H4", "no level"], ["THD", "1,23 %"], ["THD", "−38,00 dB"],
+    ]);
+    expect(rows({ id: "toi", tone1_x: 1e6, tone1_power: -10, tone2_x: 2e6, im3_lower: { x: 3e6, power: -60, toi: 15 } as never, im3_upper: { x: 4e6, reason: "out" } as never })).toEqual([
+      ["Tone 1", "1 MHz"], ["Tone 1 level", "−10,00 dBm"], ["IM3 lower", "3 MHz"], ["IM3 lower lvl", "−60,00 dBm"], ["TOI lower", "15,00 dBm"], ["IM3 upper", "out"],
+    ]);
+    expect(rows({ id: "toi", tone2_power: -10 })).toEqual([]);
+    expect(rows({ id: "peak_table", peaks: [{ x: 1e6, y: -10 }] })).toEqual([["P1", "1 MHz"], ["P1 level", "−10,00 dBm"]]);
+  });
+  it("shows the zero span's numbers one at a time", () => {
+    const one = (over: Partial<MeasurementReadout>) => rows(over, "s", "V");
+    expect(one({ id: "burst", threshold: -20 })).toEqual([["Threshold", "−20,00 dBm"]]);
+    expect(one({ id: "burst", off_level: -80 })).toEqual([["Off level", "−80,00 dBm"]]);
+    expect(one({ id: "burst", rise_time: 0.001, fall_time: 0.002, width: 0.003, period: 0.004 })).toEqual([["Rise", "1 ms"], ["Fall", "2 ms"], ["Width", "3 ms"], ["Period", "4 ms"]]);
+    expect(one({ id: "burst", frequency: 1000 })).toEqual([["Rep. frequency", "1 kHz"]]);
+    expect(one({ id: "burst", duty_cycle: 25 })).toEqual([["Duty cycle", "25 %"]]);
+    expect(one({ id: "gate", peak: -1 })).toEqual([["Peak", "−1,00 dBm"]]);
+    expect(one({ id: "gate", min: -2 })).toEqual([["Min", "−2,00 dBm"]]);
+    expect(one({ id: "am", frequency: 1000 })).toEqual([["Modulation frequency", "1 kHz"]]);
+    expect(one({ id: "am", vmax: 0.5 })).toEqual([["Vmax", "500 mV"]]);
+    expect(one({ id: "am", vmin: 0.25 })).toEqual([["Vmin", "250 mV"]]);
+    expect(one({ id: "cable_loss", start_loss: 1 })).toEqual([["Loss at start", "1,00 dB"]]);
+    expect(one({ id: "cable_loss", stop_loss: 2 })).toEqual([["Loss at stop", "2,00 dB"]]);
+    expect(one({ id: "cable_loss", per_metre: 0.5 })).toEqual([["Loss per metre", "0,50 dB/m"]]);
+    expect(sFormatUnit("logmag")).toBe("dB");
+    expect(sFormatUnit("swr")).toBe("");
+  });
+  it("shows a value in its unit's form and no value as a dash", () => {
+    expect(measurementValue(null)).toBe("—");
+    expect(measurementValue(readout({}))).toBe("—");
+    expect(measurementValue(readout({ value: 1.5e6, unit: "Hz" }))).toBe("1,5 MHz");
+    expect(measurementValue(readout({ value: 0.002, unit: "s" }))).toBe("2 ms");
+    expect(measurementValue(readout({ value: 12.3456, unit: "%" }))).toBe("12,3 %");
+    expect(measurementValue(readout({ value: 7, unit: "" }))).toBe("7");
+    expect(measurementValue(readout({ value: 0.5, unit: "V" }))).toBe("500 mV");
+    expect(measurementHeadline(null)).toBeNull();
+    expect(measurementHeadline(readout({ warnings: ["a", "b"] }))).toEqual({ label: "Channel power", value: "", unit: "", warnings: "a; b" });
+    expect(measurementHeadline(readout({ id: "obw", value: 2000, unit: "Hz" }))).toMatchObject({ value: "2", unit: "kHz" });
+  });
+});
+
+describe("measurement geometry", () => {
+  const art = (over: Partial<MeasurementReadout>, more: Record<string, unknown> = {}, from?: number, to?: number) =>
+    measurementArt(readout(over), { id: over.id ?? "channel_power", start: 100, stop: 200, ...more }, from, to)!;
+  it("draws nothing without a readout or a setting", () => {
+    expect(measurementArt(null, { id: "channel_power" })).toBeNull();
+    expect(measurementArt(readout({}), undefined)).toBeNull();
+  });
+  it("shades the channel, the adjacent bands about its centre and the noise band", () => {
+    expect(art({}).bands).toEqual([{ from: 100, to: 200 }]);
+    expect(art({ id: "aclr" }, { adjacent: [{ offset: 100, bandwidth: 20 }] }).bands).toEqual([{ from: 100, to: 200 }, { from: 40, to: 60 }, { from: 240, to: 260 }]);
+    expect(art({ id: "aclr" }).bands).toHaveLength(1);
+    expect(art({ id: "cnr" }, { noise_offset: 100, noise_bandwidth: 10 }).bands).toEqual([{ from: 100, to: 200 }, { from: 245, to: 255 }]);
+  });
+  it("marks only what the readout places", () => {
+    expect(art({ id: "obw", lower: 1 }).lines).toEqual([{ x: 1 }]);
+    expect(art({ id: "obw", upper: 2 }).lines).toEqual([{ x: 2 }]);
+    expect(art({ id: "harmonics", fundamental_x: 5 }).marks).toEqual([]);
+    expect(art({ id: "harmonics", value: -10, unit: "dBm", harmonics: [{ n: 2, x: 9 }, { n: 3, level: -3 }, { n: 4, x: 20, level: -30 }] as never }).marks).toEqual([{ x: 20, y: -40, label: "H4" }]);
+    expect(art({ id: "harmonics", fundamental_x: 5, value: 1, unit: "V", harmonics: [{ n: 2, x: 9, level: -20 }] as never }).marks).toEqual([{ x: 5, y: 1, label: "f0" }, { x: 9, y: 0.1, label: "H2" }]);
+    expect(art({ id: "harmonics", value: 2, unit: "W", harmonics: [{ n: 2, x: 9, level: -10 }] as never }).marks).toEqual([{ x: 9, y: 0.2, label: "H2" }]);
+    expect(art({ id: "toi", tone1_x: 1, tone2_power: 2, im3_lower: { x: 3 } as never, im3_upper: { x: 4, power: 5 } as never }).marks).toEqual([{ x: 4, y: 5, label: "IM3" }]);
+    expect(art({ id: "toi", tone1_x: 1, tone1_power: 2 }).marks).toEqual([{ x: 1, y: 2, label: "f1" }]);
+    expect(art({ id: "peak_table", peaks: [{ x: 1, y: 2 }, { x: 3, y: 4 }] }).marks.map((mark) => mark.label)).toEqual(["P1", "P2"]);
+  });
+  it("draws a burst's threshold, periods and edges, and a gate over the frame where its ends are not set", () => {
+    const burst = art({ id: "burst", threshold: -3, on_periods: [{ start: 1, end: 2 }], rise_points: [{ x: 1, level: 5 }], fall_points: [{ x: 2, level: 6 }] });
+    expect(burst).toMatchObject({ hlines: [{ y: -3, dashed: true }], bands: [{ from: 1, to: 2 }], marks: [{ x: 1, y: 5, label: "" }, { x: 2, y: 6, label: "" }] });
+    expect(art({ id: "burst" })).toEqual({ bands: [], lines: [], marks: [] });
+    expect(art({ id: "gate" }, { gate_start: 3 }, 0, 9)).toMatchObject({ lines: [{ x: 3 }, { x: 9 }], bands: [{ from: 3, to: 9 }] });
+    expect(art({ id: "gate" }, { gate_stop: 4 }, 1).bands).toEqual([{ from: 1, to: 4 }]);
+    expect(art({ id: "gate" }, {}, 1).lines).toEqual([]);
+    expect(art({ id: "am", vmax: 2 }).hlines).toEqual([expect.objectContaining({ y: 2 })]);
+    expect(art({ id: "am", vmin: 1 }).hlines).toEqual([expect.objectContaining({ y: 1 })]);
+    expect(art({ id: "am" }).hlines ?? []).toEqual([]);
+  });
+});
+
+describe("marker edits", () => {
+  const chain = [
+    { id: "M1", kind: "peak" as const },
+    { id: "M2", kind: "next_peak" as const, of: "M1" },
+    { id: "M3", kind: "next_peak" as const, of: "M2" },
+    { id: "M4", kind: "peak" as const, reference: "M2" },
+    { id: "M5", kind: "x" as const, x: 1, reference: "M4" },
+  ];
+  it("deletes what hangs on a marker and only the deltas to the deleted", () => {
+    expect(deleteMarker(chain, "M1")).toEqual([{ id: "M4", kind: "peak", reference: undefined }, { id: "M5", kind: "x", x: 1, reference: "M4" }]);
+  });
+  it("changes only the marker named", () => {
+    expect(setTrack(chain, "M2", false).map((marker) => marker.track)).toEqual([undefined, false, undefined, undefined, undefined]);
+    expect(setReference(chain, "M1", "M5")[0].reference).toBe("M5");
+    expect(setReference(chain, "M4", "")[3].reference).toBeUndefined();
+    expect(setReference(chain, "M4", "")[4].reference).toBe("M4");
+    expect(setMarkerTrace(chain, "M1", "MEM1").map((marker) => marker.trace)).toEqual(["MEM1", undefined, undefined, undefined, undefined]);
+    expect(setMarkerTrace(chain, "M1", "")[0].trace).toBeUndefined();
+    expect(setMarkerTraceNo(chain, "M2", 3).map((marker) => marker.trace_no)).toEqual([undefined, 3, undefined, undefined, undefined]);
+  });
+  it("places a fixed marker or a new one, leaving the others", () => {
+    expect(placeMarker(chain, "M5", 7)[4]).toEqual({ id: "M5", kind: "x", x: 7, reference: "M4" });
+    expect(placeMarker(chain, "M5", 7)[0]).toBe(chain[0]);
+    expect(placeMarker(chain, "", 7).at(-1)).toEqual({ id: "M6", kind: "x", x: 7 });
+    expect(placeMarker(chain, "", 7, "c", 2).at(-1)).toEqual({ id: "M6", kind: "x", channel: "c", trace_no: 2, x: 7 });
+  });
+  it("adopts every field the server answers with, and no other", () => {
+    const full = { id: "M1", kind: "ndb" as const, channel: "c", trace: "MEM1", trace_no: 2, x: 0, of: "M0", db: 0, reference: "M2", track: false, enabled: false };
+    expect(adoptMarkers([full])).toEqual([full]);
+    expect(Object.keys(adoptMarkers([{ id: "M1", kind: "peak" }])[0])).toEqual(["id", "kind"]);
+    expect(adoptMarkers(undefined)).toEqual([]);
+  });
+});
+
+describe("limit line sampling and verdict texts", () => {
+  it("follows the middle segments, linearly or on a log axis, shifted", () => {
+    const line = limit({ points: [{ x: 1, y: 0 }, { x: 10, y: 10 }, { x: 100, y: 30 }, { x: 1000, y: 0 }] });
+    expect(sampleLimitLine(line, [0, 1, 5.5, 10, 55, 100, 550, 1000, 1001], "Hz")).toEqual([NaN, 0, 5, 10, 20, 30, 15, 0, NaN]);
+    const log = sampleLimitLine({ ...line, interp: "log" }, [Math.sqrt(10), Math.sqrt(1000)], "Hz");
+    expect(log[0]).toBeCloseTo(5);
+    expect(log[1]).toBeCloseTo(20);
+    expect(sampleLimitLine(line, [105.5], "Hz", 100, 3)).toEqual([8]);
+    expect(sampleLimitLine(limit({ points: [{ x: 5, y: 1 }, { x: 5, y: 2 }] }), [5], "Hz", 0, 1)).toEqual([2]);
+    expect(sampleLimitLine({ ...limit({ points: [{ x: 0, y: 1 }, { x: 5, y: 2 }] }), interp: "log" }, [2], "Hz")).toEqual([NaN]);
+  });
+  it("takes the smallest evaluated margin", () => {
+    const line = (worst_margin: number | string | undefined, unit?: string) => ({ id: "L", name: "", reason: "", passed: false, worst_margin, unit, ranges: [] });
+    expect(worstLimit(null)).toBeNull();
+    expect(worstLimit(undefined)).toBeNull();
+    expect(worstLimit({ passed: false, lines: [line("nan"), line(undefined)] })).toBeNull();
+    expect(worstLimit({ passed: false, lines: [line(2, "dB"), line("-inf", "dBm"), line(-5)] })).toEqual({ passed: false, worst: -Infinity, unit: "dBm" });
+    expect(worstLimit({ passed: true, lines: [line(2), line(3, "V")] })).toEqual({ passed: true, worst: 2, unit: "" });
+  });
+  it("words failing lines and bands with what they measured", () => {
+    const line = { id: "L1", name: "", reason: "", passed: false, worst_margin: "nan", ranges: [] };
+    expect(limitTooltip({ passed: false, lines: [line, { ...line, id: "L2", name: "mask", worst_margin: -1, unit: "dB" }] })).toBe("L1 fails; mask fails −1,0 dB");
+    expect(limitTooltip({ lines: [{ ...line, passed: undefined, reason: "no points" }] })).toBe("L1 not evaluated: no points");
+    const band = (measured: number | string | undefined) => ({ f1: 0, f2: 1, max: 1, passed: false, reason: "", measured });
+    const table = { id: "R1", name: "", reason: "", passed: false, unit: "dB", bands: [band(1.234), band("inf"), band("-inf"), band("nan"), band(undefined)] };
+    expect(rippleTooltip({ passed: false, tables: [table] })).toBe(
+      "band 1 of R1 fails 1,23 dB; band 2 of R1 fails ∞ dB; band 3 of R1 fails −∞ dB; band 4 of R1 fails — dB; band 5 of R1 fails",
+    );
+    expect(rippleTooltip({ passed: false, tables: [{ ...table, name: "flat", unit: "", bands: [band(2)] }] })).toBe("band 1 of flat fails 2,00");
+    expect(rippleTooltip({ passed: true, tables: [{ ...table, bands: [{ ...band(1), passed: true }] }] })).toBe("ripple bands pass");
+  });
+});
+
+describe("device traces and their captions", () => {
+  const schema = (ids: string[]): SchemaJson => ({ parameters: ids.map((id) => ({ id })) });
+  it("counts a channel with a trace parameter of its own, the first also with the stream's", () => {
+    const channels = ["trace[1]", "trace[2]", "trace[10]", "xTrace[1]", "trace[1]x", "other"];
+    expect(devTraces(schema(["trace[2].enabled", "trace[10].mode", "xTrace[1].mode", "trace[1]x.mode", "other.mode"]), channels)).toEqual([
+      { number: 2, channel: "trace[2]" }, { number: 10, channel: "trace[10]" },
+    ]);
+    expect(devTraces(schema(["detector"]), ["trace[1]", "trace[2]"])).toEqual([{ number: 1, channel: "trace[1]" }]);
+    expect(devTraces(schema(["trace[1].average_count"]), ["trace[1]"])).toHaveLength(1);
+    expect(devTraces(schema(["trace[1].detector"]), ["trace[1]"])).toHaveLength(1);
+    expect(devTraces(null, ["trace[1]"])).toEqual([]);
+  });
+  it("lists the switches of traces that deliver no channel, on a stream of traces only", () => {
+    const switches = schema(["trace[1].enabled", "trace[12].enabled", "trace[2].enabled.x", "xTrace[3].enabled"]);
+    expect(offTraceSwitches(switches, ["trace[1]"]).map((entry) => entry.id)).toEqual(["trace[12].enabled"]);
+    expect(offTraceSwitches(switches, ["s11", "trace[1]x"])).toEqual([]);
+    expect(offTraceSwitches(null, ["trace[1]"])).toEqual([]);
+  });
+});
+
+describe("frame texts", () => {
+  it("scales x to the plot and back, and reads a complex level in dB", () => {
+    expect(plotX(2e6, "MHz")).toBe(2);
+    expect(frameX(2, "MHz")).toBe(2e6);
+    expect(frameX(2, "s")).toBe(2);
+    expect(plotLevel(undefined)).toBeNull();
+    expect(plotLevel(-3)).toBe(-3);
+    expect(plotLevel({ re: 3, im: 4 })).toBeCloseTo(13.979, 3);
+  });
+  it("names the transducers that are on, with their chosen factor", () => {
+    const schema: SchemaJson = {
+      parameters: [
+        { id: "cal", tag: "vna.calibration" },
+        { id: "a.state", tag: "correction.transducer", type: "boolean" },
+        { id: "a.select", tag: "correction.transducer", type: "choice", choices: [{ id: "h", label: "Horn", tag_value: "" }] },
+        { id: "b.state", tag: "correction.transducer", type: "boolean" },
+      ],
+    };
+    const texts = (provenance: Record<string, unknown>) => calibrationText(frame({ provenance }), schema);
+    expect(texts({})).toEqual([]);
+    expect(texts({ cal: "SOL 1.5", "a.state": true, "a.select": "h", "b.state": true })).toEqual(["calibration SOL 1,5", "transducer Horn", "transducer on"]);
+    expect(texts({ "a.state": true, "a.select": "other" })).toEqual(["transducer other"]);
+    expect(texts({ "a.state": false })).toEqual([]);
+  });
+  it("shows the bin bandwidth of a computed spectrum and the clock of a stored memory", () => {
+    const line = provenanceLine(frame({ provenance: { "fft.rbw": 1000 }, time: "x" }), {}, "dev", [{ slot: "MEM1", frame: frame({ time: "x" }) }]);
+    expect(line).toBe("dev · sweep 7 · RBW 1 kHz · MEM1");
+    expect(memorySummary("MEM1", undefined)).toBe("MEM1 · empty");
+    expect(memorySummary("MEM1", frame({ time: "x" }))).toBe("MEM1 · from T1");
+  });
+  it("drops the null levels of a measurement readout", () => {
+    const measure = measureOfFrame(frame({ measure: { traces: [], measurement: { id: "cnr", carrier: null, noise: -3 } } }));
+    expect(measure?.measurement).toEqual({ id: "cnr", noise: -3 });
+    expect(measureOfFrame(frame({ measure: { traces: [], measurement: null } }))?.measurement).toBeNull();
+    expect(measureOfFrame(null)).toBeNull();
+  });
+  it("tells axes apart by unit, form, points and grid", () => {
+    const grid = { unit: "Hz", start: 0, stop: 1, count: 2 };
+    expect(sameAxis(grid, { ...grid })).toBe(true);
+    for (const other of [{ ...grid, unit: "s" }, { ...grid, start: 1 }, { ...grid, stop: 2 }, { ...grid, count: 3 }, { unit: "Hz", points: [0, 1] }]) {
+      expect(sameAxis(grid, other), JSON.stringify(other)).toBe(false);
+    }
+    expect(sameAxis({ unit: "Hz", points: [0, 1] }, { unit: "Hz", points: [0, 1] })).toBe(true);
+    expect(sameAxis({ unit: "Hz", points: [0, 1] }, { unit: "Hz", points: [0, 2] })).toBe(false);
+    expect(sameAxis({ unit: "Hz", points: [0, 1] }, { unit: "Hz", points: [0] })).toBe(false);
+    expect(sameAxis(undefined, undefined)).toBe(true);
+    expect(sameAxis(grid, undefined)).toBe(false);
+    expect(sameAxis(undefined, grid)).toBe(false);
+  });
+  it("counts which channel a marker reads", () => {
+    const found = { id: "M1", found: true, warnings: [], unit: "dBm" };
+    const index = (setting: object | undefined, channels = ["a", "b"], header: MeasureHeader | null = null, traces: TraceSetting[] = []) =>
+      readoutChannelIndex(found as never, setting as never, channels, header, traces, "b");
+    expect(index(undefined)).toBe(1);
+    expect(index({ trace: "" })).toBe(1);
+    expect(index({ trace: "MEM1" })).toBeNull();
+    expect(index({ channel: "a" })).toBe(0);
+    expect(index({ channel: "c" })).toBeNull();
+    expect(index({ trace_no: 2 }, ["a", "b"], null, [{ source: "" } as TraceSetting, { source: "a" } as TraceSetting])).toBe(0);
+    expect(index({ trace_no: 2 }, ["a"], null, [])).toBeNull();
+    expect(readoutChannelIndex({ ...found, found: false } as never, undefined, ["b"], null, [], "b")).toBeNull();
+  });
+  it("adds a segment per processing trace, then the device's average and the corrections", () => {
+    const entries = [
+      entry({ id: 1, mode: "average", count: 12, sweeps: 12, average_count: 10 }),
+      entry({ id: 2, mode: "max_hold", count: 1, sweeps: 1 }),
+      entry({ id: 3, mode: "min_hold", count: 3, sweeps: 5 }),
+      entry({ id: 4, mode: "min_hold", count: 2, sweeps: 2 }),
+      entry({ id: 5, mode: "clear_write" }),
+    ];
+    expect(measureSegments(header({ traces: entries, device_trace_mode: "max_hold", transducers: { factors: [{ name: "T1" } as never, { name: "T2" } as never], warnings: ["w"] }, deembed: { warnings: ["d"] } as never }))).toEqual([
+      "T1 average 10/10", "T2 max hold 1 sweep", "T3 min hold 3 of 5 sweeps", "T4 min hold 2 sweeps", "on device max hold", "transducers T1, T2", "w", "d",
+    ]);
+    expect(measureSegments(null)).toEqual([]);
+  });
+  it("words a marker's and a limit's summary", () => {
+    expect(markerSummary({ id: "M1", kind: "peak", reference: "", enabled: true })).toBe("Peak · T1");
+    expect(markerSummary({ id: "M1", kind: "noise", trace_no: 2, reference: "M2", enabled: false })).toBe("Noise · T2 · Δ M2 · off");
+    expect(limitSummary(limit({ relative: true }))).toContain("rel. ");
+    expect(limitSummary(limit({ kind: "lower", trace_no: 3, relative: true, reference: "ref_level" }))).toBe("Lower · T3 · dBm · 2 points · rel. ref level");
   });
 });

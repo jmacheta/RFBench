@@ -51,7 +51,7 @@ Result<void> DeviceManager::Impl::Sequence::detect() {
   }
   for(unsigned shorted = 0; shorted <= count; ++shorted) {
     if(auto const ready =
-           step(shorted == 0 ? std::string{"detecting ports: all open"} : std::format("detecting ports: LibreCAL port {} short", shorted));
+           step(shorted == 0 ? std::string{"detecting ports: all open"} : std::format("detecting ports: calibration module port {} short", shorted));
        !ready) {
       return ready;
     }
@@ -97,114 +97,111 @@ Result<void> DeviceManager::Impl::Sequence::detect() {
   return {};
 }
 
-// NOLINTNEXTLINE(readability-function-cognitive-complexity): the steps of one sequence, each with its error return
-Result<measure::CalibrationInput> DeviceManager::Impl::Sequence::measure_standards() {
-  measure::CalibrationInput input;
-  std::vector<unsigned> used;
-  for(auto [index, port] : enumerate(request.ports)) {
-    if(port.has_value()) {
-      used.push_back(static_cast<unsigned>(index + 1));
-      input.ports.push_back(
-          {.vna_port = used.back(), .ecal_port = *port, .open = {}, .shorted = {}, .load = {}, .raw_open = {}, .raw_short = {}, .raw_load = {}});
+Result<measure::Coefficient> DeviceManager::Impl::Sequence::coefficient(std::string const &name, std::size_t width) {
+  auto const id = ecal.table(name);
+  if(!id.has_value()) {
+    return failed(Code::unsupported, "the calibration module has no coefficient " + name);
+  }
+  auto const values = read(ecal_entry, {*id});
+  if(!values) {
+    return std::unexpected(values.error());
+  }
+  Value const *const value = device::find_value(*values, *id);
+  auto const *const rows = value == nullptr ? nullptr : std::get_if<device::Table>(value);
+  if(rows == nullptr || rows->rows.empty()) {
+    return failed(Code::device_error, "the coefficient set has no " + name);
+  }
+  measure::Coefficient out;
+  for(auto const &row : rows->rows) {
+    std::vector<double> cells;
+    for(auto const &cell : row) {
+      if(auto const *number = std::get_if<double>(&cell); number != nullptr) {
+        cells.push_back(*number);
+      }
+    }
+    if(cells.size() != 1 + (2 * width)) {
+      return failed(Code::device_error, "the coefficient " + name + " has another shape");
+    }
+    out.frequencies_hz.push_back(cells[0]);
+    for(std::size_t index = 1; index < cells.size(); index += 2) {
+      out.values.emplace_back(cells[index], cells[index + 1]);
     }
   }
+  return out;
+}
+
+// The module's set is chosen and its tables are read: each port's one-port standards, then each pair's through.
+Result<void> DeviceManager::Impl::Sequence::read_coefficients(measure::CalibrationInput &input) {
   if(auto const ready = step("reading coefficients"); !ready) {
-    return std::unexpected(ready.error());
+    return ready;
   }
   if(request.set.has_value()) {
     if(auto const done = write(ecal_entry, {{ecal.set, Value{*request.set}}}); !done) {
-      return std::unexpected(done.error());
+      return done;
     }
   }
-
-  auto const table = [&](std::string const &name, std::size_t width) -> Result<measure::Coefficient> {
-    auto const id = ecal.table(name);
-    if(!id.has_value()) {
-      return failed(Code::unsupported, "the calibration module has no coefficient " + name);
-    }
-    auto const values = read(ecal_entry, {*id});
-    if(!values) {
-      return std::unexpected(values.error());
-    }
-    Value const *const value = device::find_value(*values, *id);
-    auto const *const rows = value == nullptr ? nullptr : std::get_if<device::Table>(value);
-    if(rows == nullptr || rows->rows.empty()) {
-      return failed(Code::device_error, "the coefficient set has no " + name);
-    }
-    measure::Coefficient out;
-    for(auto const &row : rows->rows) {
-      std::vector<double> cells;
-      for(auto const &cell : row) {
-        if(auto const *number = std::get_if<double>(&cell); number != nullptr) {
-          cells.push_back(*number);
-        }
-      }
-      if(cells.size() != 1 + (2 * width)) {
-        return failed(Code::device_error, "the coefficient " + name + " has another shape");
-      }
-      out.frequencies_hz.push_back(cells[0]);
-      for(std::size_t index = 1; index < cells.size(); index += 2) {
-        out.values.emplace_back(cells[index], cells[index + 1]);
-      }
-    }
-    return out;
-  };
   for(auto &port : input.ports) {
     for(auto const &[slot, standard] : {std::pair{&port.open, "open"}, std::pair{&port.shorted, "short"}, std::pair{&port.load, "load"}}) {
-      auto read_table = table(std::format("p{}_{}", port.ecal_port, standard), 1);
-      if(!read_table) {
-        return std::unexpected(read_table.error());
+      auto table = coefficient(std::format("p{}_{}", port.ecal_port, standard), 1);
+      if(!table) {
+        return std::unexpected(table.error());
       }
-      *slot = std::move(*read_table);
+      *slot = std::move(*table);
     }
   }
   for(auto [first, port] : enumerate(input.ports)) {
     for(auto const &other : input.ports | std::views::drop(first + 1)) {
-      auto read_table = table(std::format("p{}{}_through", std::min(port.ecal_port, other.ecal_port), std::max(port.ecal_port, other.ecal_port)), 4);
-      if(!read_table) {
-        return std::unexpected(read_table.error());
+      auto table = coefficient(std::format("p{}{}_through", std::min(port.ecal_port, other.ecal_port), std::max(port.ecal_port, other.ecal_port)), 4);
+      if(!table) {
+        return std::unexpected(table.error());
       }
       input.throughs.push_back({.first = port.vna_port,
                                 .second = other.vna_port,
-                                .through = std::move(*read_table),
+                                .through = std::move(*table),
                                 .raw_s11 = {},
                                 .raw_s21 = {},
                                 .raw_s12 = {},
                                 .raw_s22 = {}});
     }
   }
+  return {};
+}
 
-  auto const take = [&](std::string const &note, std::map<unsigned, std::string> const &standards) -> Result<Frame> {
-    if(auto const ready = step(note); !ready) {
-      return std::unexpected(ready.error());
-    }
-    switched = true;
-    if(auto const done = switch_ports(standards); !done) {
-      return std::unexpected(done.error());
-    }
-    auto frame = sweep();
-    if(!frame) {
-      return frame;
-    }
-    if((*frame)->x.unit != "Hz") {
-      return failed(Code::invalid_argument, "the VNA is not sweeping over frequency");
-    }
-    for(unsigned receiving : used) {
-      for(unsigned driven : used) {
-        if(channel_of(**frame, receiving, driven).empty()) {
-          return failed(Code::device_error, std::format("the VNA's sweep has no s{}{}", receiving, driven));
-        }
+// The module is switched and the VNA sweeps once; the sweep has every S-parameter between the calibrated ports.
+Result<Frame> DeviceManager::Impl::Sequence::take(std::string const &note, std::map<unsigned, std::string> const &standards,
+                                                  measure::CalibrationInput const &input) {
+  if(auto const ready = step(note); !ready) {
+    return std::unexpected(ready.error());
+  }
+  switched = true;
+  if(auto const done = switch_ports(standards); !done) {
+    return std::unexpected(done.error());
+  }
+  auto frame = sweep();
+  if(!frame) {
+    return frame;
+  }
+  if((*frame)->x.unit != "Hz") {
+    return failed(Code::invalid_argument, "the VNA is not sweeping over frequency");
+  }
+  for(auto const &receiving : input.ports) {
+    for(auto const &driven : input.ports) {
+      if(channel_of(**frame, receiving.vna_port, driven.vna_port).empty()) {
+        return failed(Code::device_error, std::format("the VNA's sweep has no s{}{}", receiving.vna_port, driven.vna_port));
       }
     }
-    return frame;
-  };
+  }
+  return frame;
+}
 
+// Open, short and load, each on every port at once; a port that reads open and short alike is not connected.
+Result<void> DeviceManager::Impl::Sequence::measure_reflections(measure::CalibrationInput &input) {
   for(std::string const standard : {"open", "short", "load"}) {
     std::map<unsigned, std::string> standards;
     for(auto const &port : input.ports) {
       standards[port.ecal_port] = standard;
     }
-    auto const frame = take("measuring " + standard, standards);
+    auto const frame = take("measuring " + standard, standards, input);
     if(!frame) {
       return std::unexpected(frame.error());
     }
@@ -219,9 +216,15 @@ Result<measure::CalibrationInput> DeviceManager::Impl::Sequence::measure_standar
   for(auto const &port : input.ports) {
     if(std::ranges::equal(port.raw_open, port.raw_short,
                           [](Complex const &open, Complex const &shorted) { return std::abs(open - shorted) < standards_seen; })) {
-      return failed(Code::device_error, std::format("VNA port {} does not see the standards of LibreCAL port {}", port.vna_port, port.ecal_port));
+      return failed(Code::device_error,
+                    std::format("VNA port {} does not see the standards of calibration module port {}", port.vna_port, port.ecal_port));
     }
   }
+  return {};
+}
+
+// Each pair's through, the other ports of the module switched off.
+Result<void> DeviceManager::Impl::Sequence::measure_throughs(measure::CalibrationInput &input) {
   for(auto &thru : input.throughs) {
     auto const ecal_of = [&](unsigned vna_port) { return std::ranges::find(input.ports, vna_port, &measure::PortStandards::vna_port)->ecal_port; };
     unsigned const low = std::min(ecal_of(thru.first), ecal_of(thru.second));
@@ -233,7 +236,7 @@ Result<measure::CalibrationInput> DeviceManager::Impl::Sequence::measure_standar
       }
     }
     standards[low] = "through" + std::to_string(high);
-    auto const frame = take(std::format("measuring through {}-{}", thru.first, thru.second), standards);
+    auto const frame = take(std::format("measuring through {}-{}", thru.first, thru.second), standards, input);
     if(!frame) {
       return std::unexpected(frame.error());
     }
@@ -241,6 +244,32 @@ Result<measure::CalibrationInput> DeviceManager::Impl::Sequence::measure_standar
     thru.raw_s21 = channel_of(**frame, thru.second, thru.first);
     thru.raw_s12 = channel_of(**frame, thru.first, thru.second);
     thru.raw_s22 = channel_of(**frame, thru.second, thru.second);
+  }
+  return {};
+}
+
+Result<measure::CalibrationInput> DeviceManager::Impl::Sequence::measure_standards() {
+  measure::CalibrationInput input;
+  for(auto [index, port] : enumerate(request.ports)) {
+    if(port.has_value()) {
+      input.ports.push_back({.vna_port = static_cast<unsigned>(index + 1),
+                             .ecal_port = *port,
+                             .open = {},
+                             .shorted = {},
+                             .load = {},
+                             .raw_open = {},
+                             .raw_short = {},
+                             .raw_load = {}});
+    }
+  }
+  if(auto const read = read_coefficients(input); !read) {
+    return std::unexpected(read.error());
+  }
+  if(auto const measured = measure_reflections(input); !measured) {
+    return std::unexpected(measured.error());
+  }
+  if(auto const measured = measure_throughs(input); !measured) {
+    return std::unexpected(measured.error());
   }
   return input;
 }

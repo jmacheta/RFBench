@@ -41,7 +41,7 @@ struct PortStandards {
 struct ThroughStandard {
   unsigned first = 1;           // VNA port
   unsigned second = 2;          // VNA port
-  Coefficient through;          // as the box stores it: its port 1 is the lower of the two LibreCAL ports
+  Coefficient through;          // as the box stores it: its port 1 is the lower of the two module ports
   std::vector<Complex> raw_s11; // 1 = first, 2 = second
   std::vector<Complex> raw_s21;
   std::vector<Complex> raw_s12;
@@ -143,7 +143,7 @@ struct DetectedPort {
 };
 
 /**
- * Which LibreCAL port each VNA port is on: the port whose short moved S_pp the most, if by more than 0.25.
+ * Which calibration module port each VNA port is on: the port whose short moved S_pp the most, if by more than 0.25.
  *
  * @param measurements N + 1 measurements, the first with all box ports open, then with port k shorted; each holds the
  *                     raw S_pp per VNA port, nothing for a port that was not excited

@@ -24,3 +24,11 @@ describe("unsuited", () => {
     expect(measurementsFor("iq")).toEqual([]);
   });
 });
+
+describe("the kinds of the odd streams", () => {
+  it("has none for a stream without channels and its own for S-parameters over time", () => {
+    expect(dataKind(schema, { id: "a", channels: [] }, "Hz")).toBe("none");
+    expect(dataKind(null, { id: "a" }, "Hz")).toBe("none");
+    expect(dataKind(schema, { id: "a", channels: ["s11"] }, "s")).toBe("sparam_zero_span");
+  });
+});

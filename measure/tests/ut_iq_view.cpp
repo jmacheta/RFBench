@@ -1,10 +1,12 @@
 // The views of IQ over time: exact tones and modulations through the mixer, the channel filter and the envelope.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <numbers>
 #include <string>
@@ -137,6 +139,42 @@ TEST(IqViewEnvelope, ALongCaptureKeepsTheAmplitudeModulationsPeaksInTwoThousandP
   EXPECT_NEAR(std::get<device::Grid>(frame->x.points).stop, 0.1, 1e-3);
 }
 
+// A real signal whose amplitude goes from `first` to `last` in a straight line.
+Samples ramp(double first, double last, std::size_t count) {
+  Samples samples(count);
+  for(std::size_t n = 0; n < count; ++n) {
+    samples[n] = {static_cast<float>(first + ((last - first) * static_cast<double>(n) / static_cast<double>(count))), 0.0F};
+  }
+  return samples;
+}
+
+TEST(IqViewEnvelope, TheTwoPointsOfABucketStandInTheOrderOfTheirTimes) {
+  for(bool const rising : {true, false}) {
+    auto const frame = capture({.span = 0.1}, rising ? ramp(0.1, 0.9, 110000) : ramp(0.9, 0.1, 110000));
+    for(auto const *const id : {"amplitude", "i"}) {
+      auto const &values = channel(*frame, id);
+      ASSERT_EQ(values.size(), 2000U);
+      EXPECT_TRUE(rising ? std::ranges::is_sorted(values) : std::ranges::is_sorted(values, std::greater{})) << id << rising;
+    }
+    EXPECT_NEAR(std::get<device::Grid>(frame->x.points).stop, 0.1 * 1999 / 2000, 1e-9);
+  }
+}
+
+TEST(IqViewEnvelope, TheConstellationSpreadsItsPointsEvenlyOverTheCapture) {
+  std::size_t const count = 110000;
+  IqView view{{.span = 0.1}};
+  Source source;
+  auto const frames = run(view, source, ramp(0.0, 1.0, count));
+  ASSERT_GE(frames.size(), 2U);
+  auto const &cloud = std::get<std::vector<std::complex<float>>>(frames[1]->channels[0].data);
+  ASSERT_EQ(cloud.size(), 4096U);
+  for(std::size_t point = 0; point < cloud.size(); ++point) {
+    // every 25th of the 102400 samples, after the one before the first point
+    ASSERT_NEAR(cloud[point].real(), static_cast<double>((25 * point) + 1) / static_cast<double>(count), 1e-6) << point;
+  }
+  EXPECT_NEAR(std::get<device::Grid>(frames[1]->x.points).stop, 0.1 * 4095 / 4096, 1e-9);
+}
+
 TEST(IqViewEnvelope, ASingleSampleSpikeSurvivesAtItsTime) {
   Samples samples = tone(0.1, 0, 110000);
   samples[40001] = {0.9F, 0.0F};
@@ -150,8 +188,9 @@ TEST(IqViewEnvelope, ASingleSampleSpikeSurvivesAtItsTime) {
 
 TEST(IqViewFilter, ThePassBandIsFlatAndAnImageOutsideItIsGone) {
   double const bandwidth = 64e3; // 8 times decimation
+  double span = 0.02;
   auto const level = [&](double offset) {
-    auto const frame = capture({.span = 0.02, .bandwidth = bandwidth}, tone(1.0, offset, 40000));
+    auto const frame = capture({.span = span, .bandwidth = bandwidth}, tone(1.0, offset, 40000));
     EXPECT_DOUBLE_EQ(number(*frame, "iqv.rate"), rate / 8);
     return std::pair{smallest(channel(*frame, "level")), largest(channel(*frame, "level"))};
   };
@@ -160,6 +199,9 @@ TEST(IqViewFilter, ThePassBandIsFlatAndAnImageOutsideItIsGone) {
     EXPECT_NEAR(low, 0, 0.02) << offset;
     EXPECT_NEAR(high, 0, 0.02) << offset;
   }
+  span = 5e-3; // every output is a point of its own, the last one included
+  EXPECT_NEAR(level(10e3).first, 0, 0.02);
+  span = 0.02;
   // from the output rate less half the bandwidth on, what would fold into the pass band is gone
   for(double const offset : {96e3, -100e3, 128e3, 300e3, 500e3}) {
     EXPECT_LT(level(offset).second, -58) << offset;
@@ -170,10 +212,12 @@ TEST(IqViewFilter, AFilterWiderThanAQuarterOfTheRateStillPassesAndStops) {
   // two filter lengths: one with an odd and one with an even number of tap pairs
   for(double const width : {0.3, 0.5}) {
     auto const level = [width](double offset) {
-      return largest(channel(*capture({.span = 0.005, .bandwidth = width * rate}, tone(1.0, offset, 40000)), "level"));
+      auto const frame = capture({.span = 0.005, .bandwidth = width * rate}, tone(1.0, offset, 40000));
+      return std::pair{smallest(channel(*frame, "level")), largest(channel(*frame, "level"))};
     };
-    EXPECT_NEAR(level(width / 2 * rate), 0, 0.02) << width;
-    EXPECT_LT(level(std::min(width + 0.05, 0.49) * rate), -55) << width;
+    EXPECT_NEAR(level(width / 2 * rate).first, 0, 0.02) << width;
+    EXPECT_NEAR(level(width / 2 * rate).second, 0, 0.02) << width;
+    EXPECT_LT(level(std::min(width + 0.05, 0.49) * rate).second, -55) << width;
   }
 }
 
@@ -185,6 +229,21 @@ TEST(IqViewSettings, ValuesTheRateDoesNotAllowAreBroughtIntoItAndTheLimitsAreTol
   auto const limit = std::ranges::find(frame->info, std::string{"iqv.bandwidth_max"}, [](auto const &entry) { return entry.first; });
   ASSERT_NE(limit, frame->info.end());
   EXPECT_DOUBLE_EQ(device::as_number(limit->second).value_or(0), 0.8 * rate);
+  auto const info = [](device::Frame const &one, std::string const &id) {
+    auto const found = std::ranges::find(one.info, id, [](auto const &entry) { return entry.first; });
+    return found == one.info.end() ? NAN : device::as_number(found->second).value_or(NAN);
+  };
+  EXPECT_DOUBLE_EQ(info(*frame, "iqv.bandwidth_min"), rate / 1000);
+  EXPECT_DOUBLE_EQ(info(*frame, "iqv.offset_max"), rate / 2);
+  EXPECT_DOUBLE_EQ(info(*frame, "iqv.span_min"), 16 / number(*frame, "iqv.rate"));
+  EXPECT_DOUBLE_EQ(info(*frame, "iqv.span_max"), 10);
+
+  auto const other = capture({.offset = -1e9, .bandwidth = 1e9}, tone(1.0, 0, 100000));
+  EXPECT_DOUBLE_EQ(number(*other, "iqv.offset"), -rate / 2);
+  EXPECT_DOUBLE_EQ(number(*other, "iqv.bandwidth"), 0.8 * rate);
+  // a demodulated capture is shorter at the most: 2^21 samples
+  auto const demodulated = capture({.demod = measure::Demod::am}, tone(1.0, 0, 10000));
+  EXPECT_DOUBLE_EQ(info(*demodulated, "iqv.span_max"), (1U << 21U) / rate);
 }
 
 TEST(IqViewTiming, ShortCapturesComeThirtyTimesASecondAndLongOnesWhenTheyAreFull) {
@@ -195,6 +254,55 @@ TEST(IqViewTiming, ShortCapturesComeThirtyTimesASecondAndLongOnesWhenTheyAreFull
   Source other;
   EXPECT_TRUE(run(slow, other, tone(1.0, 0, 512000)).empty()); // one sample short of the step before the first point
   EXPECT_EQ(run(slow, other, tone(1.0, 0, 16)).size(), 2U);
+}
+
+TEST(IqViewTiming, AFrameSaysWhenItsFirstAndItsLastSampleArrived) {
+  IqView view{{.span = 1e-3}};
+  Source source;
+  auto block = source.block(tone(1.0, 0, 3000));
+  block.time = std::chrono::system_clock::time_point{std::chrono::seconds{1000}};
+  auto const frames = view.add(block, iq_schema());
+  ASSERT_EQ(frames.size(), 2U);
+  auto const seconds = [](auto duration) { return std::chrono::duration<double>(duration).count(); };
+  EXPECT_NEAR(seconds(block.time - frames[0]->time_start), 3000 / rate, 2e-6); // the block's time is its end
+  EXPECT_NEAR(seconds(frames[0]->time - frames[0]->time_start), 1025 / rate, 2e-6);
+  EXPECT_NEAR(number(*frames[0], "iqv.span"), 1e-3, 1 / rate);
+  auto const grid = std::get<device::Grid>(frames[0]->x.points);
+  EXPECT_NEAR(grid.stop, 1e-3 * (grid.count - 1) / grid.count, 1 / rate);
+
+  // The next capture starts inside a later block: its start counts from that block's end.
+  auto const period = static_cast<std::size_t>(rate / 30);
+  EXPECT_TRUE(view.add(source.block(tone(1.0, 0, period - 4000)), iq_schema()).empty());
+  auto later = source.block(tone(1.0, 0, 3000));
+  later.time = std::chrono::system_clock::time_point{std::chrono::seconds{2000}};
+  auto const next = view.add(later, iq_schema());
+  ASSERT_EQ(next.size(), 2U);
+  EXPECT_NEAR(seconds(later.time - next[0]->time_start), 2000 / rate, 2e-6);
+}
+
+TEST(IqViewTiming, SmallBlocksGiveTheSameThirtyCapturesASecond) {
+  IqView view{{.span = 1e-3}};
+  Source source;
+  std::size_t frames = 0;
+  for(int block = 0; block < 1000; ++block) {
+    frames += run(view, source, tone(1.0, 0, 1024)).size();
+  }
+  EXPECT_EQ(frames, 2U * 30);
+}
+
+TEST(IqViewGaps, TheFilterStartsAfreshAfterAGap) {
+  IqView view{{.span = 4e-3, .bandwidth = 64e3}};
+  Source source;
+  EXPECT_TRUE(run(view, source, Samples(3000, {0.0F, 0.9F})).empty());
+  auto block = source.block(Samples(6000, {0.25F, 0.0F}));
+  block.gap = true;
+  auto const frames = view.add(block, iq_schema());
+  ASSERT_EQ(frames.size(), 2U);
+  EXPECT_NEAR(largest(channel(*frames[0], "q")), 0, 1e-3);
+  EXPECT_NEAR(smallest(channel(*frames[0], "q")), 0, 1e-3);
+  for(auto const &point : std::get<std::vector<std::complex<float>>>(frames[1]->channels[0].data)) {
+    ASSERT_NEAR(std::abs(point - std::complex<float>{0.25F, 0}), 0, 1e-3);
+  }
 }
 
 TEST(IqViewGaps, ACaptureNeverBridgesAGapOrASettingsChange) {

@@ -45,3 +45,16 @@ describe("key actions", () => {
     }
   });
 });
+describe("keys without what they act on", () => {
+  it("moves no marker that has no x, and asks for no centre", () => {
+    const unread: KeyContext = { ...context, activeX: null };
+    expect(keyAction("ArrowRight", false, unread)).toBeNull();
+    expect(keyAction("c", false, unread)).toBeNull();
+    expect(keyAction("ArrowDown", false, none)).toBeNull();
+  });
+  it("moves a tenth of the window to the left with Shift, one point to the right without, and removes with Backspace", () => {
+    expect(keyAction("ArrowLeft", true, context)).toEqual({ type: "markers", markers: [{ id: "M1", kind: "x", x: 98e6 }] });
+    expect(keyAction("ArrowRight", false, context)).toEqual({ type: "markers", markers: [{ id: "M1", kind: "x", x: 101e6 }] });
+    expect(keyAction("Backspace", false, context)).toEqual({ type: "markers", markers: [] });
+  });
+});

@@ -36,6 +36,7 @@ describe("the views of IQ", () => {
     expect(iqViewChannels("iq_iq", {})).toEqual(["i", "q"]);
     expect(iqViewChannels("iq_amplitude", {})).toEqual(["amplitude"]);
     expect(iqViewChannels("iq_amplitude", { amplitude_db: true })).toEqual(["level"]);
+    expect(["iq_frequency", "iq_phase", "iq_demod", "iq_audio"].flatMap((view) => iqViewChannels(view, {}))).toEqual(["frequency", "phase", "demod", "demod"]);
     expect(iqViewChannels("trace", {})).toEqual([]);
   });
 
@@ -47,6 +48,8 @@ describe("the views of IQ", () => {
     expect(iqRange("iq_amplitude", [new Float64Array([0.4])], undefined)).toEqual({ min: 0, max: 0.5 });
     expect(iqRange("iq_amplitude_db", noise, undefined)).toBeNull();
     expect(largest([new Float64Array(3)])).toBe(1);
+    // without a bandwidth the frequency has no bounds of its own
+    expect([iqRange("iq_frequency", noise, 0), iqRange("iq_frequency", noise, undefined)]).toEqual([null, null]);
   });
 
   it("give a demodulated signal no measurement of a level, and symmetric or 100 dB axes", () => {
@@ -68,5 +71,15 @@ describe("the views of IQ", () => {
       warnings: ["no carrier", "overload"],
     });
     expect(demodReadout({}, "am")).toEqual({ rows: [], warnings: [] });
+    const all = { "demod.peak_pos": 50, "demod.peak_neg": 49.5, "demod.rms": 35, "demod.carrier_error": 12.5, "demod.sinad": 40.04, "demod.thd": 1.234 };
+    expect(demodReadout(all, "am").rows).toEqual([
+      { label: "AM depth +", value: "50,00 %" },
+      { label: "AM depth −", value: "49,50 %" },
+      { label: "AM depth RMS", value: "35,00 %" },
+      { label: "Carrier offset", value: "12,5 Hz" },
+      { label: "SINAD", value: "40,0 dB" },
+      { label: "THD", value: "1,23 %" },
+    ]);
+    expect(demodReadout({ "demod.peak_pos": 75000 }, "fm").rows).toEqual([{ label: "FM deviation +", value: "75 kHz" }]);
   });
 });

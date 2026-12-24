@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { axisScale, failingPoints, tickTexts, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
+import { axisScale, failingPoints, axisValues, scaleFrequency, overlaySelection, defaultLevelAxis, drawFailing, tickTexts, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
@@ -249,5 +249,71 @@ describe("failingPoints", () => {
 
   it("marks the nearest drawn point of a range that holds none", () => {
     expect(failingPoints(xs, line, { ranges: [[1.4, 1.4], [0, 0]], worst: null })).toEqual({ runs: [[1], [1]], worst: null });
+  });
+});
+
+describe("the edges of the plot's numbers", () => {
+  it("gives an axis its values and the unit that keeps them below 1000", () => {
+    expect(axisValues({ count: 0, start: 1, stop: 2 })).toEqual([]);
+    expect(axisValues({ count: 1, start: 5, stop: 9 })).toEqual([5]);
+    expect(axisValues({ count: 3, start: 0, stop: 2 })).toEqual([0, 1, 2]);
+    expect(scaleFrequency([1000, -2000], "Hz")).toEqual({ values: [1, -2], unit: "kHz" });
+    expect(scaleFrequency([2e12], "Hz")).toEqual({ values: [2000], unit: "GHz" }); // nothing above GHz
+    expect(scaleFrequency([2000], "s")).toEqual({ values: [2000], unit: "s" });
+  });
+
+  it("keeps the shown traces' colours, cycles the raw channels' and leaves hidden ones out", () => {
+    const one = (id: string) => ({ id, unit: "dBm", values: new Float64Array(1) });
+    const data: PlotData = { x: new Float64Array(1), xUnit: "Hz", series: ["t1", "t2", "a", "b", "c"].map(one) };
+    const header = { traces: [{ id: 1 }, { id: 2 }] } as never;
+    const picked = overlaySelection(data, header, [2, 3], new Set(["b"]), 6);
+    expect(picked.series.map((series) => [series.id, series.color])).toEqual([
+      ["t2", 2],
+      ["a", 6],
+      ["c", 1],
+    ]);
+    expect(picked.traceIds).toEqual([2]);
+    expect(picked.next).toBe(2);
+    const bare = overlaySelection(data, null, [1], new Set(["a"]), 3);
+    expect(bare.series.map((series) => series.id)).toEqual(["t1", "t2", "b", "c"]);
+    expect([bare.traceIds, bare.next]).toEqual([[], 3]);
+  });
+
+  it("starts a level axis by the values' unit", () => {
+    const data = (unit: string, ...values: number[]): PlotData => ({ x: new Float64Array(values.length), xUnit: "Hz", series: [{ id: "a", unit, values: Float64Array.from(values) }] });
+    expect(defaultLevelAxis(data("dBm", Number.NaN))).toBeNull();
+    const power = defaultLevelAxis(data("dBm", -95, -90));
+    expect(power!.max - power!.min).toBe(100);
+    const ratio = defaultLevelAxis(data("dB", -3, -1));
+    expect(ratio!.max - ratio!.min).toBe(40);
+    const linear = defaultLevelAxis(data("V", 1, 2));
+    expect(linear!.max - linear!.min).toBeLessThan(5);
+    expect(defaultLevelAxis(data("V", 2, 2))).not.toBeNull(); // one value is a range too
+  });
+
+  it("takes the failing run nearest to a range between two points, and paints the runs and the worst point", () => {
+    const failing = failingPoints([0, 10, 20], [1, 1, 1], { ranges: [[11, 13]], worst: null });
+    expect(failing).toEqual({ runs: [[1]], worst: null });
+    const drawn: string[] = [];
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (target, name: string) => target[name] ?? ((...args: unknown[]) => drawn.push(`${name} ${args.join(" ")}`)),
+    }) as unknown as CanvasRenderingContext2D;
+    drawFailing(ctx, (index) => [index * 100, 50], { runs: [[], [0, 1]], worst: 2 }, 2);
+    expect(drawn).toEqual([
+      "save ",
+      "setLineDash ",
+      "beginPath ",
+      "moveTo 0 50",
+      "lineTo 0 50",
+      "lineTo 100 50",
+      "stroke ",
+      "beginPath ",
+      "moveTo 200 38",
+      "lineTo 212 50",
+      "lineTo 200 62",
+      "lineTo 188 50",
+      "fill ",
+      "restore ",
+    ]);
   });
 });

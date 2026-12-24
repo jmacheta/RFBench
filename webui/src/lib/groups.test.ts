@@ -221,3 +221,30 @@ describe("chipSections", () => {
     ]);
   });
 });
+
+describe("a chip's sections", () => {
+  const schema: SchemaJson = {
+    groups: [
+      { id: "sweep", label: "Sweep" },
+      { id: "maps", label: "Maps" },
+    ],
+    parameters: [
+      { id: "points", group: "sweep" },
+      { id: "plain" },
+      { id: "a", group: "maps", type: "table", access: "read" },
+      { id: "b", group: "maps", type: "table", access: "read" },
+      { id: "c", group: "maps", type: "table", access: "read" },
+      { id: "d", group: "maps", type: "table" },
+    ],
+  } as SchemaJson;
+
+  it("puts the chip's own group first without a heading and draws three read-only tables as one", () => {
+    expect(chipSections(schema, "sweep", ["points", "a", "plain", "b", "c", "d"])).toEqual([
+      { label: "", ids: ["points", "plain"], tables: false },
+      { label: "Maps", ids: ["d"], tables: false },
+      { label: "Maps", ids: ["a", "b", "c"], tables: true, continued: true }, // under the same heading
+    ]);
+    // two tables are drawn each for itself
+    expect(chipSections(schema, "sweep", ["a", "b"])).toEqual([{ label: "Maps", ids: ["a", "b"], tables: false }]);
+  });
+});

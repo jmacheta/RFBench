@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { csvPlan, exportFileName, processingLines, tileCsvText, touchstonePlan, touchstoneText, type CsvInput } from "./export";
+import { csvPlan, exportFileName, processingLines, tileCsvText, touchstonePlan, touchstoneText, xHeader, type CsvInput } from "./export";
 import type { MeasureHeader } from "./measure";
 import type { Axis, DecodedChannel, DecodedFrame, FrameHeader } from "./protocol";
 
@@ -512,5 +512,48 @@ describe("the CSV plan", () => {
     const time = csvPlan(vnaInput(makeFrame({ start: 1e9, stop: 2e9, count: 2, unit: "Hz" }, [complexChannel("s11", [1, 0])]), { view: "vna_time", channels: ["s11"] }));
     expect(time.columns).toEqual([]);
     expect(time.reason).toBe("the time domain view draws no data without the server's transform");
+  });
+});
+describe("views of IQ and the odd columns", () => {
+  const grid: Axis = { unit: "s", start: 0, stop: 1, count: 2 };
+  const rows = (input: CsvInput) => tileCsvText(input).trim().split("\n").filter((line) => !line.startsWith("#"));
+  const iq = makeFrame(grid, [real("i", "FS", [1, 2]), real("q", "FS", [3, 4]), real("phase", "deg", [5, 6])]);
+
+  it("exports the channels an IQ view draws, and a constellation's points as I and Q", () => {
+    expect(rows(spectrumInput(iq, { view: "iq_iq" }))).toEqual(["time_s,i_FS,q_FS", "0,1,3", "1,2,4"]);
+    expect(rows(spectrumInput(iq, { view: "iq_phase" }))[0]).toBe("time_s,phase_deg");
+    const cloud = makeFrame(grid, [complexChannel("iq", [1, 2, 3, 4])]);
+    expect(rows(spectrumInput(cloud, { view: "iq_constellation" }))).toEqual(["time_s,i,q", "0,1,2", "1,3,4"]);
+  });
+
+  it("writes a float32 as its shortest text, a missing row as empty, and a header per axis unit", () => {
+    const short = makeFrame({ unit: "m", start: 0, stop: 1, count: 3 }, [real("trace[1]", "", [Math.fround(0.1), Infinity])]);
+    expect(rows(spectrumInput(short))).toEqual(["distance_m,trace[1]", "0,0.1", "0.5,Infinity", "1,"]);
+    expect([xHeader("Hz"), xHeader("s"), xHeader("m"), xHeader(""), xHeader("V")]).toEqual(["frequency_Hz", "time_s", "distance_m", "x", "x_V"]);
+  });
+
+  it("names why a plot has no columns", () => {
+    expect(csvPlan(vnaInput(iq, { view: "vna_time" })).reason).toBe("the time domain view draws no data without the server's transform");
+    expect(csvPlan(spectrumInput(makeFrame(grid, []), { view: "iq_iq" })).reason).toBe("the frame has no data columns");
+    expect(csvPlan(spectrumInput(iq, { view: "iq_iq" })).reason).toBeNull();
+  });
+
+  it("names every kind of processing, and none that is off", () => {
+    expect(processingLines({})).toEqual([]);
+    expect(processingLines({ smoothing: 0, time_domain: { gate: { on: false, start: 1, stop: 2 } }, memory_math: "", traces: [{ mode: "average" }, { mode: "max_hold", count: 3 }] })).toEqual([]);
+    expect(processingLines({ time_domain: { gate: { on: true, start: 1 } } })).toEqual([]);
+    expect(processingLines({ time_domain: { gate: { on: true, start: 1, stop: 2 } }, smoothing: 2, memory_math: "MEM1", traces: [{ mode: "average", count: 4 }] }, { port_extension: "a\nb", fixtures: "f" })).toEqual([
+      "! port extension a b", "! fixtures f", "! smoothing 2 %", "! time gate 1..2 s", "! memory math MEM1", "! averaging 4",
+    ]);
+  });
+
+  it("writes NaN for a parameter a frame lacks and names an unusable time and name", () => {
+    const one = makeFrame({ unit: "Hz", start: 1, stop: 1, count: 1 }, [complexChannel("s11", [0.5, -0.5])]);
+    const text = touchstoneText(one, { kind: "s2p", reason: null, reflection: "", leftOut: [] }, "d");
+    expect(text.trim().split("\n").at(-1)).toBe("1 0.5 -0.5 NaN NaN NaN NaN NaN NaN");
+    expect(touchstonePlan(makeFrame(grid, [])).reason).toBe("Touchstone needs a frequency axis in Hz; the frame's x is s");
+    expect(touchstonePlan(makeFrame({ unit: "Hz", start: 0, stop: 1, count: 2 }, [complexChannel("s11x", [0, 0])])).kind).toBeNull();
+    expect(exportFileName("__a b__", "s/1", "never", "csv")).toBe("a_b_s_1_00000000-000000.csv");
+    expect(exportFileName("d", "s", "2026-01-02T03:04:05Z", "csv")).toBe("d_s_20260102-030405.csv");
   });
 });

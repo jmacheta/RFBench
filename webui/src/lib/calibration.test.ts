@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignmentProblem, calibrationChipText, detectedPorts, isModule, moduleOf, requestPorts, temperatureText, vnaPorts } from "./calibration";
+import { assignmentProblem, calibrationChipText, detectedPorts, deviationLines, stepInstruction, stepTitle, isModule, moduleOf, requestPorts, temperatureText, vnaPorts } from "./calibration";
 import type { SchemaJson } from "./panel";
 
 const parameter = (id: string, tag: string, extra = {}) => ({ id, tag, ...extra });
@@ -59,5 +59,26 @@ describe("isModule", () => {
   it("goes by the discovered role, not by the address", () => {
     expect(isModule({ role: "calibration_module" })).toBe(true);
     expect(isModule({})).toBe(false);
+  });
+});
+
+describe("what the calibration dialog words", () => {
+  it("names the deviations per module port, the manual steps and what to connect", () => {
+    expect(deviationLines({ deviations: { "1": [0.0125, "inf"], "2": [1, 2] } })).toEqual([
+      "VNA port 1 deviation per module port: 1: 0,013 · 2: inf",
+      "VNA port 2 deviation per module port: 1: 1,000 · 2: 2,000",
+    ]);
+    expect(deviationLines(undefined)).toEqual([]);
+    const open = { step: "a", standard: "open" as const, ports: [2], done: false };
+    const through = { step: "b", standard: "through" as const, ports: [1, 2], done: false };
+    expect([stepTitle(open), stepInstruction(open)]).toEqual(["Open on port 2", "Connect the open standard to VNA port 2."]);
+    expect([stepTitle(through), stepInstruction(through)]).toEqual(["Through between ports 1 and 2", "Connect the through between VNA ports 1 and 2."]);
+  });
+
+  it("takes a module's temperature only from a °C parameter of that name", () => {
+    const withTemperature = (unit: string) => moduleOf({ parameters: [...module.parameters!, parameter("temperature", "", { unit })] } as SchemaJson);
+    expect(withTemperature("°C")?.temperature?.id).toBe("temperature");
+    expect(withTemperature("V")?.temperature).toBeNull();
+    expect(moduleOf({ parameters: module.parameters!.filter((entry) => entry.tag !== "ecal.coefficients") } as SchemaJson)).toBeNull();
   });
 });

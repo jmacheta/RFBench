@@ -314,6 +314,11 @@ private:
 
   Result<void> detect();
   Result<nlohmann::json> measure_step();
+  Result<measure::Coefficient> coefficient(std::string const &name, std::size_t width);
+  Result<void> read_coefficients(measure::CalibrationInput &input);
+  Result<Frame> take(std::string const &note, std::map<unsigned, std::string> const &standards, measure::CalibrationInput const &input);
+  Result<void> measure_reflections(measure::CalibrationInput &input);
+  Result<void> measure_throughs(measure::CalibrationInput &input);
   Result<measure::CalibrationInput> measure_standards();
   Result<nlohmann::json> calibrate();
   [[nodiscard]] std::string restore();

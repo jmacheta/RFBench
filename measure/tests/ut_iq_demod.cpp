@@ -8,6 +8,7 @@
 #include <numbers>
 #include <random>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -217,6 +218,82 @@ TEST(IqDemod, TheNumbersComeFromEverySampleNotFromTheDrawnPoints) {
   auto const result = demodulate(spec_of(Demod::am, 0.03), {.am = 0.3}, 40000);
   EXPECT_EQ(result.data().size(), 2000U); // 30720 samples
   EXPECT_NEAR(result.number("rms"), 30 / std::numbers::sqrt2, 0.001);
+}
+
+TEST(IqDemod, AToneBetweenTwoBinsIsReadExactly) {
+  auto const result = demodulate(spec_of(Demod::am), {.am = 0.3, .tone = 1234.5});
+  EXPECT_NEAR(result.number("rate"), 1234.5, 0.01);
+  EXPECT_NEAR(result.number("half_peak"), 30, 0.05);
+  EXPECT_LT(result.number("thd"), 0.05);
+  EXPECT_GT(result.number("sinad"), 60);
+}
+
+TEST(IqDemod, TheSmallestModulationThatIsAToneHasARateAndRoundingHasNone) {
+  EXPECT_NEAR(demodulate(spec_of(Demod::am), {.am = 3e-4}).number("rate"), 1000, 1); // 0.03 %
+  EXPECT_NEAR(demodulate(spec_of(Demod::fm), {.fm = 40}).number("rate"), 1000, 1);
+  EXPECT_FALSE(demodulate(spec_of(Demod::fm), {.fm = 3}).has("rate")); // under 1e-5 of the sample rate
+  EXPECT_NEAR(demodulate(spec_of(Demod::pm), {.pm = 0.01}).number("rate"), 1000, 1);
+  EXPECT_FALSE(demodulate(spec_of(Demod::pm), {.pm = 3e-4}).has("rate")); // under 0.001 rad
+}
+
+TEST(IqDemod, SilenceHasNoCarrier) {
+  auto const result = demodulate(spec_of(Demod::fm), {.amplitude = 0});
+  EXPECT_EQ(result.warning(), "no carrier");
+  EXPECT_TRUE(std::isfinite(result.number("carrier_power")));
+  EXPECT_FALSE(result.has("rms"));
+}
+
+TEST(IqDemod, TheDrawnSignalFollowsTheModulationFromItsFirstPointToItsLast) {
+  // 30720 samples in 2000 points, then 1536 samples of their own
+  for(auto const &[span, tone_hz] : {std::pair{0.03, 100.0}, std::pair{1.5e-3, 1000.0}}) {
+    auto const result = demodulate(spec_of(Demod::am, span), {.am = 0.3, .tone = tone_hz});
+    auto const &drawn = result.data();
+    auto const &grid = std::get<device::Grid>(result.time->x.points);
+    ASSERT_EQ(drawn.size(), grid.count);
+    EXPECT_NEAR(grid.stop, span * (grid.count - 1) / grid.count, 1e-5);
+    for(std::size_t point = 0; point < drawn.size(); ++point) {
+      double const time = (span * static_cast<double>(point) / static_cast<double>(drawn.size())) + (1 / rate);
+      ASSERT_NEAR(drawn[point], 30 * std::cos(two_pi * tone_hz * time), 0.7) << point << " of " << span;
+    }
+  }
+}
+
+TEST(IqDemod, TheFiltersLeaveNoTransientAtTheEndsOfTheDrawnSignal) {
+  auto spec = spec_of(Demod::fm);
+  spec.low_pass = 10e3;
+  auto const filtered = demodulate(spec, {.fm = 5000}).data();
+  EXPECT_NEAR(filtered.front(), 5000, 150);
+  EXPECT_NEAR(filtered.back(), 5000, 150); // ten periods: the last point is near a peak again
+  spec.span = 10.25e-3;                    // the capture ends where the modulation crosses zero at its steepest
+  EXPECT_NEAR(demodulate(spec, {.fm = 5000}).data().back(), 0, 150);
+  spec.span = 10e-3;
+  spec.low_pass = 0;
+  spec.deemphasis = 75e-6;
+  EXPECT_GT(demodulate(spec, {.fm = 5000}).data().front(), 4000);
+}
+
+TEST(IqDemod, AmAndPmHaveTheirOwnBandwidthRule) {
+  auto spec = spec_of(Demod::am);
+  spec.bandwidth = 19e3; // twice the 10 kHz tone is 20 kHz
+  EXPECT_EQ(demodulate(spec, {.am = 0.3, .tone = 10e3}).warning(), "the filter is narrower than the signal needs (Carson: 20 kHz)");
+  spec.demod = Demod::pm;
+  spec.bandwidth = 21e3; // 2 · (0.1 rad + 1) · 10 kHz
+  EXPECT_EQ(demodulate(spec, {.pm = 0.1, .tone = 10e3}).warning(), "the filter is narrower than the signal needs (Carson: 22 kHz)");
+}
+
+TEST(IqDemod, TheSpectrumEndsAtFourTimesTheLowPassAndTheDeemphasisIsFmsAlone) {
+  auto spec = spec_of(Demod::am);
+  spec.low_pass = 5000;
+  spec.deemphasis = 75e-6;
+  auto const result = demodulate(spec, {.am = 0.3});
+  auto const grid = std::get<device::Grid>(result.audio->x.points);
+  EXPECT_NEAR(grid.stop, 20e3, 300);
+  // a point stands in the middle of its bins
+  EXPECT_GE(grid.start, 0);
+  EXPECT_LT(grid.start, (grid.stop - grid.start) / (grid.count - 1) / 2);
+  auto const found = std::ranges::find(result.audio->provenance, std::string{"iqv.deemphasis"}, [](auto const &entry) { return entry.first; });
+  ASSERT_NE(found, result.audio->provenance.end());
+  EXPECT_EQ(device::as_number(found->second).value_or(NAN), 0.0);
 }
 
 TEST(IqDemod, OffSendsNoDemodulatedFrames) {

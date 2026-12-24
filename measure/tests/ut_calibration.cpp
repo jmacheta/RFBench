@@ -482,7 +482,7 @@ TEST(PortDetection, TheThresholdIsStrictAndATieGoesToTheLowestPort) {
 TEST(PortDetection, TwoVnaPortsOnOneBoxPortAreRefused) {
   auto const found = detect_ports(detection({2, 2}));
   std::vector<std::optional<unsigned>> const assigned{found[0].ecal_port, found[1].ecal_port};
-  EXPECT_EQ(check_assignment(assigned), "LibreCAL port 2 is assigned to multiple VNA ports");
+  EXPECT_EQ(check_assignment(assigned), "calibration module port 2 is assigned to multiple VNA ports");
   std::vector<std::optional<unsigned>> const nothing{std::nullopt, std::nullopt};
   EXPECT_EQ(check_assignment(nothing), "at least one port must be assigned");
   std::vector<std::optional<unsigned>> const good{std::nullopt, 2U, 1U};

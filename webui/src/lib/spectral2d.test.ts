@@ -66,3 +66,34 @@ describe("device traces of a schema whose traces state only their mode", () => {
     expect(devTraces(schema, ["trace[1]", "trace[2]", "trace[3]"]).map((trace) => trace.number)).toEqual([1, 2, 3]);
   });
 });
+
+describe("the edges of the two-dimensional views", () => {
+  it("draws over an image the spectrum of its group, not a stream without channels or an image", () => {
+    const empty = { id: "none", channels: [], group: "spectrum" };
+    const other = { id: "other", channels: ["a"], group: "x" };
+    expect(traceStreamFor({ streams: [empty, persistence, other, spectrum] }, persistence)).toBe(spectrum);
+    expect(traceStreamFor({ streams: [empty, other] }, persistence)).toBe(other);
+  });
+  it("keeps the colour scale until a cell goes past it", () => {
+    const held = hitRange(Float64Array.from([3, 7]), null);
+    expect(held).toEqual({ min: 0, max: 8 });
+    expect(hitRange(Float64Array.from([8]), held)).toBe(held);
+    expect(hitRange(Float64Array.from([2]), held)).toBe(held);
+    expect(hitRange(Float64Array.from([9]), held).max).toBeGreaterThan(8);
+    expect(hitRange(Float64Array.from([0, 0]), null)).toEqual({ min: 0, max: 1 });
+  });
+  it("counts the colours from the bottom of a raised scale", () => {
+    const colors = Uint32Array.from({ length: 256 }, (_, index) => index + 1);
+    const pixels = new Uint32Array(4);
+    colorHits(Float64Array.from([5, 10, 110, 200]), pixels, { min: 10, max: 110 }, colors);
+    expect([...pixels]).toEqual([0, 0, 256, 256]);
+    colorHits(Float64Array.from([20]), pixels, { min: 10, max: 110 }, colors);
+    expect(pixels[0]).toBe(1 + Math.round((Math.log1p(10) / Math.log1p(100)) * 255));
+  });
+  it("colours a level image row by row, leaving a short last row", () => {
+    const colors = Uint32Array.from({ length: 256 }, (_, index) => index + 1);
+    const pixels = new Uint32Array(5);
+    colorLevels(Float32Array.from([0, 10, 0, 10, 10]), 2, pixels, { min: 0, max: 10 }, colors);
+    expect([...pixels]).toEqual([1, 256, 1, 256, 0]);
+  });
+});

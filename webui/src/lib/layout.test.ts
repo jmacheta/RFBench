@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   followMode,
+  partSizes,
   replaceTile,
   addTab,
   applyPreset,
@@ -408,5 +409,128 @@ describe("groups and moves", () => {
 
   it("gives a group room for its strip", () => {
     expect(minSize(group(0, a, b))).toEqual({ width: tile_min.width, height: tile_min.height + strip_height });
+  });
+});
+
+describe("the edges of moving, dividing and reading back", () => {
+  const tile = (view: string) => makeTile("d", "s", view);
+  const row = (...kids: LayoutNode[]) => makeSplit("row", kids, kids.map((_, index) => index + 1));
+
+  it("halves the split's share for a tile put before or after", () => {
+    const [a, b, c] = [tile("a"), tile("b"), tile("c")];
+    const after = splitTile(row(a, b), b.id, "row", c);
+    expect(views(after)).toEqual(["a", "b", "c"]);
+    expect(after).toMatchObject({ sizes: [1, 1, 1] });
+    expect(views(splitTile(row(a, b), b.id, "row", c, true))).toEqual(["a", "c", "b"]);
+    expect(splitTile(row(a, b), "none", "row", c)).toEqual(row(a, b));
+  });
+
+  it("tells the zone by the nearest side outside the middle half", () => {
+    expect(zoneAt(0.5, 0.5)).toBe("middle");
+    expect(zoneAt(0.26, 0.74)).toBe("middle");
+    expect(zoneAt(0.25, 0.5)).toBe("left");
+    expect(zoneAt(0.75, 0.5)).toBe("right");
+    expect(zoneAt(0.5, 0.25)).toBe("top");
+    expect(zoneAt(0.5, 0.75)).toBe("bottom");
+  });
+
+  it("docks along the whole tree with the average weight, or wraps the other direction", () => {
+    const [a, b, c] = [tile("a"), tile("b"), tile("c")];
+    const tree = row(a, b, c);
+    expect(moveTile(tree, a.id, null, "right")).toMatchObject({ dir: "row", sizes: [2, 3, 2.5] });
+    expect(views(moveTile(tree, c.id, null, "left"))).toEqual(["c", "a", "b"]);
+    const down = moveTile(tree, a.id, null, "bottom");
+    expect(down).toMatchObject({ t: "split", dir: "col" });
+    expect(views(down)).toEqual(["b", "c", "a"]);
+    expect(views(moveTile(tree, c.id, null, "top"))).toEqual(["c", "a", "b"]);
+    expect(moveTile(tree, "none", null, "top")).toBe(tree);
+    expect(moveTile(a, a.id, null, "top")).toBe(a);
+  });
+
+  it("finds the neighbour with the longest common edge, and none past the edge of the tree", () => {
+    const [a, b, c, d] = [tile("a"), tile("b"), tile("c"), tile("d")];
+    const tree = makeSplit("row", [a, makeSplit("col", [b, c, d], [1, 3, 1])], [1, 1]);
+    expect(neighbourOf(tree, a.id, "right")).toBe(c.id);
+    expect(neighbourOf(tree, c.id, "left")).toBe(a.id);
+    expect(neighbourOf(tree, c.id, "top")).toBe(b.id);
+    expect(neighbourOf(tree, c.id, "bottom")).toBe(d.id);
+    expect(neighbourOf(tree, c.id, "right")).toBeNull();
+    expect(neighbourOf(tree, b.id, "top")).toBeNull();
+    expect(neighbourOf(tree, "none", "top")).toBeNull();
+  });
+
+  it("keeps equal weights for another number of parts, or for weights that are none", () => {
+    expect(partSizes([2, 3], 2)).toEqual([2, 3]);
+    for (const stored of [undefined, "x", [1], [1, 2, 3], [1, 0], [1, "2"]]) {
+      expect(partSizes(stored as never, 2), JSON.stringify(stored)).toEqual([1, 1]);
+    }
+  });
+
+  it("sets the sizes of a split deep in the tree and leaves a tile alone", () => {
+    const tree = row(tile("a"), makeSplit("col", [tile("b"), tile("c")]));
+    expect((setSizes(tree, [1], [3, 4]) as { kids: { sizes: number[] }[] }).kids[1].sizes).toEqual([3, 4]);
+    const lone = tile("a");
+    expect(setSizes(lone, [0], [1])).toBe(lone);
+    expect(setSizes(lone, [], [1])).toBe(lone);
+  });
+
+  it("copies a preset's sizes and settings, not the same objects", () => {
+    const tree = applyPreset("2v", "d", offers);
+    const copy = freshIds(tree) as { sizes: number[]; kids: { id: string; settings: object }[] };
+    expect(copy.sizes).toEqual([1.5, 1]);
+    expect(copy.sizes).not.toBe((tree as { sizes: number[] }).sizes);
+    expect(copy.kids[0].id).not.toBe(tilesOf(tree)[0].id);
+    expect(copy.kids[0].settings).not.toBe(tilesOf(tree)[0].settings);
+  });
+
+  it("gives a tile of a device with no offer no stream, and every new tile its own id", () => {
+    const tiles = tilesOf(applyPreset("2x2", "d", []));
+    expect(tiles.map((entry) => [entry.stream, entry.view])).toEqual(Array(4).fill(["", ""]));
+    expect(new Set(tiles.map((entry) => entry.id)).size).toBe(4);
+    expect(tilesOf(retarget(tiles[0], "e", []))[0]).toMatchObject({ device: "e", stream: "", view: "" });
+  });
+
+  it("moves no tile to the tab it is on, to none, or away from a tab of one", () => {
+    let ws = addTab(addTab(emptyWorkspace(), row(tile("a"), tile("b"))), tile("c"));
+    ws = { ...ws, active: 0 };
+    const id = tilesOf(ws.tabs[0].root)[0].id;
+    expect(moveToTab(ws, id, 0)).toBe(ws);
+    expect(moveToTab(ws, id, 5)).toBe(ws);
+    expect(moveToTab(ws, "none", 1)).toBe(ws);
+    expect(moveToTab(emptyWorkspace(), id, 1).tabs).toEqual([]);
+    expect(moveToTab({ ...ws, active: 1 }, tilesOf(ws.tabs[1].root)[0].id, 0).active).toBe(1);
+    expect(tabShowing(ws, "d")).toBe(0);
+    expect(tabShowing(ws, "e")).toBe(-1);
+  });
+
+  it("reads only what has the shape, and drops what has not", () => {
+    const read = (body: unknown) => parseWorkspace(JSON.stringify(body));
+    expect(parseWorkspace("{")).toBeNull();
+    for (const body of [null, [], { tabs: [] }, { version: 1.5 }, { version: 0 }, { version: layout_version + 1 }, { version: "3" }]) {
+      expect(read(body), JSON.stringify(body)).toBeNull();
+    }
+    const good = { t: "tile", device: "d", stream: "s", view: "v" };
+    const roots = (trees: unknown[], extra: object = {}) => read({ version: layout_version, tabs: trees.map((root) => ({ root })), ...extra })!;
+    const bad = [null, 3, { t: "tile", device: 1, stream: "s", view: "v" }, { t: "tile", device: "d", view: "v" }, { t: "tile", device: "d", stream: "s" },
+      { t: "group", tiles: [] }, { t: "group", tiles: [{ t: "split", dir: "row", kids: [good] }] }, { t: "split", dir: "up", kids: [good] },
+      { t: "split", dir: "row", kids: [] }, { t: "split", dir: "row", kids: [good, null] }, { t: "other" }];
+    expect(roots(bad).tabs).toEqual([]);
+    for (const sizes of [undefined, [1], [1, 0], [1, "2"]]) {
+      expect((roots([{ t: "split", dir: "col", kids: [good, good], sizes }]).tabs[0].root as { sizes: number[] }).sizes).toEqual([1, 1]);
+    }
+    expect((roots([{ t: "split", dir: "row", kids: [good, good], sizes: [3, 4] }]).tabs[0].root as { sizes: number[] }).sizes).toEqual([3, 4]);
+    expect(roots([{ t: "group", tiles: [good, good], shown: 1 }]).tabs[0].root).toMatchObject({ t: "group", shown: 1 });
+    expect(roots([{ t: "group", tiles: [good, good], shown: "1" }]).tabs[0].root).toMatchObject({ shown: 0 });
+    expect(read({ version: layout_version })!.tabs).toEqual([]);
+    const full = read({ version: layout_version, active: 1, tabs: [{ name: 7, root: good }, { name: "two", root: good, shown: { d: "a" }, modes: { k: good, broken: 1 } }, { root: good, shown: { d: 1 } }], defaults: { a: good, b: 2 } })!;
+    expect(full.active).toBe(1);
+    expect(full.tabs.map((tab) => tab.name)).toEqual(["", "two", ""]);
+    expect(full.tabs[1].shown).toEqual({ d: "a" });
+    expect(Object.keys(full.tabs[1].modes!)).toEqual(["k"]);
+    expect(full.tabs[2].shown).toBeUndefined();
+    expect(Object.keys(full.defaults)).toEqual(["a"]);
+    for (const active of [-1, 3, "1"]) {
+      expect(read({ version: layout_version, active, tabs: [{ root: good }] })!.active).toBe(0);
+    }
   });
 });

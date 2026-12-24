@@ -1,7 +1,8 @@
+import type { JsonValue } from "./panel";
 import { describe, expect, it } from "vitest";
 import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, outside, shiftRange, withAxis, zoomRange } from "./axis";
 import { defaultLevelAxis } from "./plot";
-import { loadPanelPrefs, panel_key, panel_width } from "./panel_prefs";
+import { loadPanelPrefs, savePanelPrefs, panel_key, panel_width } from "./panel_prefs";
 
 const data = (unit: string, values: number[]) => ({ x: new Float64Array(values.length), xUnit: "Hz", series: [{ id: "a", unit, values: Float64Array.from(values) }] });
 
@@ -73,5 +74,72 @@ describe("panel preferences", () => {
     expect(loadPanelPrefs(storage(null))).toEqual({ pinned: false, width: panel_width.initial, collapsed: [] });
     expect(loadPanelPrefs(storage("{"))).toEqual({ pinned: false, width: panel_width.initial, collapsed: [] });
     expect(loadPanelPrefs(storage(JSON.stringify({ pinned: true, width: 9000, collapsed: ["a", 1] })))).toEqual({ pinned: true, width: panel_width.max, collapsed: ["a"] });
+  });
+
+  it("stores what it is given and ignores a storage that refuses", () => {
+    const written: string[] = [];
+    const prefs = { pinned: true, width: 400, collapsed: ["a"] };
+    savePanelPrefs(prefs, { setItem: (key, value) => written.push(key, value) });
+    expect(loadPanelPrefs(storage(written[1]))).toEqual(prefs);
+    expect(written[0]).toBe(panel_key);
+    expect(() => savePanelPrefs(prefs, { setItem: () => { throw new Error("quota"); } })).not.toThrow();
+  });
+});
+
+describe("a stored range that is no range", () => {
+  it("is ignored, whatever stands there", () => {
+    expect(axisSetting({}, "y", "dB")).toBeNull();
+    for (const entry of <JsonValue[]>[null, 3, "x", [0, 1], {}, { min: 0, unit: "dB" }, { max: 1, unit: "dB" }, { min: "0", max: 1, unit: "dB" }, { min: 0, max: "1", unit: "dB" }, { min: 1, max: 1, unit: "dB" }, { min: 2, max: 1, unit: "dB" }]) {
+      expect(axisSetting({ ranges: { y: entry } }, "y", "dB"), JSON.stringify(entry)).toBeNull();
+    }
+  });
+  it("changes one axis and keeps the others", () => {
+    const one = withAxis({}, "y", { min: 0, max: 1 }, "V");
+    const two = withAxis({ ranges: one }, "y2", { min: -1, max: 1 });
+    expect(two).toEqual({ y: { min: 0, max: 1, unit: "V" }, y2: { min: -1, max: 1, unit: "" } });
+    expect(withAxis({ ranges: two }, "y2", null)).toEqual(one);
+  });
+});
+
+describe("1-2-5 steps and zooming", () => {
+  it("steps by the next of 1, 2, 5 and 10 at or above a fifth of the range", () => {
+    expect(niceRange({ min: 0, max: 5 })).toEqual({ min: 0, max: 5 }); // step 1
+    expect(niceRange({ min: 1, max: 11 })).toEqual({ min: 0, max: 12 }); // step 2
+    expect(niceRange({ min: 1, max: 26 })).toEqual({ min: 0, max: 30 }); // step 5
+    expect(niceRange({ min: 1, max: 51 })).toEqual({ min: 0, max: 60 }); // step 10
+    expect(niceRange({ min: -47, max: -3 })).toEqual({ min: -50, max: 0 });
+    expect(niceRange({ min: 0, max: 0 })).toEqual({ min: 0, max: 0.2 });
+  });
+  it("keeps the value under the pointer and scales a range that does not start at zero", () => {
+    expect(zoomRange({ min: 10, max: 30 }, 2, 0.25)).toEqual({ min: 5, max: 45 });
+    expect(shiftRange({ min: 10, max: 30 }, 0.5)).toEqual({ min: 20, max: 40 });
+  });
+  it("looks only at the part of the data it is given, and sees equality as inside", () => {
+    expect(outside([-5, 0, 10, 20], { min: 0, max: 10 }, 1, 2)).toEqual({ above: false, below: false });
+    expect(outside([-5, 0, 10, 20], { min: 0, max: 10 })).toEqual({ above: true, below: true });
+  });
+});
+
+describe("clip signs on both axes", () => {
+  const plot = (data: number[][], series: { scale?: string }[], scales: Record<string, { min?: number; max?: number }>) => {
+    const path: [string, ...number[]][] = [];
+    const ctx = new Proxy({}, { get: (_t, name) => (...values: number[]) => path.push([String(name), ...values]), set: () => true }) as unknown as CanvasRenderingContext2D;
+    return { path, u: { ctx, data, series, scales, bbox: { left: 100, top: 50, width: 200, height: 80 } } };
+  };
+  it("points up at the top and down at the bottom, at the left for y and the right for y2", () => {
+    (globalThis as { window?: unknown }).window ??= { devicePixelRatio: 1 };
+    const { path, u } = plot([[0, 1], [20, 20], [-20, -20]], [{}, {}, { scale: "y2" }], { y: { min: 0, max: 10 }, y2: { min: 0, max: 10 } });
+    expect(drawClipSigns(u, "#000")).toBe("above below");
+    const points = path.filter(([name]) => name === "moveTo" || name === "lineTo");
+    // the tip on the edge of the plot area, the base a triangle's height inside it
+    expect(points.slice(0, 3)).toEqual([["moveTo", 106, 50], ["lineTo", 110.8, 56], ["lineTo", 101.2, 56]]);
+    expect(points.slice(3)).toEqual([["moveTo", 294, 130], ["lineTo", 298.8, 124], ["lineTo", 289.2, 124]]);
+    expect(path[0][0]).toBe("save");
+    expect(path.at(-1)?.[0]).toBe("restore");
+  });
+  it("marks nothing for an axis without a range and nothing for the x values", () => {
+    const { path, u } = plot([[-100, 100], [5, 5]], [{}, {}], { y: { min: 0, max: 10 }, y2: {} });
+    expect(drawClipSigns(u, "#000")).toBe("");
+    expect(path.filter(([name]) => name === "fill")).toHaveLength(0);
   });
 });

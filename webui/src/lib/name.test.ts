@@ -75,3 +75,14 @@ describe("displayName of a serial cut inside a separator", () => {
     expect(displayName("Simulated VNA", "sim-vna-1", "sim:vna")).toBe("Simulated VNA · vna-1");
   });
 });
+
+describe("the colours of more devices than there are colours", () => {
+  it("start over, and a closed device gives its colour back", () => {
+    keepColors([]);
+    const colors = ["a", "b", "c", "d", "e", "f", "g"].map(deviceColor);
+    expect(new Set(colors.slice(0, 6)).size).toBe(6);
+    expect(colors[6]).toBe(colors[0]);
+    keepColors(["a", "c", "d", "e", "f"]);
+    expect(deviceColor("h")).toBe(colors[1]);
+  });
+});

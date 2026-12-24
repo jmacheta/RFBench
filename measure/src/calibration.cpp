@@ -464,7 +464,7 @@ std::optional<std::string> check_assignment(std::span<std::optional<unsigned> co
     }
     assigned = true;
     if(std::ranges::count(ecal_ports.subspan(static_cast<std::size_t>(index)), port) > 1) {
-      return std::format("LibreCAL port {} is assigned to multiple VNA ports", *port);
+      return std::format("calibration module port {} is assigned to multiple VNA ports", *port);
     }
   }
   if(!assigned) {

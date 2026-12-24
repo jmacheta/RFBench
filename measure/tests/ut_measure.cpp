@@ -1027,6 +1027,22 @@ TEST(Measure, AMarkerOnABlankTraceReadsTheFirstChannelWithItsSourceId) {
   EXPECT_NEAR(result->markers[0].x, 1.0, 1e-9);
 }
 
+TEST(Measure, ANoiseMarkerJudgesTheModeOfTheTraceItSitsOn) {
+  Settings settings;
+  settings.traces[1].source = "trace[2]";
+  settings.traces[1].mode = TraceMode::max_hold;
+  MarkerSpec on_two = marker("m1", MarkerKind::noise);
+  on_two.trace_no = 2;
+  settings.markers = {on_two};
+  Processor processor{settings};
+  auto with_rbw = std::make_shared<Frame>(*two_channel_frame({-10, -50, -10}, {-50, -10, -50}));
+  with_rbw->provenance.emplace_back("rbw", 1000.0);
+  auto const result = processor.process(with_rbw, schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->markers.size(), 1U);
+  EXPECT_EQ(result->markers[0].warnings, std::vector<std::string>{"held trace"});
+}
+
 TEST(Measure, AReferenceOnAnotherChannelIsFoundWithoutDx) {
   // The two markers sit on the two delivered channels of one source: same id, but another channel, so no dx and dy.
   Settings settings;
@@ -1544,6 +1560,10 @@ TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: the math names its own trace");
   settings.traces[0].math = "+MEM1";
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: math is not none, T1–T6, +T1–+T6 or MEM1–MEM4");
+  for(auto const *const outside : {"MEM0", "MEM5"}) {
+    settings.traces[0].math = outside;
+    EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: math is not none, T1–T6, +T1–+T6 or MEM1–MEM4") << outside;
+  }
   settings.traces[0].math = "";
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "sem", .start = 0, .stop = 1};
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),

@@ -221,7 +221,7 @@ export function formatSI(value: number, unit: string, digits = field_digits): Va
   for (const { unit: name, factor } of table) {
     const mantissa = value / factor;
     const rounded = Math.round(mantissa * 1e9);
-    if (Math.abs(mantissa * 1e9 - rounded) > 1e-2 || !Number.isFinite(rounded)) {
+    if (Math.abs(mantissa * 1e9 - rounded) > 1e-2 || !Number.isSafeInteger(rounded)) {
       continue; // not an exact decimal of this unit
     }
     const parts = { mantissa: commaNumber(significant(mantissa, digits)), unit: name };

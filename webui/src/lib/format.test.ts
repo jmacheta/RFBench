@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readAlike, commaNumber, display_digits, field_digits, formatParts, formatQuantity, formatReadonly, formatSI, outcomeText, parseQuantity } from "./format";
+import { readAlike, commaNumber, display_digits, field_digits, fieldParts, formatValue, formatParts, formatQuantity, formatReadonly, formatSI, outcomeText, parseQuantity } from "./format";
 
 // The prefix rules and the display examples of the UI.
 
@@ -235,5 +235,48 @@ describe("a bare number takes the shown unit", () => {
     expect(parseQuantity("110 Hz", "Hz", "MHz")).toEqual({ ok: true, value: 110 });
     expect(parseQuantity("2k", "Hz", "MHz")).toEqual({ ok: true, value: 2000 });
     expect(parseQuantity("5m", "m")).toEqual({ ok: true, value: 5 });
+  });
+});
+
+describe("the edges of parsing and showing", () => {
+  const value = (text: string, unit: string, shown?: string) => parseQuantity(text, unit, shown);
+  it("reads a unit after a prefix and space, and refuses what is no number at all", () => {
+    expect(value("2 k Hz", "Hz")).toEqual({ ok: true, value: 2000 });
+    expect(value("1e999", "V")).toEqual({ ok: false, reason: "not a number" });
+    expect(value("5 kx", "Hz")).toEqual({ ok: false, reason: "unknown unit `x`" });
+  });
+  it("drops trailing zeros and shows infinity and zero plainly", () => {
+    expect(formatQuantity(1.5, "V")).toBe("1.5 V");
+    expect(formatQuantity(100, "V", 2)).toBe("100 V");
+    expect(formatQuantity(0, "V")).toBe("0 V");
+    expect(formatQuantity(Infinity, "Hz")).toBe("Infinity Hz");
+    expect(formatQuantity(2500, "DBm")).toBe("2500 DBm");
+    expect(formatQuantity(2.5e15, "Hz")).toBe("2500000000000000 Hz");
+    expect(formatQuantity(1e-15, "s")).toBe("1e-15 s");
+    expect(formatQuantity(1234, "")).toBe("1234");
+    expect(formatQuantity(1234.5, "")).toBe("1.2345 k");
+  });
+  it("keeps a value no unit of a frequency holds exactly, and one past the largest", () => {
+    expect(formatSI(Math.PI, "s")).toEqual({ mantissa: "3,14159", unit: "s" });
+    expect(formatSI(2e-10, "s")).toEqual({ mantissa: "0,2", unit: "ns" });
+    expect(formatSI(0.5, "Hz")).toEqual({ mantissa: "0,5", unit: "Hz" });
+    expect(formatSI(2e16, "Hz").unit).toBe("THz");
+    expect(formatSI(10000, "Hz")).toEqual({ mantissa: "10", unit: "kHz" });
+    expect(formatSI(1, "s")).toEqual({ mantissa: "1", unit: "s" });
+    expect(formatSI(-5, "Hz")).toEqual({ mantissa: "−5", unit: "Hz" });
+  });
+  it("splits other units into mantissa and prefixed unit", () => {
+    expect(formatParts(0.3, "V")).toEqual({ mantissa: "300", unit: "mV" });
+    expect(formatParts(7, "")).toEqual({ mantissa: "7", unit: "" });
+    expect(fieldParts(0.3, "V")).toEqual({ mantissa: "300", unit: "mV" });
+    expect(fieldParts(1500, "Hz")).toEqual({ mantissa: "1,5", unit: "kHz" });
+    expect(fieldParts(1500, "s")).toEqual({ mantissa: "1500", unit: "s" });
+    expect(readAlike(1.0000001, 1.0000002, "V")).toBe(true);
+    expect(readAlike(1, 1000, "Hz")).toBe(false);
+  });
+  it("tells a coerced number in the device's unit and every value as text", () => {
+    expect(outcomeText("coerced", "auto", "", "Hz")).toBe("coerced");
+    expect(outcomeText("rejected", 5, "no", "Hz")).toBe("rejected: no");
+    expect([null, undefined, true, false, 2, "a", [1]].map(formatValue)).toEqual(["—", "—", "true", "false", "2", "a", "[1]"]);
   });
 });

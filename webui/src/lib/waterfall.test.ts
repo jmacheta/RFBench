@@ -7,6 +7,7 @@ import {
   cursorText,
   palette,
   palette_size,
+  paletteCss,
   palettes,
   pushRow,
   resampleMax,
@@ -140,6 +141,8 @@ describe("cursorCell", () => {
     expect(cursorCell(100, 50, 200, 100, 400, 200, 0)).toBeNull();
   });
   it("is null for a canvas without a size", () => {
+    expect(cursorCell(10, 10, 200, 0, 400, 200, 10)).toBeNull();
+    expect(cursorCell(10, 10, 200, 100, 400, 0, 10)).toBeNull();
     expect(cursorCell(10, 10, 0, 100, 400, 200, 10)).toBeNull();
     expect(cursorCell(10, 10, 200, 100, 0, 200, 10)).toBeNull();
   });
@@ -150,6 +153,10 @@ describe("cursorCell", () => {
 });
 
 describe("cursorFrequency", () => {
+  it("is no number without bins or without columns", () => {
+    expect(cursorFrequency(0, 10, 0, [], [])).toBeNaN();
+    expect(cursorFrequency(0, 0, 4, [1, 2, 3, 4], [1, 2, 3, 4])).toBeNaN();
+  });
   it("names the x of the bin the column's maximum came from", () => {
     // 4 bins over 2 columns: column 0 covers bins 0..1, column 1 covers bins 2..3.
     const x = [88, 98, 108, 118];
@@ -192,3 +199,14 @@ describe("cursorText", () => {
   });
 });
 
+
+describe("the legend of a palette", () => {
+  it("runs through sixteen stops from its first colour to its last, and falls back to turbo", () => {
+    const stops = paletteCss("turbo").match(/rgb\([^)]*\)/g)!;
+    const rgb = (color: number) => `rgb(${color & 255} ${(color >> 8) & 255} ${(color >> 16) & 255})`;
+    expect(stops).toHaveLength(16);
+    expect([stops[0], stops[15]]).toEqual([rgb(palettes.turbo[0]), rgb(palettes.turbo[255])]);
+    expect(paletteCss("no such palette")).toBe(paletteCss("turbo"));
+    expect(paletteCss("turbo").startsWith("linear-gradient(to right, rgb(")).toBe(true);
+  });
+});

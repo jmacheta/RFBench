@@ -81,3 +81,25 @@ describe("the output mark", () => {
     expect(stateChips(schema, { "generator.output": false })).toEqual([]);
   });
 });
+
+describe("what a chip says", () => {
+  const chips = (parameters: object[], values: Record<string, unknown>, extra = {}) => stateChips({ parameters, ...extra } as SchemaJson, values as never);
+
+  it("titles the output and the calibration chip, and counts the satellites of a fix", () => {
+    const [output, correction, position] = chips(
+      [
+        { id: "out", tag: "generator.output", type: "bool" },
+        { id: "cal", tag: "vna.calibration" },
+        { id: "gps.fix", tag: "device.position", choices: [{ id: "3d", label: "3D fix" }] },
+        { id: "gps.satellites", tag: "device.position" },
+      ],
+      { out: true, cal: "SOLT 1-2 · 1.5 GHz", "gps.fix": "3d", "gps.satellites": 9 },
+    );
+    expect([output.label, output.warn, output.title]).toEqual(["output on", true, "The generator output is on"]);
+    expect([correction.label, correction.title]).toEqual(["SOLT 1-2", "SOLT 1-2 · 1,5 GHz"]);
+    expect(position.label).toBe("3D fix · 9");
+    expect(chips([{ id: "cal", tag: "vna.calibration" }], { cal: "None" })[0].title).toBe("No calibration");
+    expect(chips([{ id: "gps.fix", tag: "device.position" }], { "gps.fix": "2d" })[0].label).toBe("2d");
+    expect(chips([{ id: "gps.fix", tag: "device.position" }], { "gps.fix": "none" })).toEqual([]);
+  });
+});

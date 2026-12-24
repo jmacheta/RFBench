@@ -64,7 +64,7 @@ function sameRipple(a: RippleReport | null, b: RippleReport | null): boolean {
   return a.tables.every((table, index) => {
     const other = b.tables[index];
     if (other === undefined || other.id !== table.id || other.name !== table.name || other.unit !== table.unit ||
-        other.reason !== table.reason || other.passed !== table.passed) {
+        other.reason !== table.reason || other.passed !== table.passed || other.bands?.length !== table.bands?.length) {
       return false;
     }
     return (table.bands ?? []).every((band, at) => {

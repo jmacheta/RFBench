@@ -133,3 +133,92 @@ describe("BadgeHold", () => {
     expect(states).toHaveLength(1); // the timer is gone: no emission after dispose
   });
 });
+describe("BadgeHold, the other flags", () => {
+  it("holds partial and gap for 1 s each and clears each at its own time", () => {
+    vi.useFakeTimers();
+    const { hold, states } = tracked();
+    hold.note({ ...header(false), complete: false } as FrameHeader);
+    expect(states.at(-1)).toEqual({ ...no_badges, partial: true });
+    vi.advanceTimersByTime(400);
+    hold.note({ ...header(false), gap: true } as FrameHeader);
+    expect(states.at(-1)).toEqual({ ...no_badges, partial: true, gap: true });
+    vi.advanceTimersByTime(badge_hold_ms - 400);
+    expect(states.at(-1)).toEqual({ ...no_badges, gap: true });
+    vi.advanceTimersByTime(399);
+    expect(states.at(-1)?.gap).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(states.at(-1)).toEqual(no_badges);
+    hold.note({ ...header(false), complete: true, gap: false } as FrameHeader);
+    expect(states.at(-1)).toEqual(no_badges);
+    hold.dispose();
+  });
+
+  it("emits again for a changed input level or maximum", () => {
+    vi.useFakeTimers();
+    const { hold, states } = tracked();
+    hold.note(header(false, { state: "near", level: 12, max: 20 }));
+    hold.note(header(false, { state: "near", level: 13, max: 20 }));
+    hold.note(header(false, { state: "near", level: 13, max: 21 }));
+    expect(states).toHaveLength(3);
+    hold.dispose();
+  });
+
+  it("emits again for every number of a limit line the tooltip shows, and for another number of lines", () => {
+    vi.useFakeTimers();
+    const { hold, states } = tracked();
+    const line = { id: "L1", name: "a", reason: "", passed: true, worst_margin: 1, worst_x: 0, ranges: [], unit: "dBm" };
+    const note = (lines: unknown[], passed = true) => hold.note({ ...header(false), measure: { limits: { passed, lines } } } as FrameHeader);
+    note([line]);
+    note([{ ...line }]);
+    expect(states).toHaveLength(1);
+    const changes = [{ id: "L2" }, { name: "b" }, { reason: "outside" }, { passed: false }, { worst_margin: 2 }, { unit: "dB" }];
+    let expected = 1;
+    for (const change of changes) {
+      note([{ ...line, ...change }]);
+      expect(states, JSON.stringify(change)).toHaveLength(++expected);
+      note([line]);
+      expect(states).toHaveLength(++expected);
+    }
+    note([line], false);
+    expect(states).toHaveLength(++expected);
+    note([line, line], false);
+    expect(states).toHaveLength(++expected);
+    note([line], false);
+    expect(states).toHaveLength(++expected);
+    hold.dispose();
+  });
+
+  it("emits again for every part of a ripple table and its bands", () => {
+    vi.useFakeTimers();
+    const { hold, states } = tracked();
+    const band = { f1: 1, f2: 2, max: 1, passed: true, reason: "", measured: 0.5 };
+    const table = { id: "R1", name: "a", reason: "", passed: true, unit: "dB", bands: [band] };
+    const note = (tables: unknown[], passed = true) => hold.note({ ...header(false), measure: { ripple: { passed, tables } } } as FrameHeader);
+    note([table]);
+    note([{ ...table, bands: [{ ...band }] }]);
+    expect(states).toHaveLength(1);
+    const changes = [{ id: "R2" }, { name: "b" }, { unit: "V" }, { reason: "no points" }, { passed: false }, { bands: [{ ...band, passed: false }] }, { bands: [{ ...band, measured: 0.6 }] }, { bands: [] }];
+    let expected = 1;
+    for (const change of changes) {
+      note([table]);
+      expected = states.length;
+      note([{ ...table, ...change }]);
+      expect(states, JSON.stringify(change)).toHaveLength(expected + 1);
+    }
+    note([table]);
+    expected = states.length;
+    note([table], false);
+    note([table, table], false);
+    expect(states).toHaveLength(expected + 2);
+    hold.dispose();
+  });
+
+  it("emits again when the gate's start moves", () => {
+    vi.useFakeTimers();
+    const { hold, states } = tracked();
+    hold.note({ ...header(false), measure: { time_gate: { start: 1, stop: 5 } } } as FrameHeader);
+    hold.note({ ...header(false), measure: { time_gate: { start: 2, stop: 5 } } } as FrameHeader);
+    expect(states).toHaveLength(2);
+    hold.dispose();
+  });
+});

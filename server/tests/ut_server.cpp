@@ -1771,11 +1771,29 @@ TEST_F(Server, ThePortExtensionAndFixturesCorrectAnSParameterStreamAndTheHeaderS
   ASSERT_TRUE(imported.contains("result")) << imported.dump();
   nlohmann::json fixtures = imported["result"]["fixtures"];
   ASSERT_EQ(fixtures.size(), 1U);
+  // Every number of a fixture's points stands where the request put it, and port 2 and its other side are ports too.
+  nlohmann::json other = fixtures[0];
+  other["port"] = 2;
+  other["vna_side"] = 2;
+  other["name"] = "other";
+  other["points"] = nlohmann::json::array(
+      {nlohmann::json::array({1e6, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8}), nlohmann::json::array({2e9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1})});
+  ASSERT_TRUE(ask("measure.set", {{"fixtures", {fixtures[0], other}}}).contains("result"));
+  auto const again = ask("measure.fixture.import", {{"port", 1}, {"name", "pad"}, {"file", limit_file(through)}});
+  ASSERT_TRUE(again.contains("result")) << again.dump();
+  auto const kept = std::ranges::find_if(again["result"]["fixtures"], [](nlohmann::json const &one) { return one["name"] == "other"; });
+  ASSERT_NE(kept, again["result"]["fixtures"].end());
+  EXPECT_EQ((*kept)["points"], other["points"]);
+  EXPECT_EQ((*kept)["port"], 2);
+  EXPECT_EQ((*kept)["vna_side"], 2);
+  ASSERT_TRUE(ask("measure.set", {{"fixtures", fixtures}}).contains("result"));
   EXPECT_EQ(fixtures[0]["mode"], "deembed");
   EXPECT_EQ(fixtures[0]["vna_side"], 1);
   EXPECT_EQ(fixtures[0]["points"][1], nlohmann::json::array({10e9, 0.0, 0.0, 0.5, 0.0, 0.5, 0.0, 0.0, 0.0}));
-  auto const header =
-      wait_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure") && head["measure"].contains("deembed"); });
+  // Frames of the two fixtures may still be on their way: the one of the pad alone counts.
+  auto const header = wait_frame(*manager, client, [](nlohmann::json const &head) {
+    return head.contains("measure") && head["measure"].contains("deembed") && head["provenance"].value("fixtures", "") == "port 1: de-embed pad";
+  });
   ASSERT_TRUE(header.has_value());
   EXPECT_EQ((*header)["measure"]["deembed"]["warnings"], nlohmann::json::array());
   EXPECT_EQ((*header)["provenance"]["fixtures"], "port 1: de-embed pad");
@@ -4098,6 +4116,11 @@ protected:
   }
 };
 
+TEST_F(IqServer, AViewsZeroSpanBandwidthAndFiltersAreTaken) {
+  nlohmann::json const view{{"span", 0}, {"bandwidth", 0}, {"low_pass", 0}, {"high_pass", 0}, {"deemphasis", 0}, {"demod", "fm"}};
+  EXPECT_TRUE(ask(client, "measure.set", {{"stream", "rx.demod"}, {"iq_view", view}}).contains("result"));
+}
+
 TEST_F(IqServer, TheViewsOfTheSimsIqStreamReachTheClientWithItsSettingsAndItsMarker) {
   nlohmann::json const view{{"span", 1e-3}, {"offset", 100e3}};
   ASSERT_TRUE(ask(client, "measure.set",
@@ -4248,6 +4271,57 @@ TEST_F(IqServer, SpectrumSettingsThatBreakARuleAreRefusedWithAMessage) {
   EXPECT_EQ(refused({{"detector", "rms"}}, "rx.spectrum"), "spectrum.detector is not average or peak");
   ASSERT_TRUE(ask(client, "device.write", {{"changes", nlohmann::json::array({nlohmann::json::array({"mode", "analyzer"})})}}).contains("result"));
   EXPECT_EQ(refused(nlohmann::json::object(), "spectrum"), "spectrum applies only to a computed spectrum stream");
+}
+
+TEST_F(Server, MeasureSetTakesTheValuesAtItsLimitsAndKeepsWhatAMarkerAndAFixtureSay) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  int id = 900;
+  auto const ask = [&](std::string const &method, nlohmann::json params) {
+    params["device"] = device;
+    params["stream"] = "spectrum";
+    manager->request(client, request(++id, method, params));
+    return wait_answer(*manager, client, id).value_or(nlohmann::json::object());
+  };
+  std::vector<nlohmann::json> const accepted{
+      {{"measurement", {{"id", "harmonics"}, {"count", 2}}}},
+      {{"measurement", {{"id", "harmonics"}, {"count", 10}}}},
+      {{"measurement", {{"id", "peak_table"}, {"peaks", 1}}}},
+      {{"measurement", {{"id", "peak_table"}, {"peaks", 100}}}},
+      {{"trace_mode", "average"}, {"average_count", 2}},
+      {{"trace_mode", "average"}, {"average_count", 10000}},
+      {{"traces", nlohmann::json::array({{{"id", 6}, {"mode", "max_hold"}}})}},
+  };
+  for(auto const &params : accepted) {
+    EXPECT_TRUE(ask("measure.set", params).contains("result")) << params.dump();
+  }
+
+  nlohmann::json const sent = nlohmann::json::array({{{"id", "m1"}, {"kind", "x"}, {"x", 100e6}, {"trace_no", 2}},
+                                                     {{"id", "m2"}, {"kind", "noise"}, {"x", 101e6}},
+                                                     {{"id", "m3"}, {"kind", "peak"}},
+                                                     {{"id", "m4"}, {"kind", "ndb"}, {"of", "m3"}, {"db", 6.0}}});
+  auto const set = ask("measure.set", {{"markers", sent}, {"traces", nlohmann::json::array({{{"id", 1}}, {{"id", 2}}})}});
+  ASSERT_TRUE(set.contains("result")) << set.dump();
+  auto const &markers = set["result"]["markers"];
+  EXPECT_EQ(markers[0]["x"], 100e6);
+  EXPECT_EQ(markers[0]["trace_no"], 2);
+  EXPECT_EQ(markers[1]["x"], 101e6);
+  EXPECT_FALSE(markers[1].contains("trace_no"));
+  EXPECT_FALSE(markers[2].contains("x"));
+  EXPECT_FALSE(markers[2].contains("db"));
+  EXPECT_EQ(markers[3]["db"], 6.0);
+  EXPECT_FALSE(markers[3].contains("x"));
+
+  auto const imported = ask("measure.ripple.import", {{"file", limit_file("# trace=6 format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}});
+  ASSERT_TRUE(imported.contains("result")) << imported.dump();
+  EXPECT_EQ(imported["result"]["ripple"][0]["trace_no"], 6);
+  for(char const *trace : {"0", "7"}) {
+    auto const refused =
+        ask("measure.ripple.import", {{"file", limit_file(std::string{"# trace="} + trace + " format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}});
+    EXPECT_EQ(refused["error"]["message"], "the CSV header's trace is not within 1-6") << trace;
+  }
 }
 
 TEST(BlockQueue, PastItsBoundTheWaitingBlocksAreDroppedAndTheNextPopSaysSo) {

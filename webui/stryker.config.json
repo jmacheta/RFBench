@@ -1,7 +1,7 @@
 {
   "testRunner": "vitest",
   "plugins": ["@stryker-mutator/vitest-runner"],
-  "mutate": ["src/lib/measure.ts", "src/lib/format.ts", "src/lib/panel.ts"],
+  "mutate": ["src/lib/**/*.ts", "!src/lib/**/*.test.ts", "!src/lib/**/*.svelte.ts", "!src/lib/coverage_exceptions.ts"],
   "ignoreStatic": true,
   "reporters": ["clear-text", "json", "progress"],
   "jsonReporter": { "fileName": "reports/mutation/mutation.json" }

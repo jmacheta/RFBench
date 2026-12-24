@@ -494,8 +494,8 @@ TEST_F(CalibrationTest, ACancelInAnyStepRestoresBothDevicesAndKeepsTheCalibratio
   write(vna, "sweep.points", 101);
   ASSERT_TRUE(operate("calibration.run", request()).contains("result"));
   json const before = values(vna);
-  for(std::string const step : {"detecting ports: all open", "detecting ports: LibreCAL port 3 short", "reading coefficients", "measuring open",
-                                "measuring short", "measuring load", "measuring through 1-2"}) {
+  for(std::string const step : {"detecting ports: all open", "detecting ports: calibration module port 3 short", "reading coefficients",
+                                "measuring open", "measuring short", "measuring load", "measuring through 1-2"}) {
     json const done = operate("calibration.run", request(), [&](std::string const &note, std::string const &operation) {
       if(note == step) {
         ok("operation.cancel", {{"operation", operation}});

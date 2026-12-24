@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SchemaJson } from "./panel";
-import { kindSignature, offersOf, startPreset, viewsFor, views } from "./views";
+import { kindSignature, noDataText, offersOf, startPreset, viewsFor, views } from "./views";
 
 const analyzer: SchemaJson = {
   parameters: [
@@ -83,5 +83,17 @@ describe("kindSignature", () => {
       streams: [{ id: "other", kind: "trace", label: "Other" }],
     };
     expect(kindSignature(shuffled)).toBe(kindSignature(analyzer));
+  });
+});
+
+describe("the text of a plot without data", () => {
+  it("says what the plot waits for", () => {
+    expect(noDataText(false, true, { fraction: 0.256, note: "averaging" }, "waiting")).toBe("Sweeping… 26 % — averaging");
+    expect(noDataText(false, true, { fraction: null, note: "" }, "")).toBe("Sweeping…");
+    expect(noDataText(true, false, null, "Waiting for a trigger")).toBe("Waiting for a trigger");
+    expect(noDataText(true, false, null, "")).toBe("Stopped: the plot shows data from before the last change.");
+    expect(noDataText(false, false, null, "")).toBe("Stopped: press Run or Single for a sweep.");
+    expect(noDataText(true, null, null, "")).toBe("Waiting for a sweep with the new settings…");
+    expect(noDataText(false, true, null, "")).toBe("Waiting for the first sweep…");
   });
 });

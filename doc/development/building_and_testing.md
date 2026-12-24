@@ -89,12 +89,15 @@ $MULL/bin/mull-runner --workers 6 build/mull/Debug/rfbench_ut_codec
 The filter leaves out the timing tests, which the unoptimised build misses. A removed call reported on a line that builds a
 temporary (`x.push_back(T{...})`) is usually the temporary's destructor, which no test can notice.
 
-The web UI (`webui/stryker.config.json`: `measure.ts`, `format.ts`, `panel.ts`) uses StrykerJS, which `package.json` does not
+The web UI (`webui/stryker.config.json`: `src/lib`, without the `.svelte.ts` files, which Stryker cannot instrument, and the
+list of coverage exceptions) uses StrykerJS, which `package.json` does not
 list; `npm ci` removes it again:
 
 ```sh
 cd webui && npm install --no-save @stryker-mutator/core@10.2.0 @stryker-mutator/vitest-runner@10.2.0 && npx stryker run
 ```
+
+Code that only the browser runs (the canvas, `window`, downloads) reads as not covered.
 
 ## Benchmark
 

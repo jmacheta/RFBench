@@ -3,6 +3,8 @@ import {
   buildPanel,
   convertText,
   decadeStops,
+  rangeText,
+  siUnit,
   sliderInput,
   sliderPosition,
   sliderValue,
@@ -790,5 +792,151 @@ describe("convertText", () => {
     expect(convResult("rbw", "abc")).toEqual({ ok: false, reason: "not a number" });
     expect(convResult("rbw", "100 X")).toEqual({ ok: false, reason: "unknown unit `X`" });
     expect(convResult("sweep.points", "1.5")).toEqual({ ok: false, reason: "not a whole number" });
+  });
+});
+describe("sliders at their edges", () => {
+  const slider = (more: Partial<SliderModel>): SliderModel => ({ min: 1, max: 1000, step: null, log: false, stops: null, integer: false, ...more });
+  it("has a position domain of its own for stops, a log scale over a positive range, and a plain range", () => {
+    expect(sliderInput(slider({ stops: [1, 2, 3] }))).toEqual({ min: 0, max: 2, step: 1 });
+    expect(sliderInput(slider({ log: true }))).toEqual({ min: 0, max: 1, step: 0.001 });
+    expect(sliderInput(slider({ log: true, min: 0 }))).toEqual({ min: 0, max: 1000, step: "any" });
+    expect(sliderInput(slider({ integer: true }))).toEqual({ min: 1, max: 1000, step: 1 });
+    expect(sliderInput(slider({ step: 5 }))).toEqual({ min: 1, max: 1000, step: 5 });
+  });
+  it("maps a log position and back, clamped to the slider", () => {
+    const log = slider({ log: true, min: 10, max: 1000 });
+    expect(sliderValue(log, 0.5)).toBeCloseTo(100);
+    expect(sliderPosition(log, 100)).toBeCloseTo(0.5);
+    expect(sliderPosition(log, 1)).toBe(0);
+    expect(sliderPosition(log, 1e6)).toBe(1);
+    expect(sliderValue(slider({ log: true, min: 0 }), 5)).toBe(5);
+    expect(sliderPosition(slider({ log: true, min: 0 }), 5)).toBe(5);
+    expect(sliderPosition(slider({}), 7)).toBe(7);
+  });
+  it("finds the nearest stop by ratio for positive values and by difference otherwise", () => {
+    const stops = slider({ stops: [1, 10, 100] });
+    expect(sliderPosition(stops, 40)).toBe(2);
+    expect(sliderPosition(stops, 4)).toBe(1);
+    expect(sliderPosition(stops, -5)).toBe(0);
+    const signed = slider({ stops: [-20, 0, 10] });
+    expect(sliderPosition(signed, 9)).toBe(2);
+    expect(sliderPosition(signed, -12)).toBe(0);
+    expect(sliderValue(stops, -1)).toBe(1);
+    expect(sliderValue(stops, 9)).toBe(100);
+    expect(sliderValue(stops, 1.4)).toBe(10);
+  });
+  it("steps decades only over a positive range", () => {
+    expect(decadeStops({ min: 0, max: 100 })).toEqual([]);
+    expect(decadeStops({ min: 5, max: 5 })).toEqual([]);
+    expect(decadeStops({})).toEqual([]);
+    expect(decadeStops({ min: 2, max: 30 })).toEqual([2, 3, 10, 30]);
+    expect(decadeStops({ min: 3, max: 10 })).toEqual([3, 10]);
+  });
+});
+
+describe("what a schema leaves out", () => {
+  const panel = buildPanel({
+    groups: [{ id: "a" }, { id: "b", label: "", parent: "nowhere" }, { id: "c", label: "C", parent: "c" }],
+    parameters: [
+      { id: "plain", access: "read" },
+      { id: "gain", group: "a", allowed: [7], unit: "dB" },
+      { id: "level", group: "a", type: "real", ranges: [{ min: -10, max: 10, step: 0 }] },
+      { id: "width", group: "a", allowed: [30, 10, 30], unit: "Hz" },
+      { id: "choose", group: "a", type: "choice", choices: [{ id: "x", label: "", tag_value: "" }, { id: "y", label: "Why", tag_value: "" }] },
+      { id: "odd", group: "a", type: "mystery" },
+      { id: "lost", group: "missing" },
+    ],
+    actions: [{ id: "go" }, { id: "stop", label: "", group: "a" }],
+  });
+  const all = [...panel.sections.flatMap((section) => [...section.parameters])];
+  const find = (id: string) => all.find((entry) => entry.id === id)!;
+  it("names sections, parameters and actions by their ids and keeps the ungrouped ones first", () => {
+    expect(panel.sections.map((section) => [section.id, section.label])).toEqual([["", ""], ["a", "a"], ["b", "b"], ["c", "C"]]);
+    expect(panel.sections[0].parameters.map((entry) => entry.id)).toEqual(["plain", "lost"]);
+    expect(panel.sections[0].actions[0]).toEqual({ id: "go", label: "go", description: "", prompt: "", longRunning: false, cancellable: false, results: [] });
+    expect(panel.sections[1].actions.map((action) => action.label)).toEqual(["stop"]);
+  });
+  it("is a real number without type, unit, label or description", () => {
+    expect(find("plain")).toMatchObject({ label: "plain", description: "", unit: "", type: "real", kind: "readonly", range: "", readOnly: true, columns: [], allowed: [] });
+    expect(find("odd").kind).toBe("readonly");
+    expect(find("lost").kind).toBe("number");
+    expect(find("lost").slider).toBeNull();
+  });
+  it("offers one allowed value beside the field, two as the stops, a range as the slider", () => {
+    expect(find("gain").options).toEqual([{ value: 7, label: "7 dB" }]);
+    expect(find("gain").slider).toBeNull();
+    expect(find("gain").range).toBe("");
+    expect(find("width").slider).toMatchObject({ stops: [10, 30], min: 10, max: 30 });
+    expect(find("width").options).toEqual([]);
+    expect(find("width").range).toBe("30 Hz, 10 Hz, 30 Hz");
+    expect(find("level").slider).toEqual({ min: -10, max: 10, step: null, log: false, stops: null, integer: false });
+    expect(find("level").range).toBe("−10 to 10");
+    expect(find("choose").options).toEqual([{ value: "x", label: "x" }, { value: "y", label: "Why" }]);
+  });
+  it("leaves out the top section when nothing is ungrouped", () => {
+    expect(buildPanel({ groups: [{ id: "a" }], parameters: [{ id: "p", group: "a" }] }).sections.map((section) => section.id)).toEqual(["a"]);
+    expect(buildPanel({}).sections).toEqual([]);
+    expect(buildPanel({ actions: [{ id: "go" }] }).sections).toHaveLength(1);
+  });
+});
+
+describe("text that is no value", () => {
+  const parameter = (kind: ParameterModel["kind"], type = "real") => buildPanel({ parameters: [{ id: "p", type }] }).sections[0].parameters.map((entry) => ({ ...entry, kind }))[0];
+  it("says why for every kind", () => {
+    expect(convertText(parameter("switch"), "yes")).toEqual({ ok: false, reason: "not true or false" });
+    expect(convertText(parameter("switch"), " false ")).toEqual({ ok: true, value: false });
+    expect(convertText(parameter("select"), "  ")).toEqual({ ok: false, reason: "empty" });
+    expect(convertText(parameter("text"), " a ")).toEqual({ ok: true, value: "a" });
+    expect(convertText(parameter("table"), "1")).toEqual({ ok: false, reason: "read-only" });
+    expect(convertText(parameter("readonly"), "1")).toEqual({ ok: false, reason: "read-only" });
+  });
+  it("snaps only over a list of two or more", () => {
+    const one = buildPanel({ parameters: [{ id: "p", allowed: [5] }] }).sections[0].parameters[0];
+    expect(convertText(one, "9")).toEqual({ ok: true, value: 9 });
+    const two = buildPanel({ parameters: [{ id: "p", allowed: [5, 9] }] }).sections[0].parameters[0];
+    expect(convertText(two, "6")).toEqual({ ok: true, value: 5 });
+    expect(convertText(two, "8")).toEqual({ ok: true, value: 9 });
+  });
+});
+
+describe("a schema that says the least", () => {
+  // built inside each test: a mutation run sees what a test itself runs
+  const least = () => buildPanel({
+    groups: [{ id: "child", parent: "child" }, { id: "orphan", parent: "gone", label: "" }],
+    parameters: [
+      { id: "bare" },
+      { id: "one", type: "real", allowed: [10] },
+      { id: "pick", type: "choice", choices: [{ id: "a", label: "", tag_value: "" }, { id: "b", label: "B", tag_value: "" }] },
+      { id: "lost", group: "no such group" },
+    ],
+    actions: [{ id: "go" }],
+  });
+  const byId = () => new Map(least().sections.flatMap((section) => section.parameters).map((model) => [model.id, model]));
+
+  it("names things by their ids and takes nothing else for granted", () => {
+    const [panel, parameters] = [least(), byId()];
+    expect(panel.sections.map((section) => section.label)).toEqual(["", "child", "orphan"]); // no group vanishes
+    expect(panel.sections[0].parameters.map((model) => model.id)).toEqual(["bare", "one", "pick", "lost"]);
+    expect(parameters.get("bare")).toMatchObject({ label: "bare", description: "", unit: "", type: "real", allowed: [], columns: [] });
+    expect(panel.sections[0].actions[0]).toMatchObject({ label: "go", description: "", prompt: "", longRunning: false, cancellable: false, results: [] });
+  });
+
+  it("offers a single allowed value beside the field and labels a choice without a label by its id", () => {
+    const parameters = byId();
+    expect(parameters.get("one")?.options).toEqual([{ value: 10, label: "10" }]);
+    expect(parameters.get("one")?.slider ?? null).toBeNull();
+    expect(parameters.get("pick")?.options).toEqual([
+      { value: "a", label: "a" },
+      { value: "b", label: "B" },
+    ]);
+  });
+
+  it("words the values a number permits, and only for one that can be written", () => {
+    expect(rangeText({ id: "x", unit: "Hz", ranges: [{ min: 1e5, max: 6e9, step: 0 }] })).toBe("100 kHz to 6 GHz");
+    expect(rangeText({ id: "x", unit: "Hz", allowed: [1e3, 3e3], ranges: [{ min: 1, max: 2, step: 0 }] })).toBe("1 kHz, 3 kHz");
+    expect(rangeText({ id: "x", access: "read", ranges: [{ min: 1, max: 2, step: 0 }] })).toBe("");
+    expect(rangeText({ id: "x" })).toBe("");
+    expect([siUnit("Hz"), siUnit("s"), siUnit("dB")]).toEqual([true, true, false]);
+    expect(decadeStops({ min: 2, max: 200 })).toEqual([2, 3, 10, 30, 100, 200]);
   });
 });
