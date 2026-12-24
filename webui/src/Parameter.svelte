@@ -13,6 +13,7 @@
     autoValue,
     writable,
     onSettingsSequence,
+    onWrite,
   }: {
     client: ProtocolClient;
     deviceId: string;
@@ -21,6 +22,7 @@
     autoValue: JsonValue | undefined;
     writable: boolean;
     onSettingsSequence?: (sequence: number) => void;
+    onWrite?: (label: string) => () => void; // told of each write; the returned function ends it
   } = $props();
 
   /** The outcome of the last write to one id; only coerced and rejected are shown. */
@@ -119,6 +121,7 @@
     sent[id] = next;
     pending[id] = true;
     delete outcomes[id];
+    const written = onWrite?.(id === parameter.id ? parameter.label : (auto?.label ?? parameter.label));
     client
       .request<WriteResponse>("device.write", { device: deviceId, changes: [[id, next]] })
       .then((result) => {
@@ -135,7 +138,8 @@
         // An error means the write was not carried out; it reads like a rejection beside the field.
         pending[id] = false;
         outcomes[id] = { outcome: "rejected", value: null, message: errorMessage(reason) };
-      });
+      })
+      .finally(() => written?.());
   }
 
   /**

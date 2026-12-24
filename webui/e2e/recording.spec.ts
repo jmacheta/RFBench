@@ -36,6 +36,9 @@ test("records the sim's IQ stream, lists it, plays it back and deletes it", asyn
 
   await page.goto(`${server.base}/#/`);
   const table = page.getByRole("table").filter({ hasText: "Recordings" });
+  // The heading says it; the table's caption only names the table.
+  await expect(page.getByRole("table", { name: "Recordings" })).toBeVisible();
+  expect((await table.locator("caption").boundingBox())!.width).toBeLessThanOrEqual(1);
   const row = table.getByRole("row").filter({ hasText: "Simulated analyzer" });
   await expect(row).toContainText("MS/s");
   const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });
@@ -48,7 +51,19 @@ test("records the sim's IQ stream, lists it, plays it back and deletes it", asyn
   await row.getByRole("button", { name: /^Open / }).click();
   await expect(page).toHaveURL(/#\/device\/file_/);
   await showRail(page);
-  await expect(page.getByRole("region", { name: /^Device Recording / })).toBeVisible();
+  const playback = page.getByRole("region", { name: /^Device Recording / });
+  await expect(playback).toBeVisible();
+  // A playback is not recorded again: it would only copy the file.
+  await expect(playback.getByRole("group", { name: "IQ recording" })).toHaveCount(0);
+  // A name longer than the card (a recording from a device with a long serial) is read whole in the header.
+  const whole = await playback.locator("h2").evaluate((heading) => {
+    const name = heading.textContent;
+    heading.textContent = "Recording 0009070602503135_20261224-000000_0009070602503135";
+    const fits = heading.scrollWidth <= heading.clientWidth;
+    heading.textContent = name;
+    return fits;
+  });
+  expect(whole).toBe(true);
 
   const opened = (await server.rpc("devices.list")).devices.find((entry: { address: string }) => entry.address.startsWith("file:"));
   await server.rpc("device.close", { device: opened.device });

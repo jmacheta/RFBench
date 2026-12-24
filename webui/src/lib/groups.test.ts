@@ -27,7 +27,7 @@ function analyzerSchema(): SchemaJson {
       { id: "trace[2].enabled", tag: "spectrum.trace_enabled" },
       { id: "noise_floor", access: "read" },
     ],
-    actions: [{ id: "single_sweep", tag: "spectrum.single_sweep" }, { id: "self_test" }],
+    actions: [{ id: "single_sweep", tag: "spectrum.single_sweep" }, { id: "self_test" }], // the first is the card's Single, not a key
   };
 }
 
@@ -140,7 +140,7 @@ describe("the chips of the plugins' schemas", () => {
     ]);
     // Sweep, Trigger, Setup and Position in the menu's order, the GPS receiver first.
     expect(chip("sweep")?.parameterIds).toEqual(["sweep_time", "sweep_time.auto", "continuous"]);
-    expect(chip("sweep")?.actionIds).toEqual(["single_sweep"]);
+    expect(chip("sweep")?.actionIds).toEqual([]); // the card's Single runs it
     expect(chip("trigger")?.parameterIds).toEqual(["trigger.source", "trigger.level", "trigger.slope"]);
     expect(chip("setup")?.parameterIds).toEqual(["mode", "max_input_level", "clock.source", "options", "power_source", "battery_percent"]);
     expect(chip("position")?.parameterIds).toEqual(["gps.receiver", "position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites", "gps.correction"]);
@@ -155,7 +155,7 @@ describe("the chips of the plugins' schemas", () => {
     expect(chip("frequency")?.parameterIds).toEqual(["sweep.start", "sweep.stop", "sweep.center", "sweep.span"]);
     expect(chip("bandwidth")?.parameterIds).toEqual(["rbw", "rbw.auto", "enbw_ratio"]);
     expect(chip("sweep")?.parameterIds).toEqual(["sweep.points", "sweep_time", "continuous"]);
-    expect(chip("sweep")?.actionIds).toEqual(["single_sweep"]);
+    expect(chip("sweep")?.actionIds).toEqual([]); // the card's Single runs it
     expect(chip("trigger")?.parameterIds).toEqual(["trigger.mode", "trigger.level"]);
     expect(chip("traces")).toBeUndefined(); // its calc mode carries no tag: it is not applied to the scanned levels
     expect(chip("generator")?.parameterIds).toEqual(["calibration.output"]); // the generator's own settings belong to its mode
@@ -211,5 +211,13 @@ describe("chipSections", () => {
   it("draws more than two tables of a group as one selectable table", () => {
     expect(chipSections(schema, "setup", ["t1", "t2", "t3"])).toEqual([{ label: "Coefficients", ids: ["t1", "t2", "t3"], tables: true }]);
     expect(chipSections(schema, "setup", ["t1", "t2"])[0].tables).toBe(false);
+  });
+
+  it("keeps the fields and the many tables of one group under one heading", () => {
+    const fields = { ...schema, parameters: [...(schema.parameters ?? []), { id: "set", group: "coefficients" }] };
+    expect(chipSections(fields, "setup", ["set", "t1", "t2", "t3"])).toEqual([
+      { label: "Coefficients", ids: ["set"], tables: false },
+      { label: "Coefficients", ids: ["t1", "t2", "t3"], tables: true, continued: true },
+    ]);
   });
 });

@@ -4,10 +4,12 @@
   import type { DeviceSession } from "./lib/session.svelte";
 
   // Recording the device's IQ stream on the server: Record with a limit, or how far the running one is and Stop. Only
-  // a device that delivers IQ in its current mode shows it.
+  // a device that delivers IQ in its current mode shows it, and only one where the center or the sample rate can be
+  // set: where both are fixed the stream is a playback, and recording it would copy the file.
   let { session }: { session: DeviceSession } = $props();
 
   const iq = $derived((session.schema?.streams ?? []).find((stream) => stream.kind === "iq"));
+  const fixed = $derived(["iq.center", "iq.sample_rate"].every((tag) => (session.schema?.parameters ?? []).some((parameter) => parameter.tag === tag && parameter.access === "read")));
   const oneChannel = $derived((iq?.channels?.length ?? 0) === 1);
   const status = $derived(session.recording);
   const active = $derived(status?.active === true);
@@ -36,7 +38,7 @@
   const stop = (): Promise<void> => ask("record.stop", { device: session.deviceId });
 </script>
 
-{#if iq !== undefined || active}
+{#if (iq !== undefined && !fixed) || active}
   <div class="record" role="group" aria-label="IQ recording">
     {#if active && status !== null}
       <span class="progress" role="status">

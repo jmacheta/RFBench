@@ -56,7 +56,9 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - A small line under the heading shows the time of the last finished discovery, a "Discovering…" mark while one runs
     and the interval ("every 2 s"); there is no Discover button.
   - Every row names its device by the display name (`label` plus the last six characters of the
-    `serial`, `R&S FSH20 · 55/030`); the address stands under it as a detail. An open device row has a Close button that
+    `serial`, `R&S FSH20 · 55/030`; a label that holds the whole serial stands alone); the address stands under it as a
+    detail. The headings "Open devices" and "Recordings" name their tables, whose captions are read by assistive
+    technology only. An open device row has a Close button that
     sends `device.close`; its answer and the `device.closed` event both take the row out of the list.
 - **Device**: the workspace: the tile grid fills the page and the device rail (the device panel) stands hidden beside
   it — one ☰ at the top left brings it, over the plots or pinned beside them (Workspace below); the tiles are views only and
@@ -70,15 +72,20 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     carries a parameter tagged `device.position` (the label of the `position.fix` value with the satellite count —
     `Low · 8`; no chip while no fix is valid), a `not responding` chip while the server reports `device.unresponsive` — and Run/Stop and Single; then the chips (for a VNA a **Calibration**
     key first, which opens the calibration dialog) — the schema's chips as keys that open
-    their fields inside the card, any number of chips open at once, the rail scrolling when the cards need more room than it has.
+    their fields inside the card, any number of chips open at once, each under its chip's name when more than one is, the
+    rail scrolling when the cards need more room than it has. A long name wraps in the header.
     There is no Details key and no values list: every parameter of the schema sits in a chip;
   - Run/Stop writes the parameter tagged `spectrum.continuous` (the button reads Stop while it is true, Run while it is
     false) and Single runs the action tagged `spectrum.single_sweep`; each exists only for a schema that has the
-    parameter (writable boolean) or the action, and is disabled without control, its tooltip saying to take control.
+    parameter (writable boolean) or the action, and is disabled without control, its tooltip saying to take control. That
+    action has no second key in the Sweep chip.
     Alt+R toggles Run/Stop and Alt+S starts a single sweep for the focused tile's device when this client controls it.
     While the write is under way (it can wait for the sweep to end) the button reads Stopping… or Starting….
     A stopped device sends no frames, so every tile of it — trace and waterfall — keeps the last frame, not greyed;
-  - the status strip of the card: the busy countdown, every running operation with its progress and, when it is
+  - an IQ recording row (Record with its limit, or the progress and Stop) for a schema with an `iq` stream, except where
+    both `iq.center` and `iq.sample_rate` are read-only: that stream is a playback, and recording it would copy the file;
+  - the status strip of the card: the busy countdown, the fields whose write has waited 300 ms ("Sample rate pending",
+    whether or not their chip is open), every running operation with its progress and, when it is
     cancellable, its Cancel button, and the outcome of the last one; it stays visible whichever group is open or
     closed; the provenance of the shown frame stands under every plot. An operation's result reads as the action's
     result labels and units (`Frequency: 100 MHz`);
@@ -550,7 +557,7 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   "Import", the notice of one) — then one card per open device, also one no tile of the tab shows, in the server's list
   order, and a card with only its name and an Open button for an address the tab names that is not open. The open devices
   are read again each time the panel opens. Open devices have
-  different colours (up to six), and a card and a tile header show a red `output on` mark while a parameter tagged
+  different colours (up to six) and each keeps its colour while it is open, over a reload too (`localStorage`), and a card and a tile header show a red `output on` mark while a parameter tagged
   `generator.output` is true. Nothing is device-specific: the chips and the buttons
   come from the schema and its tags. The card column scrolls on its own
   when the cards need more room than the screen has, so the page itself never scrolls.
@@ -759,7 +766,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   `coverage.test.ts` that everything in the golden files of `lib/fixtures/` has a control or a reason
   ([conventions](development/conventions.md#the-core-and-the-web-ui)), `rendered.test.ts` which parameters are in force
   (`applies_when`), `name.test.ts` the display name (label with the
-  short serial, a label alone, a serial alone, the fallback), `discovery.test.ts` the discovery schedule on fake
+  short serial, no suffix for a label that holds the serial, a label alone, a serial alone, the fallback) and the device
+  colours, `discovery.test.ts` the discovery schedule on fake
   timers (one call at a time, the next one an interval after the previous ended, a failed call keeps the schedule, and
   nothing runs once the list page is left), `panel.test.ts` the schema-to-panel-model mapping (one section per group in
   schema order, groups nested by parent, a control per type, choices as select options, auto

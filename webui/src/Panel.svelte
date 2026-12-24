@@ -16,6 +16,7 @@
     openGroup,
     onSettingsSequence,
     onRun,
+    onWrite,
   }: {
     client: ProtocolClient;
     deviceId: string;
@@ -25,6 +26,7 @@
     openGroup: string | null;
     onSettingsSequence?: (sequence: number) => void;
     onRun: (action: ActionModel) => void;
+    onWrite?: (label: string) => () => void;
   } = $props();
 
   const model = $derived(schema === null ? null : buildPanel(schema));
@@ -98,13 +100,14 @@
     autoValue={parameter.auto === null ? undefined : values[parameter.auto.id]}
     writable={hasControl}
     onSettingsSequence={onSettingsSequence}
+    onWrite={onWrite}
   />
 {/snippet}
 
 {#if open !== null}
   <div class="chip-panel">
     {#each sections as section, at (at)}
-      {#if section.label !== ""}
+      {#if section.label !== "" && !section.continued}
         <div class="subhead">{section.label}</div>
       {/if}
       {#if section.tables}
@@ -160,8 +163,11 @@
     flex-direction: column;
     gap: 0.1rem;
   }
+  /* The size of the fields' boxes. */
   .pick {
     align-self: start;
+    font-size: 0.85em;
+    padding: 0.1rem 0.3rem;
   }
   .subhead {
     font-size: 0.76em;

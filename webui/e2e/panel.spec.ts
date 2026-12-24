@@ -231,3 +231,38 @@ test("control survives leaving and re-entering the device screen", async ({ page
   await expect(page.getByRole("button", { name: "Release control" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Take control" })).toHaveCount(0);
 });
+test("two open chips each get a heading, and the Sweep chip has no second Single", async ({ page }) => {
+  await openAndTakeControl(page);
+  await openGroup(page, "Sweep");
+  const rail = page.locator(".card.rung");
+  await expect(rail.getByRole("button", { name: "Single", exact: true })).toBeVisible();
+  await expect(rail.getByRole("button", { name: "Single sweep" })).toHaveCount(0);
+  await expect(rail.getByRole("heading", { level: 3 })).toHaveCount(0);
+  await openGroup(page, "Bandwidth");
+  await expect(rail.getByRole("heading", { level: 3 })).toHaveText(["Sweep", "Bandwidth"]); // in the order they opened
+});
+
+test("a write that takes a while is named pending on the card with its chip closed", async ({ page }) => {
+  // The write is held back on the way to the server until the test lets it go.
+  let release = (): void => {};
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      if (String(message).includes('"device.write"') && String(message).includes('"rbw.auto"')) {
+        release = () => server.send(message);
+      } else {
+        server.send(message);
+      }
+    });
+  });
+  await openAndTakeControl(page);
+  await openGroup(page, "Bandwidth");
+  await page.getByLabel("RBW auto").click();
+  await page.getByRole("button", { name: "Bandwidth", exact: true }).click(); // closes the chip
+  const strip = page.locator(".card.rung").getByRole("status", { name: "Operation status" });
+  await expect(strip).toContainText("RBW auto pending");
+  release();
+  await expect(strip).toHaveCount(0);
+  await openGroup(page, "Bandwidth");
+  await page.getByLabel("RBW auto").click(); // the sim is shared with the other specs
+});
