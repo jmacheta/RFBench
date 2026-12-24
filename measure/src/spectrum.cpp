@@ -65,19 +65,19 @@ device::Parameter tag_parameter(char const *id, char const *tag, device::Type ty
 
 // Whether a provenance entry describes the device's own trace or RBW filter, which a computed spectrum does not have.
 bool of_the_device_trace(device::Schema const &schema, device::Id const &id) {
-  auto const *const parameter = parameter_with_id(schema, id);
+  auto const *const parameter = device::find_parameter(schema.parameters, id);
   if(parameter == nullptr) {
     return false;
   }
   std::string_view const tag = parameter->tag;
   return tag == "spectrum.rbw" || tag == "spectrum.vbw" || tag == "spectrum.enbw_ratio" || tag == "spectrum.detector" ||
-         tag == "spectrum.trace_mode" || tag == "spectrum.average_domain" || tag == "spectrum.average_count";
+         tag == "spectrum.trace_mode" || tag == "spectrum.average_count";
 }
 
 } // namespace
 
 void add_spectrum_streams(device::Schema &schema) {
-  if(tagged(schema, "iq.center") == nullptr || tagged(schema, "iq.sample_rate") == nullptr) {
+  if(device::find_tagged(schema.parameters, "iq.center") == nullptr || device::find_tagged(schema.parameters, "iq.sample_rate") == nullptr) {
     return;
   }
   std::vector<device::Stream> computed;

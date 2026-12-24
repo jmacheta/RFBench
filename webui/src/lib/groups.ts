@@ -26,7 +26,7 @@ export const chip_order: { id: string; label: string; tags: string[] }[] = [
   { id: "trigger", label: "Trigger", tags: ["spectrum.trigger"] },
   { id: "position", label: "Position", tags: ["device.position"] },
   { id: "setup", label: "Setup", tags: ["device.mode"] },
-  { id: "traces", label: "Traces", tags: ["spectrum.detector", "spectrum.trace_mode", "spectrum.average_count", "spectrum.average_domain", "spectrum.trace_enabled"] },
+  { id: "traces", label: "Traces", tags: ["spectrum.detector", "spectrum.trace_mode", "spectrum.average_count", "spectrum.trace_enabled"] },
   { id: "markers", label: "Markers", tags: [] },
   { id: "measure", label: "Measure", tags: [] },
   { id: "generator", label: "Generator", tags: ["generator.frequency", "generator.level", "generator.output"] },

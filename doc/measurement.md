@@ -20,8 +20,9 @@ device-specific: it reads the frame, the schema's tags and the provenance.
   Holding or averaging on top of a device hold or average (provenance `spectrum.trace_mode` other than `clear_write`)
   happens only when the user asks, and is labeled.
 - Noise density: N = P − 10·log10(RBW · ENBW ratio) + C, with the correction C from the provenance:
-  - detector `sample` and no averaging, or averaging in the `log` domain (device or layer 2 on dB values): C = 2.51 dB;
-  - detector `rms`, or averaging in the `power` domain: C = 0;
+  - detector `sample` and no averaging: C = 2.51 dB;
+  - detector `rms`, or layer-2 averaging, which runs in power: C = 0;
+  - a device average: no result, a warning says that its averaging domain is unknown;
   - detector `peak`, `neg_peak`, `normal`, `auto_peak`, `average_voltage` or `vendor:*`: no result, a warning names the
     detector.
   Layer 2 power averaging keeps the C of its input, except over frames of single samples (detector `sample` without device
@@ -262,9 +263,8 @@ complex point to every format** of the analyzers' display (the survey's "Formats
 | Y | 1/Z: G, B and \|Y\| | S |
 | group delay (`delay`) | −dφ/dω over the aperture, [Group delay](#group-delay) | s |
 
-**Z0 comes from the device**: the frame's provenance through the parameter tagged `vna.impedance`, else 50 Ω. No plugin
-carries that tag today, so every format uses 50 Ω; a LibreVNA that reports its reference impedance feeds the tag and the
-formats follow it. The web UI's Smith chart stays normalised to 50 Ω like its grid.
+**Z0 is 50 Ω**: every format takes it as the reference impedance of the S-parameters, and the web UI's Smith chart is
+normalised to it like its grid.
 
 Formats are computed where the server produces numbers: the marker readouts — a complex readout carries every format of
 its point in its `formats` ([Markers](#markers)) — the limit lines and the ripple tables in their `format`
@@ -553,8 +553,8 @@ fall faster than about 1/RBW are not resolved` as its last warning, after any re
 with P̄ the level of the band read — the [Noise marker](#noise-marker) reads one point, the CNR's noise band the power
 average of the band's points — and C the rule's correction from the detector, the device's trace mode and averaging
 and, for a layer-2 mode, the mode of the trace whose channel the measurement reads. A held trace carries `held trace`,
-a detector outside `sample` and `rms` the warning naming it, and a device average whose averaging domain the
-provenance lacks the warning naming the missing domain, each with no density; without an ENBW ratio the density uses 1
+a detector outside `sample` and `rms` the warning naming it, and a device average the warning naming the missing
+averaging domain, each with no density; without an ENBW ratio the density uses 1
 with the warning `no ENBW ratio, using 1`.
 
 - **Channel power** (`channel_power`): the power summed over the points whose x lies between `start` and `stop` (the
@@ -896,8 +896,7 @@ A `noise` marker reports the noise power density at its point, the level normali
 the FSH Operating Manual § "Measuring the Noise Power Density" says the calculation takes the trace pixel values, the
 resolution bandwidth, the detector and the level display mode) names the feature and its inputs but **neither manual
 gives the formula or the detector correction**. The formula below is ours, from the [Noise density](#rules-that-are-fixed)
-rule: N = P − 10·log10(RBW · ENBW ratio) + C. The correction C = 2.51 dB for a sample detector with no averaging or a
-log-domain average is the log-averaging correction — the mean of the logarithm of an exponentially distributed power sits
+rule: N = P − 10·log10(RBW · ENBW ratio) + C. The correction C = 2.51 dB for a sample detector with no averaging is the log-averaging correction — the mean of the logarithm of an exponentially distributed power sits
 2.51 dB below the logarithm of its mean — not a number the manuals state; the exact correction the device applies is
 measured against the FSH's own noise marker by the advanced-tier test (setup `fsh_input_10db`, quiet band, sample
 and RMS detectors, [fsh.md](plugins/fsh.md) §5; on the 2026-12-14 bench −0.85 ± 1.20 dB with the sample detector and
@@ -935,8 +934,8 @@ ENBW ratio) it uses it and warns, where it does not the readout carries no `nois
 - no RBW (`spectrum.rbw` absent or not a number): no density, the warning `no RBW in the provenance`;
 - no ENBW ratio: the density uses 1 and carries the warning `no ENBW ratio, using 1`;
 - a detector outside `sample` and `rms` (the rule's list): no density, the warning names the detector;
-- a device average whose averaging domain the provenance does not carry (no plugin tags `spectrum.average_domain`
-  today): no density, the warning names the missing domain — the correction needs it and there is no guess;
+- a device average (`spectrum.trace_mode` `average`): no density, the warning names the missing averaging domain — the
+  correction needs it, no parameter carries it, and there is no guess;
 - a complex channel: no density (the noise density is a power measure of a real channel), the warning `not a real channel`;
 - a channel whose unit is plain — no power scale (the Units table of [Trace processing](#trace-processing)): no density,
   the warning `not a power unit`; the density of a dB, W or V channel is computed from the level in that unit's dB scale

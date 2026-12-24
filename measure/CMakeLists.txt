@@ -1,10 +1,11 @@
 # Layer 2: trace processing and markers on the frames of a trace stream, linked into the server. The sources are split
-# by concern: the processing with its settings check, the markers, the measurements, the limit lines, the ripple tables,
+# by concern: the processing, its settings check, the markers, the measurements (power family, zero span, cable loss), the limit lines, the ripple tables,
 # the VNA formats, the time domain, the input warning, the VNA calibration, the transducer chain, the port extension and fixtures with their Touchstone parser and the spectrum of IQ.
 project(measure LANGUAGES CXX)
 
 add_library(
   rfbench_measure STATIC
+  src/cable_loss.cpp
   src/calibration.cpp
   src/deembed.cpp
   src/formats.cpp
@@ -12,8 +13,10 @@ add_library(
   src/limits.cpp
   src/markers.cpp
   src/measurements.cpp
+  src/measurements_burst.cpp
   src/processor.cpp
   src/ripple.cpp
+  src/settings_check.cpp
   src/spectrum.cpp
   src/time_domain.cpp
   src/touchstone.cpp

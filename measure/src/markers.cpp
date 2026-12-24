@@ -101,7 +101,7 @@ double spacing_at(Trace const &trace, std::size_t index) {
 Placed place_extremum(Trace const &trace, Peak const &peak, bool is_min) {
   std::size_t const index = (peak.first + peak.last) / 2;
   Placed placed{.found = true, .index = index, .x = trace.x[index], .level = trace.level[index], .channel = trace.channel};
-  bool const complex = std::holds_alternative<std::vector<std::complex<float>>>(trace.channel->data);
+  bool const complex = is_complex(*trace.channel);
   if(complex || peak.first != peak.last || index == 0 || index + 1 >= trace.level.size()) {
     return placed;
   }
@@ -229,7 +229,7 @@ void fill_value(Readout &readout, Trace const &trace, Placed const &placed) {
  */
 std::optional<double> noise_density(Trace const &trace, std::size_t index, Provenance const &prov, TraceMode trace_mode,
                                     std::vector<std::string> &warnings) {
-  if(std::holds_alternative<std::vector<std::complex<float>>>(trace.channel->data)) {
+  if(is_complex(*trace.channel)) {
     warnings.emplace_back("not a real channel");
     return std::nullopt;
   }
@@ -408,7 +408,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
   std::vector<std::optional<Trace>> traces(frame.channels.size());                // prepared on first use
   std::vector<std::optional<std::vector<double>>> delays(frame.channels.size());  // the group delay, on first use
   std::vector<std::optional<std::vector<double>>> unwraps(frame.channels.size()); // the unwrapped phase, on first use
-  double const reference_ohm = z0_of(frame, schema);
+  double const reference_ohm = 50.0;                                              // the S-parameters of every device are normalised to 50 Ω
   readouts.reserve(markers.size());
   placed.reserve(markers.size());
   // The point-spacing warning compares an x spacing to the RBW, so it only means something on a frequency axis.
@@ -493,6 +493,105 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
     }
     readouts.push_back(std::move(readout));
     placed.push_back(where);
+  }
+  return readouts;
+}
+
+/**
+ * The marker readouts: the markers on the live trace evaluate on the result frame at their places, the ones on a memory
+ * on their slot's frame.
+ *
+ * @param result the result whose frame the live markers read
+ * @param rules the marker rules, already pinned
+ * @param schema the device's schema, for the tags of the provenance
+ * @param memory the client's memory of the stream, or nullptr
+ * @param excursion the peak excursion, dB
+ * @param live_places where each live marker evaluates on the result frame
+ * @param aperture the group delay aperture, for the complex readouts' `delay` format
+ *
+ * @return one readout per marker, in order
+ */
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): the grouping of live and memory markers stays beside the evaluation that reads the groups
+std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<MarkerSpec> const &rules, device::Schema const &schema,
+                                        Memory const *memory, double excursion, std::vector<MarkerPlace> const &live_places,
+                                        DelayAperture const &aperture) {
+  // An off marker carries no readout, but one an on marker places relative to still joins its group.
+  std::vector<std::size_t> slot_of(rules.size()); // rule position → its readout's slot; read for the enabled ones only
+  std::vector<std::size_t> enabled;
+  for(auto [index, marker] : enumerate(rules)) {
+    if(marker.enabled) {
+      slot_of[static_cast<std::size_t>(index)] = enabled.size();
+      enabled.push_back(static_cast<std::size_t>(index));
+    }
+  }
+  std::vector<Readout> readouts(enabled.size());
+  std::array<std::vector<std::size_t>, Memory::slot_count + 1> groups; // 0: the live trace, 1..4: the slots
+  auto const group_of = [&rules](std::size_t position) {
+    auto const slot = Memory::slot_of(rules[position].trace);    // check() refuses a name that is not a slot
+    return slot.has_value() ? slot.value() + 1 : std::size_t{0}; // 0: the live trace, 1..4: the slots
+  };
+  for(auto position : enabled) {
+    // An off marker an enabled one places relative to evaluates beside it, before it, on the same frame, without a
+    // readout; a marker it references twice joins the group once.
+    for(auto [index, marker] : enumerate(rules)) {
+      auto &group = groups[group_of(position)];
+      if(!marker.enabled && (marker.id == rules[position].of || marker.id == rules[position].reference) &&
+         std::ranges::find(group, static_cast<std::size_t>(index)) == group.end()) {
+        group.push_back(static_cast<std::size_t>(index));
+      }
+    }
+    groups[group_of(position)].push_back(position);
+  }
+  for(auto [group, indices] : enumerate(groups)) {
+    if(indices.empty()) {
+      continue;
+    }
+    std::vector<MarkerSpec> subset;
+    std::vector<MarkerPlace> places;
+    subset.reserve(indices.size());
+    places.reserve(indices.size());
+    device::Frame const *target = result.frame.get();
+    if(group > 0) {
+      Memory::Slot const &stored = memory != nullptr ? memory->slots[static_cast<std::size_t>(group - 1)] : Memory::Slot{};
+      if(stored.frame == nullptr) {
+        for(auto index : indices) {
+          if(!rules[index].enabled) { // an off marker only joins the group to be placed relative to
+            continue;
+          }
+          Readout readout;
+          readout.id = rules[index].id;
+          readout.channel = rules[index].channel;
+          readout.trace = rules[index].trace;
+          readout.warnings = {"memory " + rules[index].trace + " holds no trace"};
+          readouts[slot_of[static_cast<std::size_t>(index)]] = std::move(readout);
+        }
+        continue;
+      }
+      target = stored.frame.get();
+      // A marker on a memory reads its `channel` on the memory's frame, the memory's first channel when none is given,
+      // under the mode the memory was stored under.
+      for(auto index : indices) {
+        std::optional<std::size_t> channel;
+        if(!rules[index].channel.empty()) {
+          channel = first_channel(*target, rules[index].channel);
+        } else if(!target->channels.empty()) {
+          channel = 0;
+        }
+        places.push_back(MarkerPlace{.channel = channel, .mode = stored.mode});
+        subset.push_back(rules[index]);
+      }
+    } else {
+      for(auto index : indices) {
+        places.push_back(live_places[static_cast<std::size_t>(index)]);
+        subset.push_back(rules[index]);
+      }
+    }
+    auto const evaluated = evaluate_markers(*target, schema, subset, places, excursion, aperture);
+    for(auto [position, index] : enumerate(indices)) {
+      if(rules[index].enabled) {
+        readouts[slot_of[static_cast<std::size_t>(index)]] = evaluated[static_cast<std::size_t>(position)];
+      }
+    }
   }
   return readouts;
 }
