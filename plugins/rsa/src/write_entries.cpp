@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -103,8 +104,9 @@ constexpr std::array<Setter, 16> setters = {{
 }};
 
 Setter const *find_setter(std::string_view id) {
-  auto const *const found = std::ranges::find(setters, id, &Setter::id);
-  return found == setters.end() ? nullptr : found;
+  std::span<Setter const> const all{setters};
+  auto const found = std::ranges::find(all, id, &Setter::id);
+  return found == all.end() ? nullptr : &*found;
 }
 
 // The entries that share the CONFIG_SetCenterFreq call.
