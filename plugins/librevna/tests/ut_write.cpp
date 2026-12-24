@@ -505,13 +505,13 @@ TEST(LibreVna, APllCountsAsUnlockedOnlyOnceItWasRead) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
   session.fake->source_locked = false;
-  EXPECT_EQ(read_one(session, "status.pll_unlocked"), Value{true});
+  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), true);
   session.fake->temp_source = 0; // the firmware has not read this PLL
-  EXPECT_EQ(read_one(session, "status.pll_unlocked"), Value{false});
+  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), false);
   session.fake->lo_locked = false;
-  EXPECT_EQ(read_one(session, "status.pll_unlocked"), Value{true});
+  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), true);
   session.fake->temp_lo = 0;
-  EXPECT_EQ(read_one(session, "status.pll_unlocked"), Value{false});
+  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), false);
 }
 
 TEST(LibreVna, ALibreVnaRunArmsOneSweepAndOtherActionsAreRefused) {
