@@ -92,7 +92,7 @@ DeviceManager::Impl::~Impl() {
     if(entry->runner != nullptr) {
       entry->runner->close(); // the destructor took the entry out of the table, so it closes the runner
     }
-    entry->spectra.clear();
+    entry->jobs.clear();
     drop_recorder(*entry);
   }
   std::scoped_lock const lock{mutex};
@@ -212,6 +212,8 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
   static constexpr auto calibration = +[](Impl &impl, MethodCall const &call) {
     impl.do_calibration(call.client, call.who, call.id, call.method, call.device, call.params, call.log);
   };
+  static constexpr auto kits =
+      +[](Impl &impl, MethodCall const &call) { impl.do_kits(call.client, call.who, call.id, call.method, call.params, call.log); };
   static constexpr std::array table{
       Method{.name = "hello",
              .names_device = false,
@@ -293,6 +295,13 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
       Method{.name = "calibration.clear", .names_device = true, .handle = calibration},
       Method{.name = "calibration.save", .names_device = true, .handle = calibration},
       Method{.name = "calibration.load", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.manual.start", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.manual.measure", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.manual.solve", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.manual.abandon", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.kit.list", .names_device = false, .handle = kits},
+      Method{.name = "calibration.kit.save", .names_device = false, .handle = kits},
+      Method{.name = "calibration.kit.delete", .names_device = false, .handle = kits},
   };
   return table;
 }
@@ -317,6 +326,28 @@ void DeviceManager::Impl::dispatch(ClientId const &client, std::weak_ptr<Client>
     return;
   }
   entry->handle(*this, MethodCall{.client = client, .who = who, .id = id, .method = method, .device = device_id, .params = params, .log = log});
+}
+
+std::expected<std::shared_ptr<DeviceManager::Impl::DeviceEntry>, Refusal>
+DeviceManager::Impl::find_entry(std::string const &device_id, std::weak_ptr<Client> const &caller, Need need) const {
+  auto const found = devices.find(device_id);
+  if(found == devices.end() || !found->second->ready()) {
+    return refused("no_such_device", "there is no device " + device_id);
+  }
+  auto const &entry = found->second;
+  if(need == Need::device) {
+    return entry;
+  }
+  auto const client = caller.lock();
+  auto const &controller = entry->controller;
+  bool const controls = client != nullptr && controller.has_value() && *controller == client->id;
+  if(!controls && (need != Need::use_no_other || controller.has_value())) {
+    return refused("not_controller", "the device is controlled by " + controller.value_or("nobody"));
+  }
+  if(need != Need::controller && entry->calibrating != nullptr) {
+    return refused("busy", device_id + " is in use by a calibration");
+  }
+  return entry;
 }
 
 // hello: the first request of a connection; it answers with the client id, the protocol and the loaded plugins.

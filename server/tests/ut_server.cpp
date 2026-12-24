@@ -25,13 +25,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include "iq_job.hpp"
 #include "measure_json.hpp"
 #include "rfbench/conformance/golden.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/logging.hpp"
 #include "server_internal.hpp"
-#include "spectrum_job.hpp"
 
 namespace {
 
@@ -3938,7 +3938,8 @@ nlohmann::json full_settings() {
                                             {"delay": 0, "loss": 0, "loss_hz": 1, "dc_loss": 0}]},
     "fixtures": [{"name": "f", "mode": "deembed", "port": 1, "vna_side": 1, "enabled": true,
                   "points": [[1, 0, 0, 1, 0, 1, 0, 0, 0], [2, 0, 0, 1, 0, 1, 0, 0, 0]]}],
-    "spectrum": {"rbw": 0, "window": "hann", "detector": "peak"}
+    "spectrum": {"rbw": 0, "window": "hann", "detector": "peak"},
+    "iq_view": {"span": 0.001, "offset": 0, "bandwidth": 0}
   })json");
 }
 
@@ -4096,6 +4097,39 @@ protected:
     return nullptr;
   }
 };
+
+TEST_F(IqServer, TheViewsOfTheSimsIqStreamReachTheClientWithItsSettingsAndItsMarker) {
+  nlohmann::json const view{{"span", 1e-3}, {"offset", 100e3}};
+  ASSERT_TRUE(ask(client, "measure.set",
+                  {{"stream", "rx.time"}, {"iq_view", view}, {"markers", {{{"id", "M1"}, {"kind", "peak"}, {"channel", "amplitude"}}}}})
+                  .contains("result"));
+  ASSERT_TRUE(ask(client, "measure.set", {{"stream", "rx.constellation"}, {"iq_view", view}}).contains("result"));
+  ASSERT_TRUE(ask(client, "device.watch", {{"streams", {{"rx.time", "latest"}, {"rx.constellation", "latest"}}}}).contains("result"));
+  std::map<std::string, nlohmann::json> headers;
+  auto const end = std::chrono::steady_clock::now() + limit;
+  while(headers.size() < 2 && std::chrono::steady_clock::now() < end) {
+    auto const message = next_message(*manager, client, std::chrono::milliseconds(200));
+    if(message && message->frame != nullptr) {
+      auto header = frame_header(message->frame);
+      headers[header["stream"].get<std::string>()] = header;
+    }
+  }
+  ASSERT_EQ(headers.size(), 2U);
+  auto const &time = headers["rx.time"];
+  EXPECT_EQ(time["x"]["unit"], "s");
+  EXPECT_EQ(time["x"]["count"], 1000); // 1 ms at 1 MS/s
+  EXPECT_EQ(time["channels"].size(), 6U);
+  EXPECT_DOUBLE_EQ(time["provenance"]["iqv.offset"].get<double>(), 100e3);
+  EXPECT_DOUBLE_EQ(time["info"]["iqv.bandwidth_max"].get<double>(), 800e3);
+  EXPECT_NEAR(time["measure"]["markers"][0]["y"].get<double>(), 1.0, 0.01);
+  EXPECT_EQ(headers["rx.constellation"]["channels"][0]["complex"], true);
+}
+
+TEST_F(IqServer, TheSettingsOfOneComputedStreamAreRefusedOnTheOther) {
+  EXPECT_EQ(ask(client, "measure.set", {{"stream", "rx.time"}, {"spectrum", nlohmann::json::object()}})["error"]["code"], "bad_request");
+  EXPECT_EQ(ask(client, "measure.set", {{"stream", "rx.spectrum"}, {"iq_view", nlohmann::json::object()}})["error"]["code"], "bad_request");
+  EXPECT_EQ(ask(client, "measure.set", {{"stream", "rx.time"}, {"iq_view", {{"span", -1}}}})["error"]["code"], "bad_request");
+}
 
 TEST_F(IqServer, TheSpectrumOfTheSimsIqStreamReachesTheClientWithoutTheSamples) {
   ASSERT_TRUE(

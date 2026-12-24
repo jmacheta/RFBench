@@ -29,8 +29,26 @@ function isTrace(_schema: SchemaJson, stream: SchemaStream): boolean {
   return (stream.kind ?? "trace") === "trace" && (stream.channels === undefined || stream.channels.length > 0);
 }
 
-/** A one-dimensional trace stream that is no S-parameter stream: the S-parameter views show those. */
-const isSpectrum = (schema: SchemaJson, stream: SchemaStream): boolean => isTrace(schema, stream) && !isImage(stream) && !isSParameterStream(schema, stream);
+/**
+ * Which of the server's views of IQ a stream is: the values over time or the constellation; "" for any other stream.
+ *
+ * @param stream the stream
+ *
+ * @return "time", "constellation" or ""
+ */
+export function iqKind(stream: SchemaStream): "time" | "constellation" | "" {
+  if (stream.source === undefined) {
+    return "";
+  }
+  return stream.id === `${stream.source}.time` ? "time" : stream.id === `${stream.source}.constellation` ? "constellation" : "";
+}
+
+/** A one-dimensional trace stream that is no S-parameter stream and no view of IQ: those have their own views. */
+const isSpectrum = (schema: SchemaJson, stream: SchemaStream): boolean =>
+  isTrace(schema, stream) && !isImage(stream) && !isSParameterStream(schema, stream) && iqKind(stream) === "";
+
+/** A view of the values of IQ over time. */
+const isIqTime = (_schema: SchemaJson, stream: SchemaStream): boolean => iqKind(stream) === "time";
 
 /**
  * The views, in the order a preset fills its tiles with them; for an S-parameter stream the 2×2 preset gives S11 log
@@ -41,6 +59,11 @@ export const views: ViewDef[] = [
   { id: "spectrogram", label: "Spectrogram", accepts: (schema, stream) => isTrace(schema, stream) && stream.y_unit === "s" },
   { id: "trace", label: "Trace", accepts: isSpectrum },
   { id: "waterfall", label: "Waterfall", accepts: isSpectrum },
+  { id: "iq_iq", label: "I/Q", accepts: isIqTime },
+  { id: "iq_amplitude", label: "Amplitude", accepts: isIqTime },
+  { id: "iq_frequency", label: "Frequency", accepts: isIqTime },
+  { id: "iq_phase", label: "Phase vs time", accepts: isIqTime },
+  { id: "iq_constellation", label: "Constellation", accepts: (_schema, stream) => iqKind(stream) === "constellation" },
   { id: "vna_logmag", label: "Log mag", accepts: isSParameterStream },
   { id: "vna_smith", label: "Smith", accepts: isSParameterStream },
   { id: "vna_magphase", label: "Mag + phase", accepts: isSParameterStream },

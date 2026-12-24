@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <iostream>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -17,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include "rfbench/measure/calibration.hpp"
+#include "rfbench/measure/kit.hpp"
 
 namespace {
 
@@ -488,3 +490,122 @@ TEST(PortDetection, TwoVnaPortsOnOneBoxPortAreRefused) {
 }
 
 } // namespace
+
+namespace {
+
+using rfbench::measure::Kit;
+using rfbench::measure::KitStandard;
+using rfbench::measure::standard_coefficient;
+using rfbench::measure::StandardKind;
+
+// A kit with every parasitic there is.
+Kit parasitic_kit() {
+  return {.open = {.delay_s = 29.243e-12, .loss_ohm_s = 2.2e9, .polynomial = {50e-15, -300e-27, 22e-36, -0.15e-45}},
+          .shorted = {.delay_s = 31.785e-12, .loss_ohm_s = 2.36e9, .polynomial = {2.0765e-12, -108.54e-24, 2.1705e-33, -0.01e-42}},
+          .load = {.delay_s = 40e-12, .loss_ohm_s = 2.3e9, .z0_ohm = 49.8, .polynomial = {30e-12}, .resistance_ohm = 50.5},
+          .through = {.delay_s = 115e-12, .loss_ohm_s = 2.5e9, .z0_ohm = 50.4}};
+}
+
+TEST(CalibrationKit, AtZeroHertzTheStandardsAreFinite) {
+  for(KitStandard const &standard : {Kit{}.open, parasitic_kit().open}) {
+    EXPECT_LT(std::abs(standard_coefficient(standard, StandardKind::open, {0.0}).values.at(0) - 1.0), 1e-3);
+  }
+}
+
+void expect_near(Complex actual, Complex wanted, double within = 1e-12) {
+  EXPECT_NEAR(actual.real(), wanted.real(), within);
+  EXPECT_NEAR(actual.imag(), wanted.imag(), within);
+}
+
+Complex at_hz(KitStandard const &standard, StandardKind kind, double hertz, std::size_t which = 0) {
+  return standard_coefficient(standard, kind, {hertz}).values.at(which);
+}
+
+} // namespace
+
+TEST(Kit, TheDefaultKitIsIdeal) {
+  Kit const ideal;
+  expect_near(at_hz(ideal.open, StandardKind::open, 3e9), 1.0);
+  expect_near(at_hz(ideal.shorted, StandardKind::shorted, 3e9), -1.0);
+  expect_near(at_hz(ideal.load, StandardKind::load, 3e9), 0.0);
+  for(auto const &[which, wanted] : {std::pair{0U, 0.0}, std::pair{1U, 1.0}, std::pair{2U, 1.0}, std::pair{3U, 0.0}}) {
+    expect_near(at_hz(ideal.through, StandardKind::through, 3e9, which), wanted);
+  }
+}
+
+TEST(Kit, AStandardHasTheHandComputedReflection) {
+  // 50 fF on 50 ohm at 1 GHz: x = ωCZ = 0.015707963, Γ = (1 - x² - 2jx) / (1 + x²).
+  double const phase = 2 * std::numbers::pi * 1e9 * 50e-15 * 50;
+  expect_near(at_hz({.polynomial = {50e-15}}, StandardKind::open, 1e9), Complex{1 - (phase * phase), -2 * phase} / (1 + (phase * phase)));
+  // 30 ps of lossless offset turn the reflection by -2·360°·1 GHz·30 ps = -21.6°.
+  expect_near(at_hz({.delay_s = 30e-12}, StandardKind::open, 1e9), std::polar(1.0, -21.6 * std::numbers::pi / 180));
+  // A 75 ohm load: (75 - 50) / (75 + 50).
+  expect_near(at_hz({.resistance_ohm = 75}, StandardKind::load, 1e9), 0.2);
+  // A through of 100 ps at 2.5 GHz is a quarter turn.
+  expect_near(at_hz({.delay_s = 100e-12}, StandardKind::through, 2.5e9, 1), {0.0, -1.0});
+  // Offset, loss, Z0 and polynomial together, against Zin = Zc·(ZT + Zc·tanh γl) / (Zc + ZT·tanh γl) computed apart.
+  Kit const kit = parasitic_kit();
+  expect_near(at_hz(kit.open, StandardKind::open, 3e9), {0.36605329202057196, -0.9300169902527746});
+  expect_near(at_hz(kit.shorted, StandardKind::shorted, 3e9), {-0.3567724226348168, 0.9292579976691117});
+  expect_near(at_hz(kit.load, StandardKind::load, 3e9), {0.0060346392816971175, -0.006583508216940507});
+}
+
+TEST(Kit, AMeasuredStandardIsItsTable) {
+  Coefficient const table_of{.frequencies_hz = {1e9, 2e9}, .values = {{0.1, 0.2}, {0.3, 0.4}}};
+  auto const read = standard_coefficient({.delay_s = 1e-9, .measured = table_of}, StandardKind::load, {5e9});
+  EXPECT_EQ(read.frequencies_hz, table_of.frequencies_hz);
+  EXPECT_EQ(read.values, table_of.values);
+}
+
+// Raw sweeps of a parasitic kit through known error boxes: the solver gives back the actual matrix.
+TEST(Kit, ACalibrationWithAParasiticKitReturnsTheActualMatrix) {
+  Box const box;
+  Kit const kit = parasitic_kit();
+  std::vector<double> const freq = sweep();
+  std::size_t const ports = 2;
+  CalibrationInput input;
+  input.frequencies_hz = freq;
+  for(auto port : iota(std::size_t{0}, ports)) {
+    PortStandards out{.vna_port = static_cast<unsigned>(port + 1),
+                      .ecal_port = static_cast<unsigned>(port + 1),
+                      .open = standard_coefficient(kit.open, StandardKind::open, freq),
+                      .shorted = standard_coefficient(kit.shorted, StandardKind::shorted, freq),
+                      .load = standard_coefficient(kit.load, StandardKind::load, freq),
+                      .raw_open = {},
+                      .raw_short = {},
+                      .raw_load = {}};
+    for(auto point : iota(std::size_t{0}, freq.size())) {
+      out.raw_open.push_back(box.measure(port, out.open.values[point], freq[point]));
+      out.raw_short.push_back(box.measure(port, out.shorted.values[point], freq[point]));
+      out.raw_load.push_back(box.measure(port, out.load.values[point], freq[point]));
+    }
+    input.ports.push_back(std::move(out));
+  }
+  ThroughStandard thru{.first = 1,
+                       .second = 2,
+                       .through = standard_coefficient(kit.through, StandardKind::through, freq),
+                       .raw_s11 = {},
+                       .raw_s21 = {},
+                       .raw_s12 = {},
+                       .raw_s22 = {}};
+  for(auto point : iota(std::size_t{0}, freq.size())) {
+    auto const &values = thru.through.values;
+    std::size_t const first = 4 * point;
+    Matrix const raw = box.measure({values[first], values[first + 2], values[first + 1], values[first + 3]}, freq[point]);
+    thru.raw_s11.push_back(raw[0]);
+    thru.raw_s12.push_back(raw[1]);
+    thru.raw_s21.push_back(raw[2]);
+    thru.raw_s22.push_back(raw[3]);
+  }
+  input.throughs.push_back(std::move(thru));
+  auto calibration = Calibration::solve(input);
+  ASSERT_TRUE(calibration.has_value()) << calibration.error();
+  for(double const frequency : freq) {
+    Matrix const actual = dut(ports, frequency);
+    auto const corrected = calibration->correct_at(frequency, box.measure(actual, frequency));
+    ASSERT_TRUE(corrected.has_value());
+    for(auto index : iota(std::size_t{0}, actual.size())) {
+      expect_near((*corrected)[index], actual[index], 1e-9);
+    }
+  }
+}

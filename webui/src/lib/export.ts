@@ -4,6 +4,7 @@
  */
 
 import { devTraces, measureOfFrame, sameAxis, shownTraces, type MeasureHeader, type TraceSetting } from "./measure";
+import { iqViewChannels } from "./iq";
 import { axisValues, channelValues, frameToPlotData, overlaySelection, type PlotSeries } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
@@ -82,7 +83,25 @@ export function tileCsvText(input: CsvInput): string {
 
 /** The CSV columns of a tile's frame: the VNA views' or the spectrum overlay's. */
 function tileColumns(input: CsvInput): Column[] {
+  if (input.view.startsWith("iq_")) {
+    return iqColumns(input);
+  }
   return input.view.startsWith("vna_") ? vnaColumns(input) : spectrumColumns(input);
+}
+
+/** The CSV columns of a view of IQ: the channels it draws, a constellation's point as its I and Q. */
+function iqColumns(input: CsvInput): Column[] {
+  const wanted = iqViewChannels(input.view, input.settings);
+  return input.frame.channels.flatMap((channel) => {
+    if (channel.complex) {
+      const part = (offset: number): Float32Array => channel.values.filter((_value, index) => index % 2 === offset);
+      return [
+        { name: "i", unit: channel.unit, values: part(0), raw: true },
+        { name: "q", unit: channel.unit, values: part(1), raw: true },
+      ];
+    }
+    return wanted.includes(channel.id) ? [{ name: channel.id, unit: channel.unit, values: channel.values, raw: true }] : [];
+  });
 }
 
 /**

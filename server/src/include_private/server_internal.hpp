@@ -24,6 +24,8 @@
 #include <utility>
 #include <vector>
 
+#include <expected>
+
 #include <nlohmann/json.hpp>
 
 #include "../calibration.hpp"
@@ -40,7 +42,9 @@
 // The server core's internal interface: the DeviceManager::Impl class, the structs and helpers more than one source
 // file shares, and the constants; everything else stays file-local. The sources are split by concern:
 // device_manager.cpp (the clients and the request dispatch), discovery.cpp, open_close.cpp, watch.cpp,
-// write_action.cpp, calibration.cpp, measure_requests.cpp, record.cpp, request_log.cpp and send_queue.cpp.
+// write_action.cpp, calibration.cpp, calibration_file.cpp, calibration_sequence.cpp, calibration_manual.cpp, calibration_kits.cpp,
+// measure_requests.cpp with measure_settings.cpp, measure_files.cpp, measure_header.cpp and measure_memory.cpp,
+// iq_streams.cpp, record.cpp, request_log.cpp and send_queue.cpp.
 
 namespace rfbench::server {
 
@@ -73,9 +77,9 @@ inline std::string level_name(device::Level level) {
 }
 
 // The events of the protocol; event() takes no other name.
-inline constexpr std::array<std::string_view, 12> event_names{"device.busy",         "device.closed",    "device.control",  "device.log",
-                                                              "device.opening",      "device.recording", "device.progress", "device.schema",
-                                                              "device.unresponsive", "device.values",    "operation.done",  "operation.progress"};
+inline constexpr std::array<std::string_view, 13> event_names{
+    "calibration.manual", "device.busy",   "device.closed",       "device.control", "device.log",     "device.opening",    "device.recording",
+    "device.progress",    "device.schema", "device.unresponsive", "device.values",  "operation.done", "operation.progress"};
 
 // An event name, checked against the list at compile time.
 struct EventName {
@@ -127,10 +131,37 @@ struct FrameStats {
   }
 };
 
-struct SpectrumJob;
+struct IqJob;
 
 // The `input_warning` header field of one frame's warning (watch.cpp).
 [[nodiscard]] nlohmann::json input_warning_json(measure::InputWarning const &warning);
+
+// Why a request is refused: the protocol's code and the text.
+struct Refusal {
+  std::string code;
+  std::string message;
+};
+
+// The result of a request, or its refusal.
+using Answer = std::expected<nlohmann::json, Refusal>;
+
+inline std::unexpected<Refusal> refused(std::string code, std::string message) {
+  return std::unexpected(Refusal{.code = std::move(code), .message = std::move(message)});
+}
+
+// The entries of a choice's comma-separated `tag_value`, without blanks around them.
+inline std::vector<std::string> tag_values(std::string_view list) {
+  std::vector<std::string> out;
+  for(auto const part : std::views::split(list, ',')) {
+    std::string_view const token{part};
+    if(auto const first = token.find_first_not_of(" \t"); first != std::string_view::npos) {
+      out.emplace_back(token.substr(first, token.find_last_not_of(" \t") - first + 1));
+    }
+  }
+  return out;
+}
+
+struct Vna; // a network analyzer by its parameters' tags (calibration_internal.hpp)
 
 class DeviceManager::Impl {
 public:
@@ -151,7 +182,7 @@ public:
     std::string busy_note;
     std::optional<steady_time> unresponsive_since;
     device::Value plugin_calibration; // what the plugin itself last reported as `vna.calibration`
-    // The schema the spectrum threads read IQ frames with, and the one layer 2 reads their results with.
+    // The schema the threads of the computed streams read IQ frames with, and the one layer 2 reads their results with.
     std::shared_ptr<device::Schema const> schema_of_iq;
     std::shared_ptr<device::Schema const> spectrum_schema;
   };
@@ -256,12 +287,13 @@ public:
     bool closing = false;                           // device.close took it; it keeps its id and address until the runner has closed
     std::shared_ptr<CalibrationRun> calibrating;    // the calibration that uses the device; nobody else writes to it
     std::unique_ptr<ActiveCalibration> calibration; // the correction of a VNA's frames
+    std::shared_ptr<ManualCalibration> manual;      // the manual calibration under way; it outlives its client
     // Opens that arrived while it was closing; they run once it has left the table.
     std::vector<std::function<void()>> after_close;
     // Layer 2: the processor of each client and trace stream that has settings.
     std::map<std::pair<ClientId, device::Id>, measure::Processor> measures;
-    // The computed spectra of the IQ streams (spectrum.cpp); cleared without the mutex once the runner is closed.
-    std::vector<std::shared_ptr<SpectrumJob>> spectra;
+    // The computations on the IQ streams (iq_streams.cpp); cleared without the mutex once the runner is closed.
+    std::vector<std::shared_ptr<IqJob>> jobs;
     // Layer 2: the memory of each client and trace stream the fan-out has delivered a frame of.
     std::map<std::pair<ClientId, device::Id>, measure::Memory> memories;
     // The device's last frame per stream, the raw one, for the measure.load check's channel units.
@@ -296,12 +328,6 @@ public:
   private:
     Impl &manager;
     std::shared_ptr<DeviceEntry> entry;
-  };
-
-  // One requested change: either a result the manager answers itself or the place of the device's result.
-  struct WriteSlot {
-    std::string id;
-    std::optional<nlohmann::json> rejected;
   };
 
   // The runners' clock; declared first so that it outlives every runner and its thread.
@@ -397,6 +423,16 @@ public:
                                                 std::string const &code, std::string message, std::string target, RequestLog const &log);
   [[nodiscard]] static QueuedAnswer refuse(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &code, std::string message,
                                            RequestLog const &log, std::string target = "");
+  [[nodiscard]] static QueuedAnswer refuse(std::weak_ptr<Client> const &who, nlohmann::json const &id, Refusal const &refusal, RequestLog const &log);
+  // Queues the result of a request, or its refusal.
+  [[nodiscard]] static QueuedAnswer answer(std::weak_ptr<Client> const &who, nlohmann::json const &id, Answer result, RequestLog const &log);
+
+  // What a request needs of its device beside its being there: nothing, to control it, or to use it, which a
+  // calibration forbids. `no_other` lets a request through that nobody controls the device for.
+  enum class Need : std::uint8_t { device, controller, use, use_no_other };
+  // The open device of this id as `caller` may address it, or why not; the mutex must be held.
+  [[nodiscard]] std::expected<std::shared_ptr<DeviceEntry>, Refusal>
+  find_entry(std::string const &device_id, std::weak_ptr<Client> const &caller = {}, Need need = Need::device) const;
   static void write_answer(QueuedAnswer const &queued);
   void push_to_watchers(DeviceEntry const &entry, nlohmann::json const &message);
   void stats_loop();
@@ -452,10 +488,10 @@ public:
   void on_unresponsive(DeviceEntry &entry, std::optional<steady_time> since);
   void on_progress(DeviceEntry &entry, device::OperationId operation, double fraction, std::string note);
 
-  // The computed spectra of IQ streams (spectrum.cpp).
-  void feed_spectra(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame, std::vector<std::shared_ptr<SpectrumJob>> &retired);
-  void run_spectrum(std::stop_token const &stop, DeviceEntry &entry, SpectrumJob &job);
-  void deliver_spectrum(DeviceEntry &entry, SpectrumJob const &job, std::shared_ptr<device::Frame const> const &frame);
+  // The computed streams of IQ (iq_streams.cpp).
+  void feed_computed(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame, std::vector<std::shared_ptr<IqJob>> &retired);
+  void run_job(std::stop_token const &stop, DeviceEntry &entry, IqJob &job);
+  void deliver_computed(DeviceEntry &entry, IqJob const &job, std::shared_ptr<device::Frame const> const &frame);
 
   // The IQ recordings (record.cpp). The mutex is held for recording_event and being_recorded.
   void do_record_start(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
@@ -470,7 +506,8 @@ public:
   [[nodiscard]] bool being_recorded(std::string const &name) const;
   void drop_recorder(DeviceEntry &entry);
 
-  // Layer 2: measure.set, measure.reset and the memory methods, and the processed frames (measure_requests.cpp).
+  // Layer 2: the measure.* requests and the processed frames (measure_requests.cpp, measure_memory.cpp).
+  struct MeasureRequest; // measure_requests_internal.hpp
   void do_measure(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                   std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
   static void drop_measures(DeviceEntry &entry, ClientId const &client);
@@ -482,6 +519,8 @@ public:
   // The reads, writes, actions and cancels that reach the device (write_action.cpp).
   void do_read(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id, nlohmann::json const &params,
                RequestLog const &log);
+  void answer_read(DeviceEntry &entry, std::weak_ptr<Client> const &who, nlohmann::json const &id, device::Result<device::Values> result,
+                   RequestLog const &log);
   void do_write(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id, nlohmann::json const &params,
                 RequestLog const &log);
   void do_run(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
@@ -492,6 +531,24 @@ public:
   // label_calibration, publish_calibration and calibrate_frame.
   void do_calibration(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                       std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
+  static Answer calibration_save(DeviceEntry const &entry);
+  Answer calibration_clear(DeviceEntry &entry);
+  Answer calibration_load(DeviceEntry &entry, nlohmann::json const &params);
+  Answer calibration_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string const &method,
+                           nlohmann::json const &params);
+  std::shared_ptr<CalibrationRun> new_run(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry);
+  Answer calibration_manual(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string const &method,
+                            nlohmann::json const &params);
+  Answer manual_start(DeviceEntry &entry, Vna const &vna, nlohmann::json const &params);
+  Answer manual_measure(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, nlohmann::json const &params);
+  Answer manual_solve(DeviceEntry &entry);
+  // The mutex is held for these three: the event that tells the watchers, its payload, and the end of a session whose
+  // held settings changed.
+  void publish_manual(DeviceEntry &entry, std::string const &ended = {});
+  static nlohmann::json manual_event(DeviceEntry const &entry, std::string const &ended = {});
+  void check_manual(DeviceEntry &entry);
+  void do_kits(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
+               nlohmann::json const &params, RequestLog const &log);
   static void label_calibration(DeviceEntry &entry, device::Values &values, bool announce = false);
   void publish_calibration(DeviceEntry &entry);
   [[nodiscard]] static std::shared_ptr<device::Frame const> calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);

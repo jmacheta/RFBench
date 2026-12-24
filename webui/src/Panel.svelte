@@ -26,7 +26,7 @@
     openGroup: string | null;
     onSettingsSequence?: (sequence: number) => void;
     onRun: (action: ActionModel) => void;
-    onWrite?: (label: string) => () => void;
+    onWrite?: (label: string) => (refused?: string) => void;
   } = $props();
 
   const model = $derived(schema === null ? null : buildPanel(schema));

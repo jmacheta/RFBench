@@ -208,6 +208,7 @@ words:
 - gfrq
 - gfrs
 - giga
+- gohm
 - glibcxx
 - glonass
 - gngga
@@ -557,6 +558,7 @@ words:
 - wsapollfd
 - xadc
 - xarray
+- ffinite
 - xfer
 - zadig
 - zigbee

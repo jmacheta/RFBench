@@ -10,6 +10,7 @@ The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` 
 | `rfb` | `build/<preset>/<Config>/rfb` | — |
 | plugin modules `rfbench_plugin_<name>.so` (Windows: `.dll`) | `build/<preset>/<Config>/plugins/` | `<directory of rfb>/plugins/`, or every `--plugins <dir>` given |
 | saved calibrations `<VNA serial>.json` | `$XDG_DATA_HOME/rfbench/calibration/` (`~/.local/share/...`; Windows: `%LOCALAPPDATA%\rfbench\calibration\`) | `calibration.load` without a file |
+| calibration kits `kits.json` | `$XDG_DATA_HOME/rfbench/calibration_kits/` (Windows: `%LOCALAPPDATA%\rfbench\calibration_kits\`) | `calibration.kit.*` and `calibration.manual.start` |
 | IQ recordings `<name>.sigmf-data`, `.sigmf-meta` | `$XDG_DATA_HOME/rfbench/recordings/` (Windows: `%LOCALAPPDATA%\rfbench\recordings\`) | `record.start` writes them, the [file plugin](plugins/file.md) plays them, `GET /recordings/<file>` downloads them |
 | web UI files | `build/<preset>/<Config>/webui/` | `<directory of rfb>/webui/`, or `--webui <dir>` |
 
@@ -102,7 +103,7 @@ civetweb v1.16 needs
 ## Layout
 
 `server/` builds the static library `rfbench_server` — public headers under `server/src/include/rfbench/server/`
-(`device_manager.hpp` for the core API, `http_server.hpp` for the HTTP and WebSocket layer, `logging.hpp` for the log), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp`, the IQ recordings in `server/src/record.cpp` (requests and events) and `server/src/recorder.cpp` (the writer), the layer-2 requests and the processed frames in `server/src/measure_requests.cpp` over the library `rfbench_measure` (`measure/`, doc/measurement.md) — and the executable `rfb` (`server/src/main.cpp`). `HttpServer`:
+(`device_manager.hpp` for the core API, `http_server.hpp` for the HTTP and WebSocket layer, `logging.hpp` for the log), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp`, the IQ recordings in `server/src/record.cpp` (requests and events) and `server/src/recorder.cpp` (the writer), the layer-2 requests and the processed frames in `server/src/measure_requests.cpp` (their settings, files, frame header and memory slots in the other `measure_*.cpp`) over the library `rfbench_measure` (`measure/`, doc/measurement.md) — and the executable `rfb` (`server/src/main.cpp`). `HttpServer`:
 
 ```cpp
 class HttpServer {        // civetweb in-process: /ws on the DeviceManager, static files from webui
@@ -195,9 +196,9 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
 | one per device | `DeviceRunner` | every call into the plugin; `RunnerEvents` callbacks |
 | one per device | `DeviceRunner` watchdog | unresponsive check |
 | one per client | server | sends that client's messages |
-| one per calibration | server | switches the module, sweeps the VNA, restores both (`server/src/calibration.cpp`) |
+| one per calibration or manual step | server | switches the module, sweeps the VNA, restores both (`server/src/calibration_sequence.cpp`) |
 | one per recording | server | writes the IQ frames and the metadata (`server/src/recorder.cpp`) |
-| one per computed spectrum | server | the FFTs of one `iq` stream with one set of spectrum settings, then layer 2 of its clients (`server/src/spectrum.cpp`) |
+| one per computation on IQ | server | the spectrum or the views over time of one `iq` stream with one set of settings, then layer 2 of its clients (`server/src/iq_streams.cpp`) |
 
 - **Request handling.** A civetweb data handler decodes the JSON and calls the device manager. `read`, `write`, `run` and
   `cancel` go to `DeviceRunner` methods, which only enqueue; their `done` callback builds the response and puts it in the
@@ -225,6 +226,10 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
   active calibration, ahead of layer 2; a sweep counts for a standard when it started after the module confirmed the
   switch and the VNA answered a read: its arrival minus its own length (`time` - `time_start`, one machine's clock) is not
   before that answer. Shutdown cancels and joins these threads before the runners close.
+  A step of a manual calibration runs on the same thread without a module. The manual calibration itself is data of the
+  `DeviceEntry` (`server/src/calibration_manual.cpp`), checked against its held settings wherever the value cache changes;
+  no connection owns it. The requests and the correction are in `calibration.cpp`, the file format in
+  `calibration_file.cpp`, the kits file in `calibration_kits.cpp`.
 - **Layer 2.** Each `DeviceEntry` holds a `measure::Processor` per (client, stream) that has settings — the processor
   keeps the state of every layer-2 trace 1–6 of the stream (doc/measurement.md#traces) — under the
   manager mutex. `measure.set` and `measure.reset` change it under that mutex; `device.unwatch` and disconnect drop the
@@ -237,13 +242,14 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
   (client, stream), whichever comes first, kept independently of the processor's settings and dropped with them on
   unwatch or disconnect (doc/measurement.md#memory-traces). The entry also keeps the device's last frame per stream,
   the raw one, which the `measure.load` check reads the channel units and complex flags from.
-- **Computed spectra.** `on_schema` adds the `S.spectrum` streams and keeps two further schemas: the one the spectrum
-  threads read IQ frames with, and the one layer 2 reads their results with (it tags the RBW, ENBW ratio and detector).
-  The frame fan-out, on the runner thread, only queues the shared IQ frame for each (stream, settings) some watcher wants,
-  starting and ending threads as needed. The queue holds at most 4 Mi samples; past that the waiting blocks are dropped and
-  the next spectrum has `gap`, so a slow computation never delays the device or other clients. A thread computes without a
-  lock and takes the manager mutex to deliver. Threads are joined outside the mutex: the unused ones after the fan-out
-  released it, the rest once the device's runner is closed.
+- **Computed streams.** `on_schema` adds the `S.spectrum`, `S.time` and `S.constellation` streams and keeps two further
+  schemas: the one the computing threads read IQ frames with, and the one layer 2 reads their results with (it tags the
+  RBW, ENBW ratio and detector). The frame fan-out, on the runner thread, only queues the shared IQ frame for each
+  (stream, settings) some watcher wants, starting and ending threads as needed; `S.time` and `S.constellation` with equal
+  settings share one. The queue holds at most 4 Mi samples; past that the waiting blocks are dropped and the next frame
+  has `gap`, so a slow computation never delays the device or other clients. A thread computes without a lock and takes
+  the manager mutex to deliver. Threads are joined outside the mutex: the unused ones after the fan-out released it, the
+  rest once the device's runner is closed.
 - **Recording.** A recording watches its device (`DeviceRunner::watch`), so it acquires with no client watching. The
   frame fan-out, on the runner thread, queues the shared IQ frame for the recording's writer thread before anything a
   client asked for. The queue holds at most 128 MiB of samples; past that a frame is dropped and the next one written

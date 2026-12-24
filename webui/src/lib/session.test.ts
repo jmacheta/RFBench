@@ -142,6 +142,14 @@ describe("SessionPool", () => {
     await session.setContinuous(false);
     expect(session.takeError).toBe("no sweep in this mode");
   });
+  it("tells a refused write of a closed field in the status strip", () => {
+    const { client } = fakeClient();
+    const session = new SessionPool(client, "me").acquire("d1");
+    session.trackWrite("Stop")();
+    expect(session.operationStatus).toBeNull();
+    session.trackWrite("Stop")("held by the manual calibration");
+    expect(session.operationStatus).toEqual({ label: "Stop", text: "held by the manual calibration", error: true });
+  });
   it("does not offer Run/Stop for a continuous parameter that is read-only", () => {
     const { client, emit } = fakeClient();
     const session = new SessionPool(client, "me").acquire("d1");

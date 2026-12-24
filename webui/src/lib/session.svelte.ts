@@ -8,6 +8,7 @@ import { layer_chips } from "./rendered";
 import { commaQuantity, display_digits, errorMessage, formatValue } from "./format";
 import { displayName } from "./name";
 import { actionModel, type ActionModel, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
+import type { ManualSession } from "./calibration";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
 
 interface SchemaEvent {
@@ -158,6 +159,11 @@ export class DeviceSession {
   // The calibration this window started on this VNA: the module it uses, and its `operation.done` once it ended. It
   // lives here so the dialog finds it again after it was closed.
   calibration = $state<{ operation: string | null; ecal: string; done: DoneEvent | null } | null>(null);
+  // The manual calibration of this VNA as the server tells it, whoever started it, and why the last one ended.
+  manual = $state<ManualSession | null>(null);
+  manualEnded = $state<string | null>(null);
+  // The last step this window measured, with its `operation.done` once it ended.
+  manualStep = $state<{ operation: string | null; step: string; done: DoneEvent | null } | null>(null);
   // The `device.run` requests under way: only then is an unknown operation's done event this device's.
   private starting = 0;
 
@@ -198,7 +204,7 @@ export class DeviceSession {
   private sawControlEvent = false;
   // The server queues an operation's `done` event before its `device.run` answer, so a fast operation can finish before
   // its answer arrives; the ids seen done must not register afterwards.
-  private readonly shownSpectra = new Map<string, number>(); // computed stream id → tiles showing it
+  private readonly shownComputed = new Map<string, number>(); // computed stream id → tiles showing it
   private readonly finished = new Set<string>();
   private readonly early = new Map<string, DoneEvent>();
   private readonly frameListeners = new Map<string, Set<(frame: DecodedFrame) => void>>();
@@ -249,20 +255,24 @@ export class DeviceSession {
 
   /**
    * Follows one write of a field: the card names it as pending once it has waited `pending_after_ms`, whether or not
-   * its chip is still open. Ending it takes the name away.
+   * its chip is still open. Ending it takes the name away; a write refused while its field is gone is told in the
+   * card's status strip.
    *
    * @param label the field's label
    *
-   * @return ends the write
+   * @return ends the write, with why it was refused when nobody else shows that
    */
-  trackWrite = (label: string): (() => void) => {
+  trackWrite = (label: string): ((refused?: string) => void) => {
     let shown = false;
     const timer = setTimeout(() => {
       shown = true;
       this.writing = [...this.writing, label];
     }, pending_after_ms);
-    return () => {
+    return (refused) => {
       clearTimeout(timer);
+      if (refused !== undefined) {
+        this.operationStatus = { label, text: refused, error: true };
+      }
       if (shown) {
         const at = this.writing.indexOf(label);
         this.writing = this.writing.filter((_label, index) => index !== at);
@@ -281,7 +291,7 @@ export class DeviceSession {
   };
 
   /**
-   * Sends the delivery mode of every stream: each trace stream of the device "latest", a spectrum the server computes
+   * Sends the delivery mode of every stream: each trace stream of the device "latest", a stream the server computes
    * from IQ only while a tile shows it, every other stream none.
    */
   private watchStreams(): void {
@@ -291,7 +301,7 @@ export class DeviceSession {
     }
     const streams: Record<string, string> = {};
     for (const stream of this.schema.streams ?? []) {
-      const wanted = this.viewers > 0 && (stream.source === undefined || (this.shownSpectra.get(stream.id) ?? 0) > 0);
+      const wanted = this.viewers > 0 && (stream.source === undefined || (this.shownComputed.get(stream.id) ?? 0) > 0);
       streams[stream.id] = (stream.kind ?? "trace") === "trace" && wanted ? "latest" : "none";
     }
     this.client.request("device.watch", { device: this.deviceId, streams }).catch((reason: unknown) => {
@@ -318,21 +328,21 @@ export class DeviceSession {
   }
 
   /**
-   * Asks for a computed spectrum while a tile shows it.
+   * Asks for a computed stream while a tile shows it.
    *
    * @param stream the computed stream's id
    *
    * @return gives the request up again
    */
-  showSpectrum(stream: string): () => void {
-    const count = this.shownSpectra.get(stream) ?? 0;
-    this.shownSpectra.set(stream, count + 1);
+  showComputed(stream: string): () => void {
+    const count = this.shownComputed.get(stream) ?? 0;
+    this.shownComputed.set(stream, count + 1);
     if (count === 0) {
       this.watchStreams();
     }
     return () => {
-      const left = (this.shownSpectra.get(stream) ?? 1) - 1;
-      this.shownSpectra.set(stream, left);
+      const left = (this.shownComputed.get(stream) ?? 1) - 1;
+      this.shownComputed.set(stream, left);
       if (left === 0) {
         this.watchStreams();
       }
@@ -367,6 +377,9 @@ export class DeviceSession {
     client.on("device.closed", (params) => {
       if ((params as { device: string }).device === deviceId) {
         this.closed = true;
+        this.manual = null;
+        this.manualEnded = null;
+        this.manualStep = null;
         this.reviveIfOpen();
       }
     });
@@ -416,6 +429,16 @@ export class DeviceSession {
       }
     });
     client.on("operation.done", (params) => this.onDone(params as DoneEvent));
+    client.on("calibration.manual", (params) => {
+      const event = params as { device: string; session: ManualSession | null; reason?: string };
+      if (event.device === deviceId) {
+        this.manual = event.session;
+        this.manualEnded = event.reason ?? null;
+        if (event.session === null) {
+          this.manualStep = null;
+        }
+      }
+    });
     // Without a connection nothing is held, busy or running; the values and frames stay as last received.
     client.on("connection.lost", () => {
       this.controller = null;
@@ -426,6 +449,7 @@ export class DeviceSession {
       this.running = {};
       if (this.calibrating) {
         this.calibration = null;
+        this.manualStep = null;
       }
     });
     client.on("frame", (params) => {
@@ -544,8 +568,13 @@ export class DeviceSession {
       return;
     }
     delete this.running[event.operation];
-    if (this.calibration !== null && this.calibration.operation === event.operation) {
-      this.calibration.done = event;
+    if (this.manualStep !== null && this.manualStep.operation === event.operation) {
+      this.manualStep.done = event;
+    }
+    if (this.manualStep?.operation === event.operation || this.calibration?.operation === event.operation) {
+      if (this.calibration?.operation === event.operation) {
+        this.calibration.done = event;
+      }
       this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
       return;
     }
@@ -579,7 +608,7 @@ export class DeviceSession {
 
   /** Whether a calibration this window started on the device is under way. */
   get calibrating(): boolean {
-    return this.calibration !== null && this.calibration.done === null;
+    return (this.calibration !== null && this.calibration.done === null) || (this.manualStep !== null && this.manualStep.done === null);
   }
 
   /**
@@ -600,6 +629,25 @@ export class DeviceSession {
       this.running[operation] = { label: detect ? "Port detection" : "Calibration", fraction: null, note: "", cancellable: true };
     } catch (reason) {
       this.calibration = null;
+      throw reason;
+    }
+  }
+
+  /**
+   * Sends `calibration.manual.measure` for one step; its progress shows in the status strip. A refusal rejects.
+   *
+   * @param step the step id
+   * @param title the step in words
+   */
+  async measureStep(step: string, title: string): Promise<void> {
+    this.manualStep = { operation: null, step, done: null };
+    this.operationStatus = null;
+    try {
+      const { operation } = await this.client.request<RunResult>("calibration.manual.measure", { device: this.deviceId, step });
+      this.manualStep.operation = operation;
+      this.running[operation] = { label: title, fraction: null, note: "", cancellable: true };
+    } catch (reason) {
+      this.manualStep = null;
       throw reason;
     }
   }

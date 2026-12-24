@@ -155,10 +155,11 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - A busy device shows "busy until hh:mm:ss" and a countdown in the status strip; while it waits for an external event
     (`device.busy` with `until` null, the device model §4.5 trigger wait) it shows the event's note — `waiting for
     trigger`; writes made meanwhile are shown as pending beside their field.
+  - A write refused after its field has gone (the chip was closed) is told in the status strip as an operation's error.
   - Without the control token the panel is read-only and offers "Take control".
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
 - **Plots**: one trace tile per `trace` stream, one line per channel (S-parameter streams have the views of
-  [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams are not plotted, and a stream
+  [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams are not plotted themselves but through what the server computes from them ([IQ views](#iq-views)), and a stream
   of two-dimensional frames has the [image views](#image-views) instead): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis with the channel unit, the readout corner of
   Layer 2 in the plot's top-right corner, the provenance line of Layer 2 under the plot and — when the plot's
   "Provenance" toggle is pressed — the full provenance of the shown frame (RBW, detector, trace mode, …). Frames whose settings sequence is older than
@@ -278,7 +279,7 @@ never from a device name, and every chip offers only what that kind can answer:
 | spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table | every kind, noise included, and the schema's marker actions | every mode and math | transducers, limit lines, ripple |
 | zero span (power against s) | burst, gate, AM depth | every kind, noise included | every mode and math | transducers, limit lines, ripple |
 | S-parameters (complex) | cable loss (against Hz only) | every kind but noise | Clear/write and View, no math | data math, smoothing, delay, time domain, limit format, ripple, de-embedding (against Hz) |
-| IQ, none | none | none | none | nothing is plotted |
+| IQ (the `iq` stream itself) | none | none | none | nothing is plotted |
 
 A measurement or a noise marker the data no longer answers (a change to a zero span) is dropped from the settings sent
 to the server: the measurement is cleared and the noise marker becomes a fixed one.
@@ -294,6 +295,25 @@ devices as before, the whole arrangement of the mode comes back.
 
 A plot without a sweep of the current settings says why after a second: `Sweeping… n %` with the progress bar of
 `device.progress`, what the device waits for, `Stopped`, or `Waiting`.
+
+## IQ views
+
+A device with an `iq` stream has, beside the spectrum and waterfall of `S.spectrum`, five views of the capture the server
+computes (`lib/views.ts`, `lib/iq.ts`); no other device offers them.
+
+- **I/Q**, **Amplitude**, **Frequency**, **Phase vs time** (`src/IqTimeView.svelte`, stream `S.time`): one quantity
+  against the capture's time in the plot of the trace view. Amplitude has a **Scale** switch, linear or dB. The y axis
+  starts at ±180° for the phase and ± half the filter's bandwidth for the frequency, so noise never sets it; I/Q and
+  amplitude hold the range of the first capture until the capture's settings change. The manual range, Autoscale and the
+  menu work as in the trace view. A click places a marker on the view's first channel; a marker shows in the view that
+  draws its channel.
+- **Constellation** (`src/ConstellationView.svelte`, stream `S.constellation`): the capture's points on a square with the
+  same scale on I and Q, held like the amplitude; the radius handle sets it by hand. Points outside are counted above
+  the chart.
+
+The **IQ views** section of the Traces chip (`src/IqControls.svelte`) holds **Capture span**, **Filter offset** and
+**Filter bandwidth**, sent as `measure.set` `iq_view` to both streams; empty boxes show what is in force, their tooltips
+what the sample rate allows. CSV exports the drawn channels (the constellation's points as I and Q), PNG the plot.
 
 ## Layer 2
 
@@ -312,7 +332,7 @@ Nothing is device-specific: it works on every trace stream.
 - **Traces chip** of the card (`src/TracesControls.svelte`), for a schema with a trace stream: the same stream select —
   shared per session — then a **Reset** button (`measure.reset`: restarts the average and the hold of every trace), then
   one collapsible section per trace, the device's own first and the server's after, in trace
-  order. For a spectrum computed from IQ (a stream with `source`) a section **Spectrum from IQ** above the traces holds
+  order. For a spectrum computed from IQ (`S.spectrum`) a section **Spectrum from IQ** above the traces holds
   **RBW** (empty: automatic), **Window** and **FFT detector**, sent as `measure.set` `spectrum`; the tile's provenance
   line names the RBW. The session asks the server for such a stream only while a tile shows it (`device.watch` `latest`),
   so a device with its own trace stream shows that by default. A section's header shows the trace's colour dot, its number (`T1`), a badge `dev` or `srv` and a summary of
@@ -539,8 +559,8 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   memory slots the server dropped.
 - **Views** (`lib/views.ts`, components bound in `src/view_components.ts`): a view has an id, a label and
   `accepts(schema, stream)`, decided from the stream's kind and channels, never from a device name. `trace` (label Trace,
-  uPlot, `TraceView.svelte`) and `waterfall` accept a stream of kind `trace` that has channels and is no S-parameter
-  stream ([VNA views](#vna-views)). A device's offers are its
+  uPlot, `TraceView.svelte`) and `waterfall` accept a stream of kind `trace` that has channels, is no S-parameter
+  stream ([VNA views](#vna-views)) and no view of IQ ([IQ views](#iq-views)). A device's offers are its
   streams through each view in turn; a tile's view select lists them. The device kind is a capability signature:
   the stream kinds and the tag namespaces of the schema (`trace:correction+spectrum`).
 - **Layout model** (`lib/layout.ts`): a tab is a split tree of tiles; a tile is `{device, stream, view, settings}`, a split is
@@ -689,7 +709,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   during a run of this window; the header of every tile whose last frame has `uncalibrated` set shows an
   `uncalibrated` chip.
 - Calibration dialog (`src/CalibrationDialog.svelte`, pure parts in `lib/calibration.ts`): the chip opens it for a
-  VNA the server can calibrate (the tags of [protocol.md](protocol.md#calibration)). Module (the open devices whose
+  VNA the server can calibrate (the tags of [protocol.md](protocol.md#calibration)). **Calibrate with** picks the
+  calibration module or a manual kit; a manual calibration under way shows the latter. With a module: Module (the open devices whose
   schema is a calibration module's; with none it lists the discovered, unopened modules, each with one button that opens
   it and picks it, or says how to open one), coefficient set, one selector per VNA port
   (`Unused`, `Auto`, `Port n`), stimulus level (empty: the server's), the module's temperature with an override while it
@@ -700,9 +721,18 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   is the server's text. The run belongs to the VNA's session: Escape or Close leaves it running, the card's status
   strip shows it too, and reopening shows it. Another client's run does not report progress; the dialog says that
   another client controls the device.
-- Tests: `lib/calibration.test.ts`; `e2e/calibration.spec.ts` on its own server (port 18600) with `sim:vna` and
+- Manual kit (`src/ManualCalibration.svelte`): the VNA ports (check boxes), a kit per port (`Ideal kit` or one of the user's) and
+  **Start manual calibration**; then one row per step with what to connect where, **Measure** or, once done, **Repeat**,
+  the done mark, the progress with **Abort**, **Solve** (enabled when every step is done) and **Cancel calibration**.
+  It needs control of the VNA only, no module. The session is the server's (`calibration.manual` events), so it is shown
+  again after the dialog or the page was closed, with why it ended when the server ended it.
+- Kit editor (`src/KitEditor.svelte`, pure parts in `lib/kit.ts`), opened by **Edit kits…**: per standard the model's
+  fields with their printed units (empty: ideal) or a Touchstone file; **Save kit**, **Delete kit**, **Export** and
+  **Import…** of a kit as one JSON file.
+- Tests: `lib/calibration.test.ts`, `lib/kit.test.ts`; `e2e/calibration.spec.ts` on its own server (port 18600) with `sim:vna` and
   `sim:ecal`: detect and run, the chip, save, clear and both loads, the forced load, abort and reopening, the refusals,
-  the unstable override, no module and another client's control. `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
+  the unstable override, no module and another client's control, and a manual calibration with an own kit, a reload, a
+  repeated step, a held setting and Cancel. `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
   either way, the group delay of a linear phase, VSWR, return loss, Γ to Z and back, every point of constant R or X on its circle,
   the nearest point, the axis ranges, the time domain view's x grid from the server's time or distance grid and its
   response linear or in dB, and the time boxes' rule — metres from the view's Distance switch, the round trip or the
@@ -857,6 +887,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   devices page: the banner, the frozen screen that still exports, and Reconnect once the server is back;
   `spectrum.spec.ts`, on its own server (port 18700, `sim:analyzer` in iq mode) — the computed spectrum in a tile, its
   window and RBW from the Traces chip, and the waterfall;
+  `iq.spec.ts`, on its own server (port 18760, `sim:analyzer` in iq mode with AM, FM and PSK) — the views over time, the
+  constellation and their settings;
   `memory.spec.ts`, on its own server (port 18750, `sim:analyzer`) — the memory sections of the Traces chip:
   a stored memory is drawn beside the
   live trace (the provenance line names it and the plot container carries `data-memory` with the shown slots), a memory

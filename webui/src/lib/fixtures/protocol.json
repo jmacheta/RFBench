@@ -1,5 +1,6 @@
 {
   "events": [
+    "calibration.manual",
     "device.busy",
     "device.closed",
     "device.control",
@@ -244,6 +245,10 @@
     "fixtures.points",
     "fixtures.port",
     "fixtures.vna_side",
+    "iq_view",
+    "iq_view.bandwidth",
+    "iq_view.offset",
+    "iq_view.span",
     "limits",
     "limits.channel",
     "limits.format",
@@ -360,7 +365,14 @@
   "methods": [
     "calibration.clear",
     "calibration.detect",
+    "calibration.kit.delete",
+    "calibration.kit.list",
+    "calibration.kit.save",
     "calibration.load",
+    "calibration.manual.abandon",
+    "calibration.manual.measure",
+    "calibration.manual.solve",
+    "calibration.manual.start",
     "calibration.run",
     "calibration.save",
     "device.close",

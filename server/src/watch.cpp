@@ -85,7 +85,7 @@ nlohmann::json DeviceManager::Impl::until_json(std::optional<steady_time> until)
 std::map<device::Id, std::string> DeviceManager::Impl::watch_modes(DeviceEntry const &entry, nlohmann::json const &params, std::string &why) {
   std::map<device::Id, std::string> modes;
   for(auto const &stream : entry.cache.schema.streams) {
-    // IQ and the spectra computed from it cost bandwidth or time: only on request
+    // IQ and the streams computed from it cost bandwidth or time: only on request
     bool const on_request = stream.kind == device::StreamKind::iq || !stream.source.empty();
     modes.emplace(stream.id, on_request ? std::string{"none"} : std::string{"latest"});
   }
@@ -131,34 +131,39 @@ void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client>
   QueuedAnswer answered;
   {
     std::scoped_lock const lock{mutex};
-    auto const found = devices.find(device_id);
-    if(found == devices.end() || !found->second->ready()) {
-      answered = refuse(who, id, "no_such_device", "there is no device " + device_id, log);
-    } else {
-      DeviceEntry &entry = *found->second;
-      auto const held = clients.find(client);
-      if(held != clients.end()) {
-        std::string why;
-        auto const modes = watch_modes(entry, params, why);
-        if(!why.empty()) {
-          answered = refuse(who, id, "bad_request", why, log);
-        } else {
-          held->second->queue->set_streams(device_id, modes);
-          bool const first = entry.watchers.insert(client).second;
-          answered = queue_answer(held->second->queue, client, id, nlohmann::json::object(), log);
-          if(first) {                            // a client that watches again only changes its stream choices
-            entry.stats.new_window(clock.now()); // the frame statistics start with the first watcher
-            std::shared_ptr<SendQueue> const &queue = held->second->queue;
-            if(entry.cache.has_schema) {
-              queue->push_text(event("device.schema", {{"device", device_id}, {"schema", device::to_json(entry.cache.schema)}}));
-              queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
-            }
-            push_state(entry, *queue);
-            entry.runner->watch(); // the runner reads every value and starts the acquire loop
-          }
-        }
+    answered = [&]() -> QueuedAnswer {
+      auto const found = find_entry(device_id);
+      if(!found.has_value()) {
+        return refuse(who, id, found.error(), log);
       }
-    }
+      DeviceEntry &entry = **found;
+      auto const held = clients.find(client);
+      if(held == clients.end()) {
+        return {};
+      }
+      std::string why;
+      auto const modes = watch_modes(entry, params, why);
+      if(!why.empty()) {
+        return refuse(who, id, "bad_request", why, log);
+      }
+      std::shared_ptr<SendQueue> const &queue = held->second->queue;
+      queue->set_streams(device_id, modes);
+      bool const first = entry.watchers.insert(client).second;
+      auto const queued = queue_answer(queue, client, id, nlohmann::json::object(), log);
+      if(first) {                            // a client that watches again only changes its stream choices
+        entry.stats.new_window(clock.now()); // the frame statistics start with the first watcher
+        if(entry.cache.has_schema) {
+          queue->push_text(event("device.schema", {{"device", device_id}, {"schema", device::to_json(entry.cache.schema)}}));
+          queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
+        }
+        push_state(entry, *queue);
+        if(entry.manual != nullptr) {
+          queue->push_text(manual_event(entry));
+        }
+        entry.runner->watch(); // the runner reads every value and starts the acquire loop
+      }
+      return queued;
+    }();
   }
   write_answer(answered);
 }
@@ -168,17 +173,18 @@ void DeviceManager::Impl::do_unwatch(ClientId const &client, std::weak_ptr<Clien
   QueuedAnswer answered;
   {
     std::scoped_lock const lock{mutex};
-    auto const found = devices.find(device_id);
-    if(found == devices.end() || !found->second->ready()) {
-      answered = refuse(who, id, "no_such_device", "there is no device " + device_id, log);
-    } else {
-      DeviceEntry &entry = *found->second;
+    answered = [&]() -> QueuedAnswer {
+      auto const found = find_entry(device_id);
+      if(!found.has_value()) {
+        return refuse(who, id, found.error(), log);
+      }
+      DeviceEntry &entry = **found;
       if(entry.watchers.erase(client) > 0) {
         entry.runner->unwatch(); // the runner's watch count follows the watcher set, one per client
       }
       drop_measures(entry, client);
-      answered = queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
-    }
+      return queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
+    }();
   }
   write_answer(answered);
 }
@@ -191,6 +197,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
     std::scoped_lock const lock{mutex};
     bool const first_schema = !entry.cache.has_schema;
     measure::add_spectrum_streams(schema);
+    measure::add_iq_view_streams(schema);
     entry.cache.schema_of_iq = std::make_shared<device::Schema const>(schema);
     entry.cache.spectrum_schema = std::make_shared<device::Schema const>(measure::spectrum_schema(schema));
     entry.cache.schema = std::move(schema);
@@ -202,6 +209,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
     merge_values(entry.cache, values, sequence);
     device::Values reported = values;
     label_calibration(entry, reported);
+    check_manual(entry);
     if(entry.label.empty()) {
       entry.label = entry.cache.schema.device_label;
     }
@@ -239,6 +247,7 @@ void DeviceManager::Impl::on_values(DeviceEntry &entry, device::Values const &va
   device::Values reported = values;
   label_calibration(entry, reported);
   push_to_watchers(entry, values_event(entry, reported, entry.cache.settings_sequence));
+  check_manual(entry);
 }
 
 // An acquire call began: its frames are timed from here.
@@ -250,7 +259,7 @@ void DeviceManager::Impl::on_acquire_started(DeviceEntry &entry) {
 // One frame is encoded once and its bytes are shared by every client that receives the stream; a client with layer-2
 // settings on it gets its own processed frame instead.
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
-  std::vector<std::shared_ptr<SpectrumJob>> retired; // destroyed, and so joined, after the lock is released
+  std::vector<std::shared_ptr<IqJob>> retired; // destroyed, and so joined, after the lock is released
   std::scoped_lock const lock{mutex};
   auto const frame = calibrate_frame(entry, raw);
   if(entry.recording && frame->stream == entry.recorder->stream()) {
@@ -281,7 +290,7 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
     }
     client->second->queue->push_frame(entry.id, frame->stream, std::move(bytes));
   }
-  feed_spectra(entry, frame, retired);
+  feed_computed(entry, frame, retired);
 }
 
 void DeviceManager::Impl::on_busy(DeviceEntry &entry, std::optional<steady_time> until, std::string note) {

@@ -1,4 +1,4 @@
-// The Touchstone 1.1 parser of the fixture files: two ports, S-parameters, 50 ohm.
+// The Touchstone 1.1 parser of fixture and calibration standard files: one or two ports, S-parameters, 50 ohm.
 
 #include <algorithm>
 #include <array>
@@ -11,6 +11,7 @@
 #include <numbers>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -23,8 +24,9 @@
 namespace rfbench::measure {
 namespace {
 
-// A two-port line: the frequency and four complex values.
+// A two-port line: the frequency and four complex values; a one-port line: the frequency and one.
 constexpr std::size_t network_numbers = 9;
+constexpr std::size_t one_port_numbers = 3;
 // A line of the noise data that may follow the network data.
 constexpr std::size_t noise_numbers = 5;
 constexpr double reference_ohm = 50;
@@ -142,12 +144,13 @@ std::complex<double> value_of(double first, double second, Notation notation) {
  * One data line.
  *
  * @param words its words, at least one
+ * @param ports the file's, 1 or 2
  * @param options the option line's
  * @param points the points read so far
  *
  * @return the line's point, nullopt where the noise data begins, or why the line is refused
  */
-std::expected<std::optional<FixturePoint>, std::string> point_of(std::vector<std::string_view> const &words, Options const &options,
+std::expected<std::optional<FixturePoint>, std::string> point_of(std::vector<std::string_view> const &words, unsigned ports, Options const &options,
                                                                  std::vector<FixturePoint> const &points) {
   std::array<double, network_numbers> values{};
   for(auto [index, word] : enumerate(words)) {
@@ -160,16 +163,17 @@ std::expected<std::optional<FixturePoint>, std::string> point_of(std::vector<std
     }
   }
   FixturePoint point{.f = values[0] * options.unit};
-  if(words.size() == noise_numbers && !points.empty() && point.f <= points.back().f) {
+  if(ports == 2 && words.size() == noise_numbers && !points.empty() && point.f <= points.back().f) {
     return std::nullopt; // the noise data starts at a frequency the network data has passed
   }
-  if(words.size() != network_numbers) {
-    return std::unexpected("a two-port line holds 9 numbers");
+  std::size_t const expected = ports == 1 ? one_port_numbers : network_numbers;
+  if(words.size() != expected) {
+    return std::unexpected(ports == 1 ? "a one-port line holds 3 numbers" : "a two-port line holds 9 numbers");
   }
   if(point.f < 0 || (!points.empty() && point.f <= points.back().f)) {
     return std::unexpected("the frequencies are not ascending from 0");
   }
-  for(auto [index, value] : enumerate(point.s)) {
+  for(auto [index, value] : enumerate(std::span(point.s).first((expected - 1) / 2))) {
     auto const first = 1 + (2 * static_cast<std::size_t>(index));
     value = value_of(values[first], values[first + 1], options.notation);
     if(!std::isfinite(value.real()) || !std::isfinite(value.imag())) {
@@ -181,7 +185,7 @@ std::expected<std::optional<FixturePoint>, std::string> point_of(std::vector<std
 
 } // namespace
 
-std::expected<std::vector<FixturePoint>, std::string> parse_s2p(std::string_view text) {
+std::expected<std::vector<FixturePoint>, std::string> parse_touchstone(std::string_view text, unsigned ports) {
   std::vector<FixturePoint> points;
   std::optional<Options> options;
   std::size_t line_number = 0;
@@ -209,7 +213,7 @@ std::expected<std::vector<FixturePoint>, std::string> parse_s2p(std::string_view
     if(!options.has_value()) {
       return refuse("data before the option line");
     }
-    auto const point = point_of(words, *options, points);
+    auto const point = point_of(words, ports, *options, points);
     if(!point.has_value()) {
       return refuse(point.error());
     }
@@ -223,5 +227,7 @@ std::expected<std::vector<FixturePoint>, std::string> parse_s2p(std::string_view
   }
   return points;
 }
+
+std::expected<std::vector<FixturePoint>, std::string> parse_s2p(std::string_view text) { return parse_touchstone(text, 2); }
 
 } // namespace rfbench::measure
