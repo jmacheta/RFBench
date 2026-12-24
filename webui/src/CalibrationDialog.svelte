@@ -7,9 +7,10 @@
   import { controllerName, displayName } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import type { JsonValue } from "./lib/panel";
+  import ManualCalibration from "./ManualCalibration.svelte";
 
-  // The calibration of one VNA with a calibration module. The server does the work; the dialog holds the choices, and the
-  // run itself lives in the VNA's session, so closing the dialog leaves it running.
+  // The calibration of one VNA, with a calibration module or by hand with a mechanical kit. The server does the work; the
+  // dialog holds the choices, and a run lives in the VNA's session, so closing the dialog leaves it running.
   let { session }: { session: DeviceSession } = $props();
 
   const pool = getContext<SessionPool>("pool");
@@ -24,6 +25,7 @@
   let opening = $state(false);
   let discovered = $state(false);
   let picked = $state<string | null>(null);
+  let method = $state<"module" | "manual">("module");
   let setChoice = $state<string | null>(null);
   let portChoices = $state<string[]>([]);
   let stimulus = $state("");
@@ -48,7 +50,14 @@
     return typeof value === "string" && value !== "None" ? commaDecimals(value) : "";
   });
   const stimulusProblem = $derived(stimulus.trim() !== "" && !Number.isFinite(Number(stimulus.replace(",", "."))) ? "The stimulus level is not a number." : null);
-  const controlled = $derived(module === null ? [session] : [session, module]);
+  // A manual calibration under way is shown whatever was chosen, and stays chosen once it is over.
+  $effect(() => {
+    if (session.manual !== null) {
+      method = "manual";
+    }
+  });
+  const byHand = $derived(method === "manual" || session.manual !== null);
+  const controlled = $derived(module === null || byHand ? [session] : [session, module]);
   const held = $derived(controlled.every((entry) => entry.hasControl));
   const idle = $derived(!session.calibrating);
 
@@ -172,7 +181,15 @@
     <h3 id="cal-title-{session.deviceId}">Calibration of {session.deviceName}</h3>
     <p class="current">{label === "" ? "No calibration." : label}</p>
 
-    {#if module === null}
+    <fieldset class="method" disabled={session.manual !== null || !idle}>
+      <legend>Calibrate with</legend>
+      <label><input type="radio" name="cal-method-{session.deviceId}" checked={!byHand} onchange={() => (method = "module")} /> Calibration module</label>
+      <label><input type="radio" name="cal-method-{session.deviceId}" checked={byHand} onchange={() => (method = "manual")} /> Manual kit</label>
+    </fieldset>
+
+    {#if byHand}
+      <!-- the manual steps follow the control of the VNA -->
+    {:else if module === null}
       <p>
         {#if searching}
           Looking for calibration modules…
@@ -239,7 +256,9 @@
       <button onclick={() => controlled.filter((entry) => !entry.hasControl).forEach((entry) => void entry.takeControl())}>Take control</button>
     {/if}
 
-    {#if running !== null}
+    {#if byHand}
+      <ManualCalibration {session} />
+    {:else if running !== null}
       <div class="progress" role="status">
         <progress value={running.fraction ?? undefined} max={1} aria-label="Calibration progress"></progress>
         <span>{running.note === "" ? "starting" : running.note}</span>
@@ -269,7 +288,7 @@
         {/if}
       {/if}
     {/if}
-    {#if problem !== null && module !== null}
+    {#if problem !== null && module !== null && !byHand}
       <p role="alert">{problem}</p>
     {/if}
     {#if stimulusProblem !== null}
@@ -282,7 +301,7 @@
       <button onclick={() => void load(mismatch!)}>Load anyway</button>
     {/if}
 
-    <div class="bar">
+    <div class="bar" hidden={byHand}>
       {#if running !== null}
         <button onclick={() => session.cancelOperation(session.calibration!.operation!)}>Abort</button>
       {:else}
@@ -333,6 +352,22 @@
   p,
   ul {
     margin: 0.3rem 0;
+  }
+  .method {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.8rem;
+    border: none;
+    padding: 0;
+    margin: 0.4rem 0;
+  }
+  .method legend {
+    float: left;
+    padding: 0;
+    margin-right: 0.8rem;
+  }
+  .bar[hidden] {
+    display: none;
   }
   .current,
   .control {

@@ -132,6 +132,16 @@ struct AutoExtension {
  */
 [[nodiscard]] std::expected<std::vector<FixturePoint>, std::string> parse_s2p(std::string_view text);
 
+/**
+ * As parse_s2p, of a file of one or two ports; the one value of a one-port point is s[0].
+ *
+ * @param text  the file
+ * @param ports 1 or 2
+ *
+ * @return the points, or why the file is refused, with the line number
+ */
+[[nodiscard]] std::expected<std::vector<FixturePoint>, std::string> parse_touchstone(std::string_view text, unsigned ports);
+
 } // namespace rfbench::measure
 
 #endif

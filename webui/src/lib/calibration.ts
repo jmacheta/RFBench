@@ -123,3 +123,29 @@ export function deviationLines(result: Record<string, JsonValue> | undefined): s
 export function isModule(found: { role?: string }): boolean {
   return found.role === "calibration_module";
 }
+
+/** One standard of a manual calibration, as `calibration.manual` gives it. */
+export interface ManualStep {
+  step: string;
+  standard: "open" | "short" | "load" | "through";
+  ports: number[];
+  done: boolean;
+}
+
+/** The manual calibration under way on a VNA. */
+export interface ManualSession {
+  ports: number[];
+  kit: string;
+  steps: ManualStep[];
+}
+
+/** `Open on port 1`, `Through between ports 1 and 2`. */
+export function stepTitle({ standard, ports }: ManualStep): string {
+  const name = standard[0].toUpperCase() + standard.slice(1);
+  return ports.length === 1 ? `${name} on port ${ports[0]}` : `${name} between ports ${ports.join(" and ")}`;
+}
+
+/** What to connect where before the step is measured. */
+export function stepInstruction({ standard, ports }: ManualStep): string {
+  return ports.length === 1 ? `Connect the ${standard} standard to VNA port ${ports[0]}.` : `Connect the through between VNA ports ${ports.join(" and ")}.`;
+}

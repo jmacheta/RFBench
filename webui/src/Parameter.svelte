@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type TableValue } from "./lib/panel";
   import { display_digits, field_digits, formatParts, formatReadonly, formatSI, errorMessage, outcomeText } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
@@ -22,7 +23,7 @@
     autoValue: JsonValue | undefined;
     writable: boolean;
     onSettingsSequence?: (sequence: number) => void;
-    onWrite?: (label: string) => () => void; // told of each write; the returned function ends it
+    onWrite?: (label: string) => (refused?: string) => void; // told of each write; the returned function ends it
   } = $props();
 
   /** The outcome of the last write to one id; only coerced and rejected are shown. */
@@ -111,6 +112,9 @@
     return parts(shownValue).mantissa;
   }
 
+  let gone = false;
+  onDestroy(() => (gone = true));
+
   /**
    * Sends one change as a single-entry write and shows the response's outcome beside the field.
    *
@@ -122,6 +126,8 @@
     pending[id] = true;
     delete outcomes[id];
     const written = onWrite?.(id === parameter.id ? parameter.label : (auto?.label ?? parameter.label));
+    // Why the device refused it, told in the card's status strip when the field is gone by then.
+    let refused: string | undefined;
     client
       .request<WriteResponse>("device.write", { device: deviceId, changes: [[id, next]] })
       .then((result) => {
@@ -129,6 +135,7 @@
         for (const entry of result.results) {
           if (entry.id === id) {
             outcomes[id] = { outcome: entry.outcome, value: entry.value, message: entry.message };
+            refused = entry.outcome === "rejected" ? entry.message : undefined;
           }
         }
         // The plots grey frames older than the last write, so the response's sequence goes up.
@@ -138,8 +145,9 @@
         // An error means the write was not carried out; it reads like a rejection beside the field.
         pending[id] = false;
         outcomes[id] = { outcome: "rejected", value: null, message: errorMessage(reason) };
+        refused = errorMessage(reason);
       })
-      .finally(() => written?.());
+      .finally(() => written?.(gone ? refused : undefined));
   }
 
   /**

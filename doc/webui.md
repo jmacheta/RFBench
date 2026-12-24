@@ -155,6 +155,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - A busy device shows "busy until hh:mm:ss" and a countdown in the status strip; while it waits for an external event
     (`device.busy` with `until` null, the device model §4.5 trigger wait) it shows the event's note — `waiting for
     trigger`; writes made meanwhile are shown as pending beside their field.
+  - A write refused after its field has gone (the chip was closed) is told in the status strip as an operation's error.
   - Without the control token the panel is read-only and offers "Take control".
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
 - **Plots**: one trace tile per `trace` stream, one line per channel (S-parameter streams have the views of
@@ -685,7 +686,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   during a run of this window; the header of every tile whose last frame has `uncalibrated` set shows an
   `uncalibrated` chip.
 - Calibration dialog (`src/CalibrationDialog.svelte`, pure parts in `lib/calibration.ts`): the chip opens it for a
-  VNA the server can calibrate (the tags of [protocol.md](protocol.md#calibration)). Module (the open devices whose
+  VNA the server can calibrate (the tags of [protocol.md](protocol.md#calibration)). **Calibrate with** picks the
+  calibration module or a manual kit; a manual calibration under way shows the latter. With a module: Module (the open devices whose
   schema is a calibration module's; with none it lists the discovered, unopened modules, each with one button that opens
   it and picks it, or says how to open one), coefficient set, one selector per VNA port
   (`Unused`, `Auto`, `Port n`), stimulus level (empty: the server's), the module's temperature with an override while it
@@ -696,9 +698,18 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   is the server's text. The run belongs to the VNA's session: Escape or Close leaves it running, the card's status
   strip shows it too, and reopening shows it. Another client's run does not report progress; the dialog says that
   another client controls the device.
-- Tests: `lib/calibration.test.ts`; `e2e/calibration.spec.ts` on its own server (port 18600) with `sim:vna` and
+- Manual kit (`src/ManualCalibration.svelte`): the VNA ports (check boxes), the kit (`Ideal` or one of the user's) and
+  **Start manual calibration**; then one row per step with what to connect where, **Measure** or, once done, **Repeat**,
+  the done mark, the progress with **Abort**, **Solve** (enabled when every step is done) and **Cancel calibration**.
+  It needs control of the VNA only, no module. The session is the server's (`calibration.manual` events), so it is shown
+  again after the dialog or the page was closed, with why it ended when the server ended it.
+- Kit editor (`src/KitEditor.svelte`, pure parts in `lib/kit.ts`), opened by **Edit kits…**: per standard the model's
+  fields with their printed units (empty: ideal) or a Touchstone file; **Save kit**, **Delete kit**, **Export** and
+  **Import…** of a kit as one JSON file.
+- Tests: `lib/calibration.test.ts`, `lib/kit.test.ts`; `e2e/calibration.spec.ts` on its own server (port 18600) with `sim:vna` and
   `sim:ecal`: detect and run, the chip, save, clear and both loads, the forced load, abort and reopening, the refusals,
-  the unstable override, no module and another client's control. `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
+  the unstable override, no module and another client's control, and a manual calibration with an own kit, a reload, a
+  repeated step, a held setting and Cancel. `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
   either way, the group delay of a linear phase, VSWR, return loss, Γ to Z and back, every point of constant R or X on its circle,
   the nearest point, the axis ranges, the time domain view's x grid from the server's time or distance grid and its
   response linear or in dB, and the time boxes' rule — metres from the view's Distance switch, the round trip or the

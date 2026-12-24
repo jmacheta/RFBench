@@ -789,13 +789,29 @@ is not seen: the comparison reads the frame's points only.
 
 ## Calibration
 
-VNA error correction from the standards of an electronic calibration box (LibreCAL). The library holds the math only
-(`measure/src/calibration.cpp`, `rfbench/measure/calibration.hpp`): it takes raw sweeps and the standards' coefficients
-and does no I/O. The server drives the devices and corrects the frames ([protocol](protocol.md#calibration)).
+VNA error correction from the standards of an electronic calibration box (LibreCAL) or of a mechanical kit. The library
+holds the math only (`measure/src/calibration.cpp`, `rfbench/measure/calibration.hpp`): it takes raw sweeps and the
+standards' coefficients and does no I/O. The server drives the devices and corrects the frames ([protocol](protocol.md#calibration)).
 
 **Coefficients.** A standard is a table of its actual S-parameters over an ascending frequency grid: one value per
 frequency for a reflection, S11, S21, S12, S22 for a through, whose port 1 is the lower of its two box ports. Between two
 table frequencies the real and imaginary parts are interpolated linearly; a table says nothing outside its range.
+
+### Kits
+
+`measure/src/kit.cpp` (`rfbench/measure/kit.hpp`) gives a mechanical standard's coefficients at the sweep's frequencies,
+referred to Zr = 50 Ω; a standard with a measured table uses the table instead. The model is the offset line with a
+terminating polynomial of the kit data sheets (Agilent AN 1287-11). With offset delay τ, offset loss δ (Ω/s at 1 GHz),
+offset impedance Z0, ω = 2πf and k = √(f / 1 GHz):
+
+- line: γl = α + j·(ωτ + α) with α = δτk / (2·Z0), and Zc = Z0 + (1 − j)·δk / (2ω);
+- open: C(f) = C0 + C1·f + C2·f² + C3·f³, Γt = (1 − jωC·Zc) / (1 + jωC·Zc);
+- short: L(f) = L0 + L1·f + L2·f² + L3·f³, Γt = (jωL − Zc) / (jωL + Zc);
+- load: Γt = (R + jωL0 − Zc) / (R + jωL0 + Zc);
+- reflection: Γ = (ρ + Γt·e^(−2γl)) / (1 + ρ·Γt·e^(−2γl)) with ρ = (Zc − Zr) / (Zc + Zr);
+- through: with t = e^(−γl), S11 = S22 = ρ·(1 − t²) / (1 − ρ²t²) and S21 = S12 = (1 − ρ²)·t / (1 − ρ²t²).
+
+The ideal kit is every delay, loss and coefficient 0, Z0 = R = 50 Ω.
 
 **Error terms.** One port gives SOL, two to four ports give SOLT, without isolation. They are solved at every
 calibration sweep point that lies inside the range of all standards used.

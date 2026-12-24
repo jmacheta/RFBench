@@ -206,3 +206,92 @@ test("without an open module the dialog says so; a device another client holds i
   await expect(dialog(page).getByRole("button", { name: "Clear" })).toBeDisabled();
   holder.close();
 });
+
+/** Switches the simulated module's ports as the user's hand would with a mechanical kit. */
+async function connectStandard(module: string, step: string): Promise<void> {
+  const [standard, port] = step.split(" on port ");
+  const changes: [string, unknown][] = port === undefined ? [["port[1].standard", "through2"]] : [[`port[${port}].standard`, standard.toLowerCase()]];
+  await controlWrite(server, module, changes);
+}
+
+test("a manual calibration with an own kit: every step, a reload in the middle, a repeat and Solve", async ({ page }) => {
+  const { chip } = await openDialog(page);
+  const module = (await server.rpc("devices.list")).devices.find((entry: { address: string }) => entry.address === "sim:ecal").device;
+  await dialog(page).getByRole("radio", { name: "Manual kit" }).check();
+  await expect(dialog(page).getByLabel("Module", { exact: true })).toHaveCount(0);
+
+  // A kit in the editor: saved, listed and picked; a text in a number field is refused.
+  await dialog(page).getByRole("button", { name: "Edit kits…" }).click();
+  const editor = dialog(page).getByRole("region", { name: "Calibration kits" });
+  await editor.getByRole("button", { name: "Save kit" }).click();
+  await expect(editor.getByRole("alert")).toHaveText("The kit needs a name.");
+  await editor.getByLabel("Name").fill("bench");
+  await editor.getByRole("group", { name: "Open" }).getByLabel("C0 (10⁻¹⁵ F)").fill("49,4");
+  await editor.getByRole("button", { name: "Save kit" }).click();
+  await expect(dialog(page).getByLabel("Kit", { exact: true })).toHaveValue("bench");
+  const [download] = await Promise.all([page.waitForEvent("download"), editor.getByRole("button", { name: "Export" }).click()]);
+  const exported = readFileSync(await download.path(), "utf8");
+  expect(JSON.parse(exported)).toEqual({ name: "bench", open: { c0: 49.4 } });
+  await editor.getByRole("button", { name: "Delete kit" }).click();
+  await expect(dialog(page).getByLabel("Kit", { exact: true })).toHaveValue("");
+  await editor.getByLabel("Kit file").setInputFiles({ name: "k.json", mimeType: "application/json", buffer: Buffer.from(exported) });
+  await expect(dialog(page).getByLabel("Kit", { exact: true })).toHaveValue("bench");
+
+  await dialog(page).getByRole("button", { name: "Take control" }).click();
+  await dialog(page).getByRole("button", { name: "Start manual calibration" }).click();
+  const steps = dialog(page).getByRole("list", { name: "Calibration steps" }).getByRole("listitem");
+  await expect(steps).toHaveCount(7);
+  await expect(steps.first()).toContainText("Connect the open standard to VNA port 1.");
+  const solve = dialog(page).getByRole("button", { name: "Solve" });
+  await expect(solve).toBeDisabled();
+
+  async function measure(title: string, button = "Measure"): Promise<void> {
+    await connectStandard(module, title);
+    await dialog(page).getByRole("button", { name: `${button} ${title}` }).click();
+    await expect(dialog(page).getByRole("button", { name: `Repeat ${title}` })).toBeEnabled();
+  }
+  await measure("Through between ports 1 and 2");
+  await measure("Load on port 2");
+  await measure("Open on port 1");
+
+  // The page reloads: the session and its done steps are still there.
+  await page.reload();
+  await showRail(page);
+  await chip.click();
+  await expect(steps.filter({ hasText: "done" })).toHaveCount(3);
+  await dialog(page).getByRole("button", { name: "Take control" }).click();
+  for (const title of ["Short on port 1", "Load on port 1", "Open on port 2", "Short on port 2"]) {
+    await measure(title);
+  }
+  await measure("Open on port 1", "Repeat");
+  await solve.click();
+  await expect(dialog(page).locator(".current")).toHaveText("SOLT 1,2 · 1,5 GHz–3,5 GHz");
+  await expect(dialog(page).getByRole("button", { name: "Start manual calibration" })).toBeVisible();
+});
+
+test("a held setting that changes ends a manual calibration and the dialog says why; Cancel ends one too", async ({ page }) => {
+  await openDialog(page, "sim:vna?ecal=12&speed=20", null); // no module: the manual way alone
+  await dialog(page).getByRole("radio", { name: "Manual kit" }).check();
+  await dialog(page).getByRole("button", { name: "Take control" }).click();
+  await dialog(page).getByRole("checkbox", { name: "Port 2" }).uncheck();
+  const begin = dialog(page).getByRole("button", { name: "Start manual calibration" });
+  await begin.click();
+  await expect(dialog(page).getByRole("listitem")).toHaveCount(3);
+  await dialog(page).getByRole("button", { name: "Cancel calibration" }).click();
+  await expect(dialog(page).getByRole("listitem")).toHaveCount(0);
+  await begin.click();
+  await expect(dialog(page).getByRole("listitem")).toHaveCount(3);
+  await page.keyboard.press("Escape");
+  const vnaCard = card(page, "sim:vna?ecal=12&speed=20");
+  await openGroup(page, "Frequency", vnaCard);
+  const stop = vnaCard.getByLabel("Stop", { exact: true });
+  await stop.fill("3G");
+  await stop.press("Enter");
+  await expect(vnaCard.getByText(/held by the manual calibration/).first()).toBeVisible();
+  const center = vnaCard.getByLabel("Center", { exact: true });
+  await center.fill("2G");
+  await center.press("Enter");
+  await vnaCard.getByRole("button", { name: /^Calibration:/ }).click();
+  await expect(dialog(page).getByRole("alert")).toContainText(/The manual calibration ended: .* changed/);
+  await expect(begin).toBeEnabled();
+});

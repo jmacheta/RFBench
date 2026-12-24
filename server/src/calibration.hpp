@@ -4,16 +4,19 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/measure/calibration.hpp"
+#include "rfbench/measure/kit.hpp"
 
-// VNA calibration with an electronic calibration module: the state the manager keeps per device. The sequence that
-// drives both devices and the correction of the frames are in calibration.cpp.
+// VNA calibration: the state the manager keeps per device. The requests and the correction of the frames are in
+// calibration.cpp, the thread of one operation in calibration_sequence.cpp, the manual session in calibration_manual.cpp.
 
 namespace rfbench::server {
 
@@ -42,6 +45,26 @@ struct CalibrationRun {
     lost = device;
     changed.notify_all();
   }
+};
+
+// One standard of a manual calibration: a reflection on a port, or the through between two.
+struct ManualStep {
+  std::string id; // "open:1", "through:1-2"
+  measure::StandardKind kind = measure::StandardKind::open;
+  unsigned first = 1;
+  unsigned second = 0; // of a through, else 0
+};
+
+// A calibration with a mechanical kit, driven by the user. It holds the kit and the settings it was started with.
+struct ManualCalibration {
+  std::vector<unsigned> ports; // the VNA's, ascending
+  std::string kit_name;        // empty: the ideal kit
+  measure::Kit kit;
+  std::vector<ManualStep> steps;
+  device::Values held; // the settings the sweeps were taken with
+  std::vector<double> frequencies;
+  // Per measured step the raw sweeps: S_pp of a reflection; S11, S21, S12, S22 of a through, 1 its first port.
+  std::map<std::string, std::vector<std::vector<measure::Complex>>> measured;
 };
 
 // The calibration a VNA's frames are corrected with.

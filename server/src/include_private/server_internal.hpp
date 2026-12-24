@@ -24,6 +24,8 @@
 #include <utility>
 #include <vector>
 
+#include <expected>
+
 #include <nlohmann/json.hpp>
 
 #include "../calibration.hpp"
@@ -40,7 +42,8 @@
 // The server core's internal interface: the DeviceManager::Impl class, the structs and helpers more than one source
 // file shares, and the constants; everything else stays file-local. The sources are split by concern:
 // device_manager.cpp (the clients and the request dispatch), discovery.cpp, open_close.cpp, watch.cpp,
-// write_action.cpp, calibration.cpp, measure_requests.cpp, record.cpp, request_log.cpp and send_queue.cpp.
+// write_action.cpp, calibration.cpp, calibration_file.cpp, calibration_sequence.cpp, calibration_manual.cpp, calibration_kits.cpp,
+// measure_requests.cpp, record.cpp, request_log.cpp and send_queue.cpp.
 
 namespace rfbench::server {
 
@@ -73,9 +76,9 @@ inline std::string level_name(device::Level level) {
 }
 
 // The events of the protocol; event() takes no other name.
-inline constexpr std::array<std::string_view, 12> event_names{"device.busy",         "device.closed",    "device.control",  "device.log",
-                                                              "device.opening",      "device.recording", "device.progress", "device.schema",
-                                                              "device.unresponsive", "device.values",    "operation.done",  "operation.progress"};
+inline constexpr std::array<std::string_view, 13> event_names{
+    "calibration.manual", "device.busy",   "device.closed",       "device.control", "device.log",     "device.opening",    "device.recording",
+    "device.progress",    "device.schema", "device.unresponsive", "device.values",  "operation.done", "operation.progress"};
 
 // An event name, checked against the list at compile time.
 struct EventName {
@@ -131,6 +134,21 @@ struct SpectrumJob;
 
 // The `input_warning` header field of one frame's warning (watch.cpp).
 [[nodiscard]] nlohmann::json input_warning_json(measure::InputWarning const &warning);
+
+// Why a request is refused: the protocol's code and the text.
+struct Refusal {
+  std::string code;
+  std::string message;
+};
+
+// The result of a request, or its refusal.
+using Answer = std::expected<nlohmann::json, Refusal>;
+
+inline std::unexpected<Refusal> refused(std::string code, std::string message) {
+  return std::unexpected(Refusal{.code = std::move(code), .message = std::move(message)});
+}
+
+struct Vna; // a network analyzer by its parameters' tags (calibration_internal.hpp)
 
 class DeviceManager::Impl {
 public:
@@ -256,6 +274,7 @@ public:
     bool closing = false;                           // device.close took it; it keeps its id and address until the runner has closed
     std::shared_ptr<CalibrationRun> calibrating;    // the calibration that uses the device; nobody else writes to it
     std::unique_ptr<ActiveCalibration> calibration; // the correction of a VNA's frames
+    std::shared_ptr<ManualCalibration> manual;      // the manual calibration under way; it outlives its client
     // Opens that arrived while it was closing; they run once it has left the table.
     std::vector<std::function<void()>> after_close;
     // Layer 2: the processor of each client and trace stream that has settings.
@@ -492,6 +511,24 @@ public:
   // label_calibration, publish_calibration and calibrate_frame.
   void do_calibration(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                       std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
+  static Answer calibration_save(DeviceEntry const &entry);
+  Answer calibration_clear(DeviceEntry &entry);
+  Answer calibration_load(DeviceEntry &entry, nlohmann::json const &params);
+  Answer calibration_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string const &method,
+                           nlohmann::json const &params);
+  std::shared_ptr<CalibrationRun> new_run(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry);
+  Answer calibration_manual(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, std::string const &method,
+                            nlohmann::json const &params);
+  Answer manual_start(DeviceEntry &entry, Vna const &vna, nlohmann::json const &params);
+  Answer manual_measure(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, nlohmann::json const &params);
+  Answer manual_solve(DeviceEntry &entry);
+  // The mutex is held for these three: the event that tells the watchers, its payload, and the end of a session whose
+  // held settings changed.
+  void publish_manual(DeviceEntry &entry, std::string const &ended = {});
+  static nlohmann::json manual_event(DeviceEntry const &entry, std::string const &ended = {});
+  void check_manual(DeviceEntry &entry);
+  void do_kits(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
+               nlohmann::json const &params, RequestLog const &log);
   static void label_calibration(DeviceEntry &entry, device::Values &values, bool announce = false);
   void publish_calibration(DeviceEntry &entry);
   [[nodiscard]] static std::shared_ptr<device::Frame const> calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw);

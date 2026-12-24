@@ -10,6 +10,7 @@ add_library(
   src/deembed.cpp
   src/formats.cpp
   src/input_warning.cpp
+  src/kit.cpp
   src/limits.cpp
   src/markers.cpp
   src/measurements.cpp

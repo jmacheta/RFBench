@@ -10,6 +10,10 @@ CPMAddPackage(NAME spdlog GITHUB_REPOSITORY gabime/spdlog GIT_TAG v1.15.3 SYSTEM
 add_library(
   rfbench_server STATIC
   src/calibration.cpp
+  src/calibration_file.cpp
+  src/calibration_kits.cpp
+  src/calibration_manual.cpp
+  src/calibration_sequence.cpp
   src/device_manager.cpp
   src/discovery.cpp
   src/http_server.cpp

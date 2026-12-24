@@ -89,6 +89,7 @@ void DeviceManager::Impl::do_read(std::weak_ptr<Client> const &who, nlohmann::js
               device::Values const before = entry->cache.values;
               merge_values(entry->cache, *result, entry->cache.settings_sequence);
               label_calibration(*entry, *result);
+              check_manual(*entry);
               for(auto const &[vid, value] : *result) {
                 auto const held = std::ranges::find_if(before, [&](auto const &item) { return item.first == vid; });
                 if(held == before.end() || device::to_json(held->second) != device::to_json(value)) {
@@ -167,6 +168,15 @@ void DeviceManager::Impl::do_write(std::weak_ptr<Client> const &who, nlohmann::j
             }
             slots.push_back(WriteSlot{.id = vid, .rejected = std::nullopt});
             changes.emplace_back(vid, std::move(*value));
+          }
+          if(!refused && entry->manual != nullptr) { // the sweeps taken so far would not fit the new setting
+            auto const held = std::ranges::find_if(changes, [&](auto const &change) {
+              return std::ranges::contains(entry->manual->held, change.first, &std::pair<device::Id, device::Value>::first);
+            });
+            if(held != changes.end()) {
+              answered = refuse(who, id, "busy", held->first + " is held by the manual calibration; finish or cancel it first", log);
+              refused = true;
+            }
           }
           if(!refused) {
             nlohmann::json const asked_changes = device::to_json(changes);

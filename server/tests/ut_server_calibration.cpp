@@ -70,6 +70,9 @@ protected:
       return std::nullopt;
     }
     if(auto const *text = std::get_if<json>(&*outgoing); text != nullptr) {
+      if(who == client && text->value("event", std::string{}) == "calibration.manual") {
+        sessions.push_back((*text)["params"]);
+      }
       return std::optional<json>{std::in_place, *text};
     }
     auto decoded = device::decode_frame(*std::get<rfbench::server::EncodedFrame>(*outgoing));
@@ -221,6 +224,7 @@ protected:
   std::string ecal;
   std::optional<device::Frame> frame;
   std::vector<std::string> notes;
+  std::vector<json> sessions; // the client's calibration.manual events, not yet looked at
   std::chrono::seconds vna_clock_offset{0};
   int next_id = 0;
 };
@@ -654,6 +658,231 @@ TEST_F(CalibrationTest, RefusesWhatIsNotAVnaOrAModuleAndMalformedRequests) {
   EXPECT_EQ(code_of(call("calibration.clear", {{"device", vna}}, other)), "not_controller");
   ok("device.release_control", {{"device", ecal}});
   EXPECT_EQ(code_of(call("calibration.run", request())), "not_controller");
+}
+
+// The user's hand on the simulated module: the standards of a manual calibration are switched by ordinary writes, and a
+// kit of Touchstone files holds the module's coefficients.
+class ManualCalibrationTest : public CalibrationTest {
+protected:
+  // The oldest calibration.manual event not looked at.
+  json session_event() {
+    if(sessions.empty()) {
+      EXPECT_TRUE(wait([this](json const &) { return !sessions.empty(); }, client).has_value()) << "no calibration.manual";
+    }
+    if(sessions.empty()) {
+      return {{"session", nullptr}};
+    }
+    json first = sessions.front();
+    sessions.erase(sessions.begin());
+    return first;
+  }
+
+  void connect_standard(std::string const &step) {
+    std::string const standard = step.substr(0, step.find(':'));
+    if(standard == "through") {
+      write(ecal, "port[1].standard", "through2");
+      return;
+    }
+    write(ecal, "port[" + step.substr(step.find(':') + 1) + "].standard", standard);
+  }
+
+  json measure(std::string const &step) {
+    json done = operate("calibration.manual.measure", {{"device", vna}, {"step", step}});
+    EXPECT_EQ(done["result"]["step"], step) << done.dump();
+    return done;
+  }
+
+  // The module's table of one standard as a Touchstone file.
+  std::string touchstone(std::string const &name) {
+    json const read = ok("device.read", {{"device", ecal}, {"ids", json::array({"coefficients." + name})}});
+    std::string text = "# Hz S RI R 50\n";
+    for(auto const &row : read["values"]["coefficients." + name]["rows"]) {
+      for(auto const &cell : row) {
+        text += cell.dump() + " ";
+      }
+      text += "\n";
+    }
+    return text;
+  }
+
+  void save_module_kit() {
+    ok("calibration.kit.save", {{"kit",
+                                 {{"name", "module"},
+                                  {"open", {{"touchstone", touchstone("p1_open")}}},
+                                  {"short", {{"touchstone", touchstone("p1_short")}}},
+                                  {"load", {{"touchstone", touchstone("p1_load")}}},
+                                  {"through", {{"touchstone", touchstone("p12_through")}}}}}});
+  }
+
+  [[nodiscard]] json start(json const &ports = {1, 2}, std::string const &kit = "module") const {
+    return {{"device", vna}, {"ports", ports}, {"kit", kit}};
+  }
+
+  void expect_calibrated(double within = 1e-3) {
+    write(vna, "s_parameters.select", "full");
+    auto const corrected = fresh_frame();
+    ASSERT_TRUE(corrected.has_value());
+    EXPECT_FALSE(corrected->uncalibrated);
+    for(std::string const channel : {"s11", "s21", "s12", "s22"}) {
+      EXPECT_LT(distance(*corrected, channel), within) << channel;
+    }
+  }
+};
+
+TEST_F(ManualCalibrationTest, StepsInAnyOrderWithARepeatGiveTheDeviceUnderTest) {
+  bench();
+  save_module_kit();
+  json const before = values(vna);
+  ok("calibration.manual.start", start({2, 1}));
+  EXPECT_EQ(call("calibration.manual.solve", {{"device", vna}})["error"]["message"], "open:1 is not measured");
+
+  connect_standard("short:1");
+  ASSERT_TRUE(measure("open:1").contains("result")); // the wrong standard, repeated below
+  for(std::string const step : {"through:1-2", "load:2", "short:1", "open:2", "load:1", "short:2", "open:1"}) {
+    connect_standard(step);
+    measure(step);
+    json const now = values(vna);
+    for(std::string const id : {"s_parameters.select", "continuous", "sweep.points"}) {
+      EXPECT_EQ(now[id], before[id]) << id;
+    }
+  }
+  json const solved = ok("calibration.manual.solve", {{"device", vna}});
+  EXPECT_EQ(solved["calibration"], "SOLT 1,2 · 1.5 GHz–3.5 GHz");
+  write(ecal, "port[1].standard", "none"); // the device under test again
+  write(ecal, "port[2].standard", "none");
+  expect_calibrated();
+  EXPECT_EQ(code_of(call("calibration.manual.solve", {{"device", vna}})), "bad_request") << "the session is over";
+
+  // It is an ordinary calibration: its file loads.
+  json const saved = ok("calibration.save", {{"device", vna}});
+  ok("calibration.clear", {{"device", vna}});
+  EXPECT_EQ(ok("calibration.load", {{"device", vna}, {"file", saved["file"]}})["calibration"], "SOLT 1,2 · 1.5 GHz–3.5 GHz");
+  expect_calibrated();
+}
+
+TEST_F(ManualCalibrationTest, OnePortAsksForThreeStandardsOfTheIdealKit) {
+  bench();
+  ok("calibration.manual.start", {{"device", vna}, {"ports", {2}}});
+  json const state = session_event()["session"];
+  EXPECT_EQ(state["kit"], "");
+  json steps = json::array();
+  for(auto const &step : state["steps"]) {
+    steps.push_back(step["step"]);
+    EXPECT_EQ(step["done"], false);
+  }
+  EXPECT_EQ(steps, (json{"open:2", "short:2", "load:2"}));
+  for(std::string const step : {"open:2", "short:2", "load:2"}) {
+    connect_standard(step);
+    measure(step);
+  }
+  EXPECT_EQ(session_event()["session"]["steps"][0]["done"], true);
+  EXPECT_EQ(ok("calibration.manual.solve", {{"device", vna}})["calibration"], "SOL 2 · 1.5 GHz–3.5 GHz");
+}
+
+TEST_F(ManualCalibrationTest, AReloadedPageGoesOnWithTheSameSession) {
+  bench();
+  save_module_kit();
+  ok("calibration.manual.start", start({1}));
+  connect_standard("open:1");
+  measure("open:1");
+
+  manager->disconnect(client);
+  client = hello();
+  sessions.clear();
+  ok("device.take_control", {{"device", vna}});
+  ok("device.take_control", {{"device", ecal}});
+  ok("device.watch", {{"device", vna}});
+  json const state = session_event()["session"];
+  EXPECT_EQ(state["kit"], "module");
+  EXPECT_EQ(state["steps"][0]["done"], true);
+  EXPECT_EQ(state["steps"][1]["done"], false);
+  for(std::string const step : {"short:1", "load:1"}) {
+    connect_standard(step);
+    measure(step);
+  }
+  EXPECT_EQ(ok("calibration.manual.solve", {{"device", vna}})["calibration"], "SOL 1 · 1.5 GHz–3.5 GHz");
+}
+
+TEST_F(ManualCalibrationTest, AHeldSettingIsRefusedOrEndsTheSessionAndSoDoesReleasingControl) {
+  bench();
+  ok("calibration.manual.start", {{"device", vna}, {"ports", {1}}});
+  json const refused = call("device.write", {{"device", vna}, {"changes", json::array({json::array({"sweep.points", 201})})}});
+  EXPECT_EQ(code_of(refused), "busy") << refused.dump();
+  EXPECT_NE(refused["error"]["message"].get<std::string>().find("sweep.points"), std::string::npos);
+  write(vna, "continuous", false); // not held
+
+  session_event(); // the start's
+  write(vna, "sweep.center", 2e9);
+  json const gone = session_event();
+  EXPECT_TRUE(gone["session"].is_null()) << gone.dump();
+  EXPECT_NE(gone.value("reason", std::string{}).find("changed"), std::string::npos);
+  EXPECT_EQ(code_of(call("calibration.manual.measure", {{"device", vna}, {"step", "open:1"}})), "bad_request");
+
+  ok("calibration.manual.start", {{"device", vna}, {"ports", {1}}});
+  session_event();
+  ok("device.release_control", {{"device", vna}});
+  EXPECT_TRUE(session_event()["session"].is_null());
+}
+
+TEST_F(ManualCalibrationTest, NothingConnectedCannotBeSolvedAndTheSessionStays) {
+  bench();
+  ok("calibration.manual.start", {{"device", vna}, {"ports", {1}}});
+  for(std::string const step : {"open:1", "short:1", "load:1"}) {
+    measure(step);
+  }
+  json const answer = call("calibration.manual.solve", {{"device", vna}});
+  EXPECT_EQ(code_of(answer), "device_error") << answer.dump();
+  EXPECT_NE(answer["error"]["message"].get<std::string>().find("does not see"), std::string::npos);
+  EXPECT_EQ(code_of(call("calibration.manual.start", {{"device", vna}, {"ports", {1}}})), "busy");
+  EXPECT_EQ(code_of(call("calibration.run", request())), "busy");
+  ok("calibration.manual.abandon", {{"device", vna}});
+  EXPECT_EQ(code_of(call("calibration.manual.abandon", {{"device", vna}})), "bad_request");
+}
+
+TEST_F(ManualCalibrationTest, AStepUnderWayKeepsOthersOutAndAbandonEndsIt) {
+  bench("speed=1&ecal=12");
+  ok("calibration.manual.start", {{"device", vna}, {"ports", {1}}});
+  json const before = values(vna);
+  json const done = operate("calibration.manual.measure", {{"device", vna}, {"step", "open:1"}},
+                            [&](std::string const & /*note*/, std::string const & /*operation*/) {
+                              EXPECT_EQ(code_of(call("calibration.manual.measure", {{"device", vna}, {"step", "load:1"}})), "busy");
+                              ok("calibration.manual.abandon", {{"device", vna}});
+                            });
+  EXPECT_EQ(done["error"]["code"], "cancelled") << done.dump();
+  EXPECT_EQ(values(vna), before);
+}
+
+TEST_F(ManualCalibrationTest, MalformedRequestsAndKitsAreRefused) {
+  bench();
+  for(json const &ports : {json::array(), json{3}, json{1, 1}, json("1")}) {
+    EXPECT_EQ(code_of(call("calibration.manual.start", {{"device", vna}, {"ports", ports}})), "bad_request") << ports.dump();
+  }
+  EXPECT_EQ(code_of(call("calibration.manual.start", {{"device", vna}, {"ports", {1}}, {"kit", "none such"}})), "bad_request");
+  EXPECT_EQ(code_of(call("calibration.manual.start", {{"device", ecal}, {"ports", {1}}})), "unsupported");
+  for(json const &kit : {json{{"open", json::object()}}, json{{"name", "a"}, {"open", {{"c9", 1}}}}, json{{"name", "a"}, {"short", {{"c0", 1}}}},
+                         json{{"name", "a"}, {"load", {{"z0_ohm", 0}}}}, json{{"name", "a"}, {"open", {{"touchstone", "junk"}}}},
+                         json{{"name", "a"}, {"open", {{"touchstone", "# Hz S RI R 50\n1 0 0 0 0 0 0 0 0\n"}}}}}) {
+    EXPECT_EQ(code_of(call("calibration.kit.save", {{"kit", kit}})), "bad_request") << kit.dump();
+  }
+  EXPECT_EQ(ok("calibration.kit.list")["kits"], json::array());
+}
+
+TEST_F(ManualCalibrationTest, KitsAreKeptReplacedAndDeleted) {
+  json const first{{"name", "85033"}, {"open", {{"c0", 49.43}, {"delay_ps", 29.243}, {"loss_gohm_s", 2.2}}}};
+  json const second{{"name", "other"}};
+  ok("calibration.kit.save", {{"kit", first}});
+  ok("calibration.kit.save", {{"kit", second}});
+  json replaced = first;
+  replaced["load"] = {{"r_ohm", 50.2}, {"l0", 3}};
+  ok("calibration.kit.save", {{"kit", replaced}});
+  configure("sim:vna"); // another run of the server reads the same file
+  EXPECT_EQ(ok("calibration.kit.list")["kits"], (json{replaced, second}));
+  ok("calibration.kit.delete", {{"name", "85033"}});
+  EXPECT_EQ(ok("calibration.kit.list")["kits"], json{second});
+  EXPECT_EQ(code_of(call("calibration.kit.delete", {{"name", "85033"}})), "bad_request");
+
+  std::ofstream{data / "rfbench" / "calibration_kits" / "kits.json"} << "{broken";
+  EXPECT_EQ(code_of(call("calibration.kit.save", {{"kit", second}})), "io_error") << "a damaged file is not written over";
 }
 
 } // namespace

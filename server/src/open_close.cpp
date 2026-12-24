@@ -377,6 +377,10 @@ void DeviceManager::Impl::do_release_control(ClientId const &client, std::weak_p
         answered = refuse(who, id, "busy", device_id + " is in use by a calibration", log);
       } else {
         entry.controller.reset();
+        if(entry.manual != nullptr) {
+          entry.manual.reset();
+          publish_manual(entry, "control was released");
+        }
         answered = queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
         push_to_watchers(entry, event("device.control", {{"device", device_id}, {"controller", nullptr}}));
         note = "control of " + entry.id + " released";

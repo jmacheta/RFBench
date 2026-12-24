@@ -212,6 +212,8 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
   static constexpr auto calibration = +[](Impl &impl, MethodCall const &call) {
     impl.do_calibration(call.client, call.who, call.id, call.method, call.device, call.params, call.log);
   };
+  static constexpr auto kits =
+      +[](Impl &impl, MethodCall const &call) { impl.do_kits(call.client, call.who, call.id, call.method, call.params, call.log); };
   static constexpr std::array table{
       Method{.name = "hello",
              .names_device = false,
@@ -293,6 +295,13 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
       Method{.name = "calibration.clear", .names_device = true, .handle = calibration},
       Method{.name = "calibration.save", .names_device = true, .handle = calibration},
       Method{.name = "calibration.load", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.manual.start", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.manual.measure", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.manual.solve", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.manual.abandon", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.kit.list", .names_device = false, .handle = kits},
+      Method{.name = "calibration.kit.save", .names_device = false, .handle = kits},
+      Method{.name = "calibration.kit.delete", .names_device = false, .handle = kits},
   };
   return table;
 }

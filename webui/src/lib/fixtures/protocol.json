@@ -1,5 +1,6 @@
 {
   "events": [
+    "calibration.manual",
     "device.busy",
     "device.closed",
     "device.control",
@@ -360,7 +361,14 @@
   "methods": [
     "calibration.clear",
     "calibration.detect",
+    "calibration.kit.delete",
+    "calibration.kit.list",
+    "calibration.kit.save",
     "calibration.load",
+    "calibration.manual.abandon",
+    "calibration.manual.measure",
+    "calibration.manual.solve",
+    "calibration.manual.start",
     "calibration.run",
     "calibration.save",
     "device.close",

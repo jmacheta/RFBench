@@ -49,6 +49,13 @@ call was not carried out; a write entry the device refused is not an error but a
 | `calibration.clear` | `{"device"}` | `{}`; the VNA's frames are raw again |
 | `calibration.save` | `{"device"}` | `{"file": "<base64>"}`; also kept by the server for the VNA's serial |
 | `calibration.load` | `{"device", "file": "<base64>", "force": bool}` (`file` and `force` optional) | `{"calibration": "<label>"}` |
+| `calibration.manual.start` | `{"device", "ports": [1, 2], "kit": "<name>"}` (`kit` optional, empty: ideal; [Manual calibration](#manual-calibration)) | `{}` |
+| `calibration.manual.measure` | `{"device", "step"}` | `{"operation": "<id>"}` |
+| `calibration.manual.solve` | `{"device"}` | `{"calibration": "<label>"}` |
+| `calibration.manual.abandon` | `{"device"}` | `{}` |
+| `calibration.kit.list` | `{}` | `{"kits": [<kit>]}` ([Kits](#kits)) |
+| `calibration.kit.save` | `{"kit": <kit>}` | `{}`; a kit of the same name is replaced |
+| `calibration.kit.delete` | `{"name"}` | `{}` |
 | `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "measurement", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail", "transducers": [...], "port_extension", "fixtures": [...]}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream, of every trace |
 | `measure.store` | `{"device", "stream", "slot", "trace"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
@@ -91,6 +98,7 @@ connected while it takes some data every 10 s.
   `disconnected` error, or server exit; a device without a controller may be closed by any client.
 - Any client may `read`, `watch` and `devices.*`. `write`, `run` and `operation.cancel` need control; `close` needs control
   when someone holds it.
+- `calibration.manual.*` need control of the VNA, `calibration.kit.*` none.
 - `calibration.clear` and `calibration.load` need control of the VNA, `calibration.detect` and `calibration.run` of both
   devices, `calibration.save` none.
 - `take_control` succeeds when nobody holds control; control is released by `release_control`, `close` or disconnect.
@@ -116,6 +124,13 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `operation.cancel` | `bad_request` when `operation` is missing, no string or unknown; `no_such_device` when the operation's device is gone; `not_controller` when the caller does not hold control |
 | `calibration.*` | `unsupported` when `device` is no network analyzer in its current mode or `ecal` no calibration module; `not_controller`; `busy` when a calibration uses a device |
 | `calibration.detect`, `calibration.run` | `bad_request` when `ecal` is missing or a field is malformed |
+| `calibration.detect`, `calibration.run` | `busy` while a manual calibration of the VNA is under way |
+| `calibration.manual.start` | `busy` while a manual calibration is under way; `bad_request` when `ports` is no list of different VNA ports, or there is no kit of that name; `unsupported` when the VNA measures no set of S-parameters of the ports; `io_error` for a damaged kits file |
+| `calibration.manual.measure` | `bad_request` without a manual calibration or for an unknown `step`; `busy` while a step is measured |
+| `calibration.manual.solve` | `bad_request` without a manual calibration or with a step not measured; `device_error` when a port does not see its standards or the sweeps give no solution (the calibration stays open) |
+| `calibration.manual.abandon` | `bad_request` without a manual calibration |
+| `calibration.kit.save`, `delete` | `bad_request` for a kit that is malformed or (delete) unknown; `io_error` when the kits file is damaged or cannot be written |
+| `device.write` | `busy` for a setting a manual calibration holds |
 | `calibration.save` | `bad_request` when there is no calibration; `io_error` when the server cannot keep its copy |
 | `calibration.load` | `bad_request` when there is no saved calibration, the file is larger than 16 MiB, is no calibration, is damaged, has no solution, or belongs to another VNA without `force` |
 | `device.write`, `device.run`, `device.release_control`, `device.close` | `busy` while a calibration uses the device |
@@ -144,6 +159,7 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `device.log` | `{"device", "level", "message"}` — levels `debug` and above; `trace` stays in the server log |
 | `operation.progress` | `{"operation", "fraction" (null when unknown), "note"}` |
 | `device.progress` | `{"device", "fraction" (null when unknown), "note"}` — sweep progress reported by `acquire` |
+| `calibration.manual` | `{"device", "session": {"ports", "kit", "steps": [{"step", "standard", "ports", "done"}]} \| null, "reason"?}` ([Manual calibration](#manual-calibration)) |
 | `operation.done` | `{"operation", "result": {id: value}}` or `{"operation", "error": {...}}`; a calibration's may carry `restore_problem` beside either ([Calibration](#calibration)) |
 
 ## IQ recordings
@@ -170,7 +186,8 @@ cannot be read. `address` opens the recording as a device of the [file plugin](p
 
 ## Calibration
 
-VNA error correction with an electronic calibration module, computed by the server ([measurement](measurement.md#calibration)).
+VNA error correction computed by the server ([measurement](measurement.md#calibration)), with an electronic calibration
+module or by hand with a mechanical kit ([Manual calibration](#manual-calibration)).
 The server finds both devices by their parameters' tags: a VNA by `vna.parameters` (with `spectrum.start`, `stop`,
 `points`, `continuous`, `single_sweep`, `vna.if_bandwidth`, `generator.level`), a module by `ecal.port_standard`,
 `ecal.coefficient_set`, `ecal.coefficients` and `ecal.stable`. `device` is always the VNA.
@@ -216,6 +233,43 @@ what the device says (`None`). Points outside the span stay raw and the frame is
 **Files.** `calibration.save` answers with the file (the raw sweeps of the standards, their coefficients, the ports, the
 serials and the level; the terms are solved again on load) and keeps a copy for the VNA's serial in the server's data
 directory; a device without a serial has no copy. `calibration.load` without `file` loads that copy.
+
+### Manual calibration
+
+`calibration.manual.start` opens a calibration of the VNA over the given ports with a kit. Its steps are `open:<p>`,
+`short:<p>` and `load:<p>` for every port and `through:<a>-<b>` for every pair (one port gives SOL, more give SOLT). The
+user connects a standard and sends `calibration.manual.measure` with its step, in any order and as often as wanted:
+the server stops the continuous run, selects the S-parameters of all the ports, takes one sweep with the VNA's
+averaging, puts both settings back and keeps the raw sweep. The operation is one of [Calibration](#calibration): the VNA
+takes no write or action meanwhile, `operation.cancel` ends it, and its `result` is `{"step": "<step>"}`.
+`calibration.manual.solve` computes the calibration once every step is done and activates it, with the same file, label,
+save and load as one made with a module.
+
+The calibration belongs to the VNA, not to a connection: a client that disconnects (a reloaded page) leaves it, and the
+next client that takes control goes on with it. It ends with `solve`, `abandon`, `device.release_control`, the device's
+close, or a change of a held setting: start, stop, points, IF bandwidth, stimulus level and average count. A
+`device.write` of a held parameter is refused; one that changes them otherwise (center and span, a preset, a mode) ends
+the calibration.
+
+Every change is sent to the watchers as `calibration.manual`, and to a client that starts watching while one is open:
+`session` is `null` once it is over, with `reason` when the server ended it.
+
+### Kits
+
+A kit is `{"name", "open", "short", "load", "through"}`; a standard that is missing is ideal. A standard is either its
+model, the numbers printed on a kit, each optional ([measurement](measurement.md#kits)):
+
+| Field | Unit | Standards |
+| --- | --- | --- |
+| `delay_ps` | offset delay, ps | all |
+| `loss_gohm_s` | offset loss at 1 GHz, GΩ/s | all |
+| `z0_ohm` | offset impedance, Ω (50) | all |
+| `c0`, `c1`, `c2`, `c3` | 1e-15 F, 1e-27 F/Hz, 1e-36 F/Hz², 1e-45 F/Hz³ | `open` |
+| `l0`, `l1`, `l2`, `l3` | 1e-12 H, 1e-24 H/Hz, 1e-33 H/Hz², 1e-42 H/Hz³ | `short`; `l0` also `load` |
+| `r_ohm` | resistance, Ω (50) | `load` |
+
+or `{"touchstone": "<the file's text>"}`: a one-port file of a reflection, a two-port file of the through (50 Ω, port 1
+on the lower VNA port). The server keeps the kits in its data directory.
 
 ## JSON encoding of model types
 

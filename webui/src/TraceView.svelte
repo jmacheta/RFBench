@@ -493,7 +493,10 @@
   }
   .controls {
     float: right;
+    max-width: 100%;
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 0.5rem;
     align-items: center;
     font-weight: normal;

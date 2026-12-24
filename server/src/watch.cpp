@@ -154,6 +154,9 @@ void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client>
               queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
             }
             push_state(entry, *queue);
+            if(entry.manual != nullptr) {
+              queue->push_text(manual_event(entry));
+            }
             entry.runner->watch(); // the runner reads every value and starts the acquire loop
           }
         }
@@ -202,6 +205,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
     merge_values(entry.cache, values, sequence);
     device::Values reported = values;
     label_calibration(entry, reported);
+    check_manual(entry);
     if(entry.label.empty()) {
       entry.label = entry.cache.schema.device_label;
     }
@@ -239,6 +243,7 @@ void DeviceManager::Impl::on_values(DeviceEntry &entry, device::Values const &va
   device::Values reported = values;
   label_calibration(entry, reported);
   push_to_watchers(entry, values_event(entry, reported, entry.cache.settings_sequence));
+  check_manual(entry);
 }
 
 // An acquire call began: its frames are timed from here.
