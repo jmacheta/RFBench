@@ -601,8 +601,13 @@ TEST_F(CalibrationTest, AFailedRestoreIsReportedBesideTheResult) {
 }
 
 TEST_F(CalibrationTest, AFailedRestoreIsReportedBesideTheError) {
-  bench("speed=20&ecal=12", "fail_write=2");
+  bench("speed=0.02&ecal=12", "fail_write=2");
   json const done = operate("calibration.detect", request(), [&](std::string const &, std::string const &operation) {
+    // Cancelled within the first, long sweep: the module's first write is done and the restoring one is the second.
+    auto const until = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+    while(values(ecal).value("port[1].standard", std::string{"none"}) == "none" && std::chrono::steady_clock::now() < until) {
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
     manager->request(client, {{"id", ++next_id}, {"method", "operation.cancel"}, {"params", {{"operation", operation}}}});
   });
   EXPECT_EQ(done["error"].value("code", std::string{}), "cancelled") << done.dump();
