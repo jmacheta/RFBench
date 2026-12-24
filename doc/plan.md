@@ -53,22 +53,18 @@ Compare with the FSH's own transducer on the bench. Needs the FSH.
 
 ### Q9k — Phase noise, SEM and spurious
 
-Phase noise, FM deviation, frequency estimate from IQ, SEM and spurious search with a mask table. Depends on Q10; it
+Phase noise, FM deviation, frequency estimate from IQ, SEM and spurious search with a mask table. It
 needs devices that can sweep several ranges.
 
-### Q10 — IQ mode, views and recording
+### Q10 — the RSA's DPX and IQ views on the instrument
 
-IQ mode for the SDRs: research what a real-time analyzer offers, then views (I/Q vs time, constellation, spectrogram,
-demodulation), IQ recording and playback, one view design for the spectrogram and persistence streams (the RSA's `dpx`
-mode and the sim's deliver them), and the RSA's DPX on the instrument when it can be attached (rsa.md, "To check on the
-instrument"). The export step delivers no recording: there is no
-recording yet — IQ recording and playback are this step's. The RSA probe sources are in
-`~/Dokumenty/strata/rsa_probes/`, their logs in `~/Dokumenty/strata/agents`. Last but one.
+The views, the demodulation, the recording and the playback are done. What remains needs the RSA: its DPX and its IQ
+stream in these views (rsa.md, "To check on the instrument"). Digital demodulation and audio are not planned.
 
 ### SDR absolute level
 
 A measured gain table per frequency and gain for the LimeSDR and the LibreSDR, so a front panel reads dBm; an owner
-decision. The LibreSDR's `calib_mode`/`ensm_mode` attributes are unverified (no source on this machine) — an open
+decision. The LibreSDR's `calib_mode` attribute is unverified (no source on this machine) — an open
 question.
 
 ### LibreVNA sync and compound devices
@@ -104,7 +100,6 @@ analyzer (K15/K16: C/N, C/I, maps, geographic data), scan lists (list mode, SEM)
 - A close during the first acquire's stream setup takes up to ~2 s.
 - Workspace: a preset replaces a mixed tab's tiles; no tab rename; no way to clear a saved default.
 - The FSH's `device.max_input_level` (it follows the attenuation) is not yet seen on the hardware.
-- tinySA generator: the FM deviation's limit, the signal at the CAL connector, the effect of `levelchange` and of the frequency sweep on the signal,
-  and `modulation burst|ctcss` (not offered).
+- tinySA generator: the FM deviation's limit, the signal at the CAL connector and the effect of `levelchange` and of the frequency sweep on the signal.
 - The tinySA's channel power is not compared with layer 2's on a known signal.
 - The FSH power meter (`CALC:PMET:*`, `PMET:*`) needs a power sensor the bench does not have.
