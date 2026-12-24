@@ -85,7 +85,7 @@ nlohmann::json DeviceManager::Impl::until_json(std::optional<steady_time> until)
 std::map<device::Id, std::string> DeviceManager::Impl::watch_modes(DeviceEntry const &entry, nlohmann::json const &params, std::string &why) {
   std::map<device::Id, std::string> modes;
   for(auto const &stream : entry.cache.schema.streams) {
-    // IQ and the spectra computed from it cost bandwidth or time: only on request
+    // IQ and the streams computed from it cost bandwidth or time: only on request
     bool const on_request = stream.kind == device::StreamKind::iq || !stream.source.empty();
     modes.emplace(stream.id, on_request ? std::string{"none"} : std::string{"latest"});
   }
@@ -191,6 +191,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
     std::scoped_lock const lock{mutex};
     bool const first_schema = !entry.cache.has_schema;
     measure::add_spectrum_streams(schema);
+    measure::add_iq_view_streams(schema);
     entry.cache.schema_of_iq = std::make_shared<device::Schema const>(schema);
     entry.cache.spectrum_schema = std::make_shared<device::Schema const>(measure::spectrum_schema(schema));
     entry.cache.schema = std::move(schema);
@@ -250,7 +251,7 @@ void DeviceManager::Impl::on_acquire_started(DeviceEntry &entry) {
 // One frame is encoded once and its bytes are shared by every client that receives the stream; a client with layer-2
 // settings on it gets its own processed frame instead.
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
-  std::vector<std::shared_ptr<SpectrumJob>> retired; // destroyed, and so joined, after the lock is released
+  std::vector<std::shared_ptr<IqJob>> retired; // destroyed, and so joined, after the lock is released
   std::scoped_lock const lock{mutex};
   auto const frame = calibrate_frame(entry, raw);
   if(entry.recording && frame->stream == entry.recorder->stream()) {
@@ -281,7 +282,7 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
     }
     client->second->queue->push_frame(entry.id, frame->stream, std::move(bytes));
   }
-  feed_spectra(entry, frame, retired);
+  feed_computed(entry, frame, retired);
 }
 
 void DeviceManager::Impl::on_busy(DeviceEntry &entry, std::optional<steady_time> until, std::string note) {

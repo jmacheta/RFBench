@@ -3,6 +3,7 @@
  * coverage test sees what they do. Pure functions, no Svelte.
  */
 
+import { iqKind } from "./views";
 import { chips } from "./groups";
 import { devTraces, detectorParameter, offTraceSwitches } from "./measure";
 import type { JsonValue, SchemaAction, SchemaJson, SchemaParameter, SchemaStream } from "./panel";
@@ -13,7 +14,10 @@ export const layer_chips: string[] = ["measure", "traces", "markers"];
 
 /** The streams the Traces, Markers and Measure chips work on. */
 export function traceStreams(schema: SchemaJson | null): SchemaStream[] {
-  return (schema?.streams ?? []).filter((stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0 && !isImage(stream));
+  // a constellation has no axis the cards' settings could act on
+  return (schema?.streams ?? []).filter(
+    (stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0 && !isImage(stream) && iqKind(stream) !== "constellation",
+  );
 }
 
 /**

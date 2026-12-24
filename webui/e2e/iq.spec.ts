@@ -1,0 +1,134 @@
+import { expect, test as base, type Page } from "@playwright/test";
+import { card, controlWrite, openGroup, OwnServer } from "./helpers";
+
+// The views of an IQ stream over time and its constellation, on the sim's modulated tone. The spec runs its own server;
+// every test fails on a console error or a page error.
+
+const server = new OwnServer(18760);
+const address = "sim:analyzer";
+
+const test = base.extend<{ problems: string[] }>({
+  problems: [
+    async ({ page }, use) => {
+      const seen: string[] = [];
+      page.on("console", (message) => {
+        if (message.type() === "error") {
+          seen.push(`console: ${message.text()}`);
+        }
+      });
+      page.on("pageerror", (error) => seen.push(`page: ${error.message}`));
+      await use(seen);
+      expect(seen).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
+test.setTimeout(60_000);
+test.beforeEach(async () => {
+  await server.start();
+});
+test.afterEach(async ({ page }) => {
+  await page.goto("about:blank");
+  await server.stop();
+});
+
+/** Opens the sim in IQ mode, its tone 100 kHz above the centre with a modulation. */
+async function open(page: Page, modulation: string): Promise<void> {
+  const [device] = await server.open(address);
+  await controlWrite(server, device, [["mode", "iq"]]);
+  await controlWrite(server, device, [["tone.frequency", 100.1e6], ["tone.modulation", modulation]]); // IQ mode has these
+  await page.goto(`/#/device/${device}`);
+}
+
+const tile = (page: Page) => page.locator("section.tile").first();
+const show = (page: Page, view: string) => tile(page).getByRole("combobox", { name: "View of tile 1" }).selectOption(view);
+const plot = (page: Page) => tile(page).locator(".plot-canvas");
+
+/** The shown y range of the tile's plot. */
+async function range(page: Page): Promise<[number, number]> {
+  return [Number(await plot(page).getAttribute("data-y-min")), Number(await plot(page).getAttribute("data-y-max"))];
+}
+
+/** Sets the filter's offset in the Traces chip. */
+async function offset(page: Page, text: string): Promise<void> {
+  await openGroup(page, "Traces", card(page, address));
+  const box = page.getByRole("group", { name: "Traces" }).getByLabel("Filter offset");
+  await box.fill(text);
+  await box.press("Enter");
+}
+
+test("an AM tone has I and Q, its envelope against time and a still axis; the chip sets the span", async ({ page }) => {
+  await open(page, "am");
+  await show(page, "rx.time|iq_iq");
+  await expect(plot(page)).toHaveAttribute("data-series", "2");
+  await show(page, "rx.time|iq_amplitude");
+  await expect(plot(page)).toHaveAttribute("data-y-unit", "FS");
+  await expect.poll(async () => (await range(page))[1]).toBeGreaterThanOrEqual(1);
+  const before = await range(page);
+  expect(before[0]).toBe(0);
+  await page.waitForTimeout(500); // frames keep coming, the axis stays
+  expect(await range(page)).toEqual(before);
+  await tile(page).getByLabel("Amplitude scale").selectOption("db");
+  await expect(plot(page)).toHaveAttribute("data-y-unit", "dBFS");
+
+  await openGroup(page, "Traces", card(page, address));
+  const chip = page.getByRole("group", { name: "Traces" });
+  await chip.getByLabel("Capture span").fill("2 ms");
+  await chip.getByLabel("Capture span").press("Enter");
+  await expect.poll(async () => Number(await plot(page).getAttribute("data-x-max"))).toBeLessThan(2.01);
+
+  const csv = page.waitForEvent("download");
+  await tile(page).getByRole("button", { name: "Export CSV of tile 1" }).click();
+  const text = await (await (await csv).createReadStream()).toArray();
+  expect(Buffer.concat(text).toString()).toContain("time_s,level_dBFS");
+});
+
+test("an FM tone swings around the filter's offset on an axis of half the rate, and a marker reads it", async ({ page }) => {
+  await open(page, "fm");
+  await show(page, "rx.time|iq_frequency");
+  await expect(plot(page)).toHaveAttribute("data-y-unit", "Hz");
+  await expect.poll(() => range(page)).toEqual([-500_000, 500_000]);
+  await offset(page, "100 kHz");
+  await tile(page).getByRole("button", { name: "Provenance" }).click();
+  await expect(tile(page).locator("p.provenance")).toContainText("iqv.offset 100000");
+  await plot(page).click({ position: { x: 300, y: 100 } });
+  await expect(plot(page)).toHaveAttribute("data-marker-pos", /M1:/);
+  await show(page, "rx.time|iq_phase");
+  await expect.poll(() => range(page)).toEqual([-180, 180]);
+});
+
+test("a PSK tone at the filter's offset has four constellation points on a square", async ({ page }) => {
+  await open(page, "psk");
+  await show(page, "rx.constellation|iq_constellation");
+  const canvas = tile(page).locator("canvas");
+  await expect(canvas).toHaveAttribute("data-points", "4096");
+  await offset(page, "100 kHz");
+  await expect(canvas).toHaveAttribute("data-clipped", "0");
+  const radius = Number(await canvas.getAttribute("data-radius"));
+  expect(radius).toBeGreaterThanOrEqual(1);
+  expect(radius).toBeLessThan(2);
+
+  // the dots stand in four places: the trace colour's pixels fill the four quadrants and leave the axes free
+  await expect
+    .poll(() =>
+      canvas.evaluate((element: HTMLCanvasElement) => {
+        const context = element.getContext("2d")!;
+        const { width, height } = element;
+        const data = context.getImageData(0, 0, width, height).data;
+        const quadrants = new Set<string>();
+        for (let y = 0; y < height; y += 1) {
+          for (let x = 0; x < width; x += 1) {
+            const at = (y * width + x) * 4;
+            const blue = data[at + 2] > 150 && data[at] < 80 && data[at + 3] > 200;
+            if (blue) {
+              quadrants.add(`${x > width / 2}${y > height / 2}`);
+            }
+          }
+        }
+        return quadrants.size;
+      }),
+    )
+    .toBe(4);
+});

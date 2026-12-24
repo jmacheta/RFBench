@@ -49,7 +49,7 @@ call was not carried out; a write entry the device refused is not an error but a
 | `calibration.clear` | `{"device"}` | `{}`; the VNA's frames are raw again |
 | `calibration.save` | `{"device"}` | `{"file": "<base64>"}`; also kept by the server for the VNA's serial |
 | `calibration.load` | `{"device", "file": "<base64>", "force": bool}` (`file` and `force` optional) | `{"calibration": "<label>"}` |
-| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "measurement", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail", "transducers": [...], "port_extension", "fixtures": [...]}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
+| `measure.set` | `{"device", "stream", "traces": [...], "trace_mode", "average_count", "excursion", "markers": [...], "memory_math", "measurement", "limits": [...], "smoothing", "time_domain", "delay_aperture", "delay_aperture_unit", "ripple": [...], "stop_on_fail", "transducers": [...], "port_extension", "fixtures": [...], "spectrum", "iq_view"}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list with the chain rule applied ([Layer 2](#layer-2)) |
 | `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream, of every trace |
 | `measure.store` | `{"device", "stream", "slot", "trace"}` | `{"file": "<base64>"}`; stores the last frame layer 2 processed for the client on that stream into the slot and answers with the slot's file ([Layer 2](#layer-2)) |
 | `measure.clear` | `{"device", "stream", "slot"}` | `{}`; empties the slot |
@@ -260,7 +260,7 @@ safe input, [measurement](measurement.md#input-warning)). Each channel holds `x.
   - `all`: a queue of up to 1024 frames and 64 MiB of encoded frames per client and stream; when either is exceeded, the
     oldest frames are dropped (the newest one stays even when it alone is larger). The relay, recorders and layer 2
     outside the server use it; a jump in `sequence` shows what was dropped.
-  - `none` (default for `iq` streams and for the spectra computed from them): no frames.
+  - `none` (default for `iq` streams and for the streams computed from them): no frames.
 - Text messages are never dropped and are sent before the frames that wait; the streams with waiting frames take
   turns. Queued `device.values` of one device are merged per id (the newest value wins).
 - Text messages of one device arrive in the order they happened; a frame may arrive after text messages that happened
@@ -285,6 +285,11 @@ carry `x` in Hz around the center, `dBFS` (or `dBm` for an IQ in `V`) and, in `p
 `fft.enbw_ratio`, `fft.detector`, `fft.window`, `fft.size` and `fft.averages`; `gap` says IQ blocks were lost or
 dropped. All `measure.*` methods apply to it as to a device's trace stream.
 
+Beside it the schema has `S.time` (channels `i`, `q`, `amplitude`, `level`, `frequency`, `phase`; `x` in s from the start
+of a capture) and `S.constellation` (the complex channel `iq`), both with `source` `S`, computed the same way
+([measurement](measurement.md#views-of-iq-over-time)). Their frames carry the capture's settings in force as `iqv.*` in
+`provenance` and the limits of the sample rate in `info`. `measure.*` applies to `S.time` as to a device's trace stream.
+
 `measure.set` replaces the client's settings of one stream:
 
 | Field | Value |
@@ -307,6 +312,7 @@ dropped. All `measure.*` methods apply to it as to a device's trace stream.
 | `port_extension` | object, default off: `{"on", "ports": [port 1, port 2]}`, each port `{"delay", "loss", "loss_hz", "dc_loss"}` — s, dB, Hz above 0 (default 1e9), dB; every number default 0 but `loss_hz`; other fields are ignored ([measurement](measurement.md#port-extension-and-fixtures)). `on` only on an S-parameter stream |
 | `fixtures` | array, default empty: the stream's [fixtures](measurement.md#port-extension-and-fixtures), up to 8, each port's in the order they apply; each `{"name", "port", "mode", "vna_side", "enabled", "points"}`: `name` non-empty, unique per port; `port` 1 or 2; `mode` `deembed` (default) or `embed`; `vna_side` 1 (default) or 2, the file port that faces the VNA; `enabled` default true; `points` 2–2001 rows `[Hz, re S11, im S11, re S21, im S21, re S12, im S12, re S22, im S22]`, ascending from 0 Hz. Only on an S-parameter stream |
 | `spectrum` | object, only for a computed spectrum stream, absent or `null`: the defaults; `{"rbw", "window", "detector"}`, every field optional: `rbw` a number of at least 0, the noise bandwidth of a bin in Hz, 0 (default) automatic (4096 points over the sample rate), met as closely as an FFT size of 64–65536 points allows; `window` `rectangle`, `hann`, `blackman_harris` (default) or `flat_top`; `detector` `average` (default) or `peak`. Refused: `spectrum is not an object`, `spectrum.rbw is not a number of at least 0`, `spectrum.window is not rectangle, hann, blackman_harris or flat_top`, `spectrum.detector is not average or peak`, `spectrum applies only to a computed spectrum stream` |
+| `iq_view` | object, only for a computed `S.time` or `S.constellation` stream, absent or `null`: the defaults; `{"span", "offset", "bandwidth"}`, every field optional: `span` of one capture in s, `offset` of the channel filter from the center in Hz, its `bandwidth` in Hz, each 0 for the default ([measurement](measurement.md#views-of-iq-over-time)), values the sample rate does not allow brought into it. Refused: `iq_view is not an object`, `iq_view.span is not a number of at least 0`, `iq_view.offset is not a number`, `iq_view.bandwidth is not a number of at least 0`, `iq_view applies only to a computed IQ view stream` |
 | `memory_math` | a slot name `MEM1`–`MEM4`, or absent/`null` for none — any other value is refused with `bad_request`: the trace math ([measurement](measurement.md#trace-math)) — data − memory in dB on real channels, data / memory on complex ones — replacing the displayed live trace |
 
 While the chain applies to a frame, its `measure` header carries `transducers`:

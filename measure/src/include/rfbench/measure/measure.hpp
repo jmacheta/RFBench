@@ -14,6 +14,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/measure/deembed.hpp"
 #include "rfbench/measure/formats.hpp"
+#include "rfbench/measure/iq_view.hpp"
 #include "rfbench/measure/limits.hpp"
 #include "rfbench/measure/markers.hpp"
 #include "rfbench/measure/measurements.hpp"
@@ -42,6 +43,7 @@ struct Settings {
   std::optional<TimeDomainSpec> time_domain = std::nullopt; // the time domain transform; nullopt: off
   std::vector<TransducerSpec> transducers = {};             // the transducer chain, up to 8 factors
   std::optional<SpectrumSpec> spectrum = std::nullopt;      // a computed spectrum stream's settings; nullopt: the defaults
+  std::optional<IqViewSpec> iq_view = std::nullopt;         // a computed IQ view stream's settings; nullopt: the defaults
   ExtensionSpec extension = {};                             // the port extension of an S-parameter stream
   std::vector<FixtureSpec> fixtures = {};                   // the fixtures of an S-parameter stream, up to 8
 

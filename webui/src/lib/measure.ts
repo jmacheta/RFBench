@@ -377,6 +377,14 @@ export interface StreamSettings {
   port_extension?: ExtensionSetting; // the port extension of an S-parameter stream; off when unset
   fixtures?: FixtureSetting[]; // the fixtures of an S-parameter stream; none when unset
   spectrum?: SpectrumSetting; // a computed spectrum stream's FFT settings; unset: the defaults
+  iq_view?: IqViewSetting; // a computed IQ view stream's capture settings; unset: the defaults
+}
+
+/** One capture of the views of IQ, as `measure.set` takes it: span in s, offset and bandwidth in Hz; 0 or unset is the default. */
+export interface IqViewSetting {
+  span?: number;
+  offset?: number;
+  bandwidth?: number;
 }
 
 /** How a computed spectrum is taken from its IQ stream, as `measure.set` takes it; rbw 0 or unset is automatic. */

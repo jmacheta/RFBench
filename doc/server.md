@@ -197,7 +197,7 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
 | one per client | server | sends that client's messages |
 | one per calibration | server | switches the module, sweeps the VNA, restores both (`server/src/calibration.cpp`) |
 | one per recording | server | writes the IQ frames and the metadata (`server/src/recorder.cpp`) |
-| one per computed spectrum | server | the FFTs of one `iq` stream with one set of spectrum settings, then layer 2 of its clients (`server/src/spectrum.cpp`) |
+| one per computation on IQ | server | the spectrum or the views over time of one `iq` stream with one set of settings, then layer 2 of its clients (`server/src/iq_streams.cpp`) |
 
 - **Request handling.** A civetweb data handler decodes the JSON and calls the device manager. `read`, `write`, `run` and
   `cancel` go to `DeviceRunner` methods, which only enqueue; their `done` callback builds the response and puts it in the
@@ -237,13 +237,14 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
   (client, stream), whichever comes first, kept independently of the processor's settings and dropped with them on
   unwatch or disconnect (doc/measurement.md#memory-traces). The entry also keeps the device's last frame per stream,
   the raw one, which the `measure.load` check reads the channel units and complex flags from.
-- **Computed spectra.** `on_schema` adds the `S.spectrum` streams and keeps two further schemas: the one the spectrum
-  threads read IQ frames with, and the one layer 2 reads their results with (it tags the RBW, ENBW ratio and detector).
-  The frame fan-out, on the runner thread, only queues the shared IQ frame for each (stream, settings) some watcher wants,
-  starting and ending threads as needed. The queue holds at most 4 Mi samples; past that the waiting blocks are dropped and
-  the next spectrum has `gap`, so a slow computation never delays the device or other clients. A thread computes without a
-  lock and takes the manager mutex to deliver. Threads are joined outside the mutex: the unused ones after the fan-out
-  released it, the rest once the device's runner is closed.
+- **Computed streams.** `on_schema` adds the `S.spectrum`, `S.time` and `S.constellation` streams and keeps two further
+  schemas: the one the computing threads read IQ frames with, and the one layer 2 reads their results with (it tags the
+  RBW, ENBW ratio and detector). The frame fan-out, on the runner thread, only queues the shared IQ frame for each
+  (stream, settings) some watcher wants, starting and ending threads as needed; `S.time` and `S.constellation` with equal
+  settings share one. The queue holds at most 4 Mi samples; past that the waiting blocks are dropped and the next frame
+  has `gap`, so a slow computation never delays the device or other clients. A thread computes without a lock and takes
+  the manager mutex to deliver. Threads are joined outside the mutex: the unused ones after the fan-out released it, the
+  rest once the device's runner is closed.
 - **Recording.** A recording watches its device (`DeviceRunner::watch`), so it acquires with no client watching. The
   frame fan-out, on the runner thread, queues the shared IQ frame for the recording's writer thread before anything a
   client asked for. The queue holds at most 128 MiB of samples; past that a frame is dropped and the next one written

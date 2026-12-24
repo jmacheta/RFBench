@@ -556,6 +556,7 @@ words:
 - wsapollfd
 - xadc
 - xarray
+- ffinite
 - xfer
 - zadig
 - zigbee

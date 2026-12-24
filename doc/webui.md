@@ -151,7 +151,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   - Without the control token the panel is read-only and offers "Take control".
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
 - **Plots**: one trace tile per `trace` stream, one line per channel (S-parameter streams have the views of
-  [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams are not plotted, and a stream
+  [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams are not plotted themselves but through what the server computes from them ([IQ views](#iq-views)), and a stream
   of two-dimensional frames has the [image views](#image-views) instead): x axis with its unit (Hz scaled to kHz/MHz/GHz), y axis with the channel unit, the readout corner of
   Layer 2 in the plot's top-right corner, the provenance line of Layer 2 under the plot and — when the plot's
   "Provenance" toggle is pressed — the full provenance of the shown frame (RBW, detector, trace mode, …). Frames whose settings sequence is older than
@@ -271,7 +271,7 @@ never from a device name, and every chip offers only what that kind can answer:
 | spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table | every kind, noise included, and the schema's marker actions | every mode and math | transducers, limit lines, ripple |
 | zero span (power against s) | burst, gate, AM depth | every kind, noise included | every mode and math | transducers, limit lines, ripple |
 | S-parameters (complex) | cable loss (against Hz only) | every kind but noise | Clear/write and View, no math | data math, smoothing, delay, time domain, limit format, ripple, de-embedding (against Hz) |
-| IQ, none | none | none | none | nothing is plotted |
+| IQ (the `iq` stream itself) | none | none | none | nothing is plotted |
 
 A measurement or a noise marker the data no longer answers (a change to a zero span) is dropped from the settings sent
 to the server: the measurement is cleared and the noise marker becomes a fixed one.
@@ -287,6 +287,25 @@ devices as before, the whole arrangement of the mode comes back.
 
 A plot without a sweep of the current settings says why after a second: `Sweeping… n %` with the progress bar of
 `device.progress`, what the device waits for, `Stopped`, or `Waiting`.
+
+## IQ views
+
+A device with an `iq` stream has, beside the spectrum and waterfall of `S.spectrum`, five views of the capture the server
+computes (`lib/views.ts`, `lib/iq.ts`); no other device offers them.
+
+- **I/Q**, **Amplitude**, **Frequency**, **Phase vs time** (`src/IqTimeView.svelte`, stream `S.time`): one quantity
+  against the capture's time in the plot of the trace view. Amplitude has a **Scale** switch, linear or dB. The y axis
+  starts at ±180° for the phase and ± half the filter's bandwidth for the frequency, so noise never sets it; I/Q and
+  amplitude hold the range of the first capture until the capture's settings change. The manual range, Autoscale and the
+  menu work as in the trace view. A click places a marker on the view's first channel; a marker shows in the view that
+  draws its channel.
+- **Constellation** (`src/ConstellationView.svelte`, stream `S.constellation`): the capture's points on a square with the
+  same scale on I and Q, held like the amplitude; the radius handle sets it by hand. Points outside are counted above
+  the chart.
+
+The **IQ views** section of the Traces chip (`src/IqControls.svelte`) holds **Capture span**, **Filter offset** and
+**Filter bandwidth**, sent as `measure.set` `iq_view` to both streams; empty boxes show what is in force, their tooltips
+what the sample rate allows. CSV exports the drawn channels (the constellation's points as I and Q), PNG the plot.
 
 ## Layer 2
 
@@ -305,7 +324,7 @@ Nothing is device-specific: it works on every trace stream.
 - **Traces chip** of the card (`src/TracesControls.svelte`), for a schema with a trace stream: the same stream select —
   shared per session — then a **Reset** button (`measure.reset`: restarts the average and the hold of every trace), then
   one collapsible section per trace, the device's own first and the server's after, in trace
-  order. For a spectrum computed from IQ (a stream with `source`) a section **Spectrum from IQ** above the traces holds
+  order. For a spectrum computed from IQ (`S.spectrum`) a section **Spectrum from IQ** above the traces holds
   **RBW** (empty: automatic), **Window** and **FFT detector**, sent as `measure.set` `spectrum`; the tile's provenance
   line names the RBW. The session asks the server for such a stream only while a tile shows it (`device.watch` `latest`),
   so a device with its own trace stream shows that by default. A section's header shows the trace's colour dot, its number (`T1`), a badge `dev` or `srv` and a summary of
@@ -528,8 +547,8 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   memory slots the server dropped.
 - **Views** (`lib/views.ts`, components bound in `src/view_components.ts`): a view has an id, a label and
   `accepts(schema, stream)`, decided from the stream's kind and channels, never from a device name. `trace` (label Trace,
-  uPlot, `TraceView.svelte`) and `waterfall` accept a stream of kind `trace` that has channels and is no S-parameter
-  stream ([VNA views](#vna-views)). A device's offers are its
+  uPlot, `TraceView.svelte`) and `waterfall` accept a stream of kind `trace` that has channels, is no S-parameter
+  stream ([VNA views](#vna-views)) and no view of IQ ([IQ views](#iq-views)). A device's offers are its
   streams through each view in turn; a tile's view select lists them. The device kind is a capability signature:
   the stream kinds and the tag namespaces of the schema (`trace:correction+spectrum`).
 - **Layout model** (`lib/layout.ts`): a tab is a split tree of tiles; a tile is `{device, stream, view, settings}`, a split is
@@ -845,6 +864,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   devices page: the banner, the frozen screen that still exports, and Reconnect once the server is back;
   `spectrum.spec.ts`, on its own server (port 18700, `sim:analyzer` in iq mode) — the computed spectrum in a tile, its
   window and RBW from the Traces chip, and the waterfall;
+  `iq.spec.ts`, on its own server (port 18760, `sim:analyzer` in iq mode with AM, FM and PSK) — the views over time, the
+  constellation and their settings;
   `memory.spec.ts`, on its own server (port 18750, `sim:analyzer`) — the memory sections of the Traces chip:
   a stored memory is drawn beside the
   live trace (the provenance line names it and the plot container carries `data-memory` with the shown slots), a memory

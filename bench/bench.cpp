@@ -32,6 +32,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/runner.hpp"
 #include "rfbench/host/hosted.hpp"
+#include "rfbench/measure/iq_view.hpp"
 #include "rfbench/measure/spectrum.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
@@ -390,8 +391,8 @@ void run(Case const &one, Options const &options) {
   server_stage(one, options, 2, std::chrono::milliseconds(200));
 }
 
-// The spectrum of one IQ stream on one core: the computation the server runs per client setting, without its queue.
-void spectrum_stage(std::size_t block, double rate, Options const &options) {
+// One computation on an IQ stream on one core, as the server runs it per client setting, without its queue.
+template <class Computation> void iq_stage(char const *name, Computation computation, std::size_t block, double rate, Options const &options) {
   device::Schema schema;
   for(auto const *id : {"iq.center", "iq.sample_rate"}) {
     device::Parameter parameter{};
@@ -407,7 +408,6 @@ void spectrum_stage(std::size_t block, double rate, Options const &options) {
     samples[n] = std::complex<float>(std::polar(0.5, 0.1 * static_cast<double>(n)));
   }
   frame.channels.push_back(device::Channel{.id = "rx[1]", .unit = "", .data = std::move(samples)});
-  measure::IqSpectrum spectrum{measure::SpectrumSpec{}};
   std::uint64_t blocks = 0;
   std::uint64_t updates = 0;
   double const cpu = cpu_seconds(CLOCK_THREAD_CPUTIME_ID);
@@ -417,13 +417,14 @@ void spectrum_stage(std::size_t block, double rate, Options const &options) {
   auto const alloc_bytes = allocated_bytes.load();
   while(Clock::now() < end) {
     frame.sequence = ++blocks;
-    updates += spectrum.add(frame, schema).size();
+    updates += computation.add(frame, schema).size();
   }
   double const seconds = std::chrono::duration<double>(Clock::now() - begin).count();
   auto const count = static_cast<double>(blocks);
-  std::printf("case spectrum from IQ (4096 points, blocks of %zu samples, %.0f updates per second of stream time)\n", block,
-              static_cast<double>(updates) / (count * static_cast<double>(block) / rate));
-  line("fft", seconds, count, count * static_cast<double>(bytes_of(frame)), count * static_cast<double>(block),
+  double const signal_s = count * static_cast<double>(block) / rate;
+  std::printf("case %s (%.2f MS/s, blocks of %zu samples, %.0f frames per second of stream time, %.1f times real time)\n", name, rate / 1e6, block,
+              static_cast<double>(updates) / signal_s, signal_s / seconds);
+  line("compute", seconds, count, count * static_cast<double>(bytes_of(frame)), count * static_cast<double>(block),
        cpu_seconds(CLOCK_THREAD_CPUTIME_ID) - cpu, static_cast<double>(allocations - allocs), static_cast<double>(allocated_bytes - alloc_bytes), 0);
 }
 
@@ -492,6 +493,13 @@ int main(int argc, char **argv) {
        .writes = {{"mode", Json("iq")}, {"iq.sample_rate", Json(4e6)}},
        .plugins = server_plugins},
       options);
-  spectrum_stage(static_cast<std::size_t>(options.block), 61.44e6, options);
+  auto const block = static_cast<std::size_t>(options.block);
+  constexpr double iq_rate = 61.44e6;
+  iq_stage("spectrum from IQ, 4096 points", measure::IqSpectrum{measure::SpectrumSpec{}}, block, iq_rate, options);
+  // Captures of 0.1 s are processed without a pause between them: every sample counts.
+  iq_stage("IQ views at the full rate, mixed to an offset", measure::IqView{{.span = 0.1, .offset = 1e6}}, block, iq_rate, options);
+  iq_stage("IQ views, 1 MHz channel filter", measure::IqView{{.span = 0.1, .offset = 1e6, .bandwidth = 1e6}}, block, iq_rate, options);
+  iq_stage("IQ views, 20 MHz channel filter", measure::IqView{{.span = 0.1, .offset = 1e6, .bandwidth = 20e6}}, block, iq_rate, options);
+  iq_stage("IQ views, the widest channel filter", measure::IqView{{.span = 0.1, .offset = 1e6, .bandwidth = 0.8 * iq_rate}}, block, iq_rate, options);
   return 0;
 }

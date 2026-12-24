@@ -127,7 +127,7 @@ struct FrameStats {
   }
 };
 
-struct SpectrumJob;
+struct IqJob;
 
 // The `input_warning` header field of one frame's warning (watch.cpp).
 [[nodiscard]] nlohmann::json input_warning_json(measure::InputWarning const &warning);
@@ -151,7 +151,7 @@ public:
     std::string busy_note;
     std::optional<steady_time> unresponsive_since;
     device::Value plugin_calibration; // what the plugin itself last reported as `vna.calibration`
-    // The schema the spectrum threads read IQ frames with, and the one layer 2 reads their results with.
+    // The schema the threads of the computed streams read IQ frames with, and the one layer 2 reads their results with.
     std::shared_ptr<device::Schema const> schema_of_iq;
     std::shared_ptr<device::Schema const> spectrum_schema;
   };
@@ -260,8 +260,8 @@ public:
     std::vector<std::function<void()>> after_close;
     // Layer 2: the processor of each client and trace stream that has settings.
     std::map<std::pair<ClientId, device::Id>, measure::Processor> measures;
-    // The computed spectra of the IQ streams (spectrum.cpp); cleared without the mutex once the runner is closed.
-    std::vector<std::shared_ptr<SpectrumJob>> spectra;
+    // The computations on the IQ streams (iq_streams.cpp); cleared without the mutex once the runner is closed.
+    std::vector<std::shared_ptr<IqJob>> jobs;
     // Layer 2: the memory of each client and trace stream the fan-out has delivered a frame of.
     std::map<std::pair<ClientId, device::Id>, measure::Memory> memories;
     // The device's last frame per stream, the raw one, for the measure.load check's channel units.
@@ -452,10 +452,10 @@ public:
   void on_unresponsive(DeviceEntry &entry, std::optional<steady_time> since);
   void on_progress(DeviceEntry &entry, device::OperationId operation, double fraction, std::string note);
 
-  // The computed spectra of IQ streams (spectrum.cpp).
-  void feed_spectra(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame, std::vector<std::shared_ptr<SpectrumJob>> &retired);
-  void run_spectrum(std::stop_token const &stop, DeviceEntry &entry, SpectrumJob &job);
-  void deliver_spectrum(DeviceEntry &entry, SpectrumJob const &job, std::shared_ptr<device::Frame const> const &frame);
+  // The computed streams of IQ (iq_streams.cpp).
+  void feed_computed(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame, std::vector<std::shared_ptr<IqJob>> &retired);
+  void run_job(std::stop_token const &stop, DeviceEntry &entry, IqJob &job);
+  void deliver_computed(DeviceEntry &entry, IqJob const &job, std::shared_ptr<device::Frame const> const &frame);
 
   // The IQ recordings (record.cpp). The mutex is held for recording_event and being_recorded.
   void do_record_start(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,

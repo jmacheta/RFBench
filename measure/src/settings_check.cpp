@@ -459,7 +459,8 @@ bool active(Settings const &settings) {
   bool const time_domain_on = settings.time_domain.has_value() && settings.time_domain->mode != "off";
   return processing || !settings.markers.empty() || !settings.memory_math.empty() || settings.measurement.has_value() || !settings.limits.empty() ||
          settings.smoothing > 0 || !settings.ripple.empty() || settings.delay_aperture != DelayAperture{} || time_domain_on ||
-         !settings.transducers.empty() || settings.spectrum.has_value() || settings.extension.on || !settings.fixtures.empty();
+         !settings.transducers.empty() || settings.spectrum.has_value() || settings.iq_view.has_value() || settings.extension.on ||
+         !settings.fixtures.empty();
 }
 
 } // namespace rfbench::measure
