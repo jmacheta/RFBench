@@ -332,23 +332,29 @@ Result<WriteResult> TinySaDevice::apply_number(Parameter const &parameter, doubl
     return write_burst_time(parameter, wanted, state);
   }
   if(id == "generator.modulation.count" || id == "repeat") {
-    auto const whole = std::llround(chosen);
-    bool const count = id != "repeat";
-    auto result = send_and_keep(id, (count ? "modulation count " : "repeat ") + std::to_string(whole), static_cast<double>(whole) != wanted,
-                                count ? burst_count : repeat, whole, state);
-    if(taken(result) && !count) {
-      state.read_back_sweep_time = true; // more samples a point make the sweep longer
-    }
-    return result;
+    return write_count(parameter, wanted, state);
   }
-  if(id == "direct.start" || id == "direct.stop") {
-    double const sent = std::round(chosen);
-    bool const start = id == "direct.start";
-    return send_and_keep(id, (start ? "direct start " : "direct stop ") + format_hz(sent), sent != wanted, start ? direct_start_hz : direct_stop_hz,
-                         sent, state);
-  }
+  return write_unreported(parameter, wanted, state);
+}
 
-  // The generator's other numbers: the device reports none of them, the plugin's copy answers.
+// The whole counts: the bursts a trigger starts and the samples of a point.
+Result<WriteResult> TinySaDevice::write_count(Parameter const &parameter, double wanted, WriteState &state) {
+  auto const whole = std::llround(fit(parameter, wanted));
+  bool const coerced = static_cast<double>(whole) != wanted;
+  if(parameter.id == "generator.modulation.count") {
+    return send_and_keep(parameter.id, "modulation count " + std::to_string(whole), coerced, burst_count, whole, state);
+  }
+  auto result = send_and_keep(parameter.id, "repeat " + std::to_string(whole), coerced, repeat, whole, state);
+  if(taken(result)) {
+    state.read_back_sweep_time = true; // more samples a point make the sweep longer
+  }
+  return result;
+}
+
+// The numbers the device does not report: the plugin's copy answers.
+Result<WriteResult> TinySaDevice::write_unreported(Parameter const &parameter, double wanted, WriteState &state) {
+  Id const &id = parameter.id;
+  double const chosen = fit(parameter, wanted);
   struct Setting {
     std::string_view id;
     std::string_view command;
@@ -363,6 +369,8 @@ Result<WriteResult> TinySaDevice::apply_number(Parameter const &parameter, doubl
       Setting{
           .id = "generator.modulation.deviation", .command = "modulation deviation ", .copy = &TinySaDevice::modulation_deviation_hz, .whole = true},
       Setting{.id = "generator.level_change", .command = "levelchange ", .copy = &TinySaDevice::level_change_db, .whole = false},
+      Setting{.id = "direct.start", .command = "direct start ", .copy = &TinySaDevice::direct_start_hz, .whole = true},
+      Setting{.id = "direct.stop", .command = "direct stop ", .copy = &TinySaDevice::direct_stop_hz, .whole = true},
   };
   std::span<Setting const> const known{settings};
   auto const setting = std::ranges::find(known, id, &Setting::id);
@@ -642,13 +650,13 @@ Result<Bytes> TinySaDevice::capture_screen(Progress &progress) {
       return std::unexpected(to_device_error(got.error()));
     }
     reply += *got;
-    auto const at = reply.find(echo);
-    if(at == std::string::npos) {
+    auto const start = reply.find(echo);
+    if(start == std::string::npos) {
       reply.clear(); // the late reply of an earlier command
       continue;
     }
-    if(reply.size() - at - echo.size() >= size + prompt.size()) {
-      return png_of_rgb565(std::string_view{reply}.substr(at + echo.size(), size), width, height);
+    if(reply.size() - start - echo.size() >= size + prompt.size()) {
+      return png_of_rgb565(std::string_view{reply}.substr(start + echo.size(), size), width, height);
     }
   }
 }

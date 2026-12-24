@@ -2134,10 +2134,10 @@ TEST(TinySa, ATinySaScreenCaptureIsAPngOfTheScreen) {
   ASSERT_EQ(result->size(), 1U);
   EXPECT_EQ(result->at(0).first, "screen.png");
   auto const &png = std::get<Bytes>(result->at(0).second);
-  auto const byte = [&](std::size_t at) { return std::to_integer<unsigned>(png.at(at)); };
+  auto const byte = [&](std::size_t index) { return std::to_integer<unsigned>(png.at(index)); };
   EXPECT_EQ(byte(1), 'P');
-  EXPECT_EQ(byte(18) * 256 + byte(19), 480U);
-  EXPECT_EQ(byte(22) * 256 + byte(23), 320U);
+  EXPECT_EQ((byte(18) * 256) + byte(19), 480U);
+  EXPECT_EQ((byte(22) * 256) + byte(23), 320U);
   // signature 8, IHDR 25, the data chunk's length and type 8, the zlib header 2, the block header 5, the first row's filter 1
   EXPECT_EQ(byte(49), 255U);
   EXPECT_EQ(byte(50), 0U);

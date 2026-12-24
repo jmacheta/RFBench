@@ -14,19 +14,23 @@ namespace rfbench::plugins::tinysa {
 namespace {
 
 constexpr std::size_t stored_block_max = 0xFFFF;
+constexpr std::uint32_t crc_start = 0xFFFFFFFFU;
+constexpr std::uint32_t crc_polynomial = 0xEDB88320U; // bit-reversed, as PNG and zlib use it
+constexpr std::string_view signature{"\x89PNG\r\n\x1a\n", 8};
+constexpr std::string_view rgb_format{"\x08\x02\x00\x00\x00", 5}; // 8 bits, RGB, deflate, adaptive filtering, no interlace
 
 void append_be32(std::string &out, std::uint32_t value) {
-  for(int shift = 24; shift >= 0; shift -= 8) {
-    out.push_back(static_cast<char>((value >> static_cast<unsigned>(shift)) & 0xFFU));
+  for(unsigned const shift : {24U, 16U, 8U, 0U}) {
+    out.push_back(static_cast<char>((value >> shift) & 0xFFU));
   }
 }
 
 std::uint32_t crc32(std::string_view data) {
-  std::uint32_t crc = 0xFFFFFFFFU;
+  std::uint32_t crc = crc_start;
   for(char const byte : data) {
     crc ^= static_cast<unsigned char>(byte);
     for(int bit = 0; bit < 8; ++bit) {
-      crc = (crc >> 1U) ^ ((crc & 1U) != 0 ? 0xEDB88320U : 0U);
+      crc = (crc >> 1U) ^ ((crc & 1U) != 0 ? crc_polynomial : 0U);
     }
   }
   return ~crc;
@@ -74,11 +78,11 @@ std::string zlib_stored(std::string_view data) {
 device::Bytes png_of_rgb565(std::string_view pixels, std::uint32_t width, std::uint32_t height) {
   std::string rows;
   rows.reserve(std::size_t{height} * (1 + std::size_t{width} * 3));
-  std::size_t at = 0;
+  std::size_t next = 0;
   for(std::uint32_t y = 0; y < height; ++y) {
     rows.push_back('\0'); // the row's filter: none
-    for(std::uint32_t x = 0; x < width; ++x, at += 2) {
-      unsigned const pixel = (static_cast<unsigned>(static_cast<unsigned char>(pixels[at])) << 8U) | static_cast<unsigned char>(pixels[at + 1]);
+    for(std::uint32_t x = 0; x < width; ++x, next += 2) {
+      unsigned const pixel = (static_cast<unsigned>(static_cast<unsigned char>(pixels[next])) << 8U) | static_cast<unsigned char>(pixels[next + 1]);
       // Five or six bits widened to eight by repeating the top ones, so that full scale stays full scale.
       unsigned const red = pixel >> 11U;
       unsigned const green = (pixel >> 5U) & 0x3FU;
@@ -91,9 +95,9 @@ device::Bytes png_of_rgb565(std::string_view pixels, std::uint32_t width, std::u
   std::string header;
   append_be32(header, width);
   append_be32(header, height);
-  header += std::string_view{"\x08\x02\x00\x00\x00", 5}; // 8 bits, RGB, deflate, adaptive filtering, no interlace
+  header += rgb_format;
 
-  std::string file{"\x89PNG\r\n\x1a\n", 8};
+  std::string file{signature};
   append_chunk(file, "IHDR", header);
   append_chunk(file, "IDAT", zlib_stored(rows));
   append_chunk(file, "IEND", "");

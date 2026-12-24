@@ -261,8 +261,8 @@ TEST(LibreVna, ALibreVnaReverseSweepDrivesPortTwoAlone) {
   ASSERT_EQ(frames.size(), 1U);
   EXPECT_EQ(frames.front().channels.size(), 2U);
   EXPECT_EQ(session.fake->stage_count, 1);
-  EXPECT_EQ((session.fake->stages >> 3U) & 0x07U, 1U) << "port 1 is excited";
-  EXPECT_EQ((session.fake->stages >> 6U) & 0x07U, 0U) << "port 2 is not";
+  EXPECT_EQ((unsigned{session.fake->stages} >> 3U) & 0x07U, 1U) << "port 1 is excited";
+  EXPECT_EQ((unsigned{session.fake->stages} >> 6U) & 0x07U, 0U) << "port 2 is not";
 }
 
 TEST(LibreVna, ALibreVnaContinuousWriteSendsNothing) {
