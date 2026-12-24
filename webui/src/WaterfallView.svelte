@@ -140,7 +140,6 @@
     const current = frame;
     const shown = display;
     const chain = current === null ? null : (measureOfFrame(current)?.transducers ?? null);
-    const level = chain === null ? deviceLevel : null;
     const data = plot;
     const list = channels;
     if (current === null || data === null || data.series.length === 0 || list.length === 0) {
@@ -148,6 +147,9 @@
       return;
     }
     layoutAll();
+    // the device's level axis is in dBFS: a calibrated trace stands `levelOffset` above it
+    const moved = data.series[0].unit === "dBm" ? (session.levelOffset ?? 0) : 0;
+    const level = chain === null && deviceLevel !== null ? { min: deviceLevel.min + moved, max: deviceLevel.max + moved } : null;
     const key = windowKey(data.xUnit, data.x);
     if (key !== windowId) {
       windowId = key;

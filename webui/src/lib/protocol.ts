@@ -49,6 +49,15 @@ export const protocol_methods = {
   "calibration.kit.delete": "KitEditor.svelte",
   "calibration.kit.list": "ManualCalibration.svelte",
   "calibration.kit.save": "KitEditor.svelte",
+  "calibration.level.clear": "LevelDialog.svelte",
+  "calibration.level.continue": "LevelDialog.svelte",
+  "calibration.level.delete": "LevelDialog.svelte",
+  "calibration.level.export": "LevelDialog.svelte",
+  "calibration.level.import": "LevelDialog.svelte",
+  "calibration.level.list": "LevelDialog.svelte",
+  "calibration.level.load": "LevelDialog.svelte",
+  "calibration.level.rename": "LevelDialog.svelte",
+  "calibration.level.run": "lib/session.svelte.ts",
   "calibration.load": "CalibrationDialog.svelte",
   "calibration.manual.abandon": "ManualCalibration.svelte",
   "calibration.manual.measure": "lib/session.svelte.ts",
@@ -89,6 +98,8 @@ export const protocol_methods = {
 
 /** The events of the protocol. */
 export const protocol_events = {
+  "calibration.level": "lib/session.svelte.ts",
+  "calibration.level.prompt": "lib/session.svelte.ts",
   "calibration.manual": "lib/session.svelte.ts",
   "device.busy": "lib/session.svelte.ts",
   "device.closed": "lib/session.svelte.ts",

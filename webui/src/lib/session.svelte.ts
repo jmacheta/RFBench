@@ -5,6 +5,7 @@
  */
 
 import { downloadBlob } from "./download";
+import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";
 import { decodeBytes } from "./measure";
 import { layer_chips } from "./rendered";
 import { commaQuantity, display_digits, errorMessage, formatValue } from "./format";
@@ -56,6 +57,26 @@ interface ProgressEvent {
   operation: string;
   fraction: number | null;
   note?: string;
+  point?: LevelPoint; // of a level calibration
+}
+
+/** What a level calibration with a generator set by hand asks for. */
+export interface LevelPrompt {
+  operation: string;
+  frequency_hz: number;
+  level_dbm: number;
+  output: boolean;
+}
+
+/** A level calibration this window started: it lives here so the dialog finds it again after it was closed. */
+export interface LevelRun {
+  operation: string | null;
+  name: string;
+  started: number;
+  check: boolean; // only whether the tone arrives
+  points: LevelPoint[];
+  prompt: LevelPrompt | null;
+  done: DoneEvent | null;
 }
 
 /** The params of the `operation.done` event. */
@@ -166,6 +187,12 @@ export class DeviceSession {
   // The IQ recording, running or the last one this window heard of.
   recording = $state<RecordingState | null>(null);
   operationStatus = $state<{ label: string; text: string; error: boolean } | null>(null);
+  // The level calibration of this receiver as the server tells it, and the run this window started.
+  level = $state<LevelState | null>(null);
+  levelRun = $state<LevelRun | null>(null);
+  // The schema and values as the screen shows them: a calibrated receiver's reference level in dBm.
+  readonly levelOffset = $derived(levelOffset(this.level));
+  readonly shown = $derived(this.schema === null ? null : levelView(this.schema, this.values, this.levelOffset));
   // The calibration this window started on this VNA: the module it uses, and its `operation.done` once it ended. It
   // lives here so the dialog finds it again after it was closed.
   calibration = $state<{ operation: string | null; ecal: string; done: DoneEvent | null } | null>(null);
@@ -382,6 +409,8 @@ export class DeviceSession {
     client.on("device.closed", (params) => {
       if ((params as { device: string }).device === deviceId) {
         this.closed = true;
+        this.level = null;
+        this.levelRun = null;
         this.manual = null;
         this.manualEnded = null;
         this.manualStep = null;
@@ -400,6 +429,9 @@ export class DeviceSession {
       if (held !== undefined) {
         held.fraction = event.fraction ?? null;
         held.note = event.note ?? "";
+      }
+      if (event.point !== undefined && this.levelRun?.operation === event.operation) {
+        this.levelRun.points = [...this.levelRun.points, event.point];
       }
     });
     client.on("device.progress", (params) => {
@@ -427,6 +459,18 @@ export class DeviceSession {
       }
     });
     client.on("operation.done", (params) => this.onDone(params as DoneEvent));
+    client.on("calibration.level", (params) => {
+      const event = params as LevelState & { device: string };
+      if (event.device === deviceId) {
+        this.level = { calibration: event.calibration, streams: event.streams };
+      }
+    });
+    client.on("calibration.level.prompt", (params) => {
+      const prompt = params as LevelPrompt;
+      if (this.levelRun?.operation === prompt.operation) {
+        this.levelRun.prompt = prompt;
+      }
+    });
     client.on("calibration.manual", (params) => {
       const event = params as { device: string; session: ManualSession | null; reason?: string };
       if (event.device === deviceId) {
@@ -444,6 +488,9 @@ export class DeviceSession {
       this.unresponsive = null;
       this.recording = null;
       this.running = {};
+      if (this.levelRun?.done === null) {
+        this.levelRun = null;
+      }
       if (this.calibrating) {
         this.calibration = null;
         this.manualStep = null;
@@ -560,6 +607,12 @@ export class DeviceSession {
     }
     delete this.running[event.operation];
     saveFiles(event, held.results);
+    if (this.levelRun?.operation === event.operation) {
+      this.levelRun.done = event;
+      this.levelRun.prompt = null;
+      this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
+      return;
+    }
     if (this.manualStep !== null && this.manualStep.operation === event.operation) {
       this.manualStep.done = event;
     }
@@ -622,6 +675,24 @@ export class DeviceSession {
       this.running[operation] = { label: detect ? "Port detection" : "Calibration", fraction: null, note: "", cancellable: true };
     } catch (reason) {
       this.calibration = null;
+      throw reason;
+    }
+  }
+
+  /**
+   * Sends `calibration.level.run`; its progress shows in the status strip and in the dialog. A refusal rejects.
+   *
+   * @param params the request's fields beside `device`
+   */
+  async startLevel(params: Record<string, unknown> & { name: string; check?: boolean }): Promise<void> {
+    this.levelRun = { operation: null, name: params.name, started: Date.now(), check: params.check === true, points: [], prompt: null, done: null };
+    this.operationStatus = null;
+    try {
+      const { operation } = await this.client.request<RunResult>("calibration.level.run", { ...params, device: this.deviceId });
+      this.levelRun.operation = operation;
+      this.running[operation] = { label: params.check === true ? "Connection check" : "Level calibration", fraction: null, note: "", cancellable: true };
+    } catch (reason) {
+      this.levelRun = null;
       throw reason;
     }
   }

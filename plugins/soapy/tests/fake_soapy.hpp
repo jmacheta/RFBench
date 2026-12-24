@@ -73,6 +73,8 @@ struct Fake {
   std::string antenna = "LNAP";
   // Every set_frequency value in order, so a test can check the LOs a stepped sweep wrote
   std::vector<double> frequency_writes;
+  // The receiver's TIA gain whenever a Lime would tune its filter: a changed bandwidth, a tune below 30 MHz or back
+  std::vector<double> tia_at_filter_tunes;
 
   // ---- the receive controls: the corrections, the gain mode, the clocking, the settings, the sensors, the libiio ----
   // The Lime script's answers; set_pluto() turns the ones the module lacks off.
@@ -228,6 +230,7 @@ struct Fake {
     element_gains = {{"LNA", 20}, {"TIA", 0}};
     antenna = "LNAP";
     frequency_writes.clear();
+    tia_at_filter_tunes.clear();
     has_dc_offset_mode = true;
     dc_offset_mode_auto = false;
     dc_offset = {0.25, -0.5};
@@ -634,6 +637,9 @@ public:
       return done;
     }
     fake().log("set_frequency", direction, channel);
+    if(std::min(fake().frequency, frequency_hz) < 30e6) {
+      fake().tia_at_filter_tunes.push_back(fake().held(channel).element_gains["TIA"]);
+    }
     fake().frequency = frequency_hz;
     fake().frequency_writes.push_back(frequency_hz);
     return {};
@@ -667,6 +673,9 @@ public:
       return done;
     }
     fake().log("set_bandwidth", direction, channel);
+    if(bandwidth_hz != fake().bandwidth) {
+      fake().tia_at_filter_tunes.push_back(fake().held(channel).element_gains["TIA"]);
+    }
     if(fake().untunable.contains(bandwidth_hz)) {
       return std::unexpected(device::Error{.code = device::Code::device_error, .message = "soapy: setBandwidth failed", .id = ""});
     }

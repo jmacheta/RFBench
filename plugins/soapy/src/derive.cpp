@@ -207,12 +207,44 @@ void SoapyDevice::derive_fft_size(Derivation &derived, double enbw, double rbw) 
 // clock it tunes the filter with between 30 and 34 MHz.
 Result<void> SoapyDevice::set_receive_bandwidth(std::size_t channel_index, double wanted) {
   constexpr double wider = 1.2; // from anywhere in that band to beyond it
-  auto const set = sdr->set_bandwidth(soapysdr_rx, channel_index, wanted);
-  auto const bounds = bounds_of(bandwidth_range);
-  if(set.has_value() || !bounds.has_value() || wanted * wider > bounds->max) {
+  auto const tune = [&] {
+    auto const set = sdr->set_bandwidth(soapysdr_rx, channel_index, wanted);
+    auto const bounds = bounds_of(bandwidth_range);
+    if(set.has_value() || !bounds.has_value() || wanted * wider > bounds->max) {
+      return set;
+    }
+    return sdr->set_bandwidth(soapysdr_rx, channel_index, wanted * wider);
+  };
+  // the Lime keeps its filter as it is when the bandwidth does not change
+  return sdr->get_bandwidth(soapysdr_rx, channel_index) == wanted ? tune() : with_filter_gain(channel_index, tune);
+}
+
+// Below 30 MHz LimeSuite mixes digitally, and a tune there or back from there tunes the receive filter anew.
+Result<void> SoapyDevice::tune_receiver(std::size_t channel_index, double lo_hz) {
+  constexpr double lime_lo_min_hz = 30e6;
+  auto const tune = [&] { return sdr->set_frequency(soapysdr_rx, channel_index, lo_hz); };
+  if(driver != "lime" || std::min(lo_hz, sdr->get_frequency(soapysdr_rx, channel_index)) >= lime_lo_min_hz) {
+    return tune();
+  }
+  return with_filter_gain(channel_index, tune);
+}
+
+// LimeSuite tunes the receive filter for the TIA gain in force at that moment and leaves it there when the gain changes:
+// tuned with the TIA at its lowest, the levels at its higher gains read about 2 dB low. Held at the top while the filter
+// is tuned, the level at a gain does not depend on what the gain was at the last tune.
+Result<void> SoapyDevice::with_filter_gain(std::size_t channel_index, std::function<Result<void>()> const &tune) {
+  auto const element = std::ranges::find(gain_elements, std::string{"TIA"});
+  if(driver != "lime" || element == gain_elements.end()) {
+    return tune();
+  }
+  double const top = gain_element_ranges[static_cast<std::size_t>(element - gain_elements.begin())].max;
+  double const held = sdr->get_gain(soapysdr_rx, channel_index, *element);
+  if(auto const set = sdr->set_gain(soapysdr_rx, channel_index, *element, top); !set.has_value()) {
     return set;
   }
-  return sdr->set_bandwidth(soapysdr_rx, channel_index, wanted * wider);
+  auto const done = tune();
+  auto const restored = sdr->set_gain(soapysdr_rx, channel_index, *element, held);
+  return done.has_value() ? restored : done;
 }
 
 Result<void> SoapyDevice::write_gfir_passband() {
@@ -252,7 +284,7 @@ bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error
   };
   std::vector<std::size_t> const channels = stream_channels();
   for(std::size_t const channel_index : channels) {
-    if(auto const set = sdr->set_frequency(soapysdr_rx, channel_index, derived.lo); !set.has_value()) {
+    if(auto const set = tune_receiver(channel_index, derived.lo); !set.has_value()) {
       error_message = set.error().message;
       (void)resume(error_message); // NOLINT(bugprone-unused-return-value): the Set failed already
       return false;

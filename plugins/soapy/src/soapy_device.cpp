@@ -168,7 +168,7 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
     if(driver == "lime") {
       transmitter->retune_receiver = [this]() -> Result<void> {
         for(std::size_t const channel_index : stream_channels()) {
-          if(auto const set = this->sdr->set_frequency(soapysdr_rx, channel_index, frequency); !set.has_value()) {
+          if(auto const set = this->tune_receiver(channel_index, frequency); !set.has_value()) {
             return set;
           }
         }

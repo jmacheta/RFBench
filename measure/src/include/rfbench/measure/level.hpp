@@ -99,6 +99,18 @@ struct LevelChannel {
  */
 std::vector<LevelChannel> apply_level(device::Frame &frame, device::Schema const &schema, LevelCalibration const &calibration);
 
+/**
+ * How far the gain steps measured at a frequency lie from the line between those at two others, one on each side at
+ * the same ratio: what a calibration without the middle one would get wrong there.
+ *
+ * @param low the tables at the lower frequency
+ * @param middle the tables at the geometric middle
+ * @param high the tables at the upper frequency
+ *
+ * @return the largest difference in dB over every element and value all three hold, 0 when they share none
+ */
+[[nodiscard]] double gain_miss(std::span<GainTable const> low, std::span<GainTable const> middle, std::span<GainTable const> high);
+
 // A CW tone in a spectrum: its level and the noise around it (the median of all bins).
 struct Tone {
   double peak_db = 0;

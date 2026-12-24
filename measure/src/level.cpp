@@ -39,7 +39,7 @@ std::string text_of(device::Frame const &frame, std::string const &id) {
   return text == nullptr ? std::string{} : *text;
 }
 
-std::string hz_text(double at_hz) { return std::format("{:g} MHz", at_hz / 1e6); }
+std::string hz_text(double at_hz) { return std::format("{:.4g} MHz", at_hz / 1e6); }
 
 // Corrects one channel, or says why it stays in dBFS.
 LevelChannel correct_channel(device::Channel &channel, device::Frame const &frame, std::vector<double> const &coords,
@@ -125,7 +125,32 @@ std::optional<double> gain_delta(LevelCurve const &curve, std::string const &ele
   return interpolate(over_f, at_hz, true);
 }
 
+// The step of one element's value in the tables of one frequency.
+std::optional<double> step_of(std::span<GainTable const> tables, std::string const &element, double value) {
+  auto const table = std::ranges::find(tables, element, &GainTable::element);
+  if(table == tables.end()) {
+    return std::nullopt;
+  }
+  auto const step = std::ranges::find(table->steps, value, &std::pair<double, double>::first);
+  return step == table->steps.end() ? std::nullopt : std::optional<double>{step->second};
+}
+
 } // namespace
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two neighbours and the middle, each call names them
+double gain_miss(std::span<GainTable const> low, std::span<GainTable const> middle, std::span<GainTable const> high) {
+  double miss = 0;
+  for(auto const &table : middle) {
+    for(auto const &[value, delta] : table.steps) {
+      auto const below = step_of(low, table.element, value);
+      auto const above = step_of(high, table.element, value);
+      if(below.has_value() && above.has_value()) {
+        miss = std::max(miss, std::abs(delta - ((*below + *above) / 2)));
+      }
+    }
+  }
+  return miss;
+}
 
 std::expected<double, std::string> level_k(LevelCurve const &curve, double at_hz, std::map<std::string, double> const &gains) {
   std::vector<std::pair<double, double>> points;
@@ -137,8 +162,12 @@ std::expected<double, std::string> level_k(LevelCurve const &curve, double at_hz
   }
   auto k_db = interpolate(points, at_hz, true);
   if(!k_db.has_value()) {
-    return std::unexpected(points.empty() ? std::string{"the calibration has no points"}
-                                          : "outside the calibrated " + hz_text(points.front().first) + " to " + hz_text(points.back().first));
+    if(points.empty()) {
+      return std::unexpected("the calibration has no points");
+    }
+    auto const *const side = at_hz < points.front().first ? " is below" : " is above";
+    return std::unexpected(hz_text(at_hz) + side + " the calibrated range (" + hz_text(points.front().first) + " to " + hz_text(points.back().first) +
+                           ")");
   }
   for(auto const &[element, reference] : curve.reference) {
     auto const value = gains.find(element);

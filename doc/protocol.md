@@ -51,7 +51,7 @@ call was not carried out; a write entry the device refused is not an error but a
 | `calibration.manual.measure` | `{"device", "step"}` | `{"operation": "<id>"}` |
 | `calibration.manual.solve` | `{"device"}` | `{"calibration": "<label>"}` |
 | `calibration.manual.abandon` | `{"device"}` | `{}` |
-| `calibration.level.run` | `{"device", "name", "generator", "loss_db" \| "loss" \| "loss_s2p", "start_hz", "stop_hz", "points", "max_points", "gain", "gain_points", "level_dbm", "settle_ms"}` ([Level calibration](#level-calibration)) | `{"operation": "<id>"}` |
+| `calibration.level.run` | `{"device", "name", "generator", "loss_db" \| "loss" \| "loss_s2p", "start_hz", "stop_hz", "points", "max_points", "gain", "gain_points", "max_gain_points", "level_dbm", "settle_ms", "check"}` ([Level calibration](#level-calibration)) | `{"operation": "<id>"}` |
 | `calibration.level.continue` | `{"device", "operation", "level_dbm"?}` | `{}` |
 | `calibration.level.list` | `{"device"}` | `{"calibrations": [<summary>], "active": "<name>" \| null}` |
 | `calibration.level.load` | `{"device", "name"}` | `<summary>` |
@@ -181,6 +181,9 @@ The metadata is written when the recording starts, renewed while it runs and com
 (`rfbench:gap`, and a jump of `core:global_index` by the samples known to be lost) and at every change of the device's
 settings (`core:frequency`, `rfbench:settings` with the frame's provenance, and `rfbench:sample_rate` when the rate
 differs from the global `core:sample_rate`, which other SigMF readers use for the whole file).
+With a [level calibration](#level-calibration) active at the start, the global `rfbench:level` is `{"calibration",
+"offset_db"?}`: its name and K for the center and gains set then (absent where it does not cover them). The samples are
+as the device delivered them.
 
 An entry of `recordings.list` is `{"name", "address", "device", "datetime", "center", "sample_rate", "datatype",
 "samples", "seconds", "bytes", "gaps", "recording": bool}`, or `{"name", "address", "error", "recording"}` for files that
@@ -291,9 +294,11 @@ the device opens. `name` is 1–64 letters, digits, spaces, `_`, `.` or `-`, not
 | `start_hz`, `stop_hz` | default: what generator and receiver share, from 1 MHz; required with `"manual"` |
 | `points`, `max_points` | log grid, then midpoints where the line between two points is off by more than 0.5 dB (15 and 40; by hand 8 and 12) |
 | `gain` | the reference gain in dB (default: the current one) |
-| `gain_points` | frequencies at which every gain element is stepped (3; 0: none) |
+| `gain_points` | frequencies at which every gain element is stepped (5, by hand 3; 0: none) |
+| `max_gain_points` | with the midpoints: one in every interval, and more where a midpoint's steps lie over 0.5 dB off the line between its neighbours (13, by hand `gain_points`) |
 | `level_dbm` | the generator level to begin with (default: -50 dBm at the input) |
 | `settle_ms` | waited before every reading (300) |
+| `check` | `true`: only whether the tone arrives; nothing is measured or saved, the result is `{"tone": true}` |
 
 The input never gets more than -20 dBm, or 20 dB below `device.max_input_level` where that is lower: `level_dbm` above
 it is refused and the level is raised only up to it. The level is otherwise raised or lowered by 10 dB while the tone is

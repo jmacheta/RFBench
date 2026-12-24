@@ -431,14 +431,16 @@ For a receiver reading dBFS: dBm = dBFS + K(f, gains), per receiver and antenna 
 [protocol](protocol.md#level-calibration)).
 
 - K at the reference gains is measured at frequencies on a log grid and interpolated linearly in dB over log f.
-- Every gain element (`gain.<element>`, else `gain`) is stepped at a few frequencies with the others at the reference; the
-  measured change of the reading, not the nominal one, is subtracted, interpolated over the value and over log f.
+- Every gain element (`gain.<element>`, else `gain`) is stepped with the others at the reference; the measured change of
+  the reading, not the nominal one, is subtracted, interpolated over the value and over log f. The frequencies of the steps
+  are chosen as for K, by midpoints, up to a limit: a feature narrower than their spacing is read wrong around it.
 - Each point is checked with a 10 dB step of the generator, which finds compression in the generator or the receiver.
 - A flagged point is stored but not used. Nothing is extrapolated, in frequency or gain. A channel turns to dBm only when every point of the frame is covered for the
   receiver, antenna and gains of the frame's provenance; otherwise it stays dBFS and the state says why.
 - It is applied to every dBFS channel of a 1-D frame (device spectra, spectra from IQ, level views of IQ, a level over time
   at the received center), ahead of transducers and every other layer-2 step, so markers, limit lines (their unit must be
-  the trace's) and traces are in dBm. IQ samples, recordings, spectrograms and the overload flag stay in full scale.
+  the trace's) and traces are in dBm. IQ samples, spectrograms and the overload flag stay in full scale; a recording names the calibration and K at its
+  start ([protocol](protocol.md#iq-recordings)).
 - The tone is read off the IQ stream through a flat-top window, a quarter of the sample rate from the center.
 
 ## Calibration

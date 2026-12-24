@@ -55,11 +55,12 @@ public:
   // What a recording is started with.
   struct Setup {
     std::filesystem::path directory;
-    std::string name;     // the files' name without extension
-    device::Id stream;    // the iq stream recorded
-    std::string hardware; // the device's label
-    std::string software; // the server's name and version
-    double rate = 0;      // the stream's sample rate at the start, 0 when unknown
+    std::string name;       // the files' name without extension
+    device::Id stream;      // the iq stream recorded
+    std::string hardware;   // the device's label
+    std::string software;   // the server's name and version
+    double rate = 0;        // the stream's sample rate at the start, 0 when unknown
+    nlohmann::json level{}; // the level calibration's name and dBm − dBFS at the start's center and gains, null without one
     RecordLimit limit;
   };
   using Report = std::function<void(RecordStatus const &)>;

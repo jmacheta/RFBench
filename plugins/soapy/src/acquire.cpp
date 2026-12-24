@@ -455,7 +455,7 @@ Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Si
   }
   auto const [sub_start, sub_stop, lo_hz] = step_of(plan, step);
   for(std::size_t const channel_index : stream_channels()) {
-    if(auto const set = sdr->set_frequency(soapysdr_rx, channel_index, lo_hz); !set.has_value()) {
+    if(auto const set = tune_receiver(channel_index, lo_hz); !set.has_value()) {
       return std::unexpected(set.error());
     }
   }

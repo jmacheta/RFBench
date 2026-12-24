@@ -169,6 +169,7 @@ void DeviceManager::Impl::do_record_start(ClientId const &client, std::weak_ptr<
                             .hardware = entry.label,
                             .software = std::string{"rfbench "} + RFBENCH_VERSION,
                             .rate = rate == nullptr ? 0 : device::as_number(*rate).value_or(0),
+                            .level = level_of_recording(entry),
                             .limit = limit};
       std::string const name = setup.name;
       auto started =

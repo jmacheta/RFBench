@@ -227,6 +227,22 @@ void DeviceManager::Impl::autoload_level(DeviceEntry &entry) {
   push_to_watchers(entry, level_event(entry));
 }
 
+// What a recording says of its levels: the samples stay as they are, K is given for the center and gains set now.
+nlohmann::json DeviceManager::Impl::level_of_recording(DeviceEntry const &entry) {
+  if(entry.level == nullptr) {
+    return nullptr;
+  }
+  device::Frame probe;
+  probe.provenance = entry.cache.values;
+  probe.channels.push_back({.id = "iq", .unit = "dBFS", .data = std::vector<float>{0}});
+  auto const status = measure::apply_level(probe, entry.cache.schema, *entry.level);
+  nlohmann::json out{{"calibration", entry.level->name}};
+  if(!status.empty() && status.front().covered) {
+    out["offset_db"] = status.front().offset_db;
+  }
+  return out;
+}
+
 std::shared_ptr<device::Frame const> DeviceManager::Impl::level_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame) {
   if(entry.level == nullptr || std::ranges::none_of(frame->channels, [](device::Channel const &one) { return one.unit == "dBFS"; })) {
     return frame;

@@ -249,6 +249,9 @@ bool Recorder::write_meta(bool complete) {
                         {"core:recorder", setup.software},
                         {"core:extensions", nlohmann::json::array({{{"name", "rfbench"}, {"version", "1.0.0"}, {"optional", true}}})},
                         {"rfbench:complete", complete}};
+  if(!setup.level.is_null()) {
+    global["rfbench:level"] = setup.level;
+  }
   if(first_rate > 0) {
     global["core:sample_rate"] = first_rate;
   }

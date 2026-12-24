@@ -9,6 +9,7 @@
 #include <deque>
 #include <format>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <utility>
 #include <variant>
@@ -56,8 +57,10 @@ struct LevelRequest {
   std::optional<double> level_dbm;
   std::size_t points = 0;
   std::size_t max_points = 0;
-  std::size_t gain_points = 3;
+  std::size_t gain_points = 0;     // frequencies the gain steps start at
+  std::size_t max_gain_points = 0; // with the midpoints added where they miss
   std::chrono::milliseconds settle{300};
+  bool check = false; // only whether the tone arrives: nothing is measured or saved
 };
 
 std::optional<double> loss_at(Table const &loss, double freq_hz) {
@@ -107,8 +110,11 @@ std::expected<LevelRequest, std::string> parse_level_request(nlohmann::json cons
   constexpr std::size_t auto_max = 40;
   constexpr std::size_t hand_points = 8;
   constexpr std::size_t hand_max = 12;
+  constexpr std::size_t auto_gain_points = 5;
+  constexpr std::size_t auto_gain_max = 13;
+  constexpr std::size_t hand_gain_points = 3; // every value of every element is one more setting by hand
   constexpr double most_points = 200;
-  constexpr double most_gain_points = 10;
+  constexpr double most_gain_points = 50;
   constexpr double longest_settle_ms = 10000;
   LevelRequest out;
   auto const name = params.find("name");
@@ -143,10 +149,14 @@ std::expected<LevelRequest, std::string> parse_level_request(nlohmann::json cons
   out.stop_hz = number("stop_hz", 1, any);
   out.gain = number("gain", -any, any);
   out.level_dbm = number("level_dbm", -any, any);
+  out.check = params.contains("check") && params["check"] == true;
   bool const hand = out.generator.empty();
   out.points = static_cast<std::size_t>(number("points", 2, most_points).value_or(hand ? hand_points : auto_points));
   out.max_points = static_cast<std::size_t>(number("max_points", 2, most_points).value_or(hand ? hand_max : auto_max));
-  out.gain_points = static_cast<std::size_t>(number("gain_points", 0, most_gain_points).value_or(static_cast<double>(out.gain_points)));
+  out.gain_points = static_cast<std::size_t>(number("gain_points", 0, most_gain_points).value_or(hand ? hand_gain_points : auto_gain_points));
+  out.max_gain_points =
+      static_cast<std::size_t>(number("max_gain_points", 0, most_gain_points)
+                                   .value_or(static_cast<double>(hand ? out.gain_points : std::max(out.gain_points, auto_gain_max))));
   out.settle = std::chrono::milliseconds{static_cast<int>(number("settle_ms", 0, longest_settle_ms).value_or(default_settle_ms))};
   if(!problem.empty()) {
     return std::unexpected(problem);
@@ -242,6 +252,8 @@ private:
   Result<void> measure_points();
   Result<std::optional<double>> measure_point(double freq_hz);
   Result<void> measure_gains();
+  // The gain tables at one frequency, none where the reference reading fails.
+  Result<std::vector<measure::GainTable>> measure_gains_at(double freq_hz);
   Result<void> measure_element(double freq_hz, device::Parameter const &gain, Probe const &reference);
   Result<nlohmann::json> save();
   [[nodiscard]] std::string restore();
@@ -789,7 +801,7 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::measure_point(
 // The grid, then midpoints where the line between two points misses, until the point limit.
 Result<void> DeviceManager::Impl::LevelSequence::measure_points() {
   auto const grid = measure::log_grid(range.first, range.second, std::min(request.points, request.max_points));
-  steps = request.max_points + (request.gain_points * receiver.gains.size());
+  steps = request.max_points + (std::min(request.gain_points, request.max_gain_points) * receiver.gains.size());
   std::deque<std::pair<std::pair<double, double>, std::pair<double, double>>> intervals; // (Hz, K) at both ends
   std::optional<std::pair<double, double>> last;
   for(double const freq_hz : grid) {
@@ -860,6 +872,36 @@ Result<void> DeviceManager::Impl::LevelSequence::measure_element(double freq_hz,
   return apply(sdr, {{gain.id, Value{set}}});
 }
 
+Result<std::vector<measure::GainTable>> DeviceManager::Impl::LevelSequence::measure_gains_at(double freq_hz) {
+  if(auto const tuned = tune(freq_hz); !tuned) {
+    return std::unexpected(tuned.error());
+  }
+  double const loss = loss_at(request.loss, freq_hz).value_or(0);
+  auto const reference = probe(freq_hz, std::max(level_now.value_or(start_input_dbm + loss), levels.first));
+  if(!reference) {
+    return std::unexpected(reference.error());
+  }
+  std::size_t const before = gains.size();
+  if(!reference->flag.empty()) {
+    skipped.push_back({{"hz", freq_hz}, {"why", reference->flag}});
+    return std::vector<measure::GainTable>{};
+  }
+  // Never above the reference's level: a step made up by a stronger generator would hide its compression.
+  double const ceiling = std::exchange(linear_up_to, std::min(linear_up_to, reference->level));
+  for(auto const &gain : receiver.gains) {
+    if(!input.gains.contains(gain.id)) {
+      continue;
+    }
+    if(auto const done = measure_element(freq_hz, gain, *reference); !done) {
+      return std::unexpected(done.error());
+    }
+  }
+  linear_up_to = ceiling;
+  return std::vector<measure::GainTable>(gains.begin() + static_cast<std::ptrdiff_t>(before), gains.end());
+}
+
+// The steps over a grid, then at the midpoints, and on where a midpoint lies off the line between its neighbours, the
+// worst first, until the limit.
 Result<void> DeviceManager::Impl::LevelSequence::measure_gains() {
   std::vector<double> usable;
   for(auto const &point : points) {
@@ -870,31 +912,42 @@ Result<void> DeviceManager::Impl::LevelSequence::measure_gains() {
   if(request.gain_points == 0 || usable.empty()) {
     return {};
   }
-  for(double const freq_hz : measure::log_grid(usable.front(), usable.back(), request.gain_points)) {
-    if(auto const tuned = tune(freq_hz); !tuned) {
-      return tuned;
+  using Measured = std::pair<double, std::vector<measure::GainTable>>;
+  std::multimap<double, std::pair<Measured, Measured>, std::greater<>> intervals; // by how far the one around them missed
+  std::optional<Measured> last;
+  auto const grid = measure::log_grid(usable.front(), usable.back(), request.gain_points);
+  for(double const freq_hz : grid) {
+    auto tables = measure_gains_at(freq_hz);
+    if(!tables) {
+      return std::unexpected(tables.error());
     }
-    double const loss = loss_at(request.loss, freq_hz).value_or(0);
-    auto const reference = probe(freq_hz, std::max(level_now.value_or(start_input_dbm + loss), levels.first));
-    if(!reference) {
-      return std::unexpected(reference.error());
+    Measured now{freq_hz, std::move(*tables)};
+    if(!now.second.empty()) {
+      if(last.has_value()) {
+        intervals.emplace(no_level, std::pair{*last, now});
+      }
+      last = std::move(now);
     }
-    if(!reference->flag.empty()) {
-      skipped.push_back({{"hz", freq_hz}, {"why", reference->flag}});
+  }
+  for(std::size_t tried = grid.size(); !intervals.empty() && tried < request.max_gain_points; ++tried) {
+    auto const [low, high] = std::move(intervals.begin()->second);
+    intervals.erase(intervals.begin());
+    if(high.first / low.first < narrowest_interval) {
       continue;
     }
-    // Never above the reference's level: a step made up by a stronger generator would hide its compression.
-    double const ceiling = std::exchange(linear_up_to, std::min(linear_up_to, reference->level));
-    for(auto const &gain : receiver.gains) {
-      if(!input.gains.contains(gain.id)) {
-        continue;
-      }
-      if(auto const done = measure_element(freq_hz, gain, *reference); !done) {
-        return done;
-      }
+    auto tables = measure_gains_at(std::sqrt(low.first * high.first));
+    if(!tables) {
+      return std::unexpected(tables.error());
     }
-    linear_up_to = ceiling;
+    Measured const middle{std::sqrt(low.first * high.first), std::move(*tables)};
+    double const miss = measure::gain_miss(low.second, middle.second, high.second);
+    if(miss > refine_db) {
+      intervals.emplace(miss, std::pair{low, middle});
+      intervals.emplace(miss, std::pair{middle, high});
+    }
   }
+  // the interpolation over the frequency reads them in ascending order
+  std::ranges::stable_sort(gains, {}, &measure::GainTable::hz);
   return {};
 }
 
@@ -928,6 +981,9 @@ Result<nlohmann::json> DeviceManager::Impl::LevelSequence::calibrate() {
   }
   if(auto const done = check_tone(); !done) {
     return std::unexpected(done.error());
+  }
+  if(request.check) {
+    return nlohmann::json{{"tone", true}};
   }
   if(auto const done = measure_points(); !done) {
     return std::unexpected(done.error());

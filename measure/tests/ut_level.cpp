@@ -138,4 +138,15 @@ TEST(Level, TheGridIsEvenOverLogFrequency) {
   EXPECT_NEAR(log_grid(10e6, 1000e6, 1).front(), 100e6, 1);
 }
 
+TEST(Level, AMidpointMissesByItsLargestDistanceFromTheLineBetweenItsNeighbours) {
+  std::vector<GainTable> const low{{.element = "gain.lna", .hz = 1e7, .steps = {{0, -10}, {10, 0}}},
+                                   {.element = "gain.pga", .hz = 1e7, .steps = {{5, 0}}}};
+  std::vector<GainTable> const high{{.element = "gain.lna", .hz = 4e7, .steps = {{0, -14}, {10, 0}}}};
+  // 0 dB of gain lies at -12 on the line and reads -13.5; the PGA and the value 20 have no line to miss
+  std::vector<GainTable> const middle{{.element = "gain.lna", .hz = 2e7, .steps = {{0, -13.5}, {10, 0}, {20, 9}}},
+                                      {.element = "gain.pga", .hz = 2e7, .steps = {{5, 7}}}};
+  EXPECT_DOUBLE_EQ(gain_miss(low, middle, high), 1.5);
+  EXPECT_DOUBLE_EQ(gain_miss({}, middle, high), 0);
+}
+
 } // namespace

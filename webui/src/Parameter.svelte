@@ -14,6 +14,7 @@
     autoValue,
     onSettingsSequence,
     onWrite,
+    offset = 0,
   }: {
     client: ProtocolClient;
     deviceId: string;
@@ -22,6 +23,7 @@
     autoValue: JsonValue | undefined;
     onSettingsSequence?: (sequence: number) => void;
     onWrite?: (label: string) => (refused?: string) => void; // told of each write; the returned function ends it
+    offset?: number; // shown value − the device's, for a level shown in another unit than the device holds
   } = $props();
 
   /** The outcome of the last write to one id; only coerced and rejected are shown. */
@@ -126,11 +128,13 @@
     const written = onWrite?.(id === parameter.id ? parameter.label : (auto?.label ?? parameter.label));
     // Why the device refused it, told in the card's status strip when the field is gone by then.
     let refused: string | undefined;
+    const moved = (current: JsonValue | null, by: number): JsonValue | null => (id === parameter.id && typeof current === "number" ? current + by : current);
     client
-      .request<WriteResponse>("device.write", { device: deviceId, changes: [[id, next]] })
+      .request<WriteResponse>("device.write", { device: deviceId, changes: [[id, moved(next, -offset)]] })
       .then((result) => {
         pending[id] = false;
-        for (const entry of result.results) {
+        for (const answered of result.results) {
+          const entry = { ...answered, value: moved(answered.value, offset) };
           // A value coerced by less than the box can show needs no notice.
           const same = entry.outcome === "coerced" && typeof next === "number" && typeof entry.value === "number" && readAlike(next, entry.value, parameter.unit, digits);
           if (entry.id === id && !same) {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { levelBadge } from "./lib/level";
   import { getContext, onDestroy, onMount, setContext, untrack } from "svelte";
   import type { JsonValue } from "./lib/panel";
   import type { Tile } from "./lib/layout";
@@ -87,6 +88,7 @@
   /** Whether the tile's own (stream, view) is among the offers; a select needs the current value among its options. */
   const current = $derived(offers.some((offer) => offer.stream === tile.stream && offer.view === tile.view));
 
+  const level = $derived(levelBadge(session.level, tile.stream));
   // The calibration state of the tile's stream, from the frames' `uncalibrated` flag; the last frame itself is what
   // the export actions write out — the frame on screen.
   let uncalibrated = $state(false);
@@ -358,6 +360,11 @@
       {/each}
     </select>
     {/if}
+    {#if level === "calibrated"}
+      <span class="uncal calibrated" title="The levels are calibrated to dBm">calibrated</span>
+    {:else if level === "outside"}
+      <span class="uncal" title="The calibration does not cover what is shown">dBFS: outside calibration</span>
+    {/if}
     {#if uncalibrated}
       <span class="uncal" title="The shown frame was measured without error correction">uncalibrated</span>
     {/if}
@@ -519,6 +526,9 @@
     border: var(--border-w) solid var(--border-control);
     color: var(--warn);
     white-space: nowrap;
+  }
+  .uncal.calibrated {
+    color: var(--ok);
   }
   /* One tool row: the device name gives way first; where the tools still do not fit, they take a row of their own. */
   .thead {

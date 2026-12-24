@@ -13,6 +13,7 @@
     deviceId,
     values,
     schema,
+    levelOffset = null,
     openGroup,
     onSettingsSequence,
     onRun,
@@ -23,6 +24,7 @@
     values: Record<string, JsonValue>;
     schema: SchemaJson | null;
     openGroup: string | null;
+    levelOffset?: number | null; // dBm − dBFS of a calibrated receiver, whose reference level the fields show in dBm
     onSettingsSequence?: (sequence: number) => void;
     onRun: (action: ActionModel) => void;
     onWrite?: (label: string) => (refused?: string) => void;
@@ -122,6 +124,7 @@
     {parameter}
     value={values[parameter.id]}
     autoValue={parameter.auto === null ? undefined : values[parameter.auto.id]}
+    offset={schemaParams.get(parameter.id)?.tag === "spectrum.ref_level" ? (levelOffset ?? 0) : 0}
     onSettingsSequence={onSettingsSequence}
     onWrite={onWrite}
   />

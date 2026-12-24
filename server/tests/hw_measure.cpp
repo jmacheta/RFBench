@@ -814,6 +814,7 @@ TEST_F(HwLevel, ACalibratedLimeSdrShowsTheGeneratorsLevel) {
                                                         {"points", 4},
                                                         {"max_points", 7},
                                                         {"gain_points", 2},
+                                                        {"max_gain_points", 2},
                                                         {"settle_ms", 200}})
                              .value("operation", std::string{});
   auto const end = done(operation);

@@ -309,6 +309,9 @@ private:
   // The stream and its buffers.
   [[nodiscard]] device::Result<void> apply_stream_settings();
   [[nodiscard]] device::Result<void> set_receive_bandwidth(std::size_t channel_index, double wanted);
+  [[nodiscard]] device::Result<void> tune_receiver(std::size_t channel_index, double lo_hz);
+  // Runs a call that may tune the receive filter with the gain that filter depends on held at its top.
+  [[nodiscard]] device::Result<void> with_filter_gain(std::size_t channel_index, std::function<device::Result<void>()> const &tune);
   [[nodiscard]] device::Result<void> setup_and_activate(bool activate);
   [[nodiscard]] device::Result<void> teardown_stream();
   // The read's buffer list: one entry per stream channel, the unused second entry null.

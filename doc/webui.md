@@ -182,6 +182,15 @@ uncalibrated frames carry a chip. The dialog (`src/CalibrationDialog.svelte`) ca
 kit step by step (`src/ManualCalibration.svelte`, sessions kept by the server); **Edit kits…** models the standards
 (`src/KitEditor.svelte`).
 
+## Level calibration
+
+A receiver that reads dBFS and tunes its IQ stream (`lib/level.ts`) has in the Amplitude section one line, the unit and
+the calibration or why not, and **Calibrate…**; its tiles carry **calibrated** or **dBFS: outside calibration**. While
+calibrated, the reference level shows and is written in dBm. The dialog (`src/LevelDialog.svelte`) runs in four steps:
+source (an open generator, one set by hand, or a file), connection (drawing, loss, range, the level at the input against
+the -20 dBm limit, a check that the tone arrives), progress (K over frequency, time left, the settings to make by hand)
+and result. It also lists the stored calibrations: use, rename, delete, export, none.
+
 ## Accessibility
 
 Every control has an accessible name and works from the keyboard: section headers are buttons with `aria-expanded`

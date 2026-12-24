@@ -247,6 +247,16 @@ TEST_F(LevelTest, ACalibrationMeasuresKAndTheFramesReadTheGeneratorsLevel) {
     EXPECT_TRUE(point["flags"].empty()) << point.dump();
   }
 
+  // The steps: at both ends of the grid and, this receiver's being the same everywhere, at one midpoint, in order.
+  std::vector<double> stepped;
+  for(auto const &table : curve["gains"]) {
+    if(table["element"] == "gain.lna") {
+      stepped.push_back(table["hz"].get<double>());
+    }
+  }
+  ASSERT_EQ(stepped.size(), 3U) << curve["gains"].dump();
+  EXPECT_TRUE(std::ranges::is_sorted(stepped));
+
   // What is shown, at a frequency and gains no point was measured at.
   ok("device.watch", {{"device", sdr}, {"streams", {{"rx.spectrum", "latest"}}}});
   tone(3.3e8, -33);
@@ -420,6 +430,21 @@ TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
   EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", bytes_of("{\"format\":\"else\"}")}}))), "bad_request");
 
   ok("calibration.level.load", named({{"name", "table"}}));
+  // A recording says which calibration holds for it and K at its center: the table's -20 to 0 dB at 3e8 Hz.
+  ok("device.watch", {{"device", sdr}, {"streams", {{"rx", "all"}}}});
+  ok("record.start", {{"device", sdr}, {"seconds", 0.1}});
+  ASSERT_TRUE(
+      wait([](json const &message) { return message.value("event", "") == "device.recording" && message["params"]["active"] == false; }, client)
+          .has_value());
+  json meta;
+  for(auto const &entry : std::filesystem::recursive_directory_iterator{data}) {
+    if(entry.path().extension() == ".sigmf-meta") {
+      std::ifstream file{entry.path()};
+      meta = json::parse(file);
+    }
+  }
+  EXPECT_EQ(meta["global"]["rfbench:level"]["calibration"], "table") << meta.dump();
+  EXPECT_NEAR(meta["global"]["rfbench:level"]["offset_db"].get<double>(), -20 + (20 * std::log10(30.0) / 2), 0.05) << meta.dump();
   ok("calibration.level.rename", named({{"name", "table"}, {"to", "cable"}}));
   json list = ok("calibration.level.list", named(json::object()));
   EXPECT_EQ(list["active"], "cable");

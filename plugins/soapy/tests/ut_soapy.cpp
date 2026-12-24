@@ -2293,6 +2293,7 @@ TEST_F(Soapy, ASoapyWritesEachReceiversControlsToItsOwnChannel) {
                        {Id{"rx[2].rf.dc_offset_mode"}, Value{true}},
                        {Id{"rx[2].rf.dc_offset.re"}, Value{0.3}},
                        {Id{"rx[2].rf.iq_balance.im"}, Value{-0.25}}};
+  fake::fake().clear_calls(); // the stream's switch tuned both receivers' filters
   auto const report = written(changes);
   for(auto const &result : report.results) {
     EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
@@ -3253,6 +3254,21 @@ protected:
     return probe.frames().back();
   }
 };
+
+// LimeSuite tunes the receive filter for the TIA gain in force and keeps it there when the gain changes: every call that
+// tunes it runs with the TIA at its top, so a level does not depend on the gain at the last tune, and the gain comes back.
+TEST_F(Soapy, ALimeTunesItsReceiveFilterWithTheTiaAtItsTop) {
+  fake::fake().frequency_range = { {100e3, 3.8e9, 0} };
+  open("lime");
+  static_cast<void>(written({{Id{"gain.tia"}, Value{3.0}}}));
+  fake::fake().tia_at_filter_tunes.clear();
+  static_cast<void>(written({{Id{"sweep.center"}, Value{10e6}}, {Id{"sweep.span"}, Value{1e6}}})); // below 30 MHz
+  static_cast<void>(written({{Id{"sweep.center"}, Value{200e6}}}));                                // and back
+  EXPECT_FALSE(fake::fake().tia_at_filter_tunes.empty());
+  EXPECT_TRUE(std::ranges::all_of(fake::fake().tia_at_filter_tunes, [](double tia) { return tia == 20; }));
+  EXPECT_DOUBLE_EQ(real(values({"gain.tia"}), "gain.tia"), 3);
+  EXPECT_DOUBLE_EQ(fake::fake().element_gains["TIA"], 3);
+}
 
 } // namespace
 

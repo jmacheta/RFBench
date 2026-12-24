@@ -192,7 +192,7 @@
         }
         const parameter = (schema.parameters ?? []).find((candidate) => candidate.tag === "spectrum.ref_level");
         const value = parameter === undefined ? undefined : values[parameter.id];
-        return typeof value === "number" ? { x: 0, y: value } : null;
+        return typeof value === "number" ? { x: 0, y: value + (session.levelOffset ?? 0) } : null;
       }
       // The server skips a marker on another channel than the line's target; the drawn line follows that rule.
       const target = line.channel ?? entries[Number(line.trace_no ?? 1) - 1]?.source ?? "";
@@ -248,7 +248,9 @@
       // The device's level axis is in its own unit and level: corrected values and a math result have their own.
       const chain = header?.transducers ?? null;
       if (deviceLevel !== null && chain === null && !applied) {
-        return deviceLevel;
+        // the device's reference level is in dBFS: a calibrated trace stands `levelOffset` above it
+        const moved = unit === "dBm" ? (session.levelOffset ?? 0) : 0;
+        return { min: deviceLevel.min + moved, max: deviceLevel.max + moved };
       }
       const math = applied ? JSON.stringify(traceSettings.memory_math ?? null) : "";
       const shownWindow = [unit, unitData.xUnit, unitData.x[0], unitData.x[unitData.x.length - 1], chain?.revision, math].join(":");

@@ -353,3 +353,46 @@ caption {
 .u-select {
   background: color-mix(in srgb, var(--accent) 15%, transparent);
 }
+/* The calibration dialogs: of a VNA and of a receiver's levels. */
+dialog.calibration {
+  width: min(30rem, calc(100vw - 1rem));
+  max-height: calc(100dvh - 1rem);
+  box-sizing: border-box;
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius);
+}
+dialog.calibration::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+dialog.calibration :is(h3, h4, p, ul) {
+  margin: 0.3rem 0;
+}
+dialog.calibration .grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 0.6rem;
+  align-items: center;
+  margin: 0.4rem 0;
+}
+dialog.calibration .progress {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.4rem 0;
+}
+dialog.calibration .bar:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap);
+  margin-top: 0.4rem;
+}
+dialog.calibration .primary {
+  background: var(--key-active-bg);
+  color: var(--key-active-text);
+}
+dialog.calibration .spacer {
+  margin-left: auto;
+}

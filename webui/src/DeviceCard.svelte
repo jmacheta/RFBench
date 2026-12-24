@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getContext } from "svelte";
   import CalibrationDialog from "./CalibrationDialog.svelte";
+  import LevelDialog from "./LevelDialog.svelte";
   import MarkersControls from "./MarkersControls.svelte";
   import MeasureControls from "./MeasureControls.svelte";
   import Panel from "./Panel.svelte";
@@ -9,6 +10,7 @@
   import { vnaPorts } from "./lib/calibration";
   import { commaQuantity } from "./lib/format";
   import { chip_order, chips, type Chip } from "./lib/groups";
+  import { levelCalibratable, levelLine } from "./lib/level";
   import { measureOf } from "./lib/measure.svelte";
   import { chipSummary, markerSummary, measureSummary, traceSummary } from "./lib/summary";
   import type { Tile } from "./lib/layout";
@@ -46,6 +48,8 @@
   // The Traces, Markers and Measure chips of layer 2, for a schema with a trace stream.
   const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
+  const hasLevel = $derived(levelCalibratable(session.schema));
+  let levelDialog = $state<LevelDialog | null>(null);
   // The chip row: the chips the schema fills, with the layer-2 chips in their place, in the chip order.
   const chipRow = $derived.by(() => {
     const list: Chip[] = session.schema === null ? [] : chips(session.schema);
@@ -53,6 +57,10 @@
       if (hasTrace && !list.some((chip) => chip.id === id)) {
         list.push({ id, label, parameterIds: [], actionIds: [] });
       }
+    }
+    // The level's unit and calibration are said in Amplitude, whatever else the device puts there.
+    if (hasLevel && !list.some((chip) => chip.id === "amplitude")) {
+      list.push({ id: "amplitude", label: "Amplitude", parameterIds: [], actionIds: [] });
     }
     const rank = (id: string): number => {
       const at = chip_order.findIndex((entry) => entry.id === id);
@@ -76,7 +84,7 @@
       return status?.active === true ? [commaQuantity(status.seconds, "s", 3), commaQuantity(status.bytes, "B", 3)] : ["off"];
     }
     if (chip.id !== "traces" && chip.id !== "markers" && chip.id !== "measure") {
-      return chipSummary(schema, session.values, chip);
+      return chipSummary(session.shown!.schema, session.shown!.values, chip);
     }
     const measure = measureOf(session);
     const streams = traceStreams(schema);
@@ -136,8 +144,9 @@
   <Panel
     client={session.client}
     deviceId={session.deviceId}
-    values={session.values}
-    schema={session.schema}
+    values={session.shown?.values ?? session.values}
+    schema={session.shown?.schema ?? session.schema}
+    levelOffset={session.levelOffset}
     openGroup={id}
     onSettingsSequence={session.noteWrite}
     onRun={(action) => session.runAction(action)}
@@ -197,6 +206,9 @@
   {#if calibratable}
     <CalibrationDialog bind:this={calibrationDialog} {session} />
   {/if}
+  {#if hasLevel}
+    <LevelDialog bind:this={levelDialog} {session} />
+  {/if}
   {#if session.error !== null}
     <p role="alert">{session.error}</p>
   {/if}
@@ -251,6 +263,12 @@
         {@render section(chip, open)}
         {#if open}
           <div class="section-body">
+            {#if chip.id === "amplitude" && hasLevel}
+              <div class="level">
+                <span>Level: {levelLine(session.level, session.values)}</span>
+                <button onclick={() => levelDialog?.open()}>Calibrate…</button>
+              </div>
+            {/if}
             {#if chip.id === "record"}
               <RecordControls {session} />
             {:else if chip.id === "measure" && hasTrace}
@@ -424,6 +442,13 @@
     flex-direction: column;
     gap: var(--gap);
     padding: 0 var(--pad) var(--pad) calc(var(--pad) + 14px);
+  }
+  .level {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--gap);
   }
   .device-log {
     font-size: var(--t-s);

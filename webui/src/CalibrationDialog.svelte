@@ -315,24 +315,6 @@
 </dialog>
 
 <style>
-  .calibration {
-    width: min(30rem, calc(100vw - 1rem));
-    max-height: calc(100dvh - 1rem);
-    box-sizing: border-box;
-    overflow: auto;
-    background: var(--surface);
-    color: var(--text);
-    border: var(--border-w) solid var(--border);
-    border-radius: var(--radius);
-  }
-  .calibration::backdrop {
-    background: rgb(0 0 0 / 0.4);
-  }
-  h3,
-  p,
-  ul {
-    margin: 0.3rem 0;
-  }
   .method {
     display: flex;
     flex-wrap: wrap;
@@ -349,37 +331,11 @@
   .bar[hidden] {
     display: none;
   }
-  .current,  .grid {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 0.25rem 0.6rem;
-    align-items: center;
-    margin: 0.4rem 0;
-  }
   .deviation {
     color: var(--text-dim);
     font-size: 0.85em;
   }
   .override {
     display: block;
-  }
-  .progress {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    margin: 0.4rem 0;
-  }
-  .bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--gap);
-    margin-top: 0.4rem;
-  }
-  .primary {
-    background: var(--key-active-bg);
-    color: var(--key-active-text);
-  }
-  .spacer {
-    margin-left: auto;
   }
 </style>
