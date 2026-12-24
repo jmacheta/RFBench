@@ -500,6 +500,25 @@ export class MeasureState {
   }
 
   /**
+   * Normalises a tracking generator's response, or ends that: trace 1 as it is now goes into MEM1 and the stream shows
+   * the difference to it, in dB; called while a memory math is set, it takes the math away.
+   *
+   * @param stream the stream id
+   *
+   * @return the requests' promise
+   */
+  async normalise(stream: string): Promise<void> {
+    if (this.of(stream).memory_math !== undefined) {
+      await this.update(stream, { memory_math: undefined });
+      return;
+    }
+    await this.store(stream, "MEM1", 1);
+    if (this.error === null) {
+      await this.update(stream, { memory_math: "MEM1" });
+    }
+  }
+
+  /**
    * Stores the last processed frame of a stream into a slot, from the trace it names; the answer's file is kept per
    * session and stream.
    *

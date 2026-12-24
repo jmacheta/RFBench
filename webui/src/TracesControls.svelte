@@ -122,6 +122,13 @@
   // What the stream delivers decides the trace functions (lib/data_kind.ts); a complex channel passes trace processing.
   const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), xUnit));
   const processing = $derived(applies.trace_processing.includes(kind));
+  // A spectrum with the generator's output on is a tracking measurement: one press takes the reference, another ends the
+  // comparison. A generator that can also send a fixed carrier says when it does not track.
+  const output = $derived(schema?.parameters?.find((parameter) => parameter.tag === "generator.output"));
+  const normalised = $derived((settings.memory_math ?? "") !== "");
+  const normalisable = $derived(
+    output !== undefined && processing && !complex && (normalised || (session.values[output.id] === true && session.values["generator.tracking"] !== false)),
+  );
   let memoryReason = $state("");
   // The transform's time grid and the time of its highest peak, from the newest frame that computed one: the time
   // boxes' placeholders read the grid's ends and the gate's first tick seeds around the peak.
@@ -964,10 +971,19 @@
     </div>
   {/if}
   <div class="bar">
+    {#if normalisable}
+      <button title={normalised ? "Show the levels again" : "Store trace 1 as the reference (connect a through first) and show the gain against it in dB"} onclick={() => void measure.normalise(stream)}>
+        {normalised ? "End normalising" : "Normalise"}
+      </button>
+    {/if}
     <button aria-label="Add trace" title="Adds a trace computed in the server (layer 2), up to T6 in total" disabled={sections.length >= 6} onclick={() => measure.addServerTrace(stream)}>
       + Add trace
     </button>
   </div>
+  <!-- A real stream has no Data section: why its memory math does not apply shows here. -->
+  {#if !complex && memoryReason !== ""}
+    <p class="message">{memoryReason}</p>
+  {/if}
   {#each memories as slot (slot)}
     {@const open = openSects[slot] === true}
     <div class="sect" data-memory={slot}>

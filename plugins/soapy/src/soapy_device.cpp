@@ -411,6 +411,24 @@ Result<void> SoapyDevice::switch_stream(std::size_t new_channel, bool both_chann
   return rebuilt;
 }
 
+Result<void> SoapyDevice::derive_again() {
+  Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
+  if(!derived.ok) {
+    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.rejection, .id = ""}};
+  }
+  std::string error_message;
+  if(!apply_derivation(derived, error_message)) {
+    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + error_message, .id = ""}};
+  }
+  center_hz = derived.center;
+  span_hz = derived.span;
+  fft_size = derived.fft_size;
+  stepped = derived.stepped;
+  read_block = static_cast<std::size_t>(fft_size);
+  prepare_trace();
+  return {};
+}
+
 // The stream rebuild a channel write and the rf.mimo toggle run: the stream is deactivated and closed, set up again on
 // the channels it now runs on — activated when it was active, so an idle device stays idle — and everything the new
 // channel set reports is re-read: the ranges, the gain elements, the antennas and the settings, the derivation's
@@ -428,20 +446,9 @@ Result<void> SoapyDevice::rebuild_stream() {
   read_settings();
   // The window the plugin holds is placed on the new channels too: the derivation runs again on the new ranges. Its rate
   // write also restarts SoapyLMS7's streams, without which a receiver rebuilt under the running output mixes its channels.
-  Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
-  if(!derived.ok) {
-    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + derived.rejection, .id = ""}};
+  if(auto const derived = derive_again(); !derived.has_value()) {
+    return derived;
   }
-  std::string error_message;
-  if(!apply_derivation(derived, error_message)) {
-    return std::unexpected{Error{.code = Code::device_error, .message = "soapy: " + error_message, .id = ""}};
-  }
-  center_hz = derived.center;
-  span_hz = derived.span;
-  fft_size = derived.fft_size;
-  stepped = derived.stepped;
-  read_block = static_cast<std::size_t>(fft_size);
-  prepare_trace();
   build_schema();
   return {};
 }

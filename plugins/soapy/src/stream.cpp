@@ -35,6 +35,7 @@ Result<void> SoapyDevice::apply_stream_settings() {
     generator->pause(); // the rate is shared with the output; a failure below switches it off
   }
   for(std::size_t const channel_index : channels) {
+    forget_stream_buffer();
     if(auto const set = sdr->set_sample_rate(soapysdr_rx, channel_index, derived.rate); !set.has_value()) {
       return std::unexpected(set.error());
     }
@@ -55,7 +56,12 @@ Result<void> SoapyDevice::apply_stream_settings() {
 // Sets up the RX stream on the channels it runs on and activates it when asked; a rebuild while idle does not activate,
 // so an idle device stays idle.
 Result<void> SoapyDevice::setup_and_activate(bool activate) {
-  auto const handle = sdr->setup_stream(soapysdr_rx, stream_format, stream_channels(), {{"skipCal", "true"}});
+  std::map<std::string, std::string> args{{"skipCal", "true"}};
+  stream_buffer = wanted_buffer();
+  if(stream_buffer != 0) {
+    args.emplace("bufflen", std::to_string(stream_buffer));
+  }
+  auto const handle = sdr->setup_stream(soapysdr_rx, stream_format, stream_channels(), args);
   if(!handle.has_value()) {
     return std::unexpected(handle.error());
   }

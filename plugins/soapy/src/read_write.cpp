@@ -90,6 +90,16 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
 
   std::string derive_error;
   bool const derived_ok = run_derivation(state, derive_error);
+  if(state.tracking_entry.has_value()) {
+    auto const [index, was] = *state.tracking_entry;
+    if(derived_ok) {
+      results[index].value = value_of(results[index].id);
+    } else {
+      (void)generator->set_tracking(was); // NOLINT(bugprone-unused-return-value): the output is off since the entry
+      results[index].outcome = Outcome::rejected;
+      results[index].message = derive_error;
+    }
+  }
   if(!derived_ok) {
     // A refused write leaves the autos and the fixed values as they were.
     sample_rate_auto = held_sample_rate_auto;
@@ -229,6 +239,24 @@ WriteResult SoapyDevice::write_generator(std::size_t index, Id const &id, Value 
   WriteResult result{};
   result.id = id;
   state.settings_moved = true; // a receiver looped back to the output sees the change: the buffered samples are stale
+  if(id == "generator.tracking") {
+    bool const was = generator->is_tracking();
+    bool const wanted = std::get<bool>(value);
+    result.value = value;
+    result.outcome = Outcome::applied;
+    if(wanted != was) {
+      if(auto const set = generator->set_tracking(wanted); !set.has_value()) {
+        result.outcome = Outcome::rejected;
+        result.message = set.error().message;
+        return result;
+      }
+      // The window is derived again: the sweep, its rate and its FFT window depend on the mode.
+      state.tracking_entry = {index, was};
+      state.rbw_touched = true;
+      state.trace_changed = true;
+    }
+    return result;
+  }
   if(id != "generator.output") {
     return generator->write(id, value);
   }
@@ -237,6 +265,8 @@ WriteResult SoapyDevice::write_generator(std::size_t index, Id const &id, Value 
     return result;
   }
   state.output_on_entry.reset();
+  // The receiver gets back the rate the output held down.
+  state.rbw_touched = state.rbw_touched || (driver_key == "PlutoSDR" && generator->is_on() && !generator->is_tracking());
   if(auto const stopped = generator->off(); !stopped.has_value()) {
     result.outcome = Outcome::rejected;
     result.message = stopped.error().message;
@@ -256,12 +286,22 @@ void SoapyDevice::switch_output_on(WriteState &state, std::vector<WriteResult> &
   WriteResult &result = results[*state.output_on_entry];
   Result<void> done{};
   if(!generator->is_on()) {
-    if(stream == nullptr || !stream_active) {
+    switching_on = true;
+    Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
+    if(rate_limited_by_output() && derived.ok && (derived.rate != sample_rate || derived.stepped != stepped || derived.fft_size != fft_size)) {
+      done = derive_again(); // the window on a rate the transmitter holds
+    } else if(stream == nullptr || !stream_active) {
       done = apply_stream_settings();
+    }
+    if(done.has_value() && generator->is_tracking()) {
+      SweepPlan const plan = sweep_plan();
+      SweepStep const first = step_of(plan, 0);
+      generator->track(first.lo, first.lo < first.start ? plan.below : plan.above);
     }
     if(done.has_value()) {
       done = switch_generator_on();
     }
+    switching_on = false;
   }
   result.outcome = done.has_value() ? Outcome::applied : Outcome::rejected;
   result.value = Value{generator->reads_on()};

@@ -774,6 +774,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "generator.tracking",
+        "values": [
+          "false"
+        ]
+      },
       "auto_of": "",
       "choices": [
         {
@@ -946,6 +952,29 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "description": "the output follows the receiver's sweep: the trace is the response between the transmitter and the receiver.",
+      "group": "generator",
+      "id": "generator.tracking",
+      "label": "Tracking",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "generator.tracking",
+        "values": [
+          "false"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
       "description": "the carrier: the TX LO plus the offset.",
       "group": "generator",
       "id": "generator.frequency",
@@ -966,6 +995,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "generator.tracking",
+        "values": [
+          "false"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
@@ -1006,6 +1041,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "generator.tracking",
+        "values": [
+          "false"
+        ]
+      },
       "auto_of": "",
       "choices": [
         {

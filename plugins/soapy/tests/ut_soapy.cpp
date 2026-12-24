@@ -2984,12 +2984,13 @@ TEST_F(Generator, ASoapyAFailedWriteSwitchesTheOutputOff) {
 
 TEST_F(Generator, ASoapyKeepsTheCwAtItsFrequencyAcrossAReceiveRateChange) {
   open_pluto();
+  (void)written({{Id{"sweep.span"}, Value{700e3}}, {Id{"rbw"}, Value{1e3}}});
   ASSERT_EQ(output(true).outcome, Outcome::applied);
   double const first_rate = fake::fake().tx_sample_rate;
   auto [low, high] = frequencies(next_samples(8192), first_rate);
   EXPECT_NEAR(low, 100e3, 2e3);
   EXPECT_NEAR(high, 100e3, 2e3);
-  (void)written({{Id{"sweep.span"}, Value{500e3}}});
+  (void)written({{Id{"sweep.span"}, Value{200e3}}});
   double const rate = fake::fake().tx_sample_rate;
   EXPECT_LT(rate, first_rate / 2);
   EXPECT_DOUBLE_EQ(rate, fake::fake().sample_rate);
@@ -3001,9 +3002,9 @@ TEST_F(Generator, ASoapyKeepsTheCwAtItsFrequencyAcrossAReceiveRateChange) {
 
 TEST_F(Generator, ASoapyRefusesARateThatCannotHoldTheWaveform) {
   open_pluto();
-  (void)written({{Id{"sweep.span"}, Value{500e3}}, {Id{"generator.offset"}, Value{1.2e6}}});
+  (void)written({{Id{"sweep.span"}, Value{500e3}}, {Id{"rbw"}, Value{1e3}}, {Id{"generator.offset"}, Value{0.9e6}}});
   auto const refused = output(true);
-  EXPECT_EQ(refused.outcome, Outcome::rejected) << "the rate of a 500 kHz window holds no 1.2 MHz offset";
+  EXPECT_EQ(refused.outcome, Outcome::rejected) << "the rate of a 500 kHz window holds no 900 kHz offset";
   EXPECT_NE(refused.message.find("sample rate"), std::string::npos) << refused.message;
   EXPECT_EQ(std::ranges::count(fake::fake().tx_writes(), std::string{"setup_stream"}), 0);
 
@@ -3018,7 +3019,7 @@ TEST_F(Generator, ASoapyRefusesARateThatCannotHoldTheWaveform) {
   EXPECT_TRUE(output_is_on());
   auto const offset = written({{Id{"generator.offset"}, Value{10e6}}});
   EXPECT_EQ(offset.results.front().outcome, Outcome::rejected);
-  EXPECT_DOUBLE_EQ(real(values(), "generator.offset"), 1.2e6);
+  EXPECT_DOUBLE_EQ(real(values(), "generator.offset"), 0.9e6);
 }
 
 TEST_F(Generator, ASoapyWaveformsHaveTheirSidebandsAndLevel) {
@@ -3179,4 +3180,188 @@ TEST_F(Generator, ASoapySwitchesOnWhenTheLimeIampCannotGoAsLowAsAsked) {
   auto const result = output(true);
   EXPECT_EQ(result.outcome, Outcome::applied) << result.message;
   EXPECT_DOUBLE_EQ(real(values(), "generator.gain.iamp"), -6.02);
+}
+
+// ---- the tracking generator ----
+
+namespace {
+
+class Tracking : public Generator {
+protected:
+  Device &open_tracking() {
+    Device &opened = open_pluto();
+    (void)written({{Id{"sweep.span"}, Value{2e6}}, {Id{"sweep.center"}, Value{433e6}}, {Id{"generator.tracking"}, Value{true}}});
+    return opened;
+  }
+  // The bins of one period of the transmitted samples that carry a tone, counted like the shifted spectrum.
+  static std::pair<std::size_t, std::size_t> toned_bins(std::vector<std::complex<float>> const &samples, std::size_t size) {
+    std::size_t first = size;
+    std::size_t last = 0;
+    std::vector<std::complex<float>> const period(samples.begin(), samples.begin() + static_cast<long>(size));
+    for(std::size_t bin = 0; bin < size; ++bin) {
+      double const tone_hz = static_cast<double>(bin) - (static_cast<double>(size) / 2);
+      if(amplitude_at(period, tone_hz, static_cast<double>(size)) > 1e-3) {
+        first = std::min(first, bin);
+        last = std::max(last, bin);
+      }
+    }
+    return {first, last};
+  }
+  // Where the toned bins arrive in the receiver's spectrum: the TX LO stands some bins off the RX LO.
+  static std::pair<double, double> received_hz(std::pair<std::size_t, std::size_t> bins, std::size_t size) {
+    double const bin_hz = fake::fake().tx_sample_rate / static_cast<double>(size);
+    double const offset = fake::fake().tx_frequency - fake::fake().frequency;
+    return {offset + ((static_cast<double>(bins.first) - (static_cast<double>(size) / 2)) * bin_hz),
+            offset + ((static_cast<double>(bins.second) - (static_cast<double>(size) / 2)) * bin_hz)};
+  }
+  std::size_t fft_size() { return static_cast<std::size_t>(std::get<std::int64_t>(*find(values(), "trace.fft_size"))); }
+  // One stepped sweep; the frame.
+  Frame sweep() {
+    std::size_t const before = probe.frames().size();
+    acquire_until(before + 1);
+    return probe.frames().back();
+  }
+};
+
+} // namespace
+
+TEST_F(Tracking, ASoapyTrackingSweepsAtTheRateTheTransmitterHoldsWithoutSwitchingTheOutputOn) {
+  open_tracking();
+  auto const back = values();
+  EXPECT_TRUE(std::get<bool>(*find(back, "generator.tracking")));
+  EXPECT_FALSE(output_is_on());
+  EXPECT_LE(fake::fake().sample_rate, 2.5e6);
+  EXPECT_EQ(std::ranges::count(fake::fake().tx_writes(), std::string{"setup_stream"}), 0);
+  Frame const frame = sweep();
+  EXPECT_EQ(frame.stream, "trace");
+  auto const &grid = std::get<Grid>(frame.x.points);
+  EXPECT_DOUBLE_EQ(grid.start, 432e6);
+  EXPECT_DOUBLE_EQ(grid.stop, 434e6);
+  // the window of a tracking sweep is rectangular: the resolution is one bin
+  EXPECT_DOUBLE_EQ(real(values(), "rbw"), fake::fake().sample_rate / static_cast<double>(fft_size()));
+  // also a window one capture would hold sweeps in steps at that rate
+  (void)written({{Id{"sweep.span"}, Value{200e3}}, {Id{"rbw"}, Value{1e3}}});
+  (void)sweep();
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 2.5e6);
+  auto const zero = written({{Id{"sweep.span"}, Value{0.0}}});
+  EXPECT_EQ(zero.results.front().outcome, Outcome::rejected);
+  EXPECT_NE(zero.results.front().message.find("span"), std::string::npos) << zero.results.front().message;
+}
+
+TEST_F(Tracking, ASoapyTrackingPutsTheTransmitLoOnEachStepAndATonePerReadBin) {
+  open_tracking();
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  (void)sweep(); // the first step's LO of the next sweep then differs from the one held
+  fake::fake().clear_calls();
+  fake::fake().frequency_writes.clear();
+  (void)sweep();
+  auto const calls = fake::fake().calls();
+  std::vector<std::string> order;
+  for(fake::Call const &call : calls) {
+    if(call.method == "read_stream") {
+      order.emplace_back("read");
+    } else if(call.method == "set_frequency") {
+      order.emplace_back(call.direction == rfbench::plugins::soapy::soapysdr_tx ? "tx" : "rx");
+    }
+  }
+  order.erase(std::ranges::unique(order).begin(), order.end()); // a block comes in several reads
+  std::size_t const steps = fake::fake().frequency_writes.size();
+  ASSERT_GT(steps, 1U) << "2 MHz at the tracking rate is more than one step";
+  std::vector<std::string> expected;
+  for(std::size_t step = 0; step < steps; ++step) {
+    expected.insert(expected.end(), {"rx", "tx", "read"});
+  }
+  EXPECT_EQ(order, expected) << "each step: the receiver's LO, the transmitter's, then the block";
+  // the tones arrive on the bins read: inside the window, above the LO's guard, over a whole step
+  double const rate = fake::fake().tx_sample_rate;
+  std::size_t const size = fft_size();
+  auto const bins = toned_bins(next_samples(size), size);
+  auto const [low_hz, high_hz] = received_hz(bins, size);
+  double const bin_hz = rate / static_cast<double>(size);
+  EXPECT_GE(low_hz, 150e3);
+  EXPECT_LE(high_hz, 0.4 * rate);
+  EXPECT_NEAR(high_hz - low_hz, 2e6 / static_cast<double>(steps), 3 * bin_hz);
+  // and the transmitter sends them on the other side of its own LO, so nothing of its baseband falls on a bin read
+  EXPECT_LT(bins.second, size / 2);
+  EXPECT_GE(static_cast<double>(bins.first) - (static_cast<double>(size) / 2), -0.4 * static_cast<double>(size));
+  // the peak is the digital level
+  auto const samples = next_samples(size);
+  EXPECT_NEAR(std::abs(*std::ranges::max_element(samples, {}, [](auto sample) { return std::abs(sample); })), std::pow(10.0, -6.0 / 20), 0.01);
+}
+
+TEST_F(Tracking, ASoapyTrackingPutsTheTonesBelowTheLoWhereTheWindowStartsAtTheBandEdge) {
+  open_tracking();
+  (void)written({{Id{"sweep.start"}, Value{70e6}}, {Id{"sweep.stop"}, Value{70.5e6}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  (void)sweep();
+  EXPECT_GT(fake::fake().frequency, 70.5e6) << "no LO below the band";
+  EXPECT_LT(fake::fake().tx_frequency, fake::fake().frequency);
+  std::size_t const size = fft_size();
+  auto const bins = toned_bins(next_samples(size), size);
+  EXPECT_GT(bins.first, size / 2);
+  auto const [low_hz, high_hz] = received_hz(bins, size);
+  EXPECT_LT(high_hz, -150e3);
+  EXPECT_LT(low_hz, high_hz);
+}
+
+TEST_F(Tracking, ASoapyTrackingFollowsAChangedSpanWithTheOutputOn) {
+  open_tracking();
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  (void)sweep();
+  std::size_t const size = fft_size();
+  auto const wide = toned_bins(next_samples(size), size);
+  (void)written({{Id{"sweep.span"}, Value{200e3}}});
+  Frame const frame = sweep();
+  EXPECT_TRUE(output_is_on());
+  EXPECT_DOUBLE_EQ(std::get<Grid>(frame.x.points).start, 432.9e6);
+  std::size_t const narrow_size = fft_size();
+  auto const narrow = toned_bins(next_samples(narrow_size), narrow_size);
+  EXPECT_LT(narrow.second - narrow.first, wide.second - wide.first);
+}
+
+TEST_F(Tracking, ASoapyTrackingOutputGoesOffWhenTheSweepStopsAndWhenTheModeChanges) {
+  open_tracking();
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  acquire_until_idle(1);
+  EXPECT_FALSE(output_is_on());
+  expect_off_on_the_device();
+
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  (void)written({{Id{"generator.tracking"}, Value{false}}});
+  EXPECT_FALSE(output_is_on());
+  expect_off_on_the_device();
+
+  // the fixed carrier stays on when the sweep stops
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  acquire_until_idle(probe.frames().size() + 1);
+  EXPECT_TRUE(output_is_on());
+}
+
+TEST_F(Tracking, ASoapyACarrierHoldsThePlutoRateDownAndGivesItBack) {
+  open_pluto();
+  (void)written({{Id{"sweep.span"}, Value{4e6}}});
+  double const free_rate = fake::fake().sample_rate;
+  ASSERT_GT(free_rate, 2.5e6);
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  EXPECT_LE(fake::fake().sample_rate, 2.5e6);
+  EXPECT_LE(fake::fake().tx_sample_rate, 2.5e6);
+  ASSERT_EQ(output(false).outcome, Outcome::applied);
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, free_rate);
+}
+
+TEST_F(Tracking, ASoapyAPlutoStepDropsWhatTheReceiveBuffersStillHold) {
+  fake::fake().set_pluto();
+  fake::fake().no_stream_time = true;
+  open("plutosdr");
+  (void)written({{Id{"sweep.span"}, Value{40e6}}});
+  fake::fake().clear_calls();
+  (void)sweep();
+  auto const setups = fake::fake().setup_calls();
+  ASSERT_FALSE(setups.empty());
+  ASSERT_TRUE(setups.back().kwargs.contains("bufflen"));
+  std::size_t const buffer = std::stoul(setups.back().kwargs.at("bufflen"));
+  auto const calls = fake::fake().calls();
+  auto const reads = static_cast<std::size_t>(std::ranges::count(calls, std::string{"read_stream"}, &fake::Call::method));
+  std::size_t const steps = static_cast<std::size_t>(std::ranges::count(calls, std::string{"set_frequency"}, &fake::Call::method));
+  EXPECT_GE(reads * fft_size(), steps * 5 * buffer);
 }

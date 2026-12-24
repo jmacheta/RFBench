@@ -49,6 +49,8 @@ class WaveformSource {
 public:
   // Takes the modulation at a sample rate; the phases stay, so a change does not jump.
   void set(Modulation const &wanted, double sample_rate);
+  // Takes a periodic waveform that fill() repeats instead of the modulation; an empty one returns to the modulation.
+  void repeat(std::vector<std::complex<float>> samples);
   void fill(std::span<std::complex<float>> block);
 
 private:
@@ -57,7 +59,30 @@ private:
   std::uint32_t modulator = 0;
   std::uint32_t carrier_step = 0;
   std::uint32_t modulator_step = 0;
+  std::vector<std::complex<float>> period; // the repeated waveform; empty: the modulation
+  std::size_t position = 0;
 };
+
+// The tracking generator's waveform: one tone for every bin first…last of the receiver's `size`-point FFT, counted like
+// the shifted spectrum (size / 2 is its LO), over one period of `size` samples. The transmitter's LO stands first + last
+// - size bins above the receiver's, so it sends the tones mirrored around its own LO: what leaks from its baseband into
+// the receiver's lands outside the bins read, where it cannot add to the tones with a phase that changes at every retune.
+struct Comb {
+  std::size_t first = 0;
+  std::size_t last = 0;
+  std::size_t size = 0;
+
+  bool operator==(Comb const &) const = default;
+
+  // The TX LO above the RX LO, at a sample rate.
+  [[nodiscard]] double lo_offset_hz(double sample_rate) const {
+    return size == 0 ? 0 : (static_cast<double>(first + last) - static_cast<double>(size)) * sample_rate / static_cast<double>(size);
+  }
+};
+
+// The transmitted samples of the comb at a peak amplitude: the tones have equal levels and quadratic (Newman) phases, a periodic chirp
+// whose crest factor stays low.
+[[nodiscard]] std::vector<std::complex<float>> comb_samples(Comb const &comb, double amplitude);
 
 // Device-name lists as unique parameter ids.
 [[nodiscard]] std::vector<std::string> unique_ids(std::vector<std::string> const &names);
@@ -89,6 +114,14 @@ public:
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
   // One entry of a write, other than generator.output. While the output is on the change goes to the device at once.
   [[nodiscard]] device::WriteResult write(device::Id const &id, device::Value const &value);
+
+  // Tracking: the output follows the receiver's stepped sweep, a tone on every bin read.
+  [[nodiscard]] bool is_tracking() const { return tracking; }
+  // Switches between tracking and the fixed carrier; the output is switched off first.
+  [[nodiscard]] device::Result<void> set_tracking(bool wanted);
+  // The tracked step: the receiver's LO and the bins read. Held while off; a running output moves at once, and switches
+  // off when the device refuses, which generator.fault says.
+  void track(double receiver_lo, Comb const &wanted);
 
   // The transmit side runs.
   [[nodiscard]] bool is_on() const { return on && !faulted.load(); }
@@ -123,7 +156,9 @@ public:
   [[nodiscard]] std::string fault() const;
 
 private:
-  [[nodiscard]] static std::optional<std::string> refusal(Modulation const &wanted, double sample_rate);
+  [[nodiscard]] std::optional<std::string> refusal(Modulation const &wanted, double sample_rate) const;
+  // Hands the source what it sends: the modulation, or the comb while tracking.
+  void load_source();
   [[nodiscard]] device::Result<void> start(double sample_rate);
   [[nodiscard]] device::Result<void> set_rate(double sample_rate);
   [[nodiscard]] device::Result<void> set_gain(std::size_t element);
@@ -135,7 +170,7 @@ private:
   void launch();
   void run(std::stop_token const &stop);
   void fail(std::string message);
-  [[nodiscard]] double lo_hz() const { return frequency_hz - modulation.offset_hz; }
+  [[nodiscard]] double lo_hz() const { return tracking ? tracked_lo_hz + comb.lo_offset_hz(rate) : frequency_hz - modulation.offset_hz; }
 
   Soapy &sdr;
 
@@ -155,6 +190,9 @@ private:
   std::vector<double> gains; // one per element, the lowest at open
   std::string antenna;
   double bandwidth = 0;
+  bool tracking = false;
+  double tracked_lo_hz = 0;
+  Comb comb;
 
   // The running output
   bool on = false;

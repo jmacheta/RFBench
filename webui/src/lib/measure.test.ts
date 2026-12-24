@@ -310,6 +310,26 @@ describe("MeasureState", () => {
     await state.update("spectrum", { markers: [{ id: "M2", kind: "x", x: 95e6 }] });
     expect(state.active("spectrum")).toBe("M2");
   });
+  it("normalises on the stream's memory math and takes it away again", async () => {
+    const sent: [string, Record<string, unknown>][] = [];
+    const client = {
+      on: () => () => undefined,
+      request: (method: string, params: Record<string, unknown>) => {
+        if (method.startsWith("measure.")) {
+          sent.push([method, params]);
+        }
+        return Promise.resolve({ devices: [] });
+      },
+    } as unknown as ProtocolClient;
+    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    await state.normalise("trace");
+    expect(sent.map(([method]) => method)).toEqual(["measure.store", "measure.set"]);
+    expect(sent[0][1]).toMatchObject({ slot: "MEM1", trace: 1 });
+    expect(sent[1][1]).toMatchObject({ memory_math: "MEM1" });
+    await state.normalise("trace");
+    expect(sent[2]).toEqual(["measure.set", expect.objectContaining({ memory_math: undefined })]);
+    expect(sent).toHaveLength(3);
+  });
   it("takes a refused value back, so later changes are not refused for it", async () => {
     const sent: Record<string, unknown>[] = [];
     const client = {

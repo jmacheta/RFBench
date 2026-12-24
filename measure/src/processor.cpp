@@ -16,6 +16,7 @@
 #include <variant>
 #include <vector>
 
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/measure/measure.hpp"
 
@@ -203,27 +204,43 @@ void apply_memory(device::Channel &channel, device::Channel const &memory) {
 }
 
 /**
- * The frame of a memory slot, when a math can run on it against a frame with this x axis and these channels.
+ * Whether a memory is a tracking generator's reference and the settings moved since: it was stored with the output on,
+ * and a setting both frames carry differs.
+ */
+bool reference_outdated(device::Values const &stored, device::Values const &live) {
+  auto const *const output = device::find_value(stored, "generator.output");
+  if(output == nullptr || !device::same_value(*output, device::Value{true})) {
+    return false;
+  }
+  return std::ranges::any_of(stored, [&live](auto const &entry) {
+    auto const *const now = device::find_value(live, entry.first);
+    return now != nullptr && !device::same_value(*now, entry.second);
+  });
+}
+
+/**
+ * The frame of a memory slot, when a math can run on it against this frame.
  *
  * @param memory the client's memory of the stream, or nullptr
  * @param name the slot's name, already checked
- * @param axis the processed frame's x axis
- * @param channels the processed frame's channels
+ * @param frame the processed frame
  *
  * @return the stored frame, or why the math does not apply
  */
-std::expected<device::Frame const *, std::string> memory_frame(Memory const *memory, std::string const &name, device::Axis const &axis,
-                                                               std::vector<device::Channel> const &channels) {
+std::expected<device::Frame const *, std::string> memory_frame(Memory const *memory, std::string const &name, device::Frame const &frame) {
   auto const slot = Memory::slot_of(name).value_or(0); // check() refuses a name that is not a slot
   device::Frame const *const stored = memory != nullptr ? memory->slots[slot].frame.get() : nullptr;
   if(stored == nullptr) {
     return std::unexpected("memory " + name + " holds no trace");
   }
-  if(!same_axis(stored->x, axis)) {
+  if(!same_axis(stored->x, frame.x)) {
     return std::unexpected("the memory's x axis does not match the frame's");
   }
-  if(channels_signature(stored->channels) != channels_signature(channels)) {
+  if(channels_signature(stored->channels) != channels_signature(frame.channels)) {
     return std::unexpected("the memory's channels do not match the frame's");
+  }
+  if(reference_outdated(stored->provenance, frame.provenance)) {
+    return std::unexpected("the settings changed since the reference was stored with the output on");
   }
   return stored;
 }
@@ -243,9 +260,7 @@ std::expected<device::Channel const *, std::string> math_target(std::string cons
                                                                 std::array<std::optional<std::size_t>, trace_count> const &positions,
                                                                 Memory const *memory) {
   if(math.starts_with("MEM")) {
-    return memory_frame(memory, math, frame.x, frame.channels).transform([position](device::Frame const *stored) {
-      return &stored->channels[position];
-    });
+    return memory_frame(memory, math, frame).transform([position](device::Frame const *stored) { return &stored->channels[position]; });
   }
   auto const other = static_cast<std::size_t>(math.back() - '1');
   auto const delivered = positions[other];
@@ -610,7 +625,7 @@ void Processor::apply_memory_math(Result &result, Memory const *memory) const {
     return;
   }
   result.memory_math = current.memory_math;
-  auto const stored = memory_frame(memory, current.memory_math, result.frame->x, result.frame->channels);
+  auto const stored = memory_frame(memory, current.memory_math, *result.frame);
   if(!stored.has_value()) {
     result.memory_math_reason = stored.error();
     return;

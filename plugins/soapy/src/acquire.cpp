@@ -4,6 +4,7 @@
 #include "soapy_internal.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -113,7 +114,7 @@ void SoapyDevice::prepare_trace() {
     cs16_buffer2.assign(mimo ? 2 * read_block : 0, 0);
   }
   fft_buffer.assign(static_cast<std::size_t>(fft_size), std::complex<float>{});
-  window_coefficients = window_table(window, static_cast<std::size_t>(fft_size));
+  window_coefficients = window_table(effective_window(), static_cast<std::size_t>(fft_size));
   double coefficient_sum = 0;
   for(double const coefficient : window_coefficients) {
     coefficient_sum += coefficient;
@@ -345,6 +346,11 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
       filled = 0; // this block still carries the settings before the write
       continue;
     }
+    if(stale_samples > 0) {
+      stale_samples -= std::min(stale_samples, static_cast<std::size_t>(read.result));
+      filled = 0;
+      continue;
+    }
     filled += static_cast<std::size_t>(read.result);
   }
   stale_before_ns = 0;
@@ -361,6 +367,10 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
 // The stop's end of a run: close ends it with the cancellation, idle stops the hardware stream (the next acquire
 // re-activates it), pause keeps the stream running without aborting it.
 Result<void> SoapyDevice::finish_run(StopReason stop) {
+  // A tracking output belongs to the sweep: it goes off when the sweep stops.
+  if(stop == StopReason::idle && tracking() && generator->reads_on()) {
+    (void)generator->off(); // NOLINT(bugprone-unused-return-value): the fault says why the off failed
+  }
   if(stop == StopReason::close) {
     return std::unexpected{Error{.code = Code::cancelled, .message = "soapy: acquire was ended by close", .id = ""}};
   }
@@ -375,14 +385,46 @@ Result<void> SoapyDevice::finish_run(StopReason stop) {
 
 // The geometry one stepped sweep runs with: the LO sits at least the near-LO strip below its sub-window when that strip
 // fits the step rate, keeping the biased near-LO region out of the frame; a step rate too low for the strip keeps the
-// ordinary guard. The step count is the window in sub-window widths.
+// ordinary guard. The step count is the window in sub-window widths. While tracking, each side's tones cover the bins of
+// all its steps, so the waveform stays the same from step to step.
 SweepPlan SoapyDevice::sweep_plan() const {
-  double const enbw = enbw_of(window);
+  double const enbw = enbw_of(effective_window());
   double const guard = lo_guard_hz + (lo_guard_bins * rbw_target_hz / enbw);
   double const lo_dist = sample_rate * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
   double const sub_width = sample_rate > 0 ? ((sample_rate * usable_band_fraction / 2) - lo_dist) : 0;
   std::size_t const n_steps = sub_width > 0 && span_hz > 0 ? static_cast<std::size_t>(std::ceil(span_hz / sub_width)) : 1;
-  return SweepPlan{.start = center_hz - (span_hz / 2), .stop = center_hz + (span_hz / 2), .span = span_hz, .n_steps = n_steps, .lo_dist = lo_dist};
+  SweepPlan plan{.start = center_hz - (span_hz / 2), .stop = center_hz + (span_hz / 2), .span = span_hz, .n_steps = n_steps, .lo_dist = lo_dist};
+  if(tracking()) {
+    for(std::size_t const step : iota(std::size_t{0}, n_steps)) {
+      SweepStep const here = step_of(plan, step);
+      Comb &comb = here.lo < here.start ? plan.below : plan.above;
+      CropIndices const crop = crop_indices(here.lo, here.start, here.stop);
+      bool const first = comb.size == 0;
+      comb = Comb{.first = first ? crop.first : std::min(comb.first, crop.first),
+                  .last = first ? crop.last : std::max(comb.last, crop.last),
+                  .size = static_cast<std::size_t>(fft_size)};
+    }
+  }
+  return plan;
+}
+
+// The LO sits outside the sub-window, below it when that is inside the range, else above it.
+SweepStep SoapyDevice::step_of(SweepPlan const &plan, std::size_t step) const {
+  double const start = plan.start + (plan.span * static_cast<double>(step) / static_cast<double>(plan.n_steps));
+  double const stop = plan.start + (plan.span * static_cast<double>(step + 1) / static_cast<double>(plan.n_steps));
+  auto const freq_bounds = bounds_of(frequency_range);
+  double const lo_hz = freq_bounds.has_value() && start - plan.lo_dist >= freq_bounds->min ? start - plan.lo_dist : stop + plan.lo_dist;
+  return SweepStep{.start = start, .stop = stop, .lo = lo_hz};
+}
+
+std::size_t SoapyDevice::wanted_buffer() const {
+  if(driver_key != "PlutoSDR" || !stepped || sample_rate <= 0) {
+    return 0;
+  }
+  // About 2 ms of samples: a transfer each costs less than that.
+  constexpr double buffers_per_second = 500;
+  constexpr std::size_t shortest = 4096;
+  return std::bit_ceil(std::max(shortest, static_cast<std::size_t>(sample_rate / buffers_per_second)));
 }
 
 // One step of the sweep: the LO placed outside the sub-window, below it when that is inside the range, else above it —
@@ -395,17 +437,17 @@ Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Si
     dropped = true;
     return {};
   }
-  double const sub_start = plan.start + (plan.span * static_cast<double>(step) / static_cast<double>(plan.n_steps));
-  double const sub_stop = plan.start + (plan.span * static_cast<double>(step + 1) / static_cast<double>(plan.n_steps));
-  auto const freq_bounds = bounds_of(frequency_range);
-  // The LO sits outside the sub-window, below it when that is inside the range, else above it.
-  double const lo_hz = freq_bounds.has_value() && sub_start - plan.lo_dist >= freq_bounds->min ? sub_start - plan.lo_dist : sub_stop + plan.lo_dist;
+  auto const [sub_start, sub_stop, lo_hz] = step_of(plan, step);
   for(std::size_t const channel_index : stream_channels()) {
     if(auto const set = sdr->set_frequency(soapysdr_rx, channel_index, lo_hz); !set.has_value()) {
       return std::unexpected(set.error());
     }
   }
+  if(tracking()) {
+    generator->track(lo_hz, lo_hz < sub_start ? plan.below : plan.above);
+  }
   mark_stale(); // the previous LO and the retune
+  stale_samples = stale_before_ns == 0 ? plutosdr_stale_buffers * stream_buffer : 0;
   // The step's one block, dropping the stale samples and seeing the stop within the read.
   bool dropped_read = false;
   auto const block = read_step_block(sink, dropped_read);
@@ -577,6 +619,11 @@ Result<void> SoapyDevice::start_stream() {
     // before activateStream, and the open wrote neither.
     if(auto const ok = apply_stream_settings(); !ok.has_value()) {
       return std::unexpected(ok.error());
+    }
+  }
+  if(stream != nullptr && stream_buffer != wanted_buffer()) {
+    if(auto const torn = teardown_stream(); !torn.has_value()) {
+      return std::unexpected(torn.error());
     }
   }
   if(stream == nullptr) {

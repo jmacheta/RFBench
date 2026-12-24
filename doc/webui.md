@@ -327,7 +327,11 @@ Nothing is device-specific: it works on every trace stream.
   Max hold, Min hold, View), the source (the stream's channels; the stream's first channel while the setting names none) and the math — None, `Ta − Tb`, `Ta + Tb` (power) or
   `Ta − MEMn` with its slot — and a **→ MEM** button that stores the trace into the first memory slot that holds none.
   **+ Add trace** adds a server trace at the lowest free number, up to T6 in total; with none added the chip shows the
-  device's sections and the button only. The chip applies to every trace stream, S-parameter streams included (which offer Clear/write and View only): their
+  device's sections and the button only. Beside it, **Normalise** shows on a real stream of a device with a generator
+  output (the tag `generator.output`) while the output is on and its tracking mode (`generator.tracking`, where the device
+  has one) is not off: it stores trace 1 into MEM1 and sets the stream's `memory_math` to MEM1, so with a through connected
+  the plot then shows the gain against it in dB around 0 dB (doc/measurement.md#trace-math). While a memory math is set
+  the button reads **End normalising** and takes it away, and the reason why the math does not apply stands below. The chip applies to every trace stream, S-parameter streams included (which offer Clear/write and View only): their
   channels pass through trace processing unchanged (doc/measurement.md#trace-processing) and a server trace sources them
   like any channel. A stream of complex channels (the VNA's) also gets a **Data** section above the traces: a **Math**
   select — None or `Data / MEMn`, the stream's `memory_math` — with the reason under it when the math did not apply,
