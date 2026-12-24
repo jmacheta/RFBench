@@ -280,13 +280,13 @@ test("the noise marker reads the sim's noise density", async ({ page }) => {
   await page.getByLabel("Trace of M1").selectOption("T2");
   await page.getByLabel("Kind of M1").selectOption("noise");
   await expect(row(page, "M1").locator(".extra")).toContainText("dBm/Hz");
-  await expect(page.getByTestId("readout-corner").first().locator(".warn", { hasText: "ENBW" })).toHaveCount(1); // the frame's provenance lacks the ratio
+  await expect(page.getByTestId("readout-corner").first().locator(".warn", { hasText: "ENBW" })).toHaveCount(0); // the frame says its ratio
   // The marker sits 2 MHz off the tone, on the noise: the density cancels the RBW and the sample correction, and the
-  // sim's floor is −174 dBm/Hz + a 10 dB noise figure, so it reads about −163.7 dBm/Hz.
+  // sim's floor is −174 dBm/Hz + a 10 dB noise figure, so it reads about −164 dBm/Hz.
   // The extra cell carries the readouts' comma and minus sign.
   const density = Number.parseFloat((((await row(page, "M1").locator(".extra").textContent()) ?? "").replaceAll(",", ".")).replaceAll("−", "-"));
   expect(density).toBeLessThan(-150); // noise, not the tone at −40 dBm
-  expect(Math.abs(density + 163.7)).toBeLessThan(6);
+  expect(Math.abs(density + 164)).toBeLessThan(6);
 });
 
 test("a marker on the sim VNA's S11 reads its complex value, the drag zoom survives the frames and a marker drag keeps the x window", async ({ page }) => {
