@@ -501,6 +501,19 @@ TEST(LibreVna, AReadFetchesTheStoredTablesAndTheCorrection) {
   EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "temperature.source")), 41.0);
 }
 
+TEST(LibreVna, APllCountsAsUnlockedOnlyOnceItWasRead) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  session.fake->source_locked = false;
+  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), true);
+  session.fake->temp_source = 0; // the firmware has not read this PLL
+  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), false);
+  session.fake->lo_locked = false;
+  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), true);
+  session.fake->temp_lo = 0;
+  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), false);
+}
+
 TEST(LibreVna, ALibreVnaRunArmsOneSweepAndOtherActionsAreRefused) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

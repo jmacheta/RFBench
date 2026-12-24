@@ -782,7 +782,7 @@
         <button class="shexpand" aria-expanded={open} onclick={() => (openSects[`T${trace.id}`] = !open)}>
           <span class="dot" style="background: var(--uplot-trace-{trace.id})"></span>
           <span class="nm">T{trace.id}</span>
-          <span class="badge">{section.kind}</span>
+          <span class="badge">{section.kind === "dev" ? "device" : "server"}</span>
           <span class="st">{summary(trace, section.kind)}</span>
         </button>
         <span class="sp">
@@ -965,7 +965,7 @@
       <div class="shead">
         <span class="shexpand">
           <span class="nm">T{enable.id.match(/\[(\d+)\]/)?.[1] ?? ""}</span>
-          <span class="badge">dev</span>
+          <span class="badge">device</span>
           <span class="st">off</span>
         </span>
         <span class="sp">

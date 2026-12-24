@@ -674,6 +674,9 @@ describe("measure header", () => {
       "harmonics",
       "toi",
       "peak_table",
+      "phase_noise",
+      "sem",
+      "spurious",
       "cable_loss",
     ]);
     expect(measurements[0].fields.map((field) => field.id)).toEqual(["start", "stop"]);
@@ -891,7 +894,7 @@ describe("measurement settings, table, corner and plot geometry", () => {
 describe("zero-span measurements", () => {
   it("lists the zero-span kinds on a seconds axis and the spectrum kinds on any other", () => {
     expect(measurementsFor("zero_span").map((descriptor) => descriptor.id)).toEqual(["burst", "gate", "am"]);
-    expect(measurementsFor("spectrum").map((descriptor) => descriptor.id)).toEqual(["channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table"]);
+    expect(measurementsFor("spectrum").map((descriptor) => descriptor.id)).toEqual(["channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table", "phase_noise", "sem", "spurious"]);
   });
   it("starts the zero-span kinds with their defaults: a 3 dB threshold, no gate edges, no AM settings", () => {
     expect(defaultMeasurement("burst", 0, 0.001)).toEqual({ id: "burst", db: 3 });

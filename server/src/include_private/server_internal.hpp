@@ -565,7 +565,7 @@ public:
   Answer level_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params);
   [[nodiscard]] std::shared_ptr<device::Frame const> level_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame);
   [[nodiscard]] static nlohmann::json level_event(DeviceEntry const &entry);
-  [[nodiscard]] static nlohmann::json level_of_recording(DeviceEntry const &entry);
+  [[nodiscard]] static nlohmann::json level_of_recording(DeviceEntry const &entry, device::Stream const &stream);
   void activate_level(DeviceEntry &entry, std::shared_ptr<measure::LevelCalibration const> calibration);
   void autoload_level(DeviceEntry &entry);
   class LevelSequence;

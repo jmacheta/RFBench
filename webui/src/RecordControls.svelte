@@ -1,6 +1,6 @@
 <script lang="ts">
   import { commaQuantity, errorMessage } from "./lib/format";
-  import { recordable } from "./lib/rendered";
+  import { recordable, recordedText } from "./lib/rendered";
   import type { Method } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
 
@@ -9,18 +9,12 @@
   // set: where both are fixed the stream is a playback, and recording it would copy the file.
   let { session }: { session: DeviceSession } = $props();
 
-  const iq = $derived((session.schema?.streams ?? []).find((stream) => stream.kind === "iq"));
-  const oneChannel = $derived((iq?.channels?.length ?? 0) === 1);
   const status = $derived(session.recording);
   const active = $derived(status?.active === true);
 
   let limit = $state(10);
   let unit = $state<"s" | "MB">("s");
   let refusal = $state("");
-
-  const title = $derived(
-    !oneChannel ? "Recording takes one IQ channel: switch the device to one channel" : "Record the IQ stream on the server",
-  );
 
   const bytes = (value: number): string => commaQuantity(value, "B", 4);
   const seconds = (value: number): string => commaQuantity(value, "s", 4);
@@ -40,6 +34,7 @@
 
 {#if recordable(session.schema, active)}
   <div class="record" role="group" aria-label="IQ recording">
+    <span class="what">{recordedText(session.schema, session.values)}</span>
     {#if active && status !== null}
       <span class="progress" role="status">
         <span class="dot"></span>
@@ -55,9 +50,7 @@
         <option value="s">s</option>
         <option value="MB">MB</option>
       </select>
-      <span {title}>
-        <button disabled={!oneChannel || !(limit > 0)} onclick={start}>Record</button>
-      </span>
+      <button title="Record the IQ stream on the server" disabled={!(limit > 0)} onclick={start}>Record</button>
       {#if status !== null}
         <span class="ended" role="status">{status.name}: {status.reason}, {bytes(status.bytes)}{status.gaps > 0 ? `, ${status.gaps} gaps` : ""}</span>
       {/if}
@@ -84,6 +77,10 @@
     height: 0.6em;
     border-radius: 50%;
     background: #b3261e;
+  }
+  .what {
+    flex-basis: 100%;
+    color: var(--text-dim);
   }
   .ended {
     color: var(--text-dim);

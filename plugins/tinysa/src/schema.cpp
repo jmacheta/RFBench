@@ -397,6 +397,7 @@ void TinySaDevice::add_analyzer_settings(Schema &schema) const {
   Parameter enbw = read_only(param("enbw_ratio", "ENBW ratio", Type::real, "", "spectrum.enbw_ratio"),
                              "equivalent noise bandwidth divided by RBW; the Gaussian 1.065 is assumed.");
   enbw.allowed = {enbw_ratio};
+  enbw.shapes_data = true; // the noise density needs it beside the RBW
   add(std::move(enbw));
 }
 

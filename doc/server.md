@@ -257,7 +257,7 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
   the manager mutex to deliver. Threads are joined outside the mutex: the unused ones after the fan-out released it, the
   rest once the device's runner is closed.
 - **Recording.** A recording watches its device (`DeviceRunner::watch`), so it acquires with no client watching. The
-  frame fan-out, on the runner thread, queues the shared IQ frame for the recording's writer thread before anything a
+  frame fan-out, on the runner thread, queues the shared IQ frame for the recording's writer thread (which interleaves the channels) before anything a
   client asked for. The queue holds at most 128 MiB of samples; past that a frame is dropped and the next one written
   starts a segment with a gap, so a slow disk never delays the device. The writer replaces the metadata file through a
   temporary one, every 500 ms while something changed. It reports to the manager under the mutex; the manager never

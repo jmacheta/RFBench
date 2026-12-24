@@ -25,7 +25,7 @@ fields; this one says what they compute.
   - detector `peak`, `neg_peak`, `normal`, `auto_peak`, `average_voltage` or `vendor:*`, or a held trace: no result.
 
   Layer-2 power averaging keeps the C of its input, except over single samples (detector `sample` without device
-  averaging), where C = 0. Without an ENBW ratio the result uses 1 and warns; without an RBW there is no result.
+  averaging) and the mean over the points of a band, where C = 0. Without an ENBW ratio the result uses 1 and warns; without an RBW there is no result.
 - A measurement is a function from frames and parameters to a result and warnings. It never changes device settings.
 - A value that cannot be computed is reported with a reason, never guessed.
 
@@ -280,13 +280,13 @@ A marker is evaluated on every used frame, on one [trace](#traces) (`trace_no`, 
 
 ## Noise marker
 
-Reads `y` (the level) and `noise`, the density in the channel's unit per Hz, by the
-[noise density rule](#rules-that-are-fixed). RBW (`spectrum.rbw`), ENBW ratio (`spectrum.enbw_ratio`) and detector
-(`trace[n].detector` for `trace[n]`, else `detector`) come from the provenance; the mode is that of the marker's trace
-or memory. No plugin puts `spectrum.enbw_ratio` in the provenance (only the [IQ spectrum](#spectrum-from-iq) does), so
-densities use 1 and warn (0.27 dB at a ratio of 1.065). No density, with a warning, for: no RBW, another detector or
-averaging domain, a device average, a held trace, a complex channel or a plain unit. The FSH's own noise marker averages
-the pixel and four each side; this one reads a single point, whose spread is several dB with the `sample` detector.
+Reads `y` (the level) and `noise`, the density in the channel's unit per Hz, by the [noise density
+rule](#rules-that-are-fixed). RBW (`spectrum.rbw`), ENBW ratio (`spectrum.enbw_ratio`) and detector (`trace[n].detector`
+for `trace[n]`, else `detector`) come from the provenance; the mode is that of the marker's trace or memory. A plugin
+that knows the ratio sends it with every trace; without it densities use 1 and warn (0.27 dB at a ratio of 1.065). No
+density, with a warning, for: no RBW, another detector or averaging domain, a device average, a held trace, a complex
+channel or a plain unit. The FSH's own noise marker averages the pixel and four each side; this one reads a single
+point, whose spread is several dB with the `sample` detector.
 
 There is no layer-2 frequency counter: the refined peak's x is the same number. A counter is a device result (the FSH's
 `frequency_counter` action, [fsh.md](plugins/fsh.md)).
@@ -379,7 +379,7 @@ envelope is filtered by the RBW and read by the detector, so edges faster than a
 
 | `id` | Computes |
 | --- | --- |
-| `channel_power` | power summed over `start`…`stop`; `density` = level − 10·log10(stop − start) per Hz |
+| `channel_power` | power over `start`…`stop`: Σp·spacing/(RBW·ENBW), as in every band power here; `density` = level − 10·log10(stop − start) per Hz |
 | `aclr` | main channel `start`…`stop`, up to 4 `adjacent` {`offset` from the main centre, `bandwidth`}; each side's power and ratio in dBc; at least one adjacent channel required |
 | `obw` | `percent` (default 99): edges where the sum from each end holds (100 − percent)/2; `db_down` (default 3): edges that far below the peak, interpolated; returns `value`, `lower`, `upper`, `centre`, `offset` |
 | `cnr` | C = carrier power in `start`…`stop`; noise band at centre + `noise_offset`, `noise_bandwidth` wide, not overlapping; N0 by the noise rule; C/N = C − N0 − 10·log10(stop − start), C/N0 = C − N0 |
@@ -392,6 +392,33 @@ envelope is filtered by the RBW and read by the detector, so edges faster than a
 | `cable_loss` | reflection `s11`/`s22` only: one-way loss = −10·log10\|S11\| dB over `start`…`stop` (both 0: all), `start_loss`, `stop_loss`, `per_metre` with `length` |
 
 CNR's noise level is the power average of the noise band. A window that holds no point gives no result and says so.
+
+Three more work on a spectrum in a dB unit (phase noise: any level unit):
+
+| `id` | Computes |
+| --- | --- |
+| `phase_noise` | L(f) in dBc/Hz around `carrier` (or the highest point), refined by a parabola |
+| `sem` | emission mask: per segment the smallest margin (limit − level) and its frequency |
+| `spurious` | peaks above `limit − margin` in the ranges, smallest margin first |
+
+**Phase noise.** L = the [noise density](#rules-that-are-fixed) of the mean power within ±10 % of the offset (at least the
+nearest point) minus the carrier level; a mean over several single samples needs no correction. `sides` `both` averages the
+two sidebands (one, where the span holds only one), `better` takes the lower. No value below 3 RBW or outside the span.
+The floor is the lower mean of the span's two outer tenths: a value within 3 dB of it is marked `at most` (an upper
+bound), since the analyzer's own noise cannot be told apart. The **RMS jitter** is √(2·∫L df) between `int_start`
+(default 3 RBW) and `int_stop` (default: the farthest offset both sides cover), in degrees and as time at the carrier;
+`at most` when the mean there is within 3 dB of the floor. The integral takes in AM noise and spurs. `curve` is L(f) in
+20 steps a decade. Points farther apart than the RBW draw a warning: the carrier may read low.
+
+**Mask.** Offsets are distances from the middle of the carrier window `start`…`stop`. A level is the point as read (per
+RBW), or with `ibw` above RBW·ENBW the power in `ibw` around it, the window staying inside the segment. Powers are
+integrated as Σp·spacing/(RBW·ENBW). `dbc` is against the channel power of the carrier window (as `channel_power`) or, with `reference` `peak`,
+against the window's highest level in the segment's bandwidth; with `dbm` too the stricter limit applies. A segment that
+is only partly in the span can fail but not pass. The mask passes when every segment passes. No noise correction applies.
+
+**Spurious.** A peak must stand out by the stream's excursion, lie in a range (the first that holds it) and farther than
+`exclude` from the carrier. `harmonic` is n when it is within max(`window`, RBW) of n times the carrier. `found` counts
+all; the first `peaks` are listed. A range not fully in the span leaves no `pass`.
 
 ## Limit lines
 

@@ -57,6 +57,33 @@ export interface MeasurementSetting {
   threshold?: number; // peak_table: the level threshold in the channel's unit; burst: the absolute on/off threshold; unset: none
   db?: number; // burst: the on/off threshold's drop below the peak, dB
   length?: number; // cable_loss: the cable's length in m; unset: no per-metre result
+  carrier?: number; // phase_noise, spurious: the carrier, x unit; unset: the highest point
+  offsets?: number[]; // phase_noise: the offsets from the carrier; unset: 1k, 10k, 100k, 1M
+  sides?: "both" | "better"; // phase_noise: the mean of both sidebands or the lower one
+  int_start?: number; // phase_noise: the jitter integral's offsets; unset: 3 RBW
+  int_stop?: number; // unset: the farthest offset the span covers on both sides
+  reference?: "channel_power" | "peak"; // sem: what dBc is against
+  segments?: MaskSegment[]; // sem: the mask
+  ranges?: SpurRange[]; // spurious: the ranges searched
+  margin?: number; // spurious: peaks above limit − margin are listed, dB
+  exclude?: number; // spurious: the distance from the carrier that is skipped; 0: none
+}
+
+/** One segment of an emission mask: the distances from the carrier channel's centre, and its limit. */
+export interface MaskSegment {
+  start: number;
+  stop: number;
+  side?: "both" | "lower" | "upper"; // unset: both
+  dbc?: number; // relative to the reference; with dbm, the stricter applies
+  dbm?: number; // in the channel's unit
+  ibw?: number; // the integration bandwidth; unset or 0: the trace's RBW
+}
+
+/** One range of a spurious search. */
+export interface SpurRange {
+  start: number;
+  stop: number;
+  limit: number; // in the channel's unit
 }
 
 /** The settings fields a measurement's kind takes; `hz` and `s` fields show the schema's x unit, `level` the channel's. */
@@ -64,7 +91,7 @@ export type MeasurementFieldUnit = "hz" | "s" | "m" | "percent" | "db" | "level"
 
 /** One settings field of a measurement descriptor. */
 export interface MeasurementField {
-  id: "start" | "stop" | "gate_start" | "gate_stop" | "percent" | "db_down" | "db" | "noise_offset" | "noise_bandwidth" | "fundamental" | "count" | "window" | "tone1" | "tone2" | "peaks" | "threshold" | "length";
+  id: "start" | "stop" | "gate_start" | "gate_stop" | "percent" | "db_down" | "db" | "noise_offset" | "noise_bandwidth" | "fundamental" | "count" | "window" | "tone1" | "tone2" | "peaks" | "threshold" | "length" | "carrier" | "int_start" | "int_stop" | "margin" | "exclude";
   label: string;
   unit: MeasurementFieldUnit;
   optional?: boolean; // an empty box leaves the field unset
@@ -133,6 +160,28 @@ export const measurements: MeasurementDescriptor[] = [
     fields: [
       { id: "peaks", label: "Peaks", unit: "" },
       { id: "threshold", label: "Threshold", unit: "level", optional: true },
+    ],
+  },
+  {
+    id: "phase_noise",
+    label: "Phase noise",
+    data: ["spectrum"],
+    fields: [
+      { id: "carrier", label: "Carrier", unit: "hz", optional: true },
+      { id: "int_start", label: "Jitter from", unit: "hz", optional: true },
+      { id: "int_stop", label: "Jitter to", unit: "hz", optional: true },
+    ],
+  },
+  { id: "sem", label: "Emission mask", data: ["spectrum"], fields: window_fields },
+  {
+    id: "spurious",
+    label: "Spurious",
+    data: ["spectrum"],
+    fields: [
+      { id: "carrier", label: "Carrier", unit: "hz", optional: true },
+      { id: "exclude", label: "Exclude ±", unit: "hz" },
+      { id: "margin", label: "List within", unit: "db" },
+      { id: "peaks", label: "Count", unit: "" },
     ],
   },
   {
@@ -235,6 +284,24 @@ export function defaultMeasurement(id: string, start: number, stop: number): Mea
       return { id }; // the gate's gate_start and gate_stop absent: the whole window
     case "am":
       return { id };
+    case "phase_noise":
+      return { id, sides: "both" };
+    case "sem": {
+      // A neutral example around the middle of the window, to be edited: no standard's mask.
+      const centre = (start + stop) / 2;
+      return {
+        id,
+        start: centre - width / 10,
+        stop: centre + width / 10,
+        reference: "channel_power",
+        segments: [
+          { start: 0.12 * width, stop: 0.25 * width, side: "both", dbc: -30 },
+          { start: 0.25 * width, stop: 0.45 * width, side: "both", dbc: -40 },
+        ],
+      };
+    }
+    case "spurious":
+      return { id, ranges: [{ start, stop, limit: -40 }], exclude: width / 20, margin: 6, peaks: 10 };
     default:
       return { id, start, stop };
   }
@@ -610,6 +677,17 @@ export interface MeasurementReadout {
   start_loss?: number; // cable_loss: the one-way loss at the window's first point, dB
   stop_loss?: number; // cable_loss: the one-way loss at the window's last point, dB
   per_metre?: number; // cable_loss: the mean loss per metre, dB/m; absent without a length
+  noise_points?: { offset: number; level?: number; at_most: boolean; reason: string }[]; // phase_noise: dBc/Hz per offset
+  curve?: PeakEntry[]; // phase_noise: L(f), x the offset
+  int_start?: number; // phase_noise: the offsets the jitter was integrated between
+  int_stop?: number;
+  jitter_deg?: number;
+  jitter_s?: number;
+  jitter_at_most?: boolean;
+  segments?: { x?: number; level?: number; limit?: number; margin?: number; passed?: boolean; reason: string }[]; // sem
+  spurs?: { x: number; level: number; limit: number; margin: number; range: number; harmonic: number }[]; // spurious
+  found?: number; // spurious: how many there are
+  passed?: boolean; // sem, spurious: the verdict; absent: none
 }
 
 /** One row of the measurement's result table in the Measure chip: its text carries the unit. */
@@ -818,6 +896,49 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
       }
       break;
     }
+    case "phase_noise": {
+      if (readout.fundamental_x !== undefined && readout.carrier !== undefined) {
+        rows.push({ label: "Carrier", value: siText(readout.fundamental_x, xUnit) }, { label: "Carrier level", value: quantity(readout.carrier, levelUnit) });
+      }
+      for (const point of readout.noise_points ?? []) {
+        const value = point.level === undefined ? point.reason : `${point.at_most ? "at most " : ""}${quantity(point.level, "dBc/Hz")}`;
+        rows.push({ label: `L ${siText(point.offset, "Hz")}`, value });
+      }
+      if (readout.jitter_deg !== undefined && readout.int_start !== undefined && readout.int_stop !== undefined) {
+        const most = readout.jitter_at_most === true ? "at most " : "";
+        const time = readout.jitter_s === undefined ? "" : `, ${siText(Number(readout.jitter_s.toPrecision(3)), "s")}`;
+        rows.push(
+          { label: "RMS jitter", value: `${most}${commaNumber(Number(readout.jitter_deg.toPrecision(3)))}°${time}` },
+          { label: "Integrated", value: `${siText(readout.int_start, "Hz")} … ${siText(readout.int_stop, "Hz")}` },
+        );
+      }
+      break;
+    }
+    case "sem": {
+      rows.push({ label: "Verdict", value: verdictText(readout.passed) });
+      if (readout.carrier !== undefined) {
+        rows.push({ label: "Reference", value: quantity(readout.carrier, levelUnit) });
+      }
+      (readout.segments ?? []).forEach((segment, index) => {
+        const value =
+          segment.margin === undefined || segment.x === undefined
+            ? segment.reason
+            : `${quantity(segment.margin, "dB")} at ${siText(segment.x, xUnit)}${segment.reason === "" ? "" : `, ${segment.reason}`}`;
+        rows.push({ label: `S${index + 1} margin`, value });
+      });
+      break;
+    }
+    case "spurious": {
+      rows.push({ label: "Verdict", value: verdictText(readout.passed) }, { label: "Found", value: String(readout.found ?? 0) });
+      (readout.spurs ?? []).forEach((spur, index) => {
+        const harmonic = spur.harmonic === 0 ? "" : ` H${spur.harmonic}`;
+        rows.push(
+          { label: `${index + 1}${harmonic}`, value: `${siText(spur.x, xUnit)}, ${quantity(spur.level, levelUnit)}` },
+          { label: `${index + 1} margin`, value: quantity(spur.margin, "dB") },
+        );
+      });
+      break;
+    }
     case "cable_loss": {
       if (readout.start_loss !== undefined) {
         rows.push({ label: "Loss at start", value: quantity(readout.start_loss, "dB") });
@@ -832,6 +953,11 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
     }
   }
   return rows;
+}
+
+/** The words of a verdict. */
+function verdictText(passed: boolean | undefined): string {
+  return passed === undefined ? "no verdict" : passed ? "pass" : "FAIL";
 }
 
 /** The readout corner's measurement line: the headline value, or the warnings without one. */
@@ -855,6 +981,9 @@ const headline_labels: Record<string, string> = {
   gate: "Gate",
   am: "AM depth",
   cable_loss: "Cable loss",
+  phase_noise: "Phase noise",
+  sem: "Mask margin",
+  spurious: "Spur margin",
 };
 
 /**
@@ -886,6 +1015,7 @@ export interface MeasurementArt {
   bands: { from: number; to: number }[];
   lines: { x: number }[];
   hlines?: { y: number; dashed?: boolean }[];
+  segments?: { from: number; to: number; y: number }[]; // the limits of a mask or a spurious range
   marks: { x: number; y: number; label: string }[];
 }
 
@@ -985,6 +1115,39 @@ export function measurementArt(
     case "peak_table": {
       (readout.peaks ?? []).forEach((peak, index) => {
         art.marks.push({ x: peak.x, y: peak.y, label: `P${index + 1}` });
+      });
+      break;
+    }
+    case "phase_noise": {
+      const carrier = readout.fundamental_x;
+      if (carrier !== undefined) {
+        art.lines.push({ x: carrier });
+        for (const point of readout.noise_points ?? []) {
+          if (point.level !== undefined) {
+            art.lines.push({ x: carrier - point.offset }, { x: carrier + point.offset });
+          }
+        }
+      }
+      break;
+    }
+    case "sem": {
+      art.bands.push({ from: start, to: stop });
+      const centre = readout.fundamental_x ?? (start + stop) / 2;
+      art.segments = (setting.segments ?? []).flatMap((segment, index) => {
+        const y = readout.segments?.[index]?.limit;
+        if (y === undefined) {
+          return [];
+        }
+        const upper = segment.side === "lower" ? [] : [{ from: centre + segment.start, to: centre + segment.stop, y }];
+        const lower = segment.side === "upper" ? [] : [{ from: centre - segment.stop, to: centre - segment.start, y }];
+        return [...lower, ...upper];
+      });
+      break;
+    }
+    case "spurious": {
+      art.segments = (setting.ranges ?? []).map((range) => ({ from: range.start, to: range.stop, y: range.limit }));
+      (readout.spurs ?? []).forEach((spur, index) => {
+        art.marks.push({ x: spur.x, y: spur.level, label: spur.harmonic === 0 ? String(index + 1) : `H${spur.harmonic}` });
       });
       break;
     }

@@ -2,6 +2,8 @@
   import Parameter from "./Parameter.svelte";
   import { chips, chipSections, type Section } from "./lib/groups";
   import { inForce } from "./lib/rendered";
+  import { isFault } from "./lib/rail";
+  import { statusOf } from "./lib/summary";
   import { buildPanel, type ActionModel, type JsonValue, type ParameterModel, type SchemaJson, type SectionModel } from "./lib/panel";
   import { loadMore, saveMore } from "./lib/panel_prefs";
   import type { ProtocolClient } from "./lib/protocol";
@@ -95,6 +97,8 @@
   );
   // A lone sub-heading says nothing the section's name does not.
   const headed = $derived(sections.filter((section) => section.label !== "" && !section.continued).length + (transducerSubhead === null ? 0 : 1) > 1);
+  // The status sections the user has opened; closed, each is one line.
+  let statusOpen = $state<Record<string, boolean>>({});
   // The table a group of many tables shows.
   let pickedTable = $state("");
 
@@ -132,10 +136,25 @@
 
 {#snippet list(shown: Section[], headings: boolean)}
   {#each shown as section, at (at)}
-    {#if headings && section.label !== "" && !section.continued}
+    {@const status = schema === null ? null : statusOf(section.ids, schema, values)}
+    {#if status !== null}
+      {@const name = section.label || "Status"}
+      <button class="quiet status" aria-expanded={statusOpen[name] === true} onclick={() => (statusOpen[name] = !statusOpen[name])}>
+        <span aria-hidden="true">{statusOpen[name] ? "▾" : "▸"}</span>
+        {name}
+        <span class:changed={status.some((id) => isFault(values[id]))}>{status.map((id) => models.parameters.get(id)?.label).join(", ") || "ok"}</span>
+      </button>
+      {#if statusOpen[name]}
+        {#each section.ids as id (id)}
+          {@render row(id)}
+        {/each}
+      {/if}
+    {:else if headings && section.label !== "" && !section.continued}
       <div class="subhead">{section.label}</div>
     {/if}
-    {#if section.tables}
+    {#if status !== null}
+      <!-- drawn above -->
+    {:else if section.tables}
       {@const picked = section.ids.includes(pickedTable) ? pickedTable : section.ids[0]}
       <select class="pick" aria-label="{section.label || "Table"} shown" value={picked} onchange={(event) => (pickedTable = event.currentTarget.value)}>
         {#each section.ids as id (id)}
@@ -229,6 +248,18 @@
     color: var(--text-dim);
     text-align: left;
     white-space: normal;
+  }
+  .status {
+    display: flex;
+    gap: var(--gap);
+    align-items: baseline;
+    padding-inline: 0;
+    margin-top: var(--gap);
+    text-align: left;
+    white-space: normal;
+    font-size: var(--t-s);
+    font-weight: 600;
+    color: var(--text-dim);
   }
   .changed {
     color: var(--warn);

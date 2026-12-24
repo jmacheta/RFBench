@@ -66,6 +66,11 @@ export function outputOn(schema: SchemaJson | null, values: Record<string, JsonV
   return (schema?.parameters ?? []).some((parameter) => parameter.tag === "generator.output" && values[parameter.id] === true);
 }
 
+/** Whether the value of a `device.fault` parameter says something is wrong. */
+export function isFault(value: JsonValue | undefined): boolean {
+  return value === true || (typeof value === "string" && value !== "");
+}
+
 /**
  * The state chips of a card, from the schema and the values alone: the correction or calibration state when the schema
  * carries `vna.calibration` or a `correction.transducer` state, and the run state — continuous or armed, or streaming
@@ -85,6 +90,13 @@ export function stateChips(schema: SchemaJson | null, values: Record<string, Jso
   const parameters = schema.parameters ?? [];
   if (outputOn(schema, values)) {
     chips.push({ id: "output", label: "output on", cal: false, warn: true, title: "The generator output is on" });
+  }
+  // A fault the device reports: a flag that is set, or a text that says why.
+  for (const parameter of parameters.filter((candidate: SchemaParameter) => candidate.tag === "device.fault")) {
+    const value = values[parameter.id];
+    if (isFault(value)) {
+      chips.push({ id: parameter.id, label: parameter.label || parameter.id, cal: false, warn: true, title: typeof value === "string" ? value : (parameter.description ?? "") });
+    }
   }
   const calibration = parameters.find((parameter: SchemaParameter) => parameter.tag === "vna.calibration");
   const transducerState = parameters.find((parameter: SchemaParameter) => parameter.tag === "correction.transducer" && parameter.id.endsWith(".state"));

@@ -12,6 +12,7 @@ import type {
   HarmonicEntry,
   LimitEntry,
   LimitPoint,
+  MaskSegment,
   LimitSetting,
   LimitsReport,
   MarkerSetting,
@@ -37,6 +38,7 @@ import type {
   TraceEntry,
   TraceSetting,
   TransducerSetting,
+  SpurRange,
 } from "./measure";
 
 // What the server speaks, by name, each with the source file that sends, reads or offers it; null: the UI does not,
@@ -127,6 +129,8 @@ type SettingKey =
   | Below<"measurement", MeasurementSetting>
   | "measurement.adjacent.offset"
   | "measurement.adjacent.bandwidth"
+  | Below<"measurement.segments", MaskSegment>
+  | Below<"measurement.ranges", SpurRange>
   | Below<"limits", LimitSetting>
   | Below<"limits.points", LimitPoint>
   | Below<"ripple", RippleTableSetting>
@@ -203,6 +207,25 @@ export const measure_set_keys: Record<SettingKey, string | null> = {
   "measurement.noise_bandwidth": "lib/measure.ts",
   "measurement.noise_offset": "lib/measure.ts",
   "measurement.peaks": "lib/measure.ts",
+  "measurement.carrier": "lib/measure.ts",
+  "measurement.offsets": "TransmitterControls.svelte",
+  "measurement.sides": "TransmitterControls.svelte",
+  "measurement.int_start": "lib/measure.ts",
+  "measurement.int_stop": "lib/measure.ts",
+  "measurement.reference": "TransmitterControls.svelte",
+  "measurement.margin": "lib/measure.ts",
+  "measurement.exclude": "lib/measure.ts",
+  "measurement.segments": "TransmitterControls.svelte",
+  "measurement.segments.start": "TransmitterControls.svelte",
+  "measurement.segments.stop": "TransmitterControls.svelte",
+  "measurement.segments.side": "TransmitterControls.svelte",
+  "measurement.segments.dbc": "TransmitterControls.svelte",
+  "measurement.segments.dbm": "TransmitterControls.svelte",
+  "measurement.segments.ibw": "TransmitterControls.svelte",
+  "measurement.ranges": "TransmitterControls.svelte",
+  "measurement.ranges.start": "TransmitterControls.svelte",
+  "measurement.ranges.stop": "TransmitterControls.svelte",
+  "measurement.ranges.limit": "TransmitterControls.svelte",
   "measurement.percent": "MeasureControls.svelte",
   "measurement.start": "MeasureControls.svelte",
   "measurement.stop": "MeasureControls.svelte",
@@ -276,6 +299,10 @@ type ResultKey =
   | Below<"measurement.im3_lower", ToiSide>
   | Below<"measurement.im3_upper", ToiSide>
   | Below<"measurement.peaks", PeakEntry>
+  | Below<"measurement.curve", PeakEntry>
+  | Below<"measurement.noise_points", NonNullable<MeasurementReadout["noise_points"]>[number]>
+  | Below<"measurement.segments", NonNullable<MeasurementReadout["segments"]>[number]>
+  | Below<"measurement.spurs", NonNullable<MeasurementReadout["spurs"]>[number]>
   | Below<"measurement.on_periods", BurstPeriod>
   | Below<"measurement.rise_points", BurstPoint>
   | Below<"measurement.fall_points", BurstPoint>
@@ -395,6 +422,35 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "measurement.peaks.x": "MarkersControls.svelte",
   "measurement.peaks.y": "MarkersControls.svelte",
   "measurement.per_metre": "lib/measure.ts",
+  "measurement.int_start": "lib/measure.ts",
+  "measurement.int_stop": "lib/measure.ts",
+  "measurement.jitter_deg": "lib/measure.ts",
+  "measurement.jitter_s": "lib/measure.ts",
+  "measurement.jitter_at_most": "lib/measure.ts",
+  "measurement.noise_points": "lib/measure.ts",
+  "measurement.noise_points.offset": "lib/measure.ts",
+  "measurement.noise_points.level": "lib/measure.ts",
+  "measurement.noise_points.at_most": "lib/measure.ts",
+  "measurement.noise_points.reason": "lib/measure.ts",
+  "measurement.curve": "TransmitterControls.svelte",
+  "measurement.curve.x": "TransmitterControls.svelte",
+  "measurement.curve.y": "TransmitterControls.svelte",
+  "measurement.segments": "lib/measure.ts",
+  "measurement.segments.x": "lib/measure.ts",
+  "measurement.segments.level": "lib/measure.ts",
+  "measurement.segments.limit": "lib/measure.ts",
+  "measurement.segments.margin": "lib/measure.ts",
+  "measurement.segments.passed": "lib/measure.ts",
+  "measurement.segments.reason": "lib/measure.ts",
+  "measurement.spurs": "lib/measure.ts",
+  "measurement.spurs.x": "lib/measure.ts",
+  "measurement.spurs.level": "lib/measure.ts",
+  "measurement.spurs.limit": "lib/measure.ts",
+  "measurement.spurs.margin": "lib/measure.ts",
+  "measurement.spurs.range": "lib/measure.ts",
+  "measurement.spurs.harmonic": "lib/measure.ts",
+  "measurement.found": "lib/measure.ts",
+  "measurement.passed": "lib/measure.ts",
   "measurement.period": "lib/measure.ts",
   "measurement.rise_points": "lib/measure.ts",
   "measurement.rise_points.level": "MarkersControls.svelte",

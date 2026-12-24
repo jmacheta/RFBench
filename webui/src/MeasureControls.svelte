@@ -1,5 +1,6 @@
 <script lang="ts">
   import { traceStreams } from "./lib/rendered";
+  import TransmitterControls from "./TransmitterControls.svelte";
   import { channelLabel } from "./lib/views";
   import { commaNumber, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { addLimitPoint, distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
@@ -73,15 +74,16 @@
   const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), frame?.header.x.unit ?? ""));
   const list = $derived(measurementsFor(kind));
   const chosen = $derived(list.find((descriptor) => descriptor.id === settings.measurement?.id) ?? null);
+  const transmitter = $derived(["phase_noise", "sem", "spurious"].includes(chosen?.id ?? ""));
   // The OBW's mode select and the result table's rows.
   const obwMode = $derived(settings.measurement?.mode ?? "percent");
   const rows = $derived(measurementRows(result, pointUnit, frame?.channels[0]?.unit ?? ""));
   // The threshold's unit column: the newest frame's channel unit, dBm until a frame arrives.
   const levelUnit = $derived(frame?.channels[0]?.unit || "dBm");
 
-  /** The edges' defaults: the schema's current window when the settings carry none. */
-  function edge(id: "start" | "stop"): number {
-    const held = settings.measurement?.[id];
+  /** The edges' defaults: the schema's current window when the settings carry none, or when `own` is false. */
+  function edge(id: "start" | "stop", own = true): number {
+    const held = own ? settings.measurement?.[id] : undefined;
     if (typeof held === "number") {
       return held;
     }
@@ -97,7 +99,9 @@
       void measure.update(stream, { measurement: undefined });
       return;
     }
-    void measure.update(stream, { measurement: defaultMeasurement(id, edge("start"), edge("stop")) });
+    // A mask and a spurious range are laid out on the whole span, not on a channel window picked before.
+    const own = id !== "sem" && id !== "spurious";
+    void measure.update(stream, { measurement: defaultMeasurement(id, edge("start", own), edge("stop", own)) });
   }
 
   /** The current value of one settings field, undefined when it is unset. */
@@ -542,6 +546,13 @@
           </button>
         {/if}
       {/if}
+      {#if !transmitter}
+        {@render results()}
+      {/if}
+    {/if}
+  </div>
+  {#snippet results()}
+    {#if chosen !== null}
       <div class="lab"><span>{chosen.label}</span></div>
       <span class="box roval rowval" data-testid="measurement-value">{result === null ? "waiting for a sweep" : measurementValue(result)}</span>
       {#if result !== null && result.warnings.length > 0}
@@ -552,7 +563,18 @@
         <span class="box roval rowval" data-testid="measurement-row">{row.value}</span>
       {/each}
     {/if}
-  </div>
+  {/snippet}
+  {#if settings.measurement !== undefined && transmitter}
+    <TransmitterControls
+      id={`${session.deviceId}-measure`}
+      setting={settings.measurement}
+      {result}
+      {edgeUnit}
+      {levelUnit}
+      onchange={(next) => void measure.update(stream, { measurement: next })}
+      {results}
+    />
+  {/if}
   <div class="sect" data-testid="limit-lines">
     <div class="shead">
       <button class="shexpand" aria-expanded={openLimits} onclick={() => (openLimits = !openLimits)}>

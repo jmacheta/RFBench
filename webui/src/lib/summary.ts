@@ -7,6 +7,7 @@ import { commaQuantity, display_digits, formatValue } from "./format";
 import { chip_order, type Chip } from "./groups";
 import { shownTraces, type StreamSettings } from "./measure";
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
+import { isFault } from "./rail";
 import { inForce } from "./rendered";
 
 /** The short names a header has room for, by tag; any other parameter keeps its label. */
@@ -81,9 +82,9 @@ export function chipSummary(schema: SchemaJson, values: Record<string, JsonValue
     .filter((parameter): parameter is SchemaParameter => parameter !== undefined && !parameter.auto_of && !parameter.advanced && inForce(parameter, values, parameters))
     // Run/Stop already says whether the sweep is continuous; the level's unit is read off the level itself.
     .filter((parameter) => parameter.tag !== "spectrum.continuous" && parameter.tag !== "spectrum.level_unit");
-  // What the user can set says more than what the device only reports.
-  const writable = inForceNow.filter((parameter) => parameter.access !== "read");
-  const shown = (writable.length > 0 ? writable : inForceNow)
+  // A header says what is set, not what the device only reports; a playback's centre and rate are its band.
+  const shown = inForceNow
+    .filter((parameter) => parameter.access !== "read" || parameter.tag === "iq.center" || parameter.tag === "iq.sample_rate")
     .sort((a, b) => rank(a) - rank(b));
   const of = (tag: string): [SchemaParameter, number] | null => {
     const parameter = shown.find((candidate) => candidate.tag === tag);
@@ -140,4 +141,19 @@ export function measureSummary(settings: StreamSettings): string[] {
     settings.port_extension?.on ? "port extension" : "",
   ].filter((text) => text !== "");
   return said.length > 0 ? said : ["off"];
+}
+
+/**
+ * A section of a device's own status: nothing to set and at least one fault flag, so one line says how it is.
+ *
+ * @param ids the section's parameters
+ * @param schema the schema
+ * @param values the current values
+ *
+ * @return the parameters that report a fault now, none when all is well; null when the section is no status section
+ */
+export function statusOf(ids: string[], schema: SchemaJson, values: Record<string, JsonValue>): string[] | null {
+  const parameters = (schema.parameters ?? []).filter((parameter) => ids.includes(parameter.id));
+  const status = parameters.every((parameter) => parameter.access === "read") && parameters.some((parameter) => parameter.tag === "device.fault");
+  return status ? parameters.filter((parameter) => parameter.tag === "device.fault" && isFault(values[parameter.id])).map((parameter) => parameter.id) : null;
 }

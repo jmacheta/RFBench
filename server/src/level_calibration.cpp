@@ -227,20 +227,22 @@ void DeviceManager::Impl::autoload_level(DeviceEntry &entry) {
   push_to_watchers(entry, level_event(entry));
 }
 
-// What a recording says of its levels: the samples stay as they are, K is given for the center and gains set now.
-nlohmann::json DeviceManager::Impl::level_of_recording(DeviceEntry const &entry) {
+// What a recording says of its levels: the samples stay as they are, K of each channel is given for the center and gains set now.
+nlohmann::json DeviceManager::Impl::level_of_recording(DeviceEntry const &entry, device::Stream const &stream) {
   if(entry.level == nullptr) {
     return nullptr;
   }
   device::Frame probe;
   probe.provenance = entry.cache.values;
-  probe.channels.push_back({.id = "iq", .unit = "dBFS", .data = std::vector<float>{0}});
-  auto const status = measure::apply_level(probe, entry.cache.schema, *entry.level);
-  nlohmann::json out{{"calibration", entry.level->name}};
-  if(!status.empty() && status.front().covered) {
-    out["offset_db"] = status.front().offset_db;
+  for(auto const &channel : stream.channels) {
+    probe.channels.push_back({.id = channel, .unit = "dBFS", .data = std::vector<float>{0}});
   }
-  return out;
+  auto const status = measure::apply_level(probe, entry.cache.schema, *entry.level);
+  auto offsets = nlohmann::json::array();
+  for(auto const &channel : status) {
+    offsets.push_back(channel.covered ? nlohmann::json(channel.offset_db) : nlohmann::json(nullptr));
+  }
+  return {{"calibration", entry.level->name}, {"offsets_db", std::move(offsets)}};
 }
 
 std::shared_ptr<device::Frame const> DeviceManager::Impl::level_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame) {

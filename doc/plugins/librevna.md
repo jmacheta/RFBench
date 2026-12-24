@@ -138,7 +138,7 @@ when receiver correction is off; `overload` from the ADC status bit; `complete` 
 - **Averaging** is a mean of `average_count` passes per point (complex for S, linear power for levels), one frame per
   cycle. **Trace mode**: max/min hold on linear level across cycles, `trace[1]` only in the analyzer, every S-parameter
   channel by magnitude (keeping phase) in the network mode.
-- Status: `pll_unlocked` = source or LO1 unlocked, `level_error` = unlevel, `adc_overload`.
+- Status: `pll_unlocked` = source or LO1 unlocked, ignored while that PLL's temperature is 0 °C (not read yet), `level_error` = unlevel, `adc_overload`.
 
 ## 2f. Packets per open, per write and per frame
 

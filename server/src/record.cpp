@@ -95,6 +95,7 @@ nlohmann::json listed_recording(std::filesystem::path const &directory, std::str
                  {"center", captures.front().center},
                  {"sample_rate", captures.front().rate},
                  {"datatype", recording->info.datatype},
+                 {"channels", recording->info.channels},
                  {"samples", recording->samples},
                  {"seconds", seconds},
                  {"bytes", recording->bytes},
@@ -157,8 +158,8 @@ void DeviceManager::Impl::do_record_start(ClientId const &client, std::weak_ptr<
       if(stream == streams.end()) {
         return refuse(who, id, "unsupported", "the device delivers no IQ stream in its current mode", log);
       }
-      if(stream->channels.size() != 1) {
-        return refuse(who, id, "unsupported", "recording takes one IQ channel; switch the device to one channel", log);
+      if(stream->channels.empty()) {
+        return refuse(who, id, "unsupported", "the IQ stream carries no channel", log);
       }
       auto const directory = recordings_directory();
       auto const *const rate_parameter = device::find_tagged(entry.cache.schema.parameters, "iq.sample_rate");
@@ -169,8 +170,10 @@ void DeviceManager::Impl::do_record_start(ClientId const &client, std::weak_ptr<
                             .hardware = entry.label,
                             .software = std::string{"rfbench "} + RFBENCH_VERSION,
                             .rate = rate == nullptr ? 0 : device::as_number(*rate).value_or(0),
-                            .level = level_of_recording(entry),
-                            .limit = limit};
+                            .level = level_of_recording(entry, *stream),
+                            .limit = limit,
+                            .channels = stream->channels.size(),
+                            .channel_labels = stream->channel_labels};
       std::string const name = setup.name;
       auto started =
           Recorder::start(std::move(setup), RecorderOptions{}, [this, &entry](RecordStatus const &status) { on_recording(entry, status); });

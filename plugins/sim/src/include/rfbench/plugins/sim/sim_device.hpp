@@ -34,6 +34,7 @@ struct SimOptions {
   // sim:analyzer only: the iq mode receives what a sim:analyzer in generator mode sends, through 20 dB of cable, and
   // has an antenna choice and gains.
   bool cable = false;
+  bool two_receivers = false; // sim:analyzer only: the IQ stream carries two channels, the second 6 dB weaker
 };
 
 /**

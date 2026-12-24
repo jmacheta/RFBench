@@ -28,25 +28,50 @@ namespace {
 // The power summed over the points of a band, and how many points the band held.
 struct Band {
   double power = 0;
+  double sum = 0; // of the points as read
   std::size_t count = 0;
 };
 
 /**
- * The power of the points whose x lies between the two edges, a channel window or an adjacent band.
+ * The width of x a point stands for: half the way to each neighbour, at an end the whole way to the only one.
+ *
+ * @param x the points' x, ascending
+ * @param index the point
+ *
+ * @return the width, in the frame's x unit; 0 for a single point
+ */
+double width_of(std::vector<double> const &x, std::size_t index) {
+  if(x.size() < 2) {
+    return 0;
+  }
+  if(index == 0) {
+    return x[1] - x[0];
+  }
+  if(index + 1 == x.size()) {
+    return x[index] - x[index - 1];
+  }
+  return (x[index + 1] - x[index - 1]) / 2;
+}
+
+/**
+ * The power between the two edges, a channel window or an adjacent band: each point's power is in the noise bandwidth
+ * and counts for the width it stands for, so that points closer than the RBW are not counted twice.
  *
  * @param prepared the prepared channel
  * @param edge_low the band's low edge, in the frame's x unit
  * @param edge_high the band's high edge
  *
- * @return the summed linear power and the point count
+ * @return the linear power, the plain sum of the points and their count
  */
 Band band_of(Prepared const &prepared, double edge_low, double edge_high) {
   Band band;
-  for(auto [index, frequency] : enumerate(prepared.x)) {
+  for(auto [position, frequency] : enumerate(prepared.x)) {
     if(frequency < edge_low || frequency > edge_high) {
       continue;
     }
-    band.power += prepared.power[static_cast<std::size_t>(index)];
+    auto const index = static_cast<std::size_t>(position);
+    band.power += prepared.power[index] * width_of(prepared.x, index) / prepared.noise_bandwidth;
+    band.sum += prepared.power[index];
     ++band.count;
   }
   return band;
@@ -143,7 +168,7 @@ double crossing(Prepared const &prepared, std::size_t above, std::size_t below, 
  * @return true when the measurement cannot be taken
  */
 bool reads_gap(Prepared const &prepared, MeasurementSpec const &spec) {
-  if(spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table") {
+  if(spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table" || spec.id == "spurious") {
     return false;
   }
   auto const within = [&prepared](double low, double high) {
@@ -182,7 +207,8 @@ bool reads_gap(Prepared const &prepared, MeasurementSpec const &spec) {
  * @return true when the measurement is refused
  */
 bool refused_for_chain(MeasurementResult &out, std::string const &unit, Prepared const &prepared, MeasurementSpec const &spec) {
-  if(unit == "dBµV/m" && (spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr" || spec.id == "toi" || spec.id == "gate")) {
+  if(unit == "dBµV/m" &&
+     (spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr" || spec.id == "toi" || spec.id == "gate" || spec.id == "sem")) {
     out.warnings.emplace_back("a power in 50 ohm is not defined for a field strength in dBµV/m");
     return true;
   }
@@ -190,7 +216,7 @@ bool refused_for_chain(MeasurementResult &out, std::string const &unit, Prepared
     out.warnings.emplace_back("the trace has points without a value");
     return true;
   }
-  if((spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table") &&
+  if((spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table" || spec.id == "spurious") &&
      std::ranges::any_of(prepared.power, [](double power) { return std::isnan(power); })) {
     out.warnings.emplace_back("points without a value are skipped");
   }
@@ -322,9 +348,8 @@ void run_obw(MeasurementResult &out, Prepared const &prepared, MeasurementSpec c
  * @param prov the frame's provenance inputs
  * @param mode the layer-2 trace mode of the trace whose channel is read
  * @param spec the measurement
- * @param rbw the frame's RBW in Hz, already checked to be present
  */
-void run_cnr(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec, double rbw) {
+void run_cnr(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec) {
   out.unit = "dB";
   Band const carrier = band_of(prepared, spec.start, spec.stop);
   if(carrier.count == 0) {
@@ -343,13 +368,10 @@ void run_cnr(MeasurementResult &out, Prepared const &prepared, Provenance const 
   if(!correction.has_value()) {
     return;
   }
-  double enbw = 1;
-  if(prov.enbw_ratio.has_value()) {
-    enbw = prov.enbw_ratio.value();
-  } else {
-    out.warnings.emplace_back("no ENBW ratio, using 1");
-  }
-  double const density = (10.0 * std::log10(noise.power / static_cast<double>(noise.count))) - (10.0 * std::log10(rbw * enbw)) + correction.value();
+  // The correction is for the level of one sample; the mean power of several needs none.
+  bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
+  double const density =
+      (10.0 * std::log10(noise.sum / static_cast<double>(noise.count) / prepared.noise_bandwidth)) + (mean_of_samples ? 0.0 : correction.value());
   out.density = density;
   if(spec.stop <= spec.start) {
     out.warnings.emplace_back("the carrier window holds no bandwidth");
@@ -603,6 +625,15 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
     out.warnings.emplace_back("not a spectrum");
     return out;
   }
+  if(spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr") {
+    prepared.noise_bandwidth = prov.rbw.value() * prov.enbw_ratio.value_or(1.0);
+    if(!prov.enbw_ratio.has_value()) {
+      out.warnings.emplace_back("no ENBW ratio, using 1");
+    }
+    if((prepared.x_max - prepared.x_min) > 1.01 * prov.rbw.value() * static_cast<double>(prepared.x.size() - 1)) {
+      out.warnings.emplace_back("point spacing above RBW: a narrow signal between the points is missed");
+    }
+  }
   if(spec.id == "channel_power") {
     run_channel_power(out, prepared, spec);
   } else if(spec.id == "aclr") {
@@ -611,7 +642,7 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
     out.unit = frame.x.unit;
     run_obw(out, prepared, spec);
   } else if(spec.id == "cnr") {
-    run_cnr(out, prepared, prov, mode, spec, prov.rbw.value());
+    run_cnr(out, prepared, prov, mode, spec);
   } else if(spec.id == "harmonics") {
     run_harmonics(out, prepared, spec);
   } else if(spec.id == "toi") {
@@ -622,6 +653,12 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
     run_burst(out, prepared, prov, spec);
   } else if(spec.id == "gate") {
     run_gate(out, prepared, spec);
+  } else if(spec.id == "phase_noise") {
+    run_phase_noise(out, prepared, prov, mode, spec);
+  } else if(spec.id == "sem") {
+    run_sem(out, prepared, prov, spec);
+  } else if(spec.id == "spurious") {
+    run_spurious(out, prepared, prov, spec, excursion);
   } else { // am; check() refuses any other id
     out.unit = "%";
     run_am(out, prepared);

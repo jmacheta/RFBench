@@ -57,10 +57,10 @@ test("a fixture and a port extension are applied to the VNA's data and named in 
   await delay.press("Enter");
   await page.getByTestId("deembed").getByText("Port extension").click();
   await expect(page.getByLabel("Port 1 length")).toHaveValue("0,0299792");
-  const button = await tileEntry(page, 1, /Export Touchstone/);
-  await expect(button).toHaveText("Touchstone (.s2p)");
+  await expect(await tileEntry(page, 1, /Export Touchstone/)).toHaveText("Touchstone (.s2p)");
   await expect
     .poll(async () => {
+      const button = await tileEntry(page, 1, /Export Touchstone/); // the export closes its menu
       const [file] = await Promise.all([page.waitForEvent("download"), button.click()]);
       return readFile(await file.path(), "utf8");
     })

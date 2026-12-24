@@ -343,6 +343,7 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `spectrum.trigger` | choice, real | the sweep trigger: mode, source, level, slope and position (Trigger below) |
 | `correction.transducer` | boolean, choice, text | transducer factor correction: `correction.transducer[c].state`, `.select` and `.unit` (Transducers below) |
 | `device.position` | real, choice, integer | the position a GPS receiver reports: latitude, longitude, altitude, fix and satellites (Position below) |
+| `device.fault` | boolean, text, read-only | a fault the device reports: the flag is set, or the text says why; the web UI shows it on the device card and sums a status section up as `ok` without one. Ids: `status.` followed by `pll_unlocked`, `level_error`, `adc_overload`, `adc_overrange`, `receiver_fault`, `over_temperature`, `battery_over_temperature`, `battery_error`, `ref_osc_unlock`, `low_supply`, `data_lost` |
 | `device.max_input_level` | real, dBm | the device's maximum safe input level — the damage level of its data sheet, read-only; layer 2 warns when a frame's level nears it ([measurement](measurement.md#input-warning)) |
 | `device.mode` | choice | the device's mode; a change changes the schema. Option ids: `analyzer` (spectrum analyzer), `network_analyzer` (VNA), `generator`, `iq`, `other` |
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz, real dBm, boolean | signal generator; in a network analyzer mode `generator.level` is the stimulus level of the sweep (no `generator.output`: the stimulus is on while the sweep runs) |
@@ -389,7 +390,7 @@ plugin carries yet keeps its definition above only.
 | `spectrum.points` | `sweep.points` | Points | — | yes |
 | `spectrum.rbw` | `rbw` | RBW | Hz | yes |
 | `spectrum.vbw` | `vbw` | VBW | Hz | yes |
-| `spectrum.enbw_ratio` | `enbw_ratio` | ENBW ratio | — | no |
+| `spectrum.enbw_ratio` | `enbw_ratio` | ENBW ratio | — | yes |
 | `spectrum.detector` | `detector` (channel `trace[1]`), `trace[n].detector` (channel `trace[n]`, n ≥ 2 — Device traces above) | Detector, Trace n detector | — | yes |
 | `spectrum.trace_mode` | `trace[1].mode`, `trace[n].mode` (n ≥ 2, a device with a mode per trace: rsa.md, DPX) | Trace mode, Trace n mode | — | yes |
 | `spectrum.average_count` | `trace[1].average_count`, `trace[n].average_count` (n ≥ 2, a count per trace, or shared and read-only: soapy.md) | Sweep count | — | yes |

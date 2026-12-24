@@ -411,7 +411,7 @@ TEST_F(LevelTest, ShuttingDownRestoresTheGenerator) {
 }
 
 TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
-  bench();
+  bench("cable=1&rx_channels=2");
   auto const bytes_of = [](std::string const &text) {
     device::Bytes bytes;
     for(char const byte : text) {
@@ -430,7 +430,7 @@ TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
   EXPECT_EQ(code_of(call("calibration.level.import", named({{"name", "bad"}, {"file", bytes_of("{\"format\":\"else\"}")}}))), "bad_request");
 
   ok("calibration.level.load", named({{"name", "table"}}));
-  // A recording says which calibration holds for it and K at its center: the table's -20 to 0 dB at 3e8 Hz.
+  // A recording says which calibration holds for it and K of each channel at its center: the table's -20 to 0 dB at 3e8 Hz.
   ok("device.watch", {{"device", sdr}, {"streams", {{"rx", "all"}}}});
   ok("record.start", {{"device", sdr}, {"seconds", 0.1}});
   ASSERT_TRUE(
@@ -444,7 +444,10 @@ TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
     }
   }
   EXPECT_EQ(meta["global"]["rfbench:level"]["calibration"], "table") << meta.dump();
-  EXPECT_NEAR(meta["global"]["rfbench:level"]["offset_db"].get<double>(), -20 + (20 * std::log10(30.0) / 2), 0.05) << meta.dump();
+  json const offsets = meta["global"]["rfbench:level"]["offsets_db"];
+  ASSERT_EQ(offsets.size(), 2U) << meta.dump(); // one for each receiver
+  EXPECT_NEAR(offsets[0].get<double>(), -20 + (20 * std::log10(30.0) / 2), 0.05) << meta.dump();
+  EXPECT_EQ(offsets[1], offsets[0]);
   ok("calibration.level.rename", named({{"name", "table"}, {"to", "cable"}}));
   json list = ok("calibration.level.list", named(json::object()));
   EXPECT_EQ(list["active"], "cable");
@@ -453,7 +456,7 @@ TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
 
   // The one used last is loaded when the device opens again.
   start();
-  bench();
+  bench("cable=1&rx_channels=2");
   EXPECT_EQ(ok("calibration.level.list", named(json::object()))["active"], "cable");
 
   // A damaged file is refused with its reason.

@@ -161,6 +161,24 @@
       "unit": "Hz"
     },
     {
+      "access": "read",
+      "advanced": true,
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the RBW is the noise bandwidth of the FFT window, so 1.",
+      "group": "",
+      "id": "enbw_ratio",
+      "label": "ENBW ratio",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "spectrum.enbw_ratio",
+      "type": "real",
+      "unit": ""
+    },
+    {
       "access": "read_write",
       "allowed": [],
       "auto_of": "",
@@ -1059,7 +1077,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": false,
-      "tag": "",
+      "tag": "device.fault",
       "type": "text",
       "unit": ""
     },

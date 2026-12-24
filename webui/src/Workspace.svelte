@@ -1,3 +1,17 @@
+<script lang="ts" module>
+  // The names of the devices seen open, by address: a tab of a closed device keeps its name.
+  const names_key = "rfbench.names";
+  const seenNames: Record<string, string> = storedNames();
+
+  function storedNames(): Record<string, string> {
+    try {
+      return (JSON.parse(localStorage.getItem(names_key) ?? "{}") ?? {}) as Record<string, string>;
+    } catch {
+      return {}; // a damaged entry only loses the names
+    }
+  }
+</script>
+
 <script lang="ts">
   import { onDestroy, onMount, setContext, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
@@ -230,6 +244,10 @@
     try {
       const result = await client.request<{ devices: ListedDevice[] }>("devices.list");
       devices = openDevicesOf(result.devices);
+      for (const entry of devices) {
+        seenNames[entry.address] = entry.name;
+      }
+      localStorage.setItem(names_key, JSON.stringify(seenNames));
       listed = true;
     } catch {
       // the selects keep the devices they have
@@ -250,7 +268,7 @@
   });
 
   /** The tab titles: the tab's name or the display names of its devices. */
-  const titleOf = (index: number): string => tabTitle(workspace.tabs[index], (address) => devices.find((entry) => entry.address === address)?.name ?? address);
+  const titleOf = (index: number): string => tabTitle(workspace.tabs[index], (address) => devices.find((entry) => entry.address === address)?.name ?? seenNames[address] ?? address);
 
   /**
    * Opens the device a tile names and puts the tile on the address the list gives it (one device may be reachable at two).

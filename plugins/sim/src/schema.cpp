@@ -232,6 +232,10 @@ Schema SimDevice::schema_for(Mode mode) const {
     rx_stream.kind = StreamKind::iq;
     rx_stream.group = "iq";
     rx_stream.channels = {Id{"rx[1]"}};
+    if(options.two_receivers) {
+      rx_stream.channels.emplace_back("rx[2]");
+      rx_stream.channel_labels = {"RX1", "RX2"};
+    }
     schema.streams.push_back(rx_stream);
     if(options.cable) {
       Parameter antennas = grouped("antenna", "Antenna", Type::choice, "", "iq");
@@ -265,6 +269,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     enbw.description = "Equivalent noise bandwidth divided by RBW.";
     enbw.access = Access::read;
     enbw.tag = "spectrum.enbw_ratio";
+    enbw.shapes_data = true; // the noise density needs it beside the RBW
     add(enbw);
   }
   Action self_test{};

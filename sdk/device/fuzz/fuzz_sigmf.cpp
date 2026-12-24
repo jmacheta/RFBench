@@ -13,7 +13,8 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   if(!parsed.has_value()) {
     return 0;
   }
-  if(rfbench::device::sigmf_sample_bytes(parsed->datatype) == 0 || parsed->captures.empty() || parsed->captures.front().sample_start != 0) {
+  if(rfbench::device::sigmf_sample_bytes(parsed->datatype) == 0 || parsed->captures.empty() || parsed->captures.front().sample_start != 0 ||
+     parsed->channels < 1 || parsed->channels > rfbench::device::sigmf_max_channels || parsed->labels.size() != parsed->channels) {
     std::abort();
   }
   std::uint64_t last = 0;

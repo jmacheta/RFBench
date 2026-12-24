@@ -99,7 +99,9 @@ TEST(Sigmf, RefusesTheGlobalFieldsItCannotPlayAndSaysWhy) {
   EXPECT_EQ(why_refused(good_global), "");
   std::vector<std::pair<std::string, std::string>> const refusals{
       {R"({"core:datatype":"rf32_le","core:sample_rate":1})", "rf32_le is not supported"},
-      {R"({"core:datatype":"cf32_le","core:sample_rate":1,"core:num_channels":2})", "one channel"},
+      {R"({"core:datatype":"cf32_le","core:sample_rate":1,"core:num_channels":0})", "num_channels"},
+      {R"({"core:datatype":"cf32_le","core:sample_rate":1,"core:num_channels":33})", "num_channels"},
+      {R"({"core:datatype":"cf32_le","core:sample_rate":1,"core:num_channels":"2"})", "num_channels"},
       {R"({"core:datatype":"cf32_le"})", "sample_rate"},
       {R"({"core:datatype":"cf32_le","core:sample_rate":-1})", "sample_rate"},
       {R"({"core:datatype":"cf32_le","core:sample_rate":1e-300})", "sample_rate"},
@@ -271,6 +273,76 @@ TEST(FileDevice, ACutOffOrDamagedRecordingOpensWithWhatIsThereOrSaysWhy) {
   EXPECT_NE(driver.open("file:junk", host, progress).error().message.find("junk"), std::string::npos);
   EXPECT_FALSE(driver.open("file:absent", host, progress).has_value());
   EXPECT_FALSE(driver.open("file:../cut", host, progress).has_value());
+}
+
+char const *const two_channels = R"({"global":{"core:datatype":"cf32_le","core:sample_rate":1e6,"core:num_channels":2,
+  "rfbench:channels":[{"label":"RX1 LNAW"},{"label":"RX2 LNAL"}]},"captures":[{"core:sample_start":0}]})";
+
+// `count` instants; the second channel is the first negated.
+Samples two_ramps(std::size_t count) {
+  Samples samples;
+  for(Samples const one = ramp(count); auto const sample : one) {
+    samples.push_back(sample);
+    samples.push_back(-sample);
+  }
+  return samples;
+}
+
+// What the first frames of a playback carry, one vector per channel.
+std::vector<Samples> played_channels(Device &device, std::size_t instants) {
+  Collector sink{instants};
+  EXPECT_TRUE(device.acquire(sink).has_value());
+  std::vector<Samples> channels(sink.frames.empty() ? 0 : sink.frames.front().channels.size());
+  for(Frame const &frame : sink.frames) {
+    for(std::size_t index = 0; index < channels.size(); ++index) {
+      auto const &data = std::get<Samples>(frame.channels.at(index).data);
+      channels[index].insert(channels[index].end(), data.begin(), data.end());
+    }
+  }
+  return channels;
+}
+
+TEST(FileDevice, PlaysTheChannelsOfARecordingAsTheReceiverChoiceSays) {
+  RecordingDir const dir;
+  dir.write("two", two_channels, bytes_of(two_ramps(second_start)));
+  auto const device = open_in(dir, "two");
+  ASSERT_NE(device, nullptr);
+  auto schema = device->schema();
+  EXPECT_EQ(schema.streams.at(0).channels, (std::vector<Id>{"rx[1]", "rx[2]"}));
+  EXPECT_EQ(schema.streams.at(0).channel_labels, (std::vector<std::string>{"RX1 LNAW", "RX2 LNAL"}));
+  auto const *const receiver = find_parameter(schema.parameters, "receiver");
+  ASSERT_NE(receiver, nullptr);
+  EXPECT_EQ(receiver->choices.size(), 3U);
+  EXPECT_EQ(receiver->choices.back().label, "RX1 + RX2");
+
+  Collector progress{0};
+  auto channels = played_channels(*device, 4096);
+  ASSERT_EQ(channels.size(), 2U);
+  EXPECT_EQ(channels[0].at(100), (std::complex<float>{100, -100}));
+  EXPECT_EQ(channels[1].at(100), (std::complex<float>{-100, 100}));
+
+  auto const report = device->write({{"receiver", Value{std::string{"rx2"}}}, {"position", Value{0.0}}}, progress);
+  ASSERT_TRUE(report.has_value());
+  EXPECT_TRUE(report->schema_changed);
+  schema = device->schema();
+  EXPECT_EQ(schema.streams.at(0).channels, std::vector<Id>{"rx[1]"});
+  EXPECT_EQ(schema.streams.at(0).channel_labels, std::vector<std::string>{"RX2 LNAL"});
+  channels = played_channels(*device, 4096);
+  ASSERT_EQ(channels.size(), 1U);
+  EXPECT_EQ(channels[0].at(100), (std::complex<float>{-100, 100}));
+}
+
+TEST(Sigmf, ADataFileOfTheWrongLengthForItsChannelsIsRefusedUnlessTheRecordingWasCutOff) {
+  RecordingDir const dir;
+  std::string const data = bytes_of(two_ramps(10)) + std::string(8, '\0'); // half an instant too much
+  dir.write("two", two_channels, data);
+  auto const refused = read_recording(dir.path, "two");
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_NE(refused.error().message.find("whole samples of 2 channels"), std::string::npos);
+  dir.write("cut", R"({"global":{"core:datatype":"cf32_le","core:sample_rate":1,"core:num_channels":2,"rfbench:complete":false}})", data);
+  auto const cut = read_recording(dir.path, "cut");
+  ASSERT_TRUE(cut.has_value());
+  EXPECT_EQ(cut->samples, 10U);
 }
 
 TEST(FileDriver, ListsTheRecordingsAsDevices) {

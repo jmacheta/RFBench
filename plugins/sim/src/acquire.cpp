@@ -307,8 +307,18 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
       double const imaginary_part = noise(rng) + tone.imag();
       samples.emplace_back(static_cast<float>(real_part), static_cast<float>(imaginary_part));
     }
+    std::vector<std::complex<float>> second;
+    if(options.two_receivers) { // the same tone 6 dB weaker, as a second antenna would hear it
+      second.reserve(samples.size());
+      for(auto const sample : samples) {
+        second.push_back(sample * 0.5F);
+      }
+    }
     frame.channels.push_back(Channel{.id = Id{"rx[1]"}, .unit = "", .data = std::move(samples)}); // complex samples are linear, unit ""
-    iq_time_s += block_s;                                                                         // x continues across blocks
+    if(options.two_receivers) {
+      frame.channels.push_back(Channel{.id = Id{"rx[2]"}, .unit = "", .data = std::move(second)});
+    }
+    iq_time_s += block_s; // x continues across blocks
     sink.frame(std::move(frame));
     if(options.disconnect_after != 0 && iq_blocks >= options.disconnect_after) {
       return std::unexpected(Error{.code = Code::disconnected, .message = "sim: the simulated device went away", .id = ""});

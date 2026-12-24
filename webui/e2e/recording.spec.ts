@@ -71,3 +71,28 @@ test("records the sim's IQ stream, lists it, plays it back and deletes it", asyn
   await row.getByRole("button", { name: /^Delete / }).click();
   await expect(page.getByText("No recording.")).toBeVisible();
 });
+
+test("records both receivers, says so before and in the list, and plays one of them back", async ({ page }) => {
+  const [sim] = await server.open("sim:analyzer?rx_channels=2");
+  await writeSettings(server, sim, [["mode", "iq"]]);
+
+  await page.goto(`${server.base}/#/device/${sim}`);
+  await openGroup(page, "Record");
+  const recording = ring(page).getByRole("group", { name: "IQ recording" });
+  await expect(recording).toContainText("2 channels, 2 x 1 MS/s, 16 MB/s");
+  await recording.getByLabel("Recording limit", { exact: true }).fill("0.2");
+  await recording.getByRole("button", { name: "Record" }).click();
+  await expect(recording.getByRole("status")).toContainText("the limit was reached");
+  await server.rpc("device.close", { device: sim });
+
+  await page.goto(`${server.base}/#/`);
+  const table = page.getByRole("table", { name: "Recordings" });
+  const row = table.getByRole("row").filter({ hasText: "Simulated analyzer" });
+  await expect(table.getByRole("columnheader", { name: "Channels" })).toBeVisible();
+  await expect(row.getByRole("cell").nth(2)).toHaveText("2");
+
+  await row.getByRole("button", { name: /^Open / }).click();
+  await expect(page).toHaveURL(/#\/device\/file_/);
+  await openGroup(page, "Setup");
+  await expect(ring(page).getByLabel("Receiver", { exact: true })).toHaveValue("both");
+});

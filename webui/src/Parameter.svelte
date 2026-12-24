@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type TableValue } from "./lib/panel";
-  import { commaNumber, display_digits, field_digits, fieldParts, formatReadonly, readAlike, errorMessage, outcomeText } from "./lib/format";
+  import { commaNumber, commaQuantity, display_digits, field_digits, fieldParts, formatReadonly, readAlike, errorMessage, outcomeText } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
   // One parameter row of a chip: the grid `label | value box | unit column`, the auto switch under its label, and the
@@ -293,7 +293,7 @@
                 {#each cells as cell, column (column)}
                   <td>
                     {#if parameter.readOnly}
-                      {typeof cell === "number" ? commaNumber(cell) : String(cell ?? "")}
+                      {typeof cell !== "number" ? String(cell ?? "") : table.columns[column] === "frequency" ? commaQuantity(cell, "Hz") : commaNumber(cell)}
                     {:else}
                       <input
                         type="text"

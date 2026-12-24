@@ -93,7 +93,8 @@ One RX stream is delivered as two:
 **Two receivers** (LimeSDR `receiver` = `both`): the stream carries `rx[1]`/`rx[2]` and `trace[1]`/`trace[2]` on one
 grid, sharing LO, rate, bandwidth and `detector`/`trace` settings (`trace[2].*` read-only). Gain, gain elements, antenna,
 AGC, DC offset and IQ balance are per channel (`rx[2].` ids, labels `RX1`/`RX2`); values written are remembered per
-channel and rewritten when the stream returns to it. Channels are labelled by receiver and antenna (`RX2 · LNAL`).
+channel and rewritten when the stream returns to it. Channels are labelled by receiver and antenna (`RX2 · LNAL`). A
+recording takes both channels and the file plugin offers the same choice on playback.
 
 **Overload.** |I| or |Q| ≥ 0.99 of full scale (CS16 divided by 2048 first) marks the frames `overload`. The trace is in
 dBFS, not calibrated to the input, so the layer-2 input warning does not apply; `max_input_level` is information.
@@ -163,6 +164,7 @@ tags. `shapes_data`: window, trace settings, gain, antenna, receive chain, `rece
 | `sweep.start`, `.stop`, `.center`, `.span` | Hz | device range; span ≥ 0 | `spectrum.*` | both |
 | `sweep.points` | int | 101–32768 | `spectrum.points` | both |
 | `rbw` | Hz | §3b step 5 | `spectrum.rbw` | both |
+| `enbw_ratio` | real | read only, 1: the RBW is the window's noise bandwidth | `spectrum.enbw_ratio` | both |
 | `detector`, `trace[1].mode`, `.average_count` | choice, choice, int | §3 | `spectrum.detector`, `.trace_mode`, `.average_count` | both |
 | `sweep_time` | s | 0.01–600 (zero span) | `spectrum.sweep_time` | both |
 | `ref_level`, `display.range` | dBFS, dB | default 0, 100 | `spectrum.ref_level`, `.display_range` | both |
