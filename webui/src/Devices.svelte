@@ -60,7 +60,7 @@
     busy = true;
     try {
       const result = await client.request<{ devices: FoundDevice[] }>("devices.discover");
-      discovered = result.devices;
+      discovered = result.devices.filter((found) => !found.address.startsWith("file:")); // the recordings have a table of their own
       await listOpen();
       discoveryError = null;
     } finally {

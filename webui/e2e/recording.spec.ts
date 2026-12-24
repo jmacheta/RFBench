@@ -38,6 +38,9 @@ test("records the sim's IQ stream, lists it, plays it back and deletes it", asyn
   const table = page.getByRole("table").filter({ hasText: "Recordings" });
   const row = table.getByRole("row").filter({ hasText: "Simulated analyzer" });
   await expect(row).toContainText("MS/s");
+  const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });
+  await expect(discovered).toContainText("sim:analyzer");
+  await expect(discovered).not.toContainText("file:");
   const file = await page.request.get(`${server.base}${await row.getByRole("link", { name: /^Download the data/ }).getAttribute("href")}`);
   expect(file.ok()).toBe(true);
   expect((await file.body()).length).toBeGreaterThan(8);
