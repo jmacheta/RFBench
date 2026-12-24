@@ -9,6 +9,7 @@
 #include <string_view>
 #include <variant>
 
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/measure.hpp"
 
 namespace rfbench::measure {
@@ -20,30 +21,19 @@ constexpr double near_band_db = 10.0;
 // The tag of the schema parameter that carries the device's maximum safe input.
 constexpr std::string_view max_input_tag = "device.max_input_level";
 
-// A Value as a finite double, when it carries one.
-std::optional<double> as_double(device::Value const &value) {
-  if(auto const *real = std::get_if<double>(&value)) {
-    return std::isfinite(*real) ? std::optional<double>{*real} : std::nullopt;
-  }
-  if(std::get_if<std::int64_t>(&value) != nullptr) {
-    return static_cast<double>(std::get<std::int64_t>(value));
-  }
-  return std::nullopt;
-}
-
 } // namespace
 
 std::optional<InputWarning> input_warning(device::Frame const &frame, device::Schema const &schema, device::Values const &values) {
-  auto const tagged = std::ranges::find_if(schema.parameters, [](auto const &parameter) { return parameter.tag == max_input_tag; });
-  if(tagged == schema.parameters.end()) {
+  auto const *const parameter = device::find_tagged(schema.parameters, max_input_tag);
+  if(parameter == nullptr) {
     return std::nullopt; // the device carries no maximum: no frame of it is ever warned
   }
-  auto const entry = std::ranges::find_if(values, [&](auto const &held) { return held.first == tagged->id; });
-  if(entry == values.end()) {
+  auto const *const value = device::find_value(values, parameter->id);
+  if(value == nullptr) {
     return std::nullopt; // the value is not known yet
   }
-  auto const maximum = as_double(entry->second);
-  if(!maximum.has_value()) {
+  auto const maximum = device::as_number(*value);
+  if(!maximum.has_value() || !std::isfinite(*maximum)) {
     return std::nullopt;
   }
   // The frame's highest level: the maximum of its `dBm` real channels, as the device reports them; a complex or

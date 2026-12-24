@@ -25,38 +25,6 @@ constexpr std::uint8_t last_trace = 6;
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
 /**
- * The level of one channel point in a table's format: the value for a real channel, the format value for a complex
- * one; nullopt for a non-finite level or a point the channel does not hold.
- *
- * @param channel the channel the points come from
- * @param point the point's index
- * @param format the table's format
- * @param levels the channel's group delay in s for the `delay` format or its unwrapped phase in ° for `unwrap`,
- * empty otherwise
- *
- * @return the level, or nullopt
- */
-std::optional<double> ripple_level(device::Channel const &channel, std::size_t point, SFormat format, std::vector<double> const &levels) {
-  if(auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
-    double const value = (*values)[point];
-    return std::isfinite(value) ? std::optional<double>{value} : std::nullopt;
-  }
-  auto const *const values = std::get_if<std::vector<std::complex<float>>>(&channel.data);
-  if(values == nullptr || point >= values->size()) {
-    return std::nullopt;
-  }
-  if(format == SFormat::delay || format == SFormat::unwrap) {
-    if(point >= levels.size()) {
-      return std::nullopt;
-    }
-    double const level = levels[point];
-    return std::isfinite(level) ? std::optional<double>{level} : std::nullopt;
-  }
-  auto const &value = (*values)[point];
-  return format_level(std::complex<double>{value.real(), value.imag()}, format);
-}
-
-/**
  * The result of one ripple band: the peak-to-peak of the points inside its edges in the format's level, passed when it
  * stays at or below the max.
  *
@@ -82,7 +50,7 @@ std::tuple<RippleBandResult, bool, bool> ripple_band(RippleBandSpec const &band,
       continue;
     }
     gap = gap || (real != nullptr && std::isnan((*real)[static_cast<std::size_t>(point)]));
-    auto const value = ripple_level(channel, static_cast<std::size_t>(point), format, levels);
+    auto const value = point_level(channel, static_cast<std::size_t>(point), format, levels);
     if(!value.has_value()) {
       continue;
     }
@@ -166,20 +134,14 @@ std::optional<RippleReport> evaluate_ripple(device::Frame const &frame, std::vec
       continue;
     }
     device::Channel const &channel = frame.channels[place.value()];
-    bool const complex_channel = std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
+    bool const complex_channel = is_complex(channel);
     if(!complex_channel && table.format != SFormat::logmag) {
       out.reason = "the format needs a complex channel";
       continue;
     }
     out.unit = complex_channel ? std::string{s_format_unit(table.format)} : channel.unit;
     std::vector<double> const coords = x_values(frame.x, data_points(channel));
-    // A `delay` table measures the stream's group delay, an `unwrap` table the channel's unwrapped phase.
-    std::vector<double> levels;
-    if(complex_channel && table.format == SFormat::delay) {
-      levels = group_delay(channel, coords, aperture);
-    } else if(complex_channel && table.format == SFormat::unwrap) {
-      levels = unwrapped_phase(channel);
-    }
+    std::vector<double> const levels = format_levels(channel, table.format, coords, aperture);
     bool evaluated = false;
     bool failed = false;
     bool gap = false;

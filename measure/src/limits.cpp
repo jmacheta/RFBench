@@ -52,38 +52,6 @@ std::optional<double> line_level(LimitSpec const &line, double at_x) {
 }
 
 /**
- * The level of one channel point in the scale the line compares in: the value for a real channel, the point's value
- * in the line's format for a complex one; nullopt for a non-finite level.
- *
- * @param channel the channel
- * @param index the point's index
- * @param format the line's format, for a complex channel
- * @param levels the channel's group delay in s for the `delay` format or its unwrapped phase in ° for `unwrap`;
- * empty for any other format
- *
- * @return the level, or nullopt
- */
-std::optional<double> point_level(device::Channel const &channel, std::size_t index, SFormat format, std::vector<double> const &levels) {
-  if(auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
-    double const value = (*values)[index];
-    return std::isfinite(value) ? std::optional<double>{value} : std::nullopt;
-  }
-  auto const *const values = std::get_if<std::vector<std::complex<float>>>(&channel.data);
-  if(values == nullptr || index >= values->size()) {
-    return std::nullopt;
-  }
-  if(format == SFormat::delay || format == SFormat::unwrap) {
-    if(index >= levels.size()) {
-      return std::nullopt;
-    }
-    double const level = levels[index];
-    return std::isfinite(level) ? std::optional<double>{level} : std::nullopt;
-  }
-  auto const value = (*values)[index];
-  return format_level(std::complex<double>{value.real(), value.imag()}, format);
-}
-
-/**
  * The unit's refusal reason of one line, or nullopt when the line's unit fits what it compares against: a relative
  * line in dB, an absolute line on a complex channel in its format's unit, an absolute line on a real channel in the
  * channel's unit.
@@ -124,7 +92,7 @@ std::optional<std::string> unit_reason(LimitSpec const &line, bool complex_chann
 std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line, device::Frame const &frame, device::Schema const &schema,
                                                           std::vector<Readout> const &markers, std::string const &channel_id, std::string &reason) {
   if(line.reference == "ref_level") {
-    if(provenance_of(frame, "transducers") != nullptr) {
+    if(device::find_value(frame.provenance, "transducers") != nullptr) {
       reason = "the reference level does not include the transducers";
       return std::nullopt;
     }
@@ -297,7 +265,7 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
       continue;
     }
     device::Channel const &channel = frame.channels[place.value()];
-    bool const complex_channel = std::holds_alternative<std::vector<std::complex<float>>>(channel.data);
+    bool const complex_channel = is_complex(channel);
     if(auto refused = unit_reason(line, complex_channel, channel.unit); refused.has_value()) {
       out.reason = refused.value();
       continue;
@@ -323,13 +291,7 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
     std::vector<double> const coords = x_values(frame.x, data_points(channel));
     // A relative line compares in log mag dB whatever its format field says.
     SFormat const format = line.relative ? SFormat::logmag : line.format;
-    // A `delay` line compares the stream's group delay, an `unwrap` line the channel's unwrapped phase.
-    std::vector<double> levels;
-    if(complex_channel && format == SFormat::delay) {
-      levels = group_delay(channel, coords, aperture);
-    } else if(complex_channel && format == SFormat::unwrap) {
-      levels = unwrapped_phase(channel);
-    }
+    std::vector<double> const levels = format_levels(channel, format, coords, aperture);
     if(!scan_points(out, line, channel, format, coords, levels, shift_x, shift_y)) {
       continue;
     }

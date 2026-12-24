@@ -98,7 +98,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     `spectrum.rbw`/`vbw`/`vna.if_bandwidth` in Bandwidth, `spectrum.ref_level`/`attenuation`/`preamp`/
     `level_unit`/`display_range` and `correction.transducer` in Amplitude, `spectrum.sweep_time`/`continuous`/
     `single_sweep` in Sweep, `spectrum.trigger` in Trigger, `device.position` in Position, `device.mode` in Setup,
-    `spectrum.detector`/`trace_mode`/`average_count`/`average_domain`/`trace_enabled` in Traces, `generator.*` in
+    `spectrum.detector`/`trace_mode`/`average_count`/`trace_enabled` in Traces, `generator.*` in
     Generator); an `auto_of` switch belongs to its target's chip, and everything a tag and a group do not name goes
     into Setup — the More group is dissolved. Inside a chip the parameters of another schema group than the chip's
     stand under that group's label, and a group of more than two read-only tables is one table with a selector. A parameter that is not in force (`applies_when`, doc/device_model.md#3-schema:

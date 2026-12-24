@@ -217,4 +217,43 @@ std::vector<double> group_delay(device::Channel const &channel, std::vector<doub
   return out;
 }
 
+std::vector<double> format_levels(device::Channel const &channel, SFormat format, std::vector<double> const &freqs, DelayAperture const &aperture) {
+  if(format == SFormat::delay) {
+    return group_delay(channel, freqs, aperture);
+  }
+  return format == SFormat::unwrap ? unwrapped_phase(channel) : std::vector<double>{};
+}
+
+/**
+ * The level of one channel point in the scale the line compares in: the value for a real channel, the point's value
+ * in the line's format for a complex one; nullopt for a non-finite level.
+ *
+ * @param channel the channel
+ * @param index the point's index
+ * @param format the line's format, for a complex channel
+ * @param levels the channel's group delay in s for the `delay` format or its unwrapped phase in ° for `unwrap`;
+ * empty for any other format
+ *
+ * @return the level, or nullopt
+ */
+std::optional<double> point_level(device::Channel const &channel, std::size_t index, SFormat format, std::vector<double> const &levels) {
+  if(auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
+    double const value = (*values)[index];
+    return std::isfinite(value) ? std::optional<double>{value} : std::nullopt;
+  }
+  auto const *const values = std::get_if<std::vector<std::complex<float>>>(&channel.data);
+  if(values == nullptr || index >= values->size()) {
+    return std::nullopt;
+  }
+  if(format == SFormat::delay || format == SFormat::unwrap) {
+    if(index >= levels.size()) {
+      return std::nullopt;
+    }
+    double const level = levels[index];
+    return std::isfinite(level) ? std::optional<double>{level} : std::nullopt;
+  }
+  auto const value = (*values)[index];
+  return format_level(std::complex<double>{value.real(), value.imag()}, format);
+}
+
 } // namespace rfbench::measure

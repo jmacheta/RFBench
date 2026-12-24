@@ -15,15 +15,22 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/measure.hpp"
 
-// The level scales of the trace processing and the provenance tag lookups of the noise marker, shared by the processing
-// and the markers.
+// What the sources of layer 2 share: the level scales, the axis and provenance lookups, the peak search, the noise
+// correction and the declarations of what one source calls in another.
 
 namespace rfbench::measure {
 
 using std::views::enumerate;
 using std::views::iota;
+
+// The layer-2 traces of a stream.
+inline constexpr std::size_t trace_count = std::tuple_size_v<decltype(Settings::traces)>;
+
+// The lowest harmonic a harmonics measurement searches.
+inline constexpr std::uint32_t min_harmonics = 2;
 
 // How a channel's unit maps to power: a dB unit, watts, volts, or none (plain values).
 enum class Scale : std::uint8_t { db, watt, volt, plain };
@@ -133,17 +140,29 @@ inline double from_db(double level, Scale scale) {
 }
 
 /**
- * The parameter of a schema with an id.
+ * The index of the first channel of a frame with an id, or nullopt when it carries none.
  *
- * @param schema the schema
- * @param id the parameter id
+ * @param frame the frame
+ * @param id the channel id
  *
- * @return the parameter, or nullptr
+ * @return the index, or nullopt
  */
-inline device::Parameter const *parameter_with_id(device::Schema const &schema, std::string_view id) {
-  auto const found = std::ranges::find(schema.parameters, id, &device::Parameter::id);
-  return found == schema.parameters.end() ? nullptr : &*found;
+inline std::optional<std::size_t> first_channel(device::Frame const &frame, device::Id const &id) {
+  auto const found = std::ranges::find(frame.channels, id, &device::Channel::id);
+  if(found == frame.channels.end()) {
+    return std::nullopt;
+  }
+  return static_cast<std::size_t>(found - frame.channels.begin());
 }
+
+/**
+ * Whether a channel holds complex values.
+ *
+ * @param channel the channel
+ *
+ * @return true for complex
+ */
+inline bool is_complex(device::Channel const &channel) { return std::holds_alternative<std::vector<std::complex<float>>>(channel.data); }
 
 /**
  * The number of values an x axis holds.
@@ -183,32 +202,6 @@ inline std::vector<double> x_values(device::Axis const &axis, std::size_t count)
 }
 
 /**
- * The parameter of a schema that carries a tag.
- *
- * @param schema the schema
- * @param tag the tag
- *
- * @return the parameter, or nullptr
- */
-inline device::Parameter const *tagged(device::Schema const &schema, std::string_view tag) {
-  auto const found = std::ranges::find(schema.parameters, tag, &device::Parameter::tag);
-  return found == schema.parameters.end() ? nullptr : &*found;
-}
-
-/**
- * The provenance value of a parameter id.
- *
- * @param frame the frame
- * @param id the parameter id
- *
- * @return the value, or nullptr when the provenance has none
- */
-inline device::Value const *provenance_of(device::Frame const &frame, device::Id const &id) {
-  auto const found = std::ranges::find(frame.provenance, id, &std::pair<device::Id, device::Value>::first);
-  return found == frame.provenance.end() ? nullptr : &found->second;
-}
-
-/**
  * The tag_value of the option of a choice parameter whose id a frame's provenance carries.
  *
  * @param parameter the choice parameter
@@ -217,7 +210,7 @@ inline device::Value const *provenance_of(device::Frame const &frame, device::Id
  * @return the tag_value, "" when the provenance carries none of the parameter's choices
  */
 inline std::string choice_tag_value(device::Parameter const &parameter, device::Frame const &frame) {
-  auto const *const value = provenance_of(frame, parameter.id);
+  auto const *const value = device::find_value(frame.provenance, parameter.id);
   if(value == nullptr || !std::holds_alternative<std::string>(*value)) {
     return {};
   }
@@ -235,7 +228,7 @@ inline std::string choice_tag_value(device::Parameter const &parameter, device::
  * @return the tag_value, "" when the device has no such parameter or the provenance none of its choices
  */
 inline std::string tag_value_of(device::Frame const &frame, device::Schema const &schema, std::string_view tag) {
-  auto const *const parameter = tagged(schema, tag);
+  auto const *const parameter = device::find_tagged(schema.parameters, tag);
   return parameter == nullptr ? std::string{} : choice_tag_value(*parameter, frame);
 }
 
@@ -249,21 +242,12 @@ inline std::string tag_value_of(device::Frame const &frame, device::Schema const
  * @return the number, or nullopt when the device has no such parameter or the provenance none
  */
 inline std::optional<double> number_of(device::Frame const &frame, device::Schema const &schema, std::string_view tag) {
-  auto const *const parameter = tagged(schema, tag);
+  auto const *const parameter = device::find_tagged(schema.parameters, tag);
   if(parameter == nullptr) {
     return std::nullopt;
   }
-  auto const *const value = provenance_of(frame, parameter->id);
-  if(value == nullptr) {
-    return std::nullopt;
-  }
-  if(auto const *real = std::get_if<double>(value); real != nullptr) {
-    return *real;
-  }
-  if(auto const *integer = std::get_if<std::int64_t>(value); integer != nullptr) {
-    return static_cast<double>(*integer);
-  }
-  return std::nullopt;
+  auto const *const value = device::find_value(frame.provenance, parameter->id);
+  return value == nullptr ? std::nullopt : device::as_number(*value);
 }
 
 /**
@@ -277,7 +261,7 @@ inline std::optional<double> number_of(device::Frame const &frame, device::Schem
  * @return the tag_value, "" when neither parameter's choice the provenance carries
  */
 inline std::string detector_of(device::Frame const &frame, device::Schema const &schema, device::Id const &channel) {
-  auto const *const own = parameter_with_id(schema, channel + ".detector");
+  auto const *const own = device::find_parameter(schema.parameters, channel + ".detector");
   if(own != nullptr && own->tag == "spectrum.detector") {
     if(auto const tag_value = choice_tag_value(*own, frame); !tag_value.empty()) {
       return tag_value;
@@ -296,7 +280,7 @@ inline std::string detector_of(device::Frame const &frame, device::Schema const 
  * @return the tag_value, "" when the device has none
  */
 inline std::string device_mode_of(device::Frame const &frame, device::Schema const &schema, device::Id const &channel) {
-  auto const *const own = parameter_with_id(schema, channel + ".mode");
+  auto const *const own = device::find_parameter(schema.parameters, channel + ".mode");
   if(own != nullptr && own->tag == "spectrum.trace_mode") {
     return choice_tag_value(*own, frame);
   }
@@ -304,8 +288,8 @@ inline std::string device_mode_of(device::Frame const &frame, device::Schema con
 }
 
 /**
- * What the noise density reads from a frame's provenance: the RBW, the ENBW ratio, the stream's detector, the device
- * trace mode and the averaging domain, by their tags.
+ * What the noise density reads from a frame's provenance: the RBW, the ENBW ratio, the stream's detector and the device
+ * trace mode, by their tags.
  *
  * @param frame the frame
  * @param schema the schema
@@ -316,8 +300,7 @@ inline Provenance provenance_inputs(device::Frame const &frame, device::Schema c
   return Provenance{.rbw = number_of(frame, schema, "spectrum.rbw"),
                     .enbw_ratio = number_of(frame, schema, "spectrum.enbw_ratio"),
                     .detector = tag_value_of(frame, schema, "spectrum.detector"),
-                    .device_trace_mode = tag_value_of(frame, schema, "spectrum.trace_mode"),
-                    .average_domain = tag_value_of(frame, schema, "spectrum.average_domain")};
+                    .device_trace_mode = tag_value_of(frame, schema, "spectrum.trace_mode")};
 }
 
 /**
@@ -375,15 +358,31 @@ inline std::size_t data_points(device::Channel const &channel) {
 [[nodiscard]] std::optional<double> format_level(std::complex<double> const &value, SFormat format);
 
 /**
- * The reference impedance Z0 of a frame's formats: the parameter tagged `vna.impedance` in the provenance, else 50 Ω —
- * no plugin carries the tag today.
+ * What a `delay` or an `unwrap` line reads instead of the points themselves.
  *
- * @param frame the frame
- * @param schema the device's schema, for the tag
+ * @param channel the channel
+ * @param format the format
+ * @param freqs the frequency of each point, in Hz
+ * @param aperture the group delay aperture
  *
- * @return Z0 in ohms
+ * @return the group delay in s for `delay`, the unwrapped phase in ° for `unwrap`; empty for any other format and for a
+ * real channel
  */
-inline double z0_of(device::Frame const &frame, device::Schema const &schema) { return number_of(frame, schema, "vna.impedance").value_or(50.0); }
+[[nodiscard]] std::vector<double> format_levels(device::Channel const &channel, SFormat format, std::vector<double> const &freqs,
+                                                DelayAperture const &aperture);
+
+/**
+ * The level of one channel point in the scale a limit line or a ripple table compares in: the value for a real channel,
+ * the point's value in the format for a complex one.
+ *
+ * @param channel the channel
+ * @param index the point's index
+ * @param format the format, for a complex channel
+ * @param levels the channel's format_levels
+ *
+ * @return the level, or nullopt for a non-finite one and for a point the channel does not hold
+ */
+[[nodiscard]] std::optional<double> point_level(device::Channel const &channel, std::size_t index, SFormat format, std::vector<double> const &levels);
 
 /**
  * Whether a channel id names a reflection S-parameter (`s11`, `s22`): the two digits equal. A transmission (`s21`,
@@ -485,25 +484,15 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
     warnings.emplace_back("detector " + (prov.detector.empty() ? std::string{"unknown"} : prov.detector) + " has no noise correction");
     return std::nullopt;
   }
-  double correction = 0;
   if(prov.device_trace_mode == "average") {
-    if(prov.average_domain == "power") {
-      correction = 0;
-    } else if(prov.average_domain == "log") {
-      correction = log_average_correction;
-    } else if(prov.average_domain.empty()) {
-      warnings.emplace_back("the device average has no averaging domain in the provenance");
-      return std::nullopt;
-    } else {
-      warnings.emplace_back("the device average's domain " + prov.average_domain + " has no noise correction");
-      return std::nullopt;
-    }
-  } else if(mode == TraceMode::average) {
-    correction = 0; // layer 2 averages in power
-  } else {
-    correction = prov.detector == "sample" ? log_average_correction : 0;
+    // No parameter says in which domain a device averages, so a device average has no known correction.
+    warnings.emplace_back("the device average has no averaging domain in the provenance");
+    return std::nullopt;
   }
-  return correction;
+  if(mode == TraceMode::average) {
+    return 0.0; // layer 2 averages in power
+  }
+  return prov.detector == "sample" ? log_average_correction : 0.0;
 }
 
 /**
@@ -561,6 +550,79 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
  */
 [[nodiscard]] TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const &spec,
                                               std::vector<std::optional<std::vector<std::complex<float>>>> &gated);
+
+// One channel prepared for the measurements: the x of every point, its level in the unit's dB scale and its linear
+// power, with the frame's x extent. A point without a value has level -inf, which wins no search, and power NaN.
+struct Prepared {
+  Scale scale = Scale::plain;
+  std::vector<double> x;
+  std::vector<double> level;
+  std::vector<double> power;
+  double x_min = 0;
+  double x_max = 0;
+};
+
+/**
+ * The burst / power versus time measurement: the on/off threshold, the burst power over the on-periods, the off level,
+ * the first burst's rise and fall and width, and the period, repetition frequency and duty cycle when at least two
+ * bursts are in the window.
+ *
+ * @param out the result to fill
+ * @param prepared the prepared channel
+ * @param prov the frame's provenance inputs, for the RBW of the caveat
+ * @param spec the measurement
+ */
+void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec);
+
+/**
+ * The time gate: the mean, peak and minimum power inside `gate_start`…`gate_stop`, a missing edge reading as the whole
+ * window.
+ *
+ * @param out the result to fill
+ * @param prepared the prepared channel
+ * @param spec the measurement
+ */
+void run_gate(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec);
+
+/**
+ * The AM modulation depth: m = (Vmax − Vmin) / (Vmax + Vmin) of the voltage envelope in %, and the modulation frequency
+ * from the envelope's period.
+ *
+ * @param out the result to fill
+ * @param prepared the prepared channel
+ */
+void run_am(MeasurementResult &out, Prepared const &prepared);
+
+/**
+ * The cable loss: from the S11 (or S22) of a cable ended in a short or open, the one-way loss loss(f) = −10·log10|S11|
+ * dB — half the return loss RL = −20·log10|S11|, the round trip losing twice the cable loss. The result is the mean
+ * loss over the window in dB, the loss at the window's first and last points, and the loss per metre when `length` is
+ * given. A window of start and stop both 0 reads as the whole span.
+ *
+ * @param out the result to fill
+ * @param frame the processed frame, for the x axis
+ * @param channel the frame's first channel
+ * @param spec the measurement
+ */
+void run_cable_loss(MeasurementResult &out, device::Frame const &frame, device::Channel const &channel, MeasurementSpec const &spec);
+
+/**
+ * The marker readouts: the markers on the live trace evaluate on the result frame at their places, the ones on a memory
+ * on their slot's frame.
+ *
+ * @param result the result whose frame the live markers read
+ * @param rules the marker rules, already pinned
+ * @param schema the device's schema, for the tags of the provenance
+ * @param memory the client's memory of the stream, or nullptr
+ * @param excursion the peak excursion, dB
+ * @param live_places where each live marker evaluates on the result frame
+ * @param aperture the group delay aperture, for the complex readouts' `delay` format
+ *
+ * @return one readout per marker, in order
+ */
+std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<MarkerSpec> const &rules, device::Schema const &schema,
+                                        Memory const *memory, double excursion, std::vector<MarkerPlace> const &live_places,
+                                        DelayAperture const &aperture);
 
 } // namespace rfbench::measure
 

@@ -323,7 +323,6 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `spectrum.enbw_ratio` | real | equivalent noise bandwidth ÷ RBW of the RBW filter |
 | `spectrum.detector` | choice | detector of a channel's trace; options carry `tag_value` (below); a device with several detector traces carries one per channel (Device traces below) |
 | `spectrum.trace_mode` | choice | device trace mode: `tag_value` `clear_write`, `max_hold`, `min_hold`, `average`, `view` |
-| `spectrum.average_domain` | choice | `tag_value` `log`, `power`, `voltage` |
 | `spectrum.average_count` | integer | sweeps averaged by the device |
 | `spectrum.trace_enabled` | boolean | the device's trace n switch: whether channel `trace[n]` is delivered (Device traces below) |
 | `spectrum.sweep_time` | real, s | sweep time |
@@ -342,7 +341,6 @@ validation, no coupling. Untagged parameters are fully usable in the device pane
 | `generator.frequency`, `generator.level`, `generator.output` | real Hz, real dBm, boolean | signal generator; in a network analyzer mode `generator.level` is the stimulus level of the sweep (no `generator.output`: the stimulus is on while the sweep runs) |
 | `iq.center`, `iq.sample_rate` | real, Hz | the center frequency and the sample rate of the `iq` streams; a device with an `iq` stream carries both and every block has their values in its provenance; layer 2 computes the [spectrum](measurement.md#spectrum-from-iq) from them |
 | `vna.if_bandwidth` | real, Hz | IF bandwidth of a network analyzer sweep |
-| `vna.impedance` | real, Ω | the reference impedance the S-parameters are normalised to; layer 2 takes 50 Ω without it |
 | `vna.parameters` | choice | the S-parameters a sweep measures, which also decide which ports transmit; `tag_value` the channel ids joined by `,` (`s11,s21`, `s11,s21,s12,s22`) |
 | `vna.calibration` | text | the active error correction of a network analyzer (the type the device or its software names), `None` without |
 | `ecal.port_standard` | choice | the standard an electronic calibration module switches to port `n`: ids `none`, `open`, `short`, `load`, `through<m>` (to its port `m`, which switches too) |
@@ -382,7 +380,6 @@ plugin carries yet keeps its definition above only.
 | `spectrum.enbw_ratio` | `enbw_ratio` | ENBW ratio | — | no |
 | `spectrum.detector` | `detector` (channel `trace[1]`), `trace[n].detector` (channel `trace[n]`, n ≥ 2 — Device traces above) | Detector, Trace n detector | — | yes |
 | `spectrum.trace_mode` | `trace[1].mode`, `trace[n].mode` (n ≥ 2, a device with a mode per trace: rsa.md, DPX) | Trace mode, Trace n mode | — | yes |
-| `spectrum.average_domain` | — (no plugin carries it yet) | — | — | — |
 | `spectrum.average_count` | `trace[1].average_count` | Sweep count | — | yes |
 | `spectrum.trace_enabled` | `trace[n].enabled` (n ≥ 2; channel `trace[1]` is always delivered) | Trace n | — | yes |
 | `spectrum.sweep_time` | `sweep_time` | Sweep time | s | yes |
@@ -404,7 +401,6 @@ plugin carries yet keeps its definition above only.
 | `iq.center` | `iq.center`, `rf.frequency` (the SDRs: the derived LO) | Center, Center frequency | Hz | yes |
 | `iq.sample_rate` | `iq.sample_rate`, `rf.sample_rate` (the SDRs) | Sample rate | Hz | yes |
 | `vna.if_bandwidth` | `if_bandwidth` | IF bandwidth | Hz | yes |
-| `vna.impedance` | — (no plugin carries it yet) | — | — | — |
 | `vna.parameters` | `s_parameters.select` | S-parameters | — | yes |
 | `vna.calibration` | `calibration.active` | Calibration | — | yes |
 | `ecal.port_standard` | `port[n].standard` | Port n | — | no |

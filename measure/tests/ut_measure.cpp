@@ -95,7 +95,6 @@ std::pair<device::Schema, std::shared_ptr<Frame const>> with_prov(std::shared_pt
   };
   choice("detector", "spectrum.detector", prov.detector.empty() ? std::nullopt : std::optional{prov.detector});
   choice("trace[1].mode", "spectrum.trace_mode", prov.device_trace_mode.empty() ? std::nullopt : std::optional{prov.device_trace_mode});
-  choice("average_domain", "spectrum.average_domain", prov.average_domain.empty() ? std::nullopt : std::optional{prov.average_domain});
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id and tag name different things; a wrapper type adds noise
   auto number = [&tags, &provenance](std::string const &id, std::string tag, std::optional<double> value) {
     if(!value.has_value()) {
@@ -136,8 +135,8 @@ std::vector<rfbench::measure::MarkerPlace> places_of(std::vector<MarkerSpec> con
 // The readouts of markers on a frame, without processing; the excursion is 0 unless a test sets it.
 std::vector<Readout> markers(std::shared_ptr<Frame const> const &input, std::vector<MarkerSpec> const &specs,
                              std::optional<double> rbw = std::nullopt, double excursion = 0) {
-  auto [tags, with_values] = with_prov(
-      input, rfbench::measure::Provenance{.rbw = rbw, .enbw_ratio = std::nullopt, .detector = "", .device_trace_mode = "", .average_domain = ""});
+  auto [tags, with_values] =
+      with_prov(input, rfbench::measure::Provenance{.rbw = rbw, .enbw_ratio = std::nullopt, .detector = "", .device_trace_mode = ""});
   return rfbench::measure::evaluate_markers(*with_values, tags, specs, places_of(specs, *with_values, TraceMode::clear_write), excursion);
 }
 
@@ -561,8 +560,7 @@ TEST(Measure, ANoiseMarkerReportsTheDensityForASampleDetector) {
   auto const input = frame({-100, -100, -100}, "dBm", 1, 0, 2);
   MarkerSpec noise = marker("m1", MarkerKind::noise);
   noise.x = 1;
-  rfbench::measure::Provenance const prov{
-      .rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "", .average_domain = ""};
+  rfbench::measure::Provenance const prov{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = ""};
   auto const readouts = markers_with(input, {noise}, prov);
   ASSERT_TRUE(readouts[0].found);
   ASSERT_TRUE(readouts[0].noise.has_value());
@@ -574,13 +572,12 @@ TEST(Measure, ANoiseMarkerUsesNoCorrectionForAnRmsDetectorAndTheEnbwRatioWhenPre
   auto const input = frame({-100, -100, -100}, "dBm", 1, 0, 2);
   MarkerSpec noise = marker("m1", MarkerKind::noise);
   noise.x = 1;
-  rfbench::measure::Provenance const rms{.rbw = 1000.0, .enbw_ratio = 1.065, .detector = "rms", .device_trace_mode = "", .average_domain = ""};
+  rfbench::measure::Provenance const rms{.rbw = 1000.0, .enbw_ratio = 1.065, .detector = "rms", .device_trace_mode = ""};
   auto const readouts = markers_with(input, {noise}, rms);
   ASSERT_TRUE(readouts[0].noise.has_value());
   EXPECT_NEAR(readouts[0].noise.value(), -130.27, 1e-2); // −100 − 10·log10(1065) + 0
   EXPECT_TRUE(readouts[0].warnings.empty());
-  rfbench::measure::Provenance const with_enbw{
-      .rbw = 1000.0, .enbw_ratio = 1.065, .detector = "sample", .device_trace_mode = "", .average_domain = ""};
+  rfbench::measure::Provenance const with_enbw{.rbw = 1000.0, .enbw_ratio = 1.065, .detector = "sample", .device_trace_mode = ""};
   auto const density = markers_with(input, {noise}, with_enbw);
   ASSERT_TRUE(density[0].noise.has_value());
   EXPECT_NEAR(density[0].noise.value(), -127.76, 1e-2); // −100 − 10·log10(1065) + 2.51
@@ -593,8 +590,7 @@ TEST(Measure, ANoiseMarkerReadsTheDeviceTraceModeOfItsOwnChannel) {
   two->channels.push_back(two->channels.front());
   two->channels.back().id = "trace[2]";
   auto [tags, with_values] =
-      with_prov(two, rfbench::measure::Provenance{
-                         .rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "max_hold", .average_domain = ""});
+      with_prov(two, rfbench::measure::Provenance{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "max_hold"});
   device::Parameter second;
   second.id = "trace[2].mode";
   second.type = device::Type::choice;
@@ -616,50 +612,29 @@ TEST(Measure, ANoiseMarkerSaysSoWhenTheProvenanceLacksATerm) {
   MarkerSpec noise = marker("m1", MarkerKind::noise);
   noise.x = 1;
   // No RBW.
-  rfbench::measure::Provenance const no_rbw{
-      .rbw = std::nullopt, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "", .average_domain = ""};
+  rfbench::measure::Provenance const no_rbw{.rbw = std::nullopt, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = ""};
   auto const without = markers_with(input, {noise}, no_rbw);
   EXPECT_FALSE(without[0].noise.has_value());
   EXPECT_EQ(without[0].warnings, std::vector<std::string>{"no RBW in the provenance"});
   // A detector the rule does not correct.
-  rfbench::measure::Provenance const peak{
-      .rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "peak", .device_trace_mode = "", .average_domain = ""};
+  rfbench::measure::Provenance const peak{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "peak", .device_trace_mode = ""};
   auto const unsupported = markers_with(input, {noise}, peak);
   EXPECT_FALSE(unsupported[0].noise.has_value());
   EXPECT_EQ(unsupported[0].warnings.size(), 1U);
   EXPECT_NE(unsupported[0].warnings[0].find("peak"), std::string::npos);
   // A device average whose domain the provenance lacks.
-  rfbench::measure::Provenance const averaged{
-      .rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "average", .average_domain = ""};
+  rfbench::measure::Provenance const averaged{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "average"};
   auto const no_domain = markers_with(input, {noise}, averaged);
   EXPECT_FALSE(no_domain[0].noise.has_value());
   EXPECT_EQ(no_domain[0].warnings.size(), 1U);
 }
 
-TEST(Measure, ANoiseMarkerFollowsTheAveragingDomainAndTheLayerTwoTraceMode) {
+TEST(Measure, ANoiseMarkerFollowsTheLayerTwoTraceMode) {
   auto const input = frame({-100, -100, -100}, "dBm", 1, 0, 2);
   MarkerSpec noise = marker("m1", MarkerKind::noise);
   noise.x = 1;
-  // A device average in the log domain keeps the 2.51 dB correction, in the power domain drops it.
-  rfbench::measure::Provenance const logged{
-      .rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "average", .average_domain = "log"};
-  auto const with_log = markers_with(input, {noise}, logged);
-  ASSERT_TRUE(with_log[0].noise.has_value());
-  EXPECT_NEAR(with_log[0].noise.value(), -127.49, 1e-2); // −100 − 10·log10(1000) + 2.51
-  rfbench::measure::Provenance const powered{
-      .rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "average", .average_domain = "power"};
-  auto const with_power = markers_with(input, {noise}, powered);
-  ASSERT_TRUE(with_power[0].noise.has_value());
-  EXPECT_NEAR(with_power[0].noise.value(), -130.0, 1e-2); // −100 − 10·log10(1000) + 0
-  // A domain the rule does not name carries no density and a warning naming it.
-  rfbench::measure::Provenance const voltage{
-      .rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "average", .average_domain = "voltage"};
-  auto const unnamed = markers_with(input, {noise}, voltage);
-  EXPECT_FALSE(unnamed[0].noise.has_value());
-  EXPECT_EQ(unnamed[0].warnings, std::vector<std::string>{"the device average's domain voltage has no noise correction"});
   // The layer-2 average runs in power, so it drops the correction whatever the detector.
-  rfbench::measure::Provenance const plain{
-      .rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "", .average_domain = ""};
+  rfbench::measure::Provenance const plain{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = ""};
   auto const layered = markers_with(input, {noise}, plain, 0, TraceMode::average);
   ASSERT_TRUE(layered[0].noise.has_value());
   EXPECT_NEAR(layered[0].noise.value(), -130.0, 1e-2);
@@ -668,8 +643,7 @@ TEST(Measure, ANoiseMarkerFollowsTheAveragingDomainAndTheLayerTwoTraceMode) {
 TEST(Measure, ANoiseMarkerCarriesNoDensityOnAHeldTraceAPlainUnitOrAComplexChannel) {
   MarkerSpec noise = marker("m1", MarkerKind::noise);
   noise.x = 1;
-  rfbench::measure::Provenance const prov{
-      .rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "", .average_domain = ""};
+  rfbench::measure::Provenance const prov{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = ""};
   auto const held = markers_with(frame({-100, -100, -100}, "dBm", 1, 0, 2), {noise}, prov, 0, TraceMode::max_hold);
   EXPECT_FALSE(held[0].noise.has_value());
   EXPECT_EQ(held[0].warnings, std::vector<std::string>{"held trace"});
@@ -690,8 +664,7 @@ TEST(Measure, ANoiseMarkerIsFixedAtItsXAndOutofWindowBeyondIt) {
   inside.x = 1.4; // the grid is 0, 1, 2; the nearest point to 1.4 is x 1
   MarkerSpec outside = marker("m2", MarkerKind::noise);
   outside.x = 9;
-  rfbench::measure::Provenance const prov{
-      .rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = "", .average_domain = ""};
+  rfbench::measure::Provenance const prov{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = ""};
   auto const readouts = markers_with(input, {inside, outside}, prov);
   EXPECT_NEAR(readouts[0].x, 1.0, 1e-9); // the nearest point
   EXPECT_FALSE(readouts[1].found);
@@ -3007,32 +2980,6 @@ TEST(Measure, AFormatOfAGammaIsTheTextbookValue) {
   EXPECT_DOUBLE_EQ(rfbench::measure::point_formats({0, 0}, 50, 1.2e-9).delay, 1.2e-9);
 }
 
-TEST(Measure, TheReferenceImpedanceComesFromTheProvenanceTag) {
-  // The marker's Z reads the parameter tagged vna.impedance from the provenance; without the tag, 50 Ω.
-  device::Schema tags = schema();
-  device::Parameter impedance;
-  impedance.id = "impedance";
-  impedance.label = "Impedance";
-  impedance.description = "The reference impedance the S-parameters normalise to.";
-  impedance.type = device::Type::real;
-  impedance.tag = "vna.impedance";
-  tags.parameters.push_back(std::move(impedance));
-  auto const input = complex_frame({{0, 0}});
-  auto const with_z0 = std::make_shared<Frame>(*input);
-  with_z0->provenance.emplace_back("impedance", device::Value{75.0});
-  auto spec = marker("m1", MarkerKind::x);
-  spec.x = 0;
-  auto const readouts = rfbench::measure::evaluate_markers(*with_z0, tags, {spec}, places_of({spec}, *with_z0, TraceMode::clear_write), 0);
-  ASSERT_EQ(readouts.size(), 1U);
-  ASSERT_TRUE(readouts[0].formats.has_value());
-  EXPECT_DOUBLE_EQ(readouts[0].formats->z_r, 75);
-  EXPECT_DOUBLE_EQ(readouts[0].formats->z_x, 0);
-  auto const plain = rfbench::measure::evaluate_markers(*input, schema(), {spec}, places_of({spec}, *input, TraceMode::clear_write), 0);
-  ASSERT_EQ(plain.size(), 1U);
-  ASSERT_TRUE(plain[0].formats.has_value());
-  EXPECT_DOUBLE_EQ(plain[0].formats->z_r, 50);
-}
-
 TEST(Measure, AComplexReadoutCarriesTheFormatsOfItsPoint) {
   // The marker at the 0.5j point reads every format of it: log mag −6.02 dB, SWR 3, Z 30 + j40 Ω — and the delay
   // of the constant phase, 0 s over the default ±2-point aperture.
@@ -4860,8 +4807,8 @@ TEST(Measure, ACnrCorrectsTheNoiseByTheDetectorAndTheNoiseBandwidth) {
   std::vector<float> levels(18, -90.0F);
   std::ranges::fill(levels.begin(), levels.begin() + 5, -30.0F);
   std::ranges::fill(levels.begin() + 10, levels.begin() + 15, -60.0F);
-  auto const [tags, input] = with_prov(frame(levels, "dBm", 1, 1000, 1017),
-                                       {.rbw = 1000.0, .enbw_ratio = 1.5, .detector = "sample", .device_trace_mode = "", .average_domain = ""});
+  auto const [tags, input] =
+      with_prov(frame(levels, "dBm", 1, 1000, 1017), {.rbw = 1000.0, .enbw_ratio = 1.5, .detector = "sample", .device_trace_mode = ""});
   Processor processor{measured_settings({.id = "cnr", .start = 1000, .stop = 1004, .noise_offset = 10, .noise_bandwidth = 4})};
   auto const out = processor.process(input, tags, 1).value().measurement.value();
   double const density = -60.0 - (10.0 * std::log10(1500.0)) + 2.51;
