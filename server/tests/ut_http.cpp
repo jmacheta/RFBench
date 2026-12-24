@@ -14,6 +14,7 @@
 #include <iostream>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -24,6 +25,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
+#include "rfbench/server/logging.hpp"
 #include "rfbench/test_support/posix.hpp"
 #include "ws_client.hpp"
 
@@ -143,6 +145,8 @@ TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
 // after the send limit and six pings.
 TEST_F(Http, AClientThatStopsReadingAStreamIsDisconnected) {
   server.reset();
+  auto const log_file = webui / "server.log";
+  rfbench::server::logging::start(rfbench::device::Level::info, log_file);
   auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui, std::chrono::milliseconds(500), std::chrono::seconds(1));
   ASSERT_TRUE(started.has_value()) << started.error().message;
   server = std::make_unique<HttpServer>(std::move(*started));
@@ -166,7 +170,18 @@ TEST_F(Http, AClientThatStopsReadingAStreamIsDisconnected) {
 
   silent.reads = false;
   silent.answers_pings = false;
-  std::this_thread::sleep_for(std::chrono::seconds(5)); // about 3 s to drop it; a send without its limit waits 30 s
+  // About 3 s once the socket is full, how soon that is depends on the system; a send without its limit waits 30 s.
+  auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  auto const left = [&log_file] {
+    std::ifstream const input{log_file};
+    std::ostringstream held;
+    held << input.rdbuf();
+    return held.str().contains(" left ");
+  };
+  while(!left() && std::chrono::steady_clock::now() < end) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  EXPECT_TRUE(left()) << "the server still waits for the client";
   silent.reads = true;
   silent.answers_pings = true; // only an end the server already made closes it now
   EXPECT_TRUE(silent.wait_closed(std::chrono::seconds(2)));
