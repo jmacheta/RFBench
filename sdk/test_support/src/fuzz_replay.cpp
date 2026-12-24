@@ -1,5 +1,6 @@
 // Replays every regular file of the directories given on the command line through LLVMFuzzerTestOneInput, so the fuzz
-// targets' corpora and regressions run without libFuzzer.
+// targets' corpora and regressions run without libFuzzer. A last call without data (nullptr, 0) lets a target that keeps
+// threads between inputs stop them.
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -23,10 +24,12 @@ int main(int argc, char **argv) {
       }
       std::ifstream file(entry.path(), std::ios::binary);
       std::vector<std::uint8_t> const bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-      LLVMFuzzerTestOneInput(bytes.data(), bytes.size());
+      std::uint8_t const none = 0;
+      LLVMFuzzerTestOneInput(bytes.empty() ? &none : bytes.data(), bytes.size());
       ++replayed;
     }
   }
+  LLVMFuzzerTestOneInput(nullptr, 0);
   std::cout << replayed << " inputs replayed\n";
   return 0;
 }

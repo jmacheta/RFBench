@@ -3,9 +3,11 @@
 #include "rfbench/device/sigmf.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #include <nlohmann/json.hpp>
@@ -205,7 +207,12 @@ Result<SigmfRecording> read_recording(std::filesystem::path const &directory, st
   }
   auto const data_bytes = std::filesystem::file_size(recording.data, failed);
   // Read to its end, whatever its size was a moment ago: a running recorder replaces the file.
+  // On Windows it cannot be opened in the moment of the replacement: a few more tries.
   std::ifstream file{recording.meta, std::ios::binary};
+  for(int tries = 0; !file.is_open() && tries < 10; ++tries) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    file.open(recording.meta, std::ios::binary);
+  }
   std::string text;
   std::vector<char> part(std::size_t{64} << 10U);
   while(file.good() && text.size() <= sigmf_max_meta_bytes) {
