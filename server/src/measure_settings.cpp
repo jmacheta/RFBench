@@ -58,6 +58,57 @@ Parsed<measure::TraceSpec> parse_trace(Fields const &json, std::uint32_t number)
   return spec;
 }
 
+// The array `key` of objects, each read by `parse_entry`; absent is empty. False when it is no array or an entry is not
+// what parse_entry reads.
+template <typename Entry, typename Parse>
+bool read_entries(Fields const &json, char const *key, std::string const &scope, std::vector<Entry> &out, Parse parse_entry) {
+  auto const list = json.find(key);
+  if(list == json.end()) {
+    return true;
+  }
+  if(!list->is_array()) {
+    return false;
+  }
+  for(auto const &item : *list) {
+    Fields const nested{.json = item, .scope = scope};
+    Entry entry;
+    if(!nested.is_object() || !parse_entry(nested, entry)) {
+      return false;
+    }
+    out.push_back(std::move(entry));
+  }
+  return true;
+}
+
+// The fields of phase_noise, sem and spurious.
+std::optional<std::string> parse_transmitter_fields(Fields const &json, measure::MeasurementSpec &spec) {
+  if(!read_optional(json, "carrier", spec.carrier) || !read_string(json, "sides", spec.sides) || !read_optional(json, "int_start", spec.int_start) ||
+     !read_optional(json, "int_stop", spec.int_stop) || !read_string(json, "reference", spec.reference) ||
+     !read_number(json, "margin", spec.margin) || !read_number(json, "exclude", spec.exclude)) {
+    return "measurement: a field of phase_noise, sem or spurious is of the wrong type";
+  }
+  if(auto const offsets = json.find("offsets"); offsets != json.end()) {
+    if(!offsets->is_array() || !std::ranges::all_of(*offsets, [](auto const &offset) { return offset.is_number(); })) {
+      return "measurement: offsets are not up to 16 numbers above 0";
+    }
+    spec.offsets = offsets->template get<std::vector<double>>();
+  }
+  bool const segments = read_entries(json, "segments", "measurement.segments.", spec.segments, [](Fields const &entry, measure::SemSegment &segment) {
+    return read_number(entry, "start", segment.start) && read_number(entry, "stop", segment.stop) && read_string(entry, "side", segment.side) &&
+           read_optional(entry, "dbc", segment.dbc) && read_optional(entry, "dbm", segment.dbm) && read_number(entry, "ibw", segment.ibw);
+  });
+  if(!segments) {
+    return "measurement: segments are not {start, stop, side, dbc, dbm, ibw} objects";
+  }
+  bool const ranges = read_entries(json, "ranges", "measurement.ranges.", spec.ranges, [](Fields const &entry, measure::SpurRange &range) {
+    return read_number(entry, "start", range.start) && read_number(entry, "stop", range.stop) && read_number(entry, "limit", range.limit);
+  });
+  if(!ranges) {
+    return "measurement: ranges are not {start, stop, limit} objects";
+  }
+  return std::nullopt;
+}
+
 /**
  * One measurement of measure.set: the id and the fields of its kind; a field that is no number reads as the whole
  * measurement being no measurement, the value rules are the check's.
@@ -69,7 +120,7 @@ Parsed<measure::TraceSpec> parse_trace(Fields const &json, std::uint32_t number)
 Parsed<measure::MeasurementSpec> parse_measurement(Fields const &json) {
   measure::MeasurementSpec spec;
   constexpr char const *no_measurement =
-      "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss";
+      "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem or spurious";
   if(!json.is_object() || !read_string(json, "id", spec.id) || !read_string(json, "mode", spec.mode) || !read_number(json, "start", spec.start) ||
      !read_number(json, "stop", spec.stop) || !read_number(json, "percent", spec.percent) || !read_number(json, "db_down", spec.db_down) ||
      !read_number(json, "db", spec.db) || !read_number(json, "noise_offset", spec.noise_offset) ||
@@ -108,6 +159,9 @@ Parsed<measure::MeasurementSpec> parse_measurement(Fields const &json) {
       }
       spec.adjacent.push_back(measure::AclrBandSpec{.offset = offset, .bandwidth = bandwidth});
     }
+  }
+  if(auto why = parse_transmitter_fields(json, spec); why.has_value()) {
+    return std::unexpected(std::move(*why));
   }
   return spec;
 }

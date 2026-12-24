@@ -1565,9 +1565,10 @@ TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
     EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: math is not none, T1–T6, +T1–+T6 or MEM1–MEM4") << outside;
   }
   settings.traces[0].math = "";
-  settings.measurement = rfbench::measure::MeasurementSpec{.id = "sem", .start = 0, .stop = 1};
+  settings.measurement = rfbench::measure::MeasurementSpec{.id = "noise_figure", .start = 0, .stop = 1};
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""),
-            "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss");
+            "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem or "
+            "spurious");
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 2, .stop = 1};
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "measurement: the channel's start is above its stop");
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "channel_power", .start = 0, .stop = 1};
@@ -1611,6 +1612,13 @@ TEST(Measure, TheMeasurementSettingsOfEveryKindAreChecked) {
   EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "harmonics", .count = 10}), "");
   EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "toi", .tone1 = 100, .tone2 = 200}), "");
   EXPECT_EQ(refused(rfbench::measure::MeasurementSpec{.id = "peak_table", .peaks = 100}), "");
+  EXPECT_EQ(refused({.id = "phase_noise", .sides = "upper"}), "measurement: sides is not both or better");
+  EXPECT_EQ(refused({.id = "phase_noise", .offsets = {0}}), "measurement: offsets are not up to 16 numbers above 0");
+  EXPECT_EQ(refused({.id = "phase_noise", .int_start = 10, .int_stop = 5}), "measurement: int_stop is not above int_start");
+  EXPECT_EQ(refused({.id = "sem"}), "measurement: sem needs 1 to 16 segments");
+  EXPECT_EQ(refused({.id = "sem", .segments = {{.start = 1, .stop = 2}}}), "measurement: a segment has no limit");
+  EXPECT_EQ(refused({.id = "spurious"}), "measurement: spurious needs 1 to 16 ranges");
+  EXPECT_EQ(refused({.id = "spurious", .ranges = {{.start = 2, .stop = 1}}}), "measurement: a range is not start < stop with a limit");
 }
 
 // The schema and frame of a CNR case: the RBW and one detector in the provenance, on a dBm channel.
@@ -5071,4 +5079,142 @@ TEST(Measure, TheChainLeavesAMarkerThatIsNoPeakAlone) {
   EXPECT_EQ(settings.markers[1].kind, MarkerKind::min);
   EXPECT_EQ(settings.markers[2].kind, MarkerKind::next_peak);
   EXPECT_EQ(settings.markers[2].of, "m1");
+}
+
+namespace {
+
+// A 4 MHz trace of 1 kHz points around a 0 dBm carrier at 1 GHz whose L(f) is 1/f^2 from -60 dBc/Hz at 1 kHz, plus an
+// optional flat floor in dBm per point and a factor on the lower sideband.
+std::shared_ptr<Frame const> noisy_carrier(double floor_dbm = -300, double lower_factor = 1) {
+  std::vector<float> levels(4001);
+  for(int index = 0; index < 4001; ++index) {
+    int const offset = index - 2000;
+    double power = 1;
+    if(offset != 0) {
+      power = (1e-3 / (static_cast<double>(offset) * offset) * (offset < -1 ? lower_factor : 1.0)) + std::pow(10.0, floor_dbm / 10.0);
+    }
+    levels[static_cast<std::size_t>(index)] = static_cast<float>(10.0 * std::log10(power));
+  }
+  return frame(std::move(levels), "dBm", 1, 1e9 - 2e6, 1e9 + 2e6, {{"rbw", 1000.0}, {"detector", "rms"}});
+}
+
+rfbench::measure::MeasurementResult measurement_of(std::shared_ptr<Frame const> const &input, rfbench::measure::MeasurementSpec spec) {
+  Processor processor{measured_settings(std::move(spec))};
+  auto const result = processor.process(input, cnr_case({}, "rms").first, 1);
+  return result.has_value() && result->measurement.has_value() ? *result->measurement : rfbench::measure::MeasurementResult{};
+}
+
+// A dBm trace at -80 dBm over 0...100 Hz in 1 Hz points and 1 Hz RBW, with the named points set.
+std::shared_ptr<Frame const> mask_trace(std::vector<std::pair<std::size_t, float>> const &points) {
+  std::vector<float> levels(101, -80.0F);
+  for(auto const &[point, level] : points) {
+    levels[point] = level;
+  }
+  return frame(std::move(levels), "dBm", 1, 0, 100, {{"rbw", 1.0}, {"detector", "rms"}});
+}
+
+} // namespace
+
+TEST(Measure, PhaseNoiseReadsAKnownSlopeAndItsJitter) {
+  auto const result = measurement_of(noisy_carrier(), {.id = "phase_noise", .int_start = 1e4, .int_stop = 1e5});
+  EXPECT_NEAR(result.fundamental_x.value_or(0), 1e9, 1e-3);
+  EXPECT_NEAR(result.carrier.value_or(-99), 0.0, 1e-5);
+  ASSERT_EQ(result.noise_points.size(), 4U);
+  EXPECT_EQ(result.noise_points[0].reason, "below 3 RBW");
+  // The window of +-10 % averages 1/f^2 a little high: over 9, 10 and 11 kHz by 0.087 dB, over 90...110 kHz by 0.04 dB.
+  EXPECT_NEAR(result.noise_points[1].level.value_or(0), -79.913, 0.02);
+  EXPECT_NEAR(result.noise_points[2].level.value_or(0), -99.956, 0.02);
+  EXPECT_NEAR(result.noise_points[3].level.value_or(0), -119.956, 0.02);
+  EXPECT_NEAR(result.value.value_or(0), -79.913, 0.02);
+  EXPECT_EQ(result.warnings, std::vector<std::string>{"no ENBW ratio, using 1"}); // 1 kHz points, 1 kHz RBW
+  auto const coarse =
+      measurement_of(frame({-90, -90, 0, -90, -90}, "dBm", 1, 0, 8000, {{"rbw", 1000.0}, {"detector", "rms"}}), {.id = "phase_noise"});
+  EXPECT_EQ(coarse.warnings.front(), "point spacing above RBW: the carrier may read low");
+  // 2 * (mean of 1/f^2 over the points 10...100 kHz) * 90 kHz = 1.883e-4 rad^2.
+  EXPECT_NEAR(result.jitter_deg.value_or(0), 0.7863, 0.001);
+  EXPECT_NEAR(result.jitter_s.value_or(0), 2.184e-12, 0.005e-12);
+  EXPECT_FALSE(result.jitter_at_most);
+  ASSERT_FALSE(result.curve.empty());
+  EXPECT_GE(result.curve.front().x, 3000.0);
+  EXPECT_LE(result.curve.back().x, 2e6);
+}
+
+TEST(Measure, PhaseNoiseNearTheFloorIsAnUpperBound) {
+  auto const result = measurement_of(noisy_carrier(-89), {.id = "phase_noise"});
+  ASSERT_EQ(result.noise_points.size(), 4U);
+  EXPECT_FALSE(result.noise_points[1].at_most);
+  EXPECT_TRUE(result.noise_points[3].at_most);
+}
+
+TEST(Measure, PhaseNoiseTakesBothSidebandsOrTheBetterOne) {
+  auto const both = measurement_of(noisy_carrier(-300, 10), {.id = "phase_noise", .offsets = {1e4, 3e6}});
+  auto const better = measurement_of(noisy_carrier(-300, 10), {.id = "phase_noise", .offsets = {1e4}, .sides = "better"});
+  ASSERT_EQ(both.noise_points.size(), 2U);
+  ASSERT_EQ(better.noise_points.size(), 1U);
+  EXPECT_NEAR(both.noise_points[0].level.value_or(0), -79.913 + 7.404, 0.02); // the mean of 1 and 10
+  EXPECT_NEAR(better.noise_points[0].level.value_or(0), -79.913, 0.02);
+  EXPECT_EQ(both.noise_points[1].reason, "outside span");
+}
+
+TEST(Measure, AMaskGivesEverySegmentItsWorstMargin) {
+  // The carrier 40...60 Hz holds 21 points of -20 dBm: -6.778 dBm.
+  std::vector<std::pair<std::size_t, float>> points{{30, -30.0F}, {70, -40.0F}, {85, -55.0F}, {86, -55.0F}, {87, -55.0F}};
+  for(std::size_t at = 40; at <= 60; ++at) {
+    points.emplace_back(at, -20.0F);
+  }
+  rfbench::measure::MeasurementSpec spec{.id = "sem", .start = 40, .stop = 60};
+  spec.segments = {
+      {.start = 15, .stop = 25, .dbc = -30}, {.start = 30, .stop = 45, .side = "upper", .dbm = -50, .ibw = 3}, {.start = 60, .stop = 70, .dbm = 0}};
+  auto const result = measurement_of(mask_trace(points), spec);
+  ASSERT_EQ(result.segments.size(), 3U);
+  EXPECT_NEAR(result.carrier.value_or(0), -6.778, 0.001);
+  EXPECT_NEAR(result.segments[0].limit.value_or(0), -36.778, 0.001);
+  EXPECT_NEAR(result.segments[0].x.value_or(0), 30.0, 1e-9);
+  EXPECT_NEAR(result.segments[0].margin.value_or(0), -6.778, 0.001);
+  EXPECT_EQ(result.segments[0].passed, false);
+  // Three points of -55 dBm in 3 Hz: -50.229 dBm.
+  EXPECT_NEAR(result.segments[1].x.value_or(0), 86.0, 1e-9);
+  EXPECT_NEAR(result.segments[1].margin.value_or(0), 0.229, 0.001);
+  EXPECT_EQ(result.segments[1].passed, true);
+  EXPECT_EQ(result.segments[2].reason, "outside span");
+  EXPECT_FALSE(result.segments[2].margin.has_value());
+  EXPECT_EQ(result.passed, false);
+  EXPECT_NEAR(result.value.value_or(0), -6.778, 0.001);
+
+  // Against the peak (-20 dBm) the first limit is -50 dBm; without the failing segment the unseen one leaves no verdict.
+  spec.reference = "peak";
+  EXPECT_NEAR(measurement_of(mask_trace(points), spec).segments[0].limit.value_or(0), -50.0, 0.001);
+  spec.segments.erase(spec.segments.begin());
+  EXPECT_FALSE(measurement_of(mask_trace(points), spec).passed.has_value());
+  spec.segments.pop_back();
+  EXPECT_EQ(measurement_of(mask_trace(points), spec).passed, true);
+}
+
+TEST(Measure, ASpuriousSearchListsThePeaksByMargin) {
+  auto const input = mask_trace({{20, 0.0F}, {40, -40.0F}, {55, -62.0F}, {70, -45.0F}});
+  rfbench::measure::MeasurementSpec spec{.id = "spurious"};
+  spec.ranges = {{.start = 0, .stop = 60, .limit = -50}, {.start = 60, .stop = 100, .limit = -40}};
+  spec.margin = 10;
+  spec.exclude = 2;
+  auto const result = measurement_of(input, spec);
+  ASSERT_EQ(result.spurs.size(), 2U);
+  EXPECT_NEAR(result.spurs[0].x, 40.0, 1e-9);
+  EXPECT_NEAR(result.spurs[0].margin, -10.0, 1e-5);
+  EXPECT_EQ(result.spurs[0].harmonic, 2U);
+  EXPECT_EQ(result.spurs[0].range, 1U);
+  EXPECT_NEAR(result.spurs[1].x, 70.0, 1e-9);
+  EXPECT_NEAR(result.spurs[1].margin, 5.0, 1e-5);
+  EXPECT_EQ(result.spurs[1].harmonic, 0U);
+  EXPECT_EQ(result.spurs[1].range, 2U);
+  EXPECT_EQ(result.passed, false);
+  EXPECT_NEAR(result.value.value_or(0), -10.0, 1e-5);
+  spec.peaks = 1;
+  auto const first = measurement_of(input, spec);
+  EXPECT_EQ(first.spurs.size(), 1U);
+  EXPECT_EQ(first.found, 2U);
+  // A range the span does not cover leaves no pass.
+  spec.ranges = {{.start = 60, .stop = 200, .limit = -40}};
+  auto const partly = measurement_of(input, spec);
+  EXPECT_FALSE(partly.passed.has_value());
+  EXPECT_EQ(partly.warnings, std::vector<std::string>{"range 1 is partly outside span"});
 }

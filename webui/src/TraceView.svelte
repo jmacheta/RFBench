@@ -139,6 +139,7 @@
         bands: art.bands.map((band) => ({ from: plotX(band.from, data.xUnit), to: plotX(band.to, data.xUnit) })),
         lines: art.lines.map((line) => ({ x: plotX(line.x, data.xUnit) })),
         hlines: art.hlines?.map((hline) => ({ y: hline.y, dashed: hline.dashed })),
+        segments: art.segments?.map((segment) => ({ from: plotX(segment.from, data.xUnit), to: plotX(segment.to, data.xUnit), y: segment.y })),
         marks: art.marks.map((mark) => ({ x: plotX(mark.x, data.xUnit), y: mark.y, label: mark.label })),
       };
     };

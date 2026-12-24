@@ -135,7 +135,7 @@ of silence the page asks `devices.list`; 15 s later the connection counts as los
 
 | Kind | Measurements | Markers | Traces | Other |
 | --- | --- | --- | --- | --- |
-| spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table | every kind, the schema's marker actions | every mode and math | transducers, limit lines, ripple |
+| spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table, phase noise (with L(f) on a log axis), emission mask (editable, JSON/CSV files), spurious | every kind, the schema's marker actions | every mode and math | transducers, limit lines, ripple |
 | zero span (power against s) | burst, gate, AM depth | every kind | every mode and math | transducers, limit lines, ripple |
 | S-parameters (complex) | cable loss (against Hz) | every kind but noise | Clear/write and View | data math, smoothing, delay, time domain, limit format, ripple, de-embedding |
 | demodulated IQ | none | every kind but noise | Clear/write and View | |

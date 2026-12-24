@@ -323,6 +323,23 @@
       ctx.stroke();
       ctx.setLineDash([]);
     }
+    ctx.strokeStyle = plotColor("--uplot-trace-2", "#c2410c");
+    ctx.lineWidth = 2 * ratio;
+    for (const segment of art.segments ?? []) {
+      const from = u.valToPos(segment.from, "x", true);
+      const to = u.valToPos(segment.to, "x", true);
+      const y = u.valToPos(segment.y, "y", true);
+      // A line past the plot's edge is cut at it; one above or below the level axis is not drawn.
+      const left = Math.max(Math.min(from, to), u.bbox.left);
+      const right = Math.min(Math.max(from, to), u.bbox.left + u.bbox.width);
+      if (!Number.isFinite(y) || y < u.bbox.top || y > u.bbox.top + u.bbox.height || !(right > left)) {
+        continue;
+      }
+      ctx.beginPath();
+      ctx.moveTo(left, y);
+      ctx.lineTo(right, y);
+      ctx.stroke();
+    }
     ctx.font = `${11 * ratio}px sans-serif`;
     ctx.textAlign = "center";
     ctx.lineJoin = "round";

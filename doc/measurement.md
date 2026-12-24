@@ -393,6 +393,34 @@ envelope is filtered by the RBW and read by the detector, so edges faster than a
 
 CNR's noise level is the power average of the noise band. A window that holds no point gives no result and says so.
 
+Three more work on a spectrum in a dB unit (phase noise: any level unit):
+
+| `id` | Computes |
+| --- | --- |
+| `phase_noise` | L(f) in dBc/Hz around `carrier` (or the highest point), refined by a parabola |
+| `sem` | emission mask: per segment the smallest margin (limit − level) and its frequency |
+| `spurious` | peaks above `limit − margin` in the ranges, smallest margin first |
+
+**Phase noise.** L = the [noise density](#rules-that-are-fixed) of the mean power within ±10 % of the offset (at least the
+nearest point) minus the carrier level; a mean over several single samples needs no correction. `sides` `both` averages the
+two sidebands (one, where the span holds only one), `better` takes the lower. No value below 3 RBW or outside the span.
+The floor is the lower mean of the span's two outer tenths: a value within 3 dB of it is marked `at most` (an upper
+bound), since the analyzer's own noise cannot be told apart. The **RMS jitter** is √(2·∫L df) between `int_start`
+(default 3 RBW) and `int_stop` (default: the farthest offset both sides cover), in degrees and as time at the carrier;
+`at most` when the mean there is within 3 dB of the floor. The integral takes in AM noise and spurs. `curve` is L(f) in
+20 steps a decade. Points farther apart than the RBW draw a warning: the carrier may read low.
+
+**Mask.** Offsets are distances from the middle of the carrier window `start`…`stop`. A level is the point as read (per
+RBW), or with `ibw` above RBW·ENBW the power in `ibw` around it, the window staying inside the segment. Powers are
+integrated as Σp·spacing/(RBW·ENBW). `dbc` is against the channel power of the carrier window (integrated the same way,
+so it differs from the `channel_power` measurement where the point spacing is not the RBW) or, with `reference` `peak`,
+against the window's highest level in the segment's bandwidth; with `dbm` too the stricter limit applies. A segment that
+is only partly in the span can fail but not pass. The mask passes when every segment passes. No noise correction applies.
+
+**Spurious.** A peak must stand out by the stream's excursion, lie in a range (the first that holds it) and farther than
+`exclude` from the carrier. `harmonic` is n when it is within max(`window`, RBW) of n times the carrier. `found` counts
+all; the first `peaks` are listed. A range not fully in the span leaves no `pass`.
+
 ## Limit lines
 
 Up to 8 per stream, evaluated on every used frame: `id` (unique), `name`, `kind` `upper`/`lower`, at least 2 `(x, y)`

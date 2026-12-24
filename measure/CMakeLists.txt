@@ -18,6 +18,7 @@ add_library(
   src/markers.cpp
   src/measurements.cpp
   src/measurements_burst.cpp
+  src/measurements_rf.cpp
   src/processor.cpp
   src/ripple.cpp
   src/settings_check.cpp

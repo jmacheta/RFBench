@@ -28,15 +28,37 @@ struct AclrBandSpec {
   bool operator==(AclrBandSpec const &other) const = default;
 };
 
+// One segment of a spectrum emission mask: the distances from the carrier channel's centre it covers, on which side, and
+// its limit relative to the reference, absolute, or both (then the stricter applies).
+struct SemSegment {
+  double start = 0;          // the near edge's distance from the centre, x unit
+  double stop = 0;           // the far edge's distance
+  std::string side = "both"; // "both", "lower" or "upper"
+  std::optional<double> dbc = std::nullopt;
+  std::optional<double> dbm = std::nullopt; // in the channel's unit
+  double ibw = 0;                           // the integration bandwidth, x unit; 0: the points as read, in the trace's RBW
+
+  bool operator==(SemSegment const &other) const = default;
+};
+
+// One frequency range of a spurious search with its limit.
+struct SpurRange {
+  double start = 0;
+  double stop = 0;
+  double limit = 0; // in the channel's unit
+
+  bool operator==(SpurRange const &other) const = default;
+};
+
 // The measurement ids of the protocol.
-inline constexpr std::array<std::string_view, 11> measurement_ids{"channel_power", "aclr",  "obw",  "cnr", "harmonics", "toi",
-                                                                  "peak_table",    "burst", "gate", "am",  "cable_loss"};
+inline constexpr std::array<std::string_view, 14> measurement_ids{"channel_power", "aclr", "obw", "cnr",        "harmonics",   "toi", "peak_table",
+                                                                  "burst",         "gate", "am",  "cable_loss", "phase_noise", "sem", "spurious"};
 
 // The measurement of one client and stream; each kind reads the fields its id names.
 struct MeasurementSpec {
-  std::string id;   // "channel_power", "aclr", "obw", "cnr", "harmonics", "toi", "peak_table", "burst", "gate", "am", "cable_loss"
-  double start = 0; // the window's low edge, in the frame's x unit (channel_power, aclr, cnr)
-  double stop = 0;  // the window's high edge, in the frame's x unit
+  std::string id;                                   // one of measurement_ids
+  double start = 0;                                 // the window's low edge, in the frame's x unit (channel_power, aclr, cnr)
+  double stop = 0;                                  // the window's high edge, in the frame's x unit
   std::optional<double> gate_start = std::nullopt;  // gate: the gate's low edge in s; the window's low edge when absent
   std::optional<double> gate_stop = std::nullopt;   // gate: the gate's high edge in s; the window's high edge when absent
   std::vector<AclrBandSpec> adjacent = {};          // aclr: the adjacent channels, up to 4 pairs
@@ -55,6 +77,16 @@ struct MeasurementSpec {
   std::optional<double> threshold = std::nullopt;   // peak_table: the level threshold in the channel's unit; burst: the absolute on/off threshold;
                                                     // nullopt: none, or the level `db` below the peak
   std::optional<double> length = std::nullopt;      // cable_loss: the cable's length in m; nullopt: no per-metre result
+  std::optional<double> carrier = std::nullopt;     // phase_noise, spurious: the carrier, x unit; nullopt: the highest point
+  std::vector<double> offsets = {};                 // phase_noise: the offsets from the carrier; empty: 1k, 10k, 100k, 1M
+  std::string sides = "both";                       // phase_noise: "both" (their mean) or "better" (the lower of the two)
+  std::optional<double> int_start = std::nullopt;   // phase_noise: the jitter integral's offsets; nullopt: 3 RBW
+  std::optional<double> int_stop = std::nullopt;    // nullopt: the farthest offset the span covers on both sides
+  std::string reference = "channel_power";          // sem: what dBc is against, "channel_power" or "peak"
+  std::vector<SemSegment> segments = {};            // sem: the mask
+  std::vector<SpurRange> ranges = {};               // spurious: the ranges to search
+  double margin = 6;                                // spurious: list peaks above limit - margin, dB
+  double exclude = 0;                               // spurious: skip peaks within this distance of the carrier; 0: none
 
   /**
    * Whether two measurements are the same rule.
@@ -164,6 +196,40 @@ struct BurstPoint {
   bool operator==(BurstPoint const &other) const = default;
 };
 
+// The phase noise at one offset.
+struct PhaseNoisePoint {
+  double offset = 0;
+  std::optional<double> level = std::nullopt; // dBc/Hz; nullopt: no value, see reason
+  bool at_most = false;                       // within 3 dB of the floor beside the carrier: an upper bound
+  std::string reason = {};
+
+  bool operator==(PhaseNoisePoint const &other) const = default;
+};
+
+// The worst point of one mask segment.
+struct SemSegmentResult {
+  std::optional<double> x = std::nullopt;      // where the margin is smallest
+  std::optional<double> level = std::nullopt;  // the level there, in the integration bandwidth
+  std::optional<double> limit = std::nullopt;  // the limit there, in the channel's unit
+  std::optional<double> margin = std::nullopt; // limit - level, dB; negative fails
+  std::optional<bool> passed = std::nullopt;   // nullopt: no verdict
+  std::string reason = {};                     // why it is not, or only partly, evaluated
+
+  bool operator==(SemSegmentResult const &other) const = default;
+};
+
+// One spurious emission.
+struct Spur {
+  double x = 0;
+  double level = 0;
+  double limit = 0;
+  double margin = 0;          // limit - level, dB; negative fails
+  std::uint32_t range = 0;    // which range, from 1
+  std::uint32_t harmonic = 0; // the carrier's harmonic it sits on; 0: none
+
+  bool operator==(Spur const &other) const = default;
+};
+
 // One measurement's result on one frame; each kind fills the fields its id names.
 struct MeasurementResult {
   std::string id = {};
@@ -208,6 +274,17 @@ struct MeasurementResult {
   std::optional<double> start_loss = std::nullopt; // cable_loss: the loss at the window's low edge, dB
   std::optional<double> stop_loss = std::nullopt;  // cable_loss: the loss at the window's high edge, dB
   std::optional<double> per_metre = std::nullopt;  // cable_loss: the mean loss per metre, dB/m; absent without `length`
+  std::vector<PhaseNoisePoint> noise_points = {};  // phase_noise: one entry per offset
+  std::vector<PeakEntry> curve = {};               // phase_noise: L(f), x the offset, y in dBc/Hz
+  std::optional<double> int_start = std::nullopt;  // phase_noise: the offsets the jitter was integrated between
+  std::optional<double> int_stop = std::nullopt;
+  std::optional<double> jitter_deg = std::nullopt;   // phase_noise: the RMS phase jitter
+  std::optional<double> jitter_s = std::nullopt;     // the same as time at the carrier frequency
+  bool jitter_at_most = false;                       // more than half of the integral is the floor
+  std::vector<SemSegmentResult> segments = {};       // sem: one entry per segment, in the settings' order
+  std::vector<Spur> spurs = {};                      // spurious: smallest margin first
+  std::optional<std::uint32_t> found = std::nullopt; // spurious: how many there are, of which spurs holds the first
+  std::optional<bool> passed = std::nullopt;         // sem, spurious: the verdict; nullopt: none
 
   /**
    * Whether two results are the same.

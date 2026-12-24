@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -317,6 +318,60 @@ std::optional<std::string> check_burst(MeasurementSpec const &spec) {
   return std::nullopt;
 }
 
+// The rules of phase noise, the emission mask and the spurious search.
+std::optional<std::string> check_phase_noise(MeasurementSpec const &spec) {
+  if(spec.offsets.size() > 16 || !std::ranges::all_of(spec.offsets, [](double offset) { return offset > 0 && std::isfinite(offset); })) {
+    return "measurement: offsets are not up to 16 numbers above 0";
+  }
+  if(spec.sides != "both" && spec.sides != "better") {
+    return "measurement: sides is not both or better";
+  }
+  double const from = spec.int_start.value_or(0);
+  if(!(from >= 0) || !(spec.int_stop.value_or(std::numeric_limits<double>::infinity()) > from)) {
+    return "measurement: int_stop is not above int_start";
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> check_sem(MeasurementSpec const &spec) {
+  if(spec.reference != "channel_power" && spec.reference != "peak") {
+    return "measurement: reference is not channel_power or peak";
+  }
+  if(spec.segments.empty() || spec.segments.size() > 16) {
+    return "measurement: sem needs 1 to 16 segments";
+  }
+  for(SemSegment const &segment : spec.segments) {
+    if(!(segment.start >= 0) || !(segment.stop > segment.start) || !std::isfinite(segment.stop)) {
+      return "measurement: a segment's offsets are not 0 <= start < stop";
+    }
+    if(segment.side != "both" && segment.side != "lower" && segment.side != "upper") {
+      return "measurement: a segment's side is not both, lower or upper";
+    }
+    if(!segment.dbc.has_value() && !segment.dbm.has_value()) {
+      return "measurement: a segment has no limit";
+    }
+    if(!(segment.ibw >= 0) || !std::isfinite(segment.ibw)) {
+      return "measurement: a segment's bandwidth is not at least 0";
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> check_spurious(MeasurementSpec const &spec) {
+  if(spec.ranges.empty() || spec.ranges.size() > 16) {
+    return "measurement: spurious needs 1 to 16 ranges";
+  }
+  if(!std::ranges::all_of(spec.ranges, [](SpurRange const &range) {
+       return std::isfinite(range.start) && std::isfinite(range.stop) && std::isfinite(range.limit) && range.stop > range.start;
+     })) {
+    return "measurement: a range is not start < stop with a limit";
+  }
+  if(!(spec.margin >= 0) || !(spec.exclude >= 0)) {
+    return "measurement: margin or exclude is below 0";
+  }
+  return check_window(spec);
+}
+
 /**
  * The cable_loss settings' check: the cable's length, above 0 when given.
  *
@@ -383,7 +438,7 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
 
 std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
   if(std::ranges::find(measurement_ids, std::string_view{spec.id}) == measurement_ids.end()) {
-    return "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss";
+    return "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem or spurious";
   }
   if(!std::isfinite(spec.start)) {
     return "measurement: start is not a number";
@@ -423,6 +478,15 @@ std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
   }
   if(spec.id == "peak_table") {
     return check_peaks(spec);
+  }
+  if(spec.id == "phase_noise") {
+    return check_phase_noise(spec);
+  }
+  if(spec.id == "sem") {
+    return check_sem(spec);
+  }
+  if(spec.id == "spurious") {
+    return check_spurious(spec);
   }
   if(spec.id == "burst") {
     return check_burst(spec);

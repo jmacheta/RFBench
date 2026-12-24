@@ -606,6 +606,11 @@ void run_am(MeasurementResult &out, Prepared const &prepared);
  */
 void run_cable_loss(MeasurementResult &out, device::Frame const &frame, device::Channel const &channel, MeasurementSpec const &spec);
 
+// Phase noise, the emission mask and the spurious search: they need the RBW, checked to be present.
+void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec);
+void run_sem(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec);
+void run_spurious(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec, double excursion);
+
 /**
  * The marker readouts: the markers on the live trace evaluate on the result frame at their places, the ones on a memory
  * on their slot's frame.

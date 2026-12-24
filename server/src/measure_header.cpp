@@ -140,6 +140,59 @@ nlohmann::json burst_points_json(std::vector<measure::BurstPoint> const &points)
   return out;
 }
 
+// The fields of phase_noise, sem and spurious.
+void transmitter_json(nlohmann::json &out, measure::MeasurementResult const &measurement) {
+  auto const number = [](nlohmann::json &into, char const *key, std::optional<double> const &value) {
+    if(value.has_value()) {
+      into[key] = value.value();
+    }
+  };
+  number(out, "fundamental_x", measurement.fundamental_x);
+  number(out, "carrier", measurement.carrier);
+  if(measurement.passed.has_value()) {
+    out["passed"] = *measurement.passed;
+  }
+  if(measurement.id == "phase_noise") {
+    auto &points = out["noise_points"] = nlohmann::json::array();
+    for(auto const &point : measurement.noise_points) {
+      nlohmann::json entry{{"offset", point.offset}, {"at_most", point.at_most}, {"reason", point.reason}};
+      number(entry, "level", point.level);
+      points.push_back(std::move(entry));
+    }
+    auto &curve = out["curve"] = nlohmann::json::array();
+    for(auto const &point : measurement.curve) {
+      curve.push_back({{"x", point.x}, {"y", point.y}});
+    }
+    number(out, "int_start", measurement.int_start);
+    number(out, "int_stop", measurement.int_stop);
+    number(out, "jitter_deg", measurement.jitter_deg);
+    number(out, "jitter_s", measurement.jitter_s);
+    out["jitter_at_most"] = measurement.jitter_at_most;
+  } else if(measurement.id == "sem") {
+    auto &segments = out["segments"] = nlohmann::json::array();
+    for(auto const &segment : measurement.segments) {
+      nlohmann::json entry{{"reason", segment.reason}};
+      number(entry, "x", segment.x);
+      number(entry, "level", segment.level);
+      number(entry, "limit", segment.limit);
+      number(entry, "margin", segment.margin);
+      if(segment.passed.has_value()) {
+        entry["passed"] = *segment.passed;
+      }
+      segments.push_back(std::move(entry));
+    }
+  } else {
+    auto &spurs = out["spurs"] = nlohmann::json::array();
+    for(auto const &spur : measurement.spurs) {
+      spurs.push_back(
+          {{"x", spur.x}, {"level", spur.level}, {"limit", spur.limit}, {"margin", spur.margin}, {"range", spur.range}, {"harmonic", spur.harmonic}});
+    }
+    if(measurement.found.has_value()) {
+      out["found"] = *measurement.found;
+    }
+  }
+}
+
 /**
  * The JSON of one measurement result: the id, the headline value, the unit and the warnings beside the fields of the
  * result's kind.
@@ -161,7 +214,9 @@ nlohmann::json measurement_json(measure::MeasurementResult const &measurement) {
       out[key] = value.value();
     }
   };
-  if(measurement.id == "aclr") {
+  if(measurement.id == "phase_noise" || measurement.id == "sem" || measurement.id == "spurious") {
+    transmitter_json(out, measurement);
+  } else if(measurement.id == "aclr") {
     out["adjacent"] = aclr_adjacent_json(measurement);
   } else if(measurement.id == "obw") {
     number("lower", measurement.lower);

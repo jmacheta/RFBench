@@ -143,7 +143,7 @@ double crossing(Prepared const &prepared, std::size_t above, std::size_t below, 
  * @return true when the measurement cannot be taken
  */
 bool reads_gap(Prepared const &prepared, MeasurementSpec const &spec) {
-  if(spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table") {
+  if(spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table" || spec.id == "spurious") {
     return false;
   }
   auto const within = [&prepared](double low, double high) {
@@ -182,7 +182,8 @@ bool reads_gap(Prepared const &prepared, MeasurementSpec const &spec) {
  * @return true when the measurement is refused
  */
 bool refused_for_chain(MeasurementResult &out, std::string const &unit, Prepared const &prepared, MeasurementSpec const &spec) {
-  if(unit == "dBµV/m" && (spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr" || spec.id == "toi" || spec.id == "gate")) {
+  if(unit == "dBµV/m" &&
+     (spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr" || spec.id == "toi" || spec.id == "gate" || spec.id == "sem")) {
     out.warnings.emplace_back("a power in 50 ohm is not defined for a field strength in dBµV/m");
     return true;
   }
@@ -190,7 +191,7 @@ bool refused_for_chain(MeasurementResult &out, std::string const &unit, Prepared
     out.warnings.emplace_back("the trace has points without a value");
     return true;
   }
-  if((spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table") &&
+  if((spec.id == "harmonics" || spec.id == "toi" || spec.id == "peak_table" || spec.id == "spurious") &&
      std::ranges::any_of(prepared.power, [](double power) { return std::isnan(power); })) {
     out.warnings.emplace_back("points without a value are skipped");
   }
@@ -622,6 +623,12 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
     run_burst(out, prepared, prov, spec);
   } else if(spec.id == "gate") {
     run_gate(out, prepared, spec);
+  } else if(spec.id == "phase_noise") {
+    run_phase_noise(out, prepared, prov, mode, spec);
+  } else if(spec.id == "sem") {
+    run_sem(out, prepared, prov, spec);
+  } else if(spec.id == "spurious") {
+    run_spurious(out, prepared, prov, spec, excursion);
   } else { // am; check() refuses any other id
     out.unit = "%";
     run_am(out, prepared);

@@ -2467,6 +2467,52 @@ TEST_F(Server, MeasureSetCarriesTheAclrResultInTheHeader) {
   EXPECT_LT(band["lower_ratio"].get<double>(), -20); // the adjacent bands hold the noise floor, far below the tone
 }
 
+TEST_F(Server, MeasureSetCarriesTheTransmitterResultsInTheHeader) {
+  // The sim's tone at 100 MHz: the phase noise names its carrier and offsets, the mask and the spurious search give a
+  // verdict against their limits.
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  // A noise density needs a detector with a known correction.
+  manager->request(
+      client, request(149, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"detector", "rms"})})}}));
+  auto const written = wait_answer(*manager, client, 149);
+  ASSERT_TRUE(written.has_value() && !written->contains("error")) << written->dump();
+  int id = 150;
+  auto const result_of = [&](nlohmann::json const &measurement) {
+    manager->request(client, request(++id, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"measurement", measurement}}));
+    EXPECT_TRUE(wait_answer(*manager, client, id).has_value());
+    auto const header = wait_frame(*manager, client, [&](nlohmann::json const &head) {
+      return head.contains("measure") && head["measure"].contains("measurement") && head["measure"]["measurement"]["id"] == measurement["id"];
+    });
+    return header.has_value() ? (*header)["measure"]["measurement"] : nlohmann::json::object();
+  };
+  auto const noise = result_of({{"id", "phase_noise"}, {"offsets", {1e3, 10e6}}, {"sides", "better"}});
+  EXPECT_NEAR(noise.value("fundamental_x", 0.0), 100e6, 1e5);
+  ASSERT_EQ(noise["noise_points"].size(), 2U);
+  EXPECT_EQ(noise["noise_points"][0]["reason"], "below 3 RBW");
+  EXPECT_TRUE(noise["noise_points"][1].contains("level"));
+  EXPECT_TRUE(noise["noise_points"][1]["at_most"].get<bool>()); // 10 MHz off the sim's tone there is only the floor
+  EXPECT_FALSE(noise["curve"].empty());
+  EXPECT_TRUE(noise.contains("jitter_deg"));
+
+  nlohmann::json const segment{{"start", 1e6}, {"stop", 5e6}, {"side", "upper"}, {"dbc", -20}, {"dbm", 0}, {"ibw", 1e6}};
+  auto const mask =
+      result_of({{"id", "sem"}, {"start", 99e6}, {"stop", 101e6}, {"reference", "peak"}, {"segments", nlohmann::json::array({segment})}});
+  ASSERT_EQ(mask["segments"].size(), 1U);
+  EXPECT_TRUE(mask["passed"].get<bool>());
+  EXPECT_GT(mask["segments"][0]["margin"].get<double>(), 0);
+  EXPECT_TRUE(mask["segments"][0].contains("limit"));
+
+  nlohmann::json const range{{"start", 90e6}, {"stop", 110e6}, {"limit", -60}};
+  auto const spurious = result_of({{"id", "spurious"}, {"ranges", nlohmann::json::array({range})}, {"margin", 0}});
+  ASSERT_FALSE(spurious["spurs"].empty()); // nothing excluded: the tone itself
+  EXPECT_NEAR(spurious["spurs"][0]["x"].get<double>(), 100e6, 1e5);
+  EXPECT_EQ(spurious["spurs"][0]["range"], 1);
+  EXPECT_GE(spurious["found"].get<int>(), 1);
+}
+
 TEST_F(Server, MeasureSetParsesAMarkerSwitchedOffAndAnswersItDisabled) {
   // A marker's `enabled` parses; the answer's effective list carries it and the header reads out the on marker only.
   ClientId const client = hello();
@@ -3078,11 +3124,12 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
   ASSERT_FALSE(device.empty());
   auto const with = [](nlohmann::json measurement) { return nlohmann::json{{"measurement", std::move(measurement)}}; };
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
-      {with(5), "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss"},
-      {with(nlohmann::json{{"id", "sem"}, {"start", 0}, {"stop", 1}}),
-       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss"},
+      {with(5),
+       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem or spurious"},
+      {with(nlohmann::json{{"id", "noise_figure"}, {"start", 0}, {"stop", 1}}),
+       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem or spurious"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", "x"}, {"stop", 1}}),
-       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am or cable_loss"},
+       "measurement is not channel_power, aclr, obw, cnr, harmonics, toi, peak_table, burst, gate, am, cable_loss, phase_noise, sem or spurious"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", 2}, {"stop", 1}}), "measurement: the channel's start is above its stop"},
       {with(nlohmann::json{{"id", "channel_power"}, {"start", std::numeric_limits<double>::infinity()}, {"stop", 0}}),
        "measurement: start is not a number"},
@@ -3101,6 +3148,10 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
       {with(nlohmann::json{{"id", "harmonics"}, {"count", 1.5}}), "measurement: count is not within 2-10"},
       {with(nlohmann::json{{"id", "harmonics"}, {"window", -1}}), "measurement: window is not a number of at least 0"},
       {with(nlohmann::json{{"id", "toi"}, {"tone1", 100}}), "measurement: toi needs both tones or none"},
+      {with(nlohmann::json{{"id", "phase_noise"}, {"offsets", 5}}), "measurement: offsets are not up to 16 numbers above 0"},
+      {with(nlohmann::json{{"id", "phase_noise"}, {"sides", 5}}), "measurement: a field of phase_noise, sem or spurious is of the wrong type"},
+      {with(nlohmann::json{{"id", "sem"}, {"segments", {5}}}), "measurement: segments are not {start, stop, side, dbc, dbm, ibw} objects"},
+      {with(nlohmann::json{{"id", "spurious"}, {"ranges", 5}}), "measurement: ranges are not {start, stop, limit} objects"},
       {with(nlohmann::json{{"id", "peak_table"}, {"peaks", 0}}), "measurement: peaks is not within 1-100"},
   };
   int id = 1;
@@ -3869,7 +3920,10 @@ nlohmann::json full_settings() {
     "stop_on_fail": true,
     "measurement": {"id": "obw", "mode": "percent", "start": 1, "stop": 2, "percent": 99, "db_down": 3, "db": 3, "noise_offset": 1,
                     "noise_bandwidth": 1, "window": 1, "gate_start": 0, "gate_stop": 1, "fundamental": 1, "tone1": 1, "tone2": 2,
-                    "threshold": -30, "length": 1, "count": 5, "peaks": 5, "adjacent": [{"offset": 1, "bandwidth": 1}]},
+                    "threshold": -30, "length": 1, "count": 5, "peaks": 5, "adjacent": [{"offset": 1, "bandwidth": 1}], "carrier": 1, "offsets": [1000], "sides": "both",
+                    "int_start": 1, "int_stop": 2, "reference": "peak", "margin": 6, "exclude": 1,
+                    "segments": [{"start": 1, "stop": 2, "side": "both", "dbc": -30, "dbm": 0, "ibw": 0}],
+                    "ranges": [{"start": 1, "stop": 2, "limit": -40}]},
     "markers": [{"id": "M1", "kind": "x", "channel": "s11", "trace": "MEM1", "of": "M1", "reference": "M1", "x": 1, "db": 3,
                  "track": true, "enabled": true, "trace_no": 1}],
     "limits": [{"id": "L1", "kind": "upper", "interp": "lin", "format": "logmag", "name": "l", "unit": "dB", "channel": "s11",
@@ -3894,11 +3948,11 @@ std::set<std::string> result_keys() {
   for(auto const id : measure::measurement_ids) {
     measure::MeasurementResult one{};
     one.id = std::string{id};
-    for(auto *field :
-        {&one.value,     &one.density,       &one.lower,       &one.upper,     &one.centre,     &one.offset,      &one.carrier,   &one.noise,
-         &one.cn0,       &one.fundamental_x, &one.thd_percent, &one.thd_db,    &one.tone1_x,    &one.tone1_power, &one.tone2_x,   &one.tone2_power,
-         &one.off_level, &one.threshold,     &one.rise_time,   &one.fall_time, &one.width,      &one.period,      &one.frequency, &one.duty_cycle,
-         &one.peak,      &one.min,           &one.vmax,        &one.vmin,      &one.start_loss, &one.stop_loss,   &one.per_metre}) {
+    for(auto *field : {&one.value,      &one.density,     &one.lower,         &one.upper,       &one.centre,    &one.offset,     &one.carrier,
+                       &one.noise,      &one.cn0,         &one.fundamental_x, &one.thd_percent, &one.thd_db,    &one.tone1_x,    &one.tone1_power,
+                       &one.tone2_x,    &one.tone2_power, &one.off_level,     &one.threshold,   &one.rise_time, &one.fall_time,  &one.width,
+                       &one.period,     &one.frequency,   &one.duty_cycle,    &one.peak,        &one.min,       &one.vmax,       &one.vmin,
+                       &one.start_loss, &one.stop_loss,   &one.per_metre,     &one.int_start,   &one.int_stop,  &one.jitter_deg, &one.jitter_s}) {
       *field = 1.0;
     }
     one.adjacent = {{.offset = 1, .bandwidth = 1, .lower_power = 1, .lower_ratio = 1, .upper_power = 1, .upper_ratio = 1}};
@@ -3909,6 +3963,12 @@ std::set<std::string> result_keys() {
     one.on_periods = {{.start = 0, .end = 1}};
     one.rise_points = {{.x = 1, .level = 1}};
     one.fall_points = one.rise_points;
+    one.noise_points = {{.offset = 1, .level = 1}};
+    one.curve = one.peaks;
+    one.segments = {{.x = 1, .level = 1, .limit = 1, .margin = 1, .passed = true}};
+    one.spurs = {{.x = 1}};
+    one.found = 1;
+    one.passed = true;
 
     measure::Result result{};
     result.measurement = one;
