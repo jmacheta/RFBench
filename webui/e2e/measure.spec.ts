@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { applyPreset, card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
+import { applyPreset, card, writeSettings, openGroup, OwnServer, showRail } from "./helpers";
 
 // Layer 2 on the sim analyzer: the power average narrows the noise, max hold stays at or above every frame it held, the
 // Measure chip computes the channel power with its value visible, a marker finds the sim's tone (100 MHz, −40 dBm), a
@@ -64,7 +64,7 @@ async function receive(page: Page, device: string, settings: Record<string, unkn
         socket.binaryType = "arraybuffer";
         const got: Received[] = [];
         socket.onerror = () => reject(new Error("socket"));
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
+        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
         socket.onmessage = (event) => {
           if (typeof event.data === "string") {
             const message = JSON.parse(event.data);
@@ -175,7 +175,7 @@ async function holdBesidePlain(page: Page, device: string, count: number): Promi
           const socket = new WebSocket(`ws://${location.host}/ws`);
           socket.binaryType = "arraybuffer";
           socket.onerror = () => reject(new Error("socket"));
-          socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
+          socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
           socket.onmessage = (event) => {
             if (typeof event.data !== "string") {
               onFrame(decode(event.data as ArrayBuffer));
@@ -265,13 +265,13 @@ test("a marker that does not track stays at its frequency and is out of window i
   const sweep = await sweepOf(page);
   await expect.poll(() => sweepOf(page)).toBeGreaterThan(sweep + 2); // the search ran on a frame after the change
 
-  await controlWrite(server, device, [["tone.frequency", 102e6]]);
+  await writeSettings(server, device, [["tone.frequency", 102e6]]);
   await page.getByRole("button", { name: "Add marker" }).click();
   await expect.poll(() => numberIn(page, "M2", ".x")).toBeGreaterThan(101.98e6);
   await expect.poll(() => numberIn(page, "M1", ".y")).toBeLessThan(-80); // the noise where the tone was
   expect(Math.abs((await numberIn(page, "M1", ".x")) - 100e6)).toBeLessThan(0.02e6);
 
-  await controlWrite(server, device, [["sweep.start", 101e6]]);
+  await writeSettings(server, device, [["sweep.start", 101e6]]);
   await expect(row(page, "M1").locator(".nf")).toContainText("not found — out of window");
   await expect.poll(() => numberIn(page, "M2", ".x")).toBeGreaterThan(101.98e6);
 });
@@ -299,7 +299,7 @@ test("each measurement selected shows a value", async ({ page }) => {
   }
   // The ACLR reads the main channel's power; the CNR needs a detector with a noise correction and a noise band in
   // the span next to the carrier.
-  await controlWrite(server, device, [["detector", "rms"]]);
+  await writeSettings(server, device, [["detector", "rms"]]);
   await select.selectOption("aclr");
   await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
   await select.selectOption("cnr");
@@ -310,7 +310,7 @@ test("each measurement selected shows a value", async ({ page }) => {
   await setField(page, "Noise offset", "2M");
   await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
   // The TOI finds its two tones in a span around the tone, where the product on the tone's side is inside it.
-  await controlWrite(server, device, [["sweep.start", 95e6], ["sweep.stop", 105e6]]);
+  await writeSettings(server, device, [["sweep.start", 95e6], ["sweep.stop", 105e6]]);
   await select.selectOption("toi");
   await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
 });
@@ -348,7 +348,7 @@ test("the measurements draw on the plot and the screenshots show them", async ({
   await page.setViewportSize({ width: 1920, height: 1080 });
   // Harmonics: the span keeps the fundamental away from the Measure chip and the second harmonic inside it, the third
   // and beyond outside — the table's rows, the marks on the plot.
-  await controlWrite(server, device, [["sweep.start", 10e6], ["sweep.stop", 220e6]]);
+  await writeSettings(server, device, [["sweep.start", 10e6], ["sweep.stop", 220e6]]);
   await page.getByLabel("Measurement", { exact: true }).selectOption("harmonics");
   await expect(page.locator('[data-testid="measurement-row"]')).toHaveCount(8); // f0, H2 and its level, H3–H5, the two THD rows
   await expect(page.locator('[data-testid="measurement-row"]').nth(3)).toContainText("outside span");
@@ -359,7 +359,7 @@ test("the measurements draw on the plot and the screenshots show them", async ({
 
 test("a window change restarts a max hold and two tiles show the markers", async ({ page }) => {
   const device = await openMeasure(page);
-  await controlWrite(server, device, [["sweep_time", 0.25]]); // four sweeps a second, so the restarted count is seen low
+  await writeSettings(server, device, [["sweep_time", 0.25]]); // four sweeps a second, so the restarted count is seen low
   // The layer-2 hold: a server trace on the device's channel in max hold.
   await openGroup(page, "Traces", card(page, address));
   await page.getByRole("group", { name: "Traces" }).getByRole("button", { name: "Add trace" }).click();
@@ -368,7 +368,7 @@ test("a window change restarts a max hold and two tiles show the markers", async
   await openGroup(page, "Markers", card(page, address));
   await page.getByRole("button", { name: "Add marker" }).click();
   await expect(line(page)).toContainText(/T2 max hold ([6-9]|\d\d+) /);
-  await controlWrite(server, device, [["sweep.span", 10e6]]);
+  await writeSettings(server, device, [["sweep.span", 10e6]]);
   await expect(line(page)).toContainText(/T2 max hold [1-5] /);
 
   await applyPreset(page, "2×2");

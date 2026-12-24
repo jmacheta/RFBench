@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { card, openAndTakeControl, openGroup, OwnServer } from "./helpers";
+import { card, openSim, openGroup, OwnServer } from "./helpers";
 
 // The sim analyzer in zero span shows a time axis and a marker reads seconds: the zero-span frame's x is in s from 0 to
 // the sweep time, the plot's axis follows it through the frame's unit only (no per-device code), and the marker
@@ -38,7 +38,7 @@ test.afterEach(async ({ page }) => {
 });
 
 test("the sim analyzer in zero span shows a time axis and a marker reads seconds", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   // The center goes to the tone (100 MHz) and the span to 0: the zero-span frame is the level at the tone against time.
   await openGroup(page, "Frequency");
   const center = page.getByLabel("Center", { exact: true });

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test as base } from "@playwright/test";
-import { card, controlWrite, OwnServer, showRail } from "./helpers";
+import { card, writeSettings, OwnServer, showRail, tileEntry } from "./helpers";
 
 // Port extension and fixtures on the sim VNA: the Measure chip's De-embedding section, an imported two-port file, the
 // reason while the frame lacks channels, and the extension and fixture named in the Touchstone export. The spec runs its
@@ -50,15 +50,15 @@ test("a fixture and a port extension are applied to the VNA's data and named in 
   });
   // The sim delivers the forward channels only until all four are selected.
   await expect(page.getByTestId("deembed-warning")).toHaveText("fixtures not applied: they need all four S-parameters, or s11 or s22 alone");
-  await controlWrite(server, device, [["s_parameters.select", "full"]]);
+  await writeSettings(server, device, [["s_parameters.select", "full"]]);
   await expect(page.getByTestId("deembed-warning")).toHaveCount(0);
   const delay = page.getByLabel("Port 1 delay");
   await delay.fill("100 ps");
   await delay.press("Enter");
   await page.getByTestId("deembed").getByText("Port extension").click();
   await expect(page.getByLabel("Port 1 length")).toHaveValue("0,0299792");
-  const button = page.getByRole("button", { name: /Export Touchstone/ }).first();
-  await expect(button).toHaveText("S2P");
+  const button = await tileEntry(page, 1, /Export Touchstone/);
+  await expect(button).toHaveText("Touchstone (.s2p)");
   await expect
     .poll(async () => {
       const [file] = await Promise.all([page.waitForEvent("download"), button.click()]);

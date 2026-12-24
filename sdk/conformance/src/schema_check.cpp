@@ -164,6 +164,9 @@ void check_fields_fit_type(Parameter const &parameter) {
   } else {
     EXPECT_TRUE(parameter.choices.empty()) << parameter.id << ": choices on a non-choice parameter";
   }
+  if(parameter.default_value.has_value()) {
+    EXPECT_TRUE(parameter.advanced) << parameter.id << ": a default value on an everyday parameter";
+  }
   if(parameter.type != Type::table) {
     EXPECT_TRUE(parameter.columns.empty()) << parameter.id << ": columns on a non-table parameter";
   }

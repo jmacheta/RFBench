@@ -49,7 +49,7 @@ public:
                                                         device::WatchdogTiming{.heartbeat_span = 200ms, .unresponsive_after = 100ms},
                                                         server::PluginHosting{.program = program, .overrides = std::move(overrides)})),
         client(manager->connect()), queue(manager->queue(client)) {
-    std::ignore = call("hello", {{"client", "test"}, {"protocol", 1}});
+    std::ignore = call("hello", {{"client", "test"}, {"protocol", 2}});
   }
 
   // The next text message that `wanted` takes; earlier ones are dropped.
@@ -86,7 +86,6 @@ public:
     auto const answer = call("device.open", {{"address", address}});
     EXPECT_TRUE(answer.contains("result")) << answer;
     auto const id = answer.contains("result") ? answer["result"]["device"].get<std::string>() : std::string{};
-    EXPECT_TRUE(call("device.take_control", {{"device", id}}).contains("result"));
     return id;
   }
 

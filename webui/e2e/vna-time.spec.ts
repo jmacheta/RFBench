@@ -40,14 +40,12 @@ test.afterEach(async ({ page }) => {
 
 const tile = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);
 
-/** Opens a sim VNA through the protocol and the page on it, and takes control of it — the window and the layer-2 settings are writes. */
+/** Opens a sim VNA through the protocol and the page on it, with the rail shown once. */
 async function openVna(page: Page): Promise<void> {
   const [id] = await server.open(address);
   await page.goto(`/#/device/${id}`);
   await expect(page.locator("section.tile")).toHaveCount(4);
   await showRail(page);
-  await card(page, address).getByRole("button", { name: "Take control" }).click();
-  await expect(page.getByRole("button", { name: "Release control" })).toBeVisible();
   await page.keyboard.press("Escape");
 }
 

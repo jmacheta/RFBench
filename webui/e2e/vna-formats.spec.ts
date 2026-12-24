@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { card, OwnServer, showRail } from "./helpers";
+import { card, OwnServer, showRail, tileEntry } from "./helpers";
 
 // The VNA formats of the UI: smoothing changing the drawn trace, a phase limit line's PASS/FAIL badge, a ripple band's
 // brackets and result, and the marker's impedance in the Smith chart's corner. The spec runs its own server on 18980.
@@ -60,7 +60,7 @@ async function openMeasure(page: Page, section: "limit-lines" | "ripple"): Promi
 
 /** The span of the values the tile draws, from its CSV export. */
 async function drawnSpan(page: Page): Promise<number> {
-  const [download] = await Promise.all([page.waitForEvent("download"), tile(page, 1).getByRole("button", { name: /Export CSV/ }).click()]);
+  const [download] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, /Export CSV/)).click()]);
   const rows = readFileSync(await download.path(), "utf8").split("\n").filter((line) => line !== "" && !line.startsWith("#"));
   const values = rows.slice(1).map((line) => Number(line.split(",")[1]));
   return Math.max(...values) - Math.min(...values);

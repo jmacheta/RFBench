@@ -129,10 +129,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0,
       "description": "Every n-th block skips one block of time and sets gap; 0 never.",
       "group": "iq",
       "id": "iq.overflow_every",

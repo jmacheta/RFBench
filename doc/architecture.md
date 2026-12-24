@@ -4,13 +4,13 @@ RFBench controls RF measurement instruments (spectrum analyzers, SDRs, VNAs, gen
 It has two layers:
 
 - **Layer 1, control.** Every device is reachable with all its functions, as if the user sat at it. A plugin per device
-  family describes the device ([device model](device_model.md)); the server lets one client control it and others watch.
+  family describes the device ([device model](device_model.md)); the server lets every client control and watch it.
 - **Layer 2, measurement and presentation.** Plots, markers, trace processing, measurements and the web UI work on the data
   layer 1 delivers. Layer 2 is shared by all devices; it finds what it needs through semantic tags.
 
 ```
  web UI ──WebSocket──┐
-                     ├── server: device manager · control token · protocol · layer 2 (measure)
+                     ├── server: device manager · protocol · layer 2 (measure)
  other server ───────┘          │ (in-process C++ interface, one thread per device)
    (plugin remote)              ├── plugin tinysa  ── USB serial ── tinySA
                                 ├── plugin fsh     ── TCP SCPI   ── R&S FSH
@@ -31,7 +31,7 @@ It has two layers:
 | `sdk/device` | device model types, `Device`/`Driver` interfaces, `DeviceRunner`, plugin loader | `sdk/transport` (USB enumeration) | [device model](device_model.md) |
 | `sdk/host` | a plugin module in a process of its own: `HostedDriver` and the program `rfb-plugin-host` | `sdk/device`, `sdk/transport` | [server internals](server.md#process-host) |
 | `plugins/<name>` | one device family | `sdk/device`, `sdk/transport` | `doc/plugins/<name>.md` |
-| `server` | device manager, control token, protocol, layer 2 per client, `rfb` command line | `sdk/device`, `sdk/host`, `measure`, civetweb | [protocol](protocol.md), [server internals](server.md) |
+| `server` | device manager, protocol, layer 2 per client, `rfb` command line | `sdk/device`, `sdk/host`, `measure`, civetweb | [protocol](protocol.md), [server internals](server.md) |
 | `webui` | browser application | the protocol only | [web UI](webui.md) |
 | `measure` | layer 2: trace processing, markers, measurements; runs in the server | `sdk/device` | [measurement](measurement.md) |
 
@@ -116,8 +116,9 @@ identity matches the plugin, and always exclusively (`TIOCEXCL`).
 
 ## Control and watching
 
-One client holds the control token of a device and may write and run actions. Other clients receive the schema, values and
-frames and may not change anything. A token is released when its client disconnects.
+There is no owner: every client that reaches the server may write, run actions, record, calibrate and close an open
+device. Writes are serialised, the last one wins, and every watcher receives the schema, values and frames. One operation
+or calibration runs at a time (`busy`).
 
 Settings changed on the device's own panel are seen when values are read: when watching starts, after every write, when a
 plugin notices a change by itself, and on "Refresh" ([device model §4.3](device_model.md#43-changes-made-outside-rfbench)).

@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { card, OwnServer, showRail } from "./helpers";
+import { applyPreset, card, OwnServer, showRail } from "./helpers";
 
 // No axis moves from sweep to sweep: the page's socket is routed through the spec, which changes the level and the
 // phase slope of every sweep on the way, and every view's axis attributes are recorded while the sweeps run. Then the
@@ -130,7 +130,7 @@ test("the spectrum, split plots and waterfall of a device without a reference le
   await route(page, feed);
   await open(page, "sim:analyzer");
   await showRail(page);
-  await page.getByRole("button", { name: "Preset 2 stacked", exact: true }).click();
+  await applyPreset(page, "2 stacked");
   await page.getByRole("button", { name: "Hide the device rail" }).click();
   const plot = tile(page, 1).locator("[data-stream]");
   await expect(plot).toHaveAttribute("data-y-min", /-?\d/);

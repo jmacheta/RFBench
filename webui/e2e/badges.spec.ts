@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { openAndTakeControl, openGroup, OwnServer } from "./helpers";
+import { openSim, openGroup, OwnServer } from "./helpers";
 
 // The sim's overloaded frames show the OVLD badge in the plot's top-left corner and it clears when clean again; the
 // input warning shows the INPUT (near) or INPUT MAX (over) badge beside it. The sim's maximum safe input is +20 dBm,
@@ -56,7 +56,7 @@ async function writeField(page: Page, chip: string, label: string, value: string
 }
 
 test("the sim's overloaded frames show the OVLD badge and it clears when clean", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   const ovld = page.getByTestId("ovld-badge");
   await expect(ovld).toHaveCount(0); // the default tone −40 dBm stands below the −20 dBm reference level + 10 dB
 
@@ -72,7 +72,7 @@ test("the sim's overloaded frames show the OVLD badge and it clears when clean",
 });
 
 test("the input warning shows the INPUT and the INPUT MAX badges", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   const input = page.getByTestId("input-badge");
   await expect(input).toHaveCount(0);
 

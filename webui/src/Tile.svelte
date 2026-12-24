@@ -3,11 +3,10 @@
   import type { JsonValue } from "./lib/panel";
   import type { Tile } from "./lib/layout";
   import TileHandle from "./TileHandle.svelte";
-  import type { TileExports, TileOps } from "./tile_ops";
+  import type { TileExports, TileOps, TileTools } from "./tile_ops";
+  import Popup from "./Popup.svelte";
   import { outputOn } from "./lib/rail";
-  import { deviceColor } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
-  import DeviceCard from "./DeviceCard.svelte";
   import { noDataText, offersOf, views, viewsFor } from "./lib/views";
   import { isStale } from "./lib/plot";
   import { viewComponents } from "./view_components";
@@ -199,7 +198,18 @@
   // svelte-ignore state_referenced_locally
   setContext("tileId", tile.id);
 
+  // What the view of this tile adds to the tool row; a fresh view sets it before the old one takes its own back.
+  let viewTools = $state.raw<TileTools | null>(null);
+
   setContext<TileExports>("exports", {
+    tools: (tools) => {
+      viewTools = tools;
+      return () => {
+        if (viewTools === tools) {
+          viewTools = null;
+        }
+      };
+    },
     items: () => [
       ...(csvTile ? [{ label: "Export CSV", reason: csvDisabled ? csvReason : undefined, run: exportCsv }] : []),
       { label: "Save PNG", run: () => void exportPng() },
@@ -214,6 +224,11 @@
   let devPop = $state(false);
   let devBtn = $state<HTMLButtonElement | undefined>(undefined);
   const deviceName = $derived(ops.devices.find((candidate) => candidate.address === tile.device)?.name ?? session.deviceName);
+  // The row has room for the model; the serial stands beside it only where two open devices share the model.
+  const shortName = $derived.by(() => {
+    const model = deviceName.split(" · ")[0];
+    return ops.devices.filter((device) => device.name.split(" · ")[0] === model).length > 1 ? deviceName : model;
+  });
   function onDocMousedown(event: MouseEvent): void {
     if (devPop && (!(event.target instanceof Element) || event.target.closest(".devlist") === null)) {
       devPop = false;
@@ -263,11 +278,28 @@
   };
 </script>
 
-<section bind:this={tileEl} class="tile" class:focused={ops.focused} data-tile-id={tile.id} data-focused={ops.focused ? "true" : "false"} aria-label="Tile {ops.index}" onpointerdown={focus} onfocusin={focus}>
+{#snippet exports(close: () => void)}
+  {#if csvTile}
+    <!-- The title sits on the wrapper — a disabled button shows no tooltip of its own — and the label carries the reason, so assistive technology reads it. -->
+    <span title={csvTitle}>
+      <button data-offline aria-label={`Export CSV of tile ${ops.index}${csvReason === "" ? "" : ` — ${csvReason}`}`} disabled={csvDisabled} onclick={() => { close(); exportCsv(); }}>CSV</button>
+    </span>
+  {/if}
+  {#if isVna}
+    <!-- The title sits on the wrapper: a disabled button shows no tooltip of its own; the label carries the reason, and the title the s1p note on what it leaves out. -->
+    <span title={touchstoneTitle}>
+      <button data-offline aria-label={`Export Touchstone of tile ${ops.index}${touchstone.kind === null ? ` — ${touchstoneReason}` : ""}`} disabled={touchstone.kind === null} onclick={() => { close(); exportTouchstone(); }}>
+        {touchstone.kind === null ? "Touchstone" : `Touchstone (.${touchstone.kind})`}
+      </button>
+    </span>
+  {/if}
+  <button data-offline aria-label={`Save PNG of tile ${ops.index}`} onclick={() => { close(); void exportPng(); }}>PNG picture</button>
+{/snippet}
+
+<section bind:this={tileEl} class="tile" class:focused={ops.focused} class:many={ops.canClose} data-tile-id={tile.id} data-focused={ops.focused ? "true" : "false"} aria-label="Tile {ops.index}" onpointerdown={focus} onfocusin={focus}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header class="thead" onpointerdown={ops.onDrag} oncontextmenu={(event) => handle?.open(event)}>
     <TileHandle bind:this={handle} {ops} />
-    <span class="dot" title={session.deviceName} style:background={deviceColor(session.deviceId)}></span>
     {#if outputOn(schema, session.values)}
       <span class="output-mark" title="The generator output is on">output on</span>
     {/if}
@@ -282,7 +314,7 @@
         aria-expanded={devPop}
         onfocus={ops.onDevices}
         onclick={() => (devPop = !devPop)}>
-        <span class="devname">{deviceName}</span>
+        <span class="devname">{shortName}</span>
         <span class="devarrow" aria-hidden="true">▾</span>
       </button>
       {#if devPop}
@@ -329,48 +361,42 @@
     {#if uncalibrated}
       <span class="uncal" title="The shown frame was measured without error correction">uncalibrated</span>
     {/if}
-    {#if session.hasControl}
-      <span class="in-control" title="You control {session.deviceName}">in control</span>
-    {/if}
-    <span class="spacer"></span>
-    {#if csvTile}
-      <!-- The title sits on the wrapper — a disabled button shows no tooltip of its own — and the label carries the reason, so assistive technology reads it. -->
-      <span title={csvTitle}>
-        <button
-          data-offline
-          aria-label={`Export CSV of tile ${ops.index}${csvReason === "" ? "" : ` — ${csvReason}`}`}
-          disabled={csvDisabled}
-          onclick={exportCsv}
-        >
-          CSV
-        </button>
-      </span>
-    {/if}
-    {#if isVna}
-      <!-- The title sits on the wrapper: a disabled button shows no tooltip of its own; the label carries the reason, and the title the s1p note on what it leaves out. -->
-      <span title={touchstoneTitle}>
-        <button
-          data-offline
-          aria-label={`Export Touchstone of tile ${ops.index}${touchstone.kind === null ? ` — ${touchstoneReason}` : ""}`}
-          disabled={touchstone.kind === null}
-          onclick={exportTouchstone}
-        >
-          {touchstone.kind === null ? "TS" : touchstone.kind.toUpperCase()}
-        </button>
-      </span>
+    <span class="right">
+    {#if viewTools?.controls !== undefined && !plotless}
+      <span class="view-tools">{@render viewTools.controls()}</span>
+      {#if viewTools.extra !== undefined}
+        <span class="view-tools wide-only">{@render viewTools.extra()}</span>
+      {/if}
     {/if}
     {#if !plotless}
-    <button data-offline aria-label={`Save PNG of tile ${ops.index}`} title="Save PNG" onclick={() => void exportPng()}>PNG</button>
-    <button aria-label="Split tile {ops.index} side by side" title="Split side by side" onclick={() => ops.onSplit("row")}>⬌</button>
-    <button aria-label="Split tile {ops.index} stacked" title="Split top and bottom" onclick={() => ops.onSplit("col")}>⬍</button>
-    <button
-      aria-label={ops.maximized ? `Restore tile ${ops.index}` : `Maximize tile ${ops.index}`}
-      title={ops.maximized ? "Restore (Alt+M)" : "Maximize (Alt+M)"}
-      aria-pressed={ops.maximized}
-      onclick={ops.onMaximize}>⤢</button
-    >
+      <span class="wide-only">
+        <Popup offline label="Export tile {ops.index}" name="Export tile {ops.index}" text="Export ▾">
+          {#snippet children(close)}
+            {@render exports(close)}
+          {/snippet}
+        </Popup>
+      </span>
     {/if}
-    <button aria-label="Close tile {ops.index}" title="Close tile" disabled={!ops.canClose} onclick={ops.onClose}>×</button>
+    <Popup offline label="More for tile {ops.index}" name="More for tile {ops.index}" text="⋯">
+      {#snippet children(close)}
+        {#if !plotless}
+          {#each viewTools?.menu() ?? [] as item (item.label)}
+            <button onclick={() => { close(); item.run(); }}>{item.label}</button>
+          {/each}
+          <button aria-label="Split tile {ops.index} side by side" onclick={() => { close(); ops.onSplit("row"); }}>Split side by side</button>
+          <button aria-label="Split tile {ops.index} stacked" onclick={() => { close(); ops.onSplit("col"); }}>Split top and bottom</button>
+          <button aria-label={ops.maximized ? `Restore tile ${ops.index}` : `Maximize tile ${ops.index}`} title="Alt+M" onclick={() => { close(); ops.onMaximize(); }}>{ops.maximized ? "Restore" : "Maximize"}</button>
+          <hr />
+          {#if viewTools?.extra !== undefined}
+            <span class="view-tools narrow-only">{@render viewTools.extra()}<hr /></span>
+          {/if}
+          <!-- A narrow tile has no Export key: its entries are here. -->
+          <span class="narrow-only">{@render exports(close)}<hr /></span>
+        {/if}
+        <button aria-label="Close tile {ops.index}" disabled={!ops.canClose} onclick={() => { close(); ops.onClose(); }}>Close tile</button>
+      {/snippet}
+    </Popup>
+    </span>
   </header>
   <div class="tile-body">
     {#if session.error !== null}
@@ -378,9 +404,7 @@
     {:else if schema === null}
       <p>Waiting for the device schema…</p>
     {:else if plotless}
-      <div class="panel-only">
-        <DeviceCard deviceId={session.deviceId} address={tile.device} rung={false} expanded />
-      </div>
+      <p class="panel-only">No data to plot: the controls of {session.deviceName} are in the device panel.</p>
     {:else if stream === undefined}
       <p>No trace streams.</p>
     {:else if !accepted || View === undefined}
@@ -444,67 +468,98 @@
     }
   }
   .panel-only {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
+    margin: auto;
     padding: 0.5rem;
+    color: var(--text-dim);
+    text-align: center;
   }
-  .panel-only > :global(.card) {
-    width: min(40rem, 100%);
-  }
-  .tile.focused {
+  /* Which tile the keys act on: said only where there is another one. */
+  .tile.focused.many {
     border-color: var(--accent);
-    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+  .narrow-only,
+  .view-tools.narrow-only {
+    display: none;
+  }
+  /* One row from two plots side by side up: the device name gives way. */
+  @container (width >= 480px) {
+    .tile .thead,
+    .tile .right,
+    .tile .view-tools {
+      flex-wrap: nowrap;
+    }
+    .tile .devlist {
+      flex: 0 1 auto;
+      min-width: 3rem;
+    }
+  }
+  @container (width < 640px) {
+    .wide-only,
+    .view-tools.wide-only {
+      display: none;
+    }
+    .narrow-only,
+    .view-tools.narrow-only {
+      display: contents;
+    }
   }
   .output-mark {
     background: #b3261e;
     color: #fff;
+    font-size: var(--t-s);
     font-weight: 700;
     border-radius: var(--radius);
-    padding: 0 0.3rem;
+    padding: 0 6px;
     white-space: nowrap;
-  }
-  .dot {
-    flex: none;
-    width: 0.7em;
-    height: 0.7em;
-    border-radius: 50%;
-  }
-  .in-control {
-    font-size: 0.75em;
-    padding: 0 0.4em;
-    border-radius: var(--radius);
-    background: var(--accent);
-    color: var(--surface);
   }
   .uncal {
-    font-size: 0.75em;
-    padding: 0 0.4em;
+    font-size: var(--t-s);
+    padding: 0 6px;
     border-radius: var(--radius);
-    border: 1px solid var(--text-dim);
-    color: var(--text-dim);
+    border: var(--border-w) solid var(--border-control);
+    color: var(--warn);
     white-space: nowrap;
   }
+  /* One tool row: the device name gives way first; where the tools still do not fit, they take a row of their own. */
   .thead {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.3rem;
-    padding: 0.15rem 0.3rem;
-    background: var(--surface-2);
+    gap: var(--gap);
+    padding: var(--gap) var(--pad);
+    border-bottom: var(--border-w) solid var(--border);
     flex: none;
     cursor: grab;
     user-select: none;
     touch-action: none;
-    font-size: 0.85em;
+  }
+  .right {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--gap);
+    margin-left: auto;
   }
   .thead select {
-    padding: 0.05rem 0.2rem;
-    font-size: 0.9em;
-    min-width: 6.5rem;
-    max-width: 11rem;
+    padding: 2px 4px;
+    max-width: 14rem;
+  }
+  .view-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--pad);
+  }
+  .view-tools :global(label) {
+    display: flex;
+    align-items: center;
+    gap: var(--gap);
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .view-tools :global(select) {
+    color: var(--text);
   }
   /* The device list: a button wide enough for the instrument name, an ellipsis for a longer one and its full name on
      hover; the arrow makes it read as a list. */
@@ -517,10 +572,11 @@
     display: flex;
     align-items: center;
     gap: 0.2rem;
-    max-width: 16rem;
+    max-width: clamp(6rem, 28cqw, 16rem);
     min-width: 0;
-    padding: 0.05rem 0.3rem;
-    font-size: 0.9em;
+    background: none;
+    border-color: transparent;
+    font-weight: 600;
   }
   .devname {
     overflow: hidden;
@@ -543,7 +599,7 @@
     background: var(--surface);
     border: var(--border-w) solid var(--border);
     border-radius: var(--radius);
-    box-shadow: 2px 4px 10px rgb(0 0 0 / 0.3);
+    box-shadow: var(--shadow);
     min-width: 12rem;
     max-width: 16rem;
   }
@@ -553,27 +609,13 @@
     text-align: left;
     border: none;
     border-radius: 0;
-    padding: 0.15rem 0.4rem;
-    font-size: 0.9em;
+    padding: 4px 8px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .devpop button[aria-selected="true"] {
-    color: var(--accent);
-    font-weight: 600;
-  }
-  .thead button {
-    padding: 0 0.4rem;
-  }
-  .spacer {
-    margin-left: auto;
-  }
-  /* A narrow tile: the header takes a second line instead of squeezing the view select to its arrow. */
-  @container (max-width: 30rem) {
-    .thead {
-      flex-wrap: wrap;
-    }
+    color: var(--key-active-text);
   }
   .tile-body {
     flex: 1;

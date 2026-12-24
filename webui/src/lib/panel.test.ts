@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   buildPanel,
   convertText,
-  decadeStops,
   rangeText,
   siUnit,
   sliderInput,
@@ -597,7 +596,7 @@ describe("buildPanel", () => {
     expect(findParameter(buildPanel(simAnalyzer), id)?.kind).toBe(kind);
   });
 
-  it("offers the choices of a choice parameter as select options and the allowed values of a number parameter as slider stops", () => {
+  it("offers the choices of a choice parameter as select options and the a number parameter in Hz with allowed values without a slider", () => {
     const model = buildPanel(simAnalyzer);
     expect(findParameter(model, "mode")?.options).toEqual([
       { value: "analyzer", label: "analyzer" },
@@ -605,9 +604,7 @@ describe("buildPanel", () => {
       { value: "iq", label: "iq" },
     ]);
     expect(findParameter(model, "rbw")?.options).toEqual([]);
-    expect(findParameter(model, "rbw")?.slider?.stops).toEqual(
-      [10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6],
-    );
+    expect(findParameter(model, "rbw")?.slider).toBeNull();
   });
 
   it("marks a read access parameter read-only", () => {
@@ -643,50 +640,34 @@ describe("buildPanel", () => {
     expect(findParameter(model, "sweep_time")?.auto?.id).toBe("sweep_time.auto");
   });
 
-  it("adds a slider when ranges has exactly one entry, logarithmic when log_scale", () => {
-    const model = buildPanel(simAnalyzer);
-    expect(findParameter(model, "sweep.start")?.slider).toEqual({
-      min: 0, max: 6e9, step: null, log: false, stops: null, integer: false,
-    });
-    expect(findParameter(model, "sweep.points")?.slider).toEqual({
-      min: 11, max: 10001, step: null, log: false, stops: null, integer: true,
-    });
-    const other = buildPanel(otherKinds);
-    expect(findParameter(other, "log_param")?.slider).toEqual({
-      min: 1, max: 100, step: 1, log: true, stops: null, integer: false,
-    });
-    // Two ranges give no slider.
-    expect(findParameter(other, "two_ranges")?.slider).toBeNull();
+  it("adds a slider only to a writable level in dB, dBm or dBFS, never to the display range", () => {
+    const level = (more: object): object => ({ id: "p", type: "real", access: "read_write", unit: "dB", ranges: [{ min: -20, max: 10, step: 1 }], ...more });
+    const of = (more: object): SliderModel | null | undefined =>
+      findParameter(buildPanel({ ...otherKinds, parameters: [level(more)] } as SchemaJson), "p")?.slider;
+    for (const unit of ["dB", "dBm", "dBFS"]) {
+      expect(of({ unit })).toEqual({ min: -20, max: 10, step: 1, stops: null, integer: false });
+    }
+    expect(of({ type: "integer", allowed: [10, 0, 20] })).toEqual({ min: 0, max: 20, step: null, stops: [0, 10, 20], integer: true });
+    expect(of({ unit: "Hz" })).toBeNull();
+    expect(of({ unit: "" })).toBeNull();
+    expect(of({ access: "read" })).toBeNull();
+    expect(of({ tag: "spectrum.display_range" })).toBeNull();
+    expect(of({ ranges: [{ min: 0, max: 1 }, { min: 2, max: 3 }] })).toBeNull();
   });
 
-  it("steps a continuous log range through 1-3-10 with its ends", () => {
-    expect(decadeStops({ min: 10, max: 10e6 })).toEqual([10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6, 10e6]);
-    expect(decadeStops({ min: 15, max: 2500 })).toEqual([15, 30, 100, 300, 1e3, 2500]);
-    expect(decadeStops({ min: 0, max: 100 })).toEqual([]);
-    const model = buildPanel({
-      ...otherKinds,
-      parameters: [{ id: "rbw", type: "real", access: "read_write", unit: "Hz", log_scale: true, ranges: [{ min: 10, max: 10e6, step: 0 }] }],
-    } as SchemaJson);
-    expect(findParameter(model, "rbw")?.slider?.stops?.length).toBe(13);
-  });
-
-  it("maps slider positions to values: stops by index, log, and whole numbers for an integer", () => {
-    const stops: SliderModel = { min: 10, max: 1e6, step: null, log: false, stops: [10, 100, 1e3, 1e6], integer: false };
+  it("maps slider positions to values: stops by index, and whole numbers for an integer", () => {
+    const stops: SliderModel = { min: 10, max: 1e6, step: null, stops: [10, 100, 1e3, 1e6], integer: false };
     expect(sliderInput(stops)).toEqual({ min: 0, max: 3, step: 1 });
     expect(sliderValue(stops, 2)).toBe(1e3);
     expect(sliderValue(stops, 7)).toBe(1e6);
-    expect(sliderPosition(stops, 2999.98)).toBe(2); // the nearest stop on a log scale: 3 kHz is nearer 1 kHz than 1 MHz
+    expect(sliderPosition(stops, 2999.98)).toBe(2); // the nearest stop on a log scale
     expect(sliderPosition(stops, 400e3)).toBe(3);
-    const points: SliderModel = { min: 11, max: 10001, step: null, log: false, stops: null, integer: true };
-    expect(sliderInput(points).step).toBe(1);
-    expect(sliderValue(points, 801.4)).toBe(801);
-    const logInteger: SliderModel = { min: 1, max: 1000, step: null, log: true, stops: null, integer: true };
-    expect(sliderValue(logInteger, 0.5)).toBe(32); // 1000^0.5 = 31.6
-    expect(sliderPosition(logInteger, 1000)).toBe(1);
-    const real: SliderModel = { min: 0, max: 6e9, step: null, log: false, stops: null, integer: false };
-    expect(sliderInput(real).step).toBe("any");
-    expect(sliderValue(real, 1.5e9 + 0.25)).toBe(1.5e9 + 0.25);
+    const whole: SliderModel = { min: 11, max: 10001, step: null, stops: null, integer: true };
+    expect(sliderInput(whole).step).toBe(1);
+    expect(sliderValue(whole, 801.4)).toBe(801);
+    expect(sliderInput({ ...whole, integer: false }).step).toBe("any");
   });
+
 });
 
 describe("convertText", () => {
@@ -795,22 +776,11 @@ describe("convertText", () => {
   });
 });
 describe("sliders at their edges", () => {
-  const slider = (more: Partial<SliderModel>): SliderModel => ({ min: 1, max: 1000, step: null, log: false, stops: null, integer: false, ...more });
-  it("has a position domain of its own for stops, a log scale over a positive range, and a plain range", () => {
+  const slider = (more: Partial<SliderModel>): SliderModel => ({ min: 1, max: 1000, step: null, stops: null, integer: false, ...more });
+  it("has a position domain of its own for stops and a plain range", () => {
     expect(sliderInput(slider({ stops: [1, 2, 3] }))).toEqual({ min: 0, max: 2, step: 1 });
-    expect(sliderInput(slider({ log: true }))).toEqual({ min: 0, max: 1, step: 0.001 });
-    expect(sliderInput(slider({ log: true, min: 0 }))).toEqual({ min: 0, max: 1000, step: "any" });
     expect(sliderInput(slider({ integer: true }))).toEqual({ min: 1, max: 1000, step: 1 });
     expect(sliderInput(slider({ step: 5 }))).toEqual({ min: 1, max: 1000, step: 5 });
-  });
-  it("maps a log position and back, clamped to the slider", () => {
-    const log = slider({ log: true, min: 10, max: 1000 });
-    expect(sliderValue(log, 0.5)).toBeCloseTo(100);
-    expect(sliderPosition(log, 100)).toBeCloseTo(0.5);
-    expect(sliderPosition(log, 1)).toBe(0);
-    expect(sliderPosition(log, 1e6)).toBe(1);
-    expect(sliderValue(slider({ log: true, min: 0 }), 5)).toBe(5);
-    expect(sliderPosition(slider({ log: true, min: 0 }), 5)).toBe(5);
     expect(sliderPosition(slider({}), 7)).toBe(7);
   });
   it("finds the nearest stop by ratio for positive values and by difference otherwise", () => {
@@ -825,13 +795,6 @@ describe("sliders at their edges", () => {
     expect(sliderValue(stops, 9)).toBe(100);
     expect(sliderValue(stops, 1.4)).toBe(10);
   });
-  it("steps decades only over a positive range", () => {
-    expect(decadeStops({ min: 0, max: 100 })).toEqual([]);
-    expect(decadeStops({ min: 5, max: 5 })).toEqual([]);
-    expect(decadeStops({})).toEqual([]);
-    expect(decadeStops({ min: 2, max: 30 })).toEqual([2, 3, 10, 30]);
-    expect(decadeStops({ min: 3, max: 10 })).toEqual([3, 10]);
-  });
 });
 
 describe("what a schema leaves out", () => {
@@ -841,7 +804,7 @@ describe("what a schema leaves out", () => {
       { id: "plain", access: "read" },
       { id: "gain", group: "a", allowed: [7], unit: "dB" },
       { id: "level", group: "a", type: "real", ranges: [{ min: -10, max: 10, step: 0 }] },
-      { id: "width", group: "a", allowed: [30, 10, 30], unit: "Hz" },
+      { id: "width", group: "a", allowed: [30, 10, 30], unit: "dB" },
       { id: "choose", group: "a", type: "choice", choices: [{ id: "x", label: "", tag_value: "" }, { id: "y", label: "Why", tag_value: "" }] },
       { id: "odd", group: "a", type: "mystery" },
       { id: "lost", group: "missing" },
@@ -862,14 +825,14 @@ describe("what a schema leaves out", () => {
     expect(find("lost").kind).toBe("number");
     expect(find("lost").slider).toBeNull();
   });
-  it("offers one allowed value beside the field, two as the stops, a range as the slider", () => {
+  it("offers one allowed value beside the field, two as the stops of a level", () => {
     expect(find("gain").options).toEqual([{ value: 7, label: "7 dB" }]);
     expect(find("gain").slider).toBeNull();
     expect(find("gain").range).toBe("");
     expect(find("width").slider).toMatchObject({ stops: [10, 30], min: 10, max: 30 });
     expect(find("width").options).toEqual([]);
-    expect(find("width").range).toBe("30 Hz, 10 Hz, 30 Hz");
-    expect(find("level").slider).toEqual({ min: -10, max: 10, step: null, log: false, stops: null, integer: false });
+    expect(find("width").range).toBe("30 dB, 10 dB, 30 dB");
+    expect(find("level").slider).toBeNull(); // no unit
     expect(find("level").range).toBe("−10 to 10");
     expect(find("choose").options).toEqual([{ value: "x", label: "x" }, { value: "y", label: "Why" }]);
   });
@@ -937,6 +900,5 @@ describe("a schema that says the least", () => {
     expect(rangeText({ id: "x", access: "read", ranges: [{ min: 1, max: 2, step: 0 }] })).toBe("");
     expect(rangeText({ id: "x" })).toBe("");
     expect([siUnit("Hz"), siUnit("s"), siUnit("dB")]).toEqual([true, true, false]);
-    expect(decadeStops({ min: 2, max: 200 })).toEqual([2, 3, 10, 30, 100, 200]);
   });
 });

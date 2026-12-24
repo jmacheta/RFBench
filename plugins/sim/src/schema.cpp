@@ -4,6 +4,7 @@
 
 #include "rfbench/device/helpers.hpp"
 
+#include <array>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -274,6 +275,7 @@ Schema SimDevice::schema_for(Mode mode) const {
   self_test.cancellable = true;
   self_test.results.push_back(grouped("result", "Result", Type::text, "", ""));
   schema.actions.push_back(self_test);
+  mark_advanced(schema.parameters, std::array{Advanced{.id = "iq.overflow_every", .default_value = Value{std::int64_t{0}}}});
   return schema;
 }
 

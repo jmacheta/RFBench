@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type TableValue } from "./lib/panel";
-  import { display_digits, field_digits, fieldParts, formatReadonly, readAlike, errorMessage, outcomeText } from "./lib/format";
+  import { commaNumber, display_digits, field_digits, fieldParts, formatReadonly, readAlike, errorMessage, outcomeText } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
   // One parameter row of a chip: the grid `label | value box | unit column`, the auto switch under its label, and the
@@ -12,7 +12,6 @@
     parameter,
     value,
     autoValue,
-    writable,
     onSettingsSequence,
     onWrite,
   }: {
@@ -21,7 +20,6 @@
     parameter: ParameterModel;
     value: JsonValue | undefined;
     autoValue: JsonValue | undefined;
-    writable: boolean;
     onSettingsSequence?: (sequence: number) => void;
     onWrite?: (label: string) => (refused?: string) => void; // told of each write; the returned function ends it
   } = $props();
@@ -65,9 +63,9 @@
   // A device that cannot tell a value: no invented slider position and no empty box that reads as a fault.
   const unknown = $derived(shownValue === undefined || shownValue === null);
   const hint = $derived([parameter.description, parameter.range === "" ? "" : `Range: ${parameter.range}`].filter((part) => part !== "").join("\n"));
-  // The main control is disabled without control or for `read` access; the number box of an auto switch that is on
+  // The main control is disabled for `read` access; the number box of an auto switch that is on
   // stays focusable and copyable, read-only instead.
-  const mainWritable = $derived(writable && !parameter.readOnly && !(auto !== null && autoOn));
+  const mainWritable = $derived(!parameter.readOnly && !(auto !== null && autoOn));
   // An SI field (Hz, s) shows its value in the unit with the shortest exact representation; the others keep the display
   // prefix rule. Either way the mantissa sits in the box and the unit in its column.
   const si = $derived(siUnit(parameter.unit));
@@ -244,7 +242,7 @@
   const choiceKnown = $derived(parameter.options.some((option) => String(option.value) === choiceValue));
 </script>
 
-<div class="prow">
+<div class="pgrid prow">
   <div class="lab">
     <label for={parameter.kind === "switch" ? undefined : fieldId} title={hint}>{parameter.label}</label>
     {#if auto !== null}
@@ -256,7 +254,7 @@
           class="switch"
           aria-label={auto.label}
           checked={mirror(auto.id) === true}
-          disabled={!writable || pending[auto.id] === true}
+          disabled={pending[auto.id] === true}
           onchange={(event) => onControl(auto.id, event.currentTarget.checked)}
         />
         {#if pending[auto.id] === true}
@@ -291,13 +289,12 @@
                 {#each cells as cell, column (column)}
                   <td>
                     {#if parameter.readOnly}
-                      {String(cell ?? "")}
+                      {typeof cell === "number" ? commaNumber(cell) : String(cell ?? "")}
                     {:else}
                       <input
                         type="text"
                         aria-label={`${parameter.label} row ${row + 1} ${table.columns[column]}`}
-                        value={String(cell ?? "")}
-                        disabled={!writable}
+                        value={typeof cell === "number" ? commaNumber(cell) : String(cell ?? "")}
                         onchange={(event) => writeCell(table, row, column, event.currentTarget.value)}
                       />
                     {/if}
@@ -379,7 +376,7 @@
       readonly={auto !== null && autoOn}
       aria-invalid={invalid[parameter.id] === true ? "true" : undefined}
       class:invalid={invalid[parameter.id] === true}
-      disabled={!writable || parameter.readOnly}
+      disabled={parameter.readOnly}
       oninput={(event) => onInput(parameter.id, event.currentTarget.value)}
       onkeydown={(event) => {
         if (event.key === "Enter") {
@@ -435,26 +432,8 @@
 </div>
 
 <style>
-  /* The chip grid: label | value box | unit column; every box in a chip shares one left edge and width, and the unit
-     column has a fixed width so a `%`, a `dBm` or a changed SI unit never shifts a box. */
   .prow {
-    display: grid;
-    grid-template-columns: minmax(5rem, 1fr) 7rem 3.4rem;
-    column-gap: 0.4rem;
-    row-gap: 0.15rem;
-    align-items: center;
     padding: 0.15rem 0;
-  }
-  .lab {
-    display: flex;
-    flex-direction: column;
-    gap: 0.05rem;
-    min-width: 0;
-    color: var(--text-dim);
-    font-size: 0.9em;
-  }
-  .lab label {
-    overflow-wrap: anywhere;
   }
   .autocap {
     display: flex;
@@ -463,21 +442,6 @@
     margin-left: 0.6rem; /* indented so it visibly belongs to the label above it */
     font-size: 0.8em;
     color: var(--text-dim);
-  }
-  .box {
-    width: 100%;
-    min-width: 0;
-    font-family: var(--font-readout);
-    font-size: 0.85em;
-    padding: 0.1rem 0.3rem;
-    text-align: right;
-  }
-  /* A choice is never truncated: its box spans the box and the unit columns and sizes to its longest label. */
-  .box.wide {
-    grid-column: 2 / 4;
-    width: 100%;
-    text-align: left;
-    font-family: inherit;
   }
   .roval {
     font-family: var(--font-readout);
@@ -517,18 +481,6 @@
     text-align: right;
     font: inherit;
   }
-  .switch {
-    justify-self: start;
-    margin: 0;
-  }
-  .unitcol {
-    font-size: 0.8em;
-    color: var(--text-dim);
-    font-family: var(--font-readout);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: clip;
-  }
   .slider {
     grid-column: 2 / 4;
     width: 100%;
@@ -537,12 +489,12 @@
   .field-message,
   .outcome-rejected {
     grid-column: 2 / 4;
-    color: #d13c1e;
+    color: var(--danger);
     font-size: 0.8em;
   }
   .outcome-coerced {
     grid-column: 2 / 4;
-    color: #9a6700;
+    color: var(--warn);
     font-size: 0.8em;
   }
   .pending {

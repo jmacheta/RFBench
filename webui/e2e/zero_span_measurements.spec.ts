@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { card, openAndTakeControl, openGroup, OwnServer } from "./helpers";
+import { card, openSim, openGroup, OwnServer } from "./helpers";
 
 // The zero-span measurements of layer 2 on the sim analyzer: the Measure chip's select lists the zero-span kinds on a
 // zero-span view, the AM depth of the sim's envelope (depth 0.5 at 100 Hz) reads 50 % ± 2 % with its modulation
@@ -39,7 +39,7 @@ test.afterEach(async ({ page }) => {
 
 /** Opens the sim in zero span on its tone: center 100 MHz, span 0, sweep time 0.1 s, and waits for a zero-span frame. */
 async function openZeroSpan(page: Page): Promise<void> {
-  await openAndTakeControl(page);
+  await openSim(page);
   await openGroup(page, "Frequency");
   const center = page.getByLabel("Center", { exact: true });
   await center.fill("100M");

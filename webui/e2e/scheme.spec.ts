@@ -1,13 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { openAndTakeControl, showRail } from "./helpers";
+import { openSim } from "./helpers";
 
-// The colour scheme switch: the General card of the rail holds the Auto/Light/Dark choice, Auto follows the system
+// The colour scheme switch: the Settings menu of the top bar holds the Auto/Light/Dark choice, Auto follows the system
 // preference and a choice is kept in localStorage. Every wait stays within 10 s (playwright.config.ts).
 
-test("the General card switches the scheme and the choice survives a reload", async ({ page }) => {
+test("the Settings menu switches the scheme and the choice survives a reload", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
-  await openAndTakeControl(page);
-  await showRail(page);
+  await openSim(page);
+  const settings = page.getByRole("button", { name: "Settings ▾" });
+  await settings.click();
   const scheme = (name: string) => page.getByRole("group", { name: "Colour scheme" }).getByRole("button", { name, exact: true });
   // Auto follows the system preference until a choice is made.
   await expect(page.locator("html")).toHaveAttribute("data-scheme", "dark");
@@ -23,6 +24,6 @@ test("the General card switches the scheme and the choice survives a reload", as
   await scheme("Light").click(); // a choice is stored for the next load
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-scheme", "light");
-  await showRail(page);
+  await settings.click();
   await expect(scheme("Light")).toHaveAttribute("aria-pressed", "true");
 });

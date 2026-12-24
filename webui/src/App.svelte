@@ -36,7 +36,7 @@
     client
       .connect()
       .then((result) => {
-        pool = new SessionPool(client, result.client);
+        pool = new SessionPool(client);
         hello = result;
       })
       .catch((reason: unknown) => {
@@ -67,7 +67,7 @@
   );
 
   /**
-   * Sets the colour scheme from the General card of the rail: the choice is kept in localStorage.
+   * Sets the colour scheme from the settings menu: the choice is kept in localStorage.
    *
    * @param choice the scheme the user picked
    */
@@ -104,7 +104,7 @@
       <Workspace {client} {pool} {deviceId} {scheme} {schemeChoice} onScheme={setScheme} />
     {/key}
   {:else}
-    <Devices {client} clientId={hello.client} />
+    <Devices {client} {schemeChoice} onScheme={setScheme} />
   {/if}
 </main>
 
@@ -127,7 +127,6 @@
     align-items: center;
     justify-content: center;
     padding: var(--pad);
-    margin-bottom: var(--gap);
     background: var(--uplot-trace-2);
     color: var(--bg);
     font-weight: 600;

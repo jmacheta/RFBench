@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { applyPreset as preset, openAndTakeControl, openGroup, pickTileDevice, showRail } from "./helpers";
+import { applyPreset as preset, openSim, openGroup, pickTileDevice, showRail, tileEntry } from "./helpers";
 
 // The workspace on the sim: presets, tiles that draw, dividers, maximize, close, tabs, focus, persistence and the
 // layout file. The presets and the layout actions live in the General card of the rail, which the specs show first.
@@ -23,7 +23,7 @@ async function openSecondDevice(page: Page): Promise<string> {
       new Promise<string>((resolve, reject) => {
         const socket = new WebSocket(`ws://${location.host}/ws`);
         socket.onerror = () => reject(new Error("socket"));
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
+        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data));
           if (message.id === 1) {
@@ -43,7 +43,7 @@ async function closeDevice(page: Page, device: string): Promise<void> {
     (id) =>
       new Promise<void>((resolve) => {
         const socket = new WebSocket(`ws://${location.host}/ws`);
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
+        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data));
           if (message.id === 1) {
@@ -59,7 +59,7 @@ async function closeDevice(page: Page, device: string): Promise<void> {
 }
 
 test("the 2×2 preset gives four tiles and every tile draws frames", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await expect(tiles(page)).toHaveCount(1);
   await preset(page, "2×2");
   await expect(tiles(page)).toHaveCount(4);
@@ -78,7 +78,7 @@ test("the 2×2 preset gives four tiles and every tile draws frames", async ({ pa
 });
 
 test("every preset builds its tile count", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   for (const [name, count] of [["2 side by side", 2], ["2 stacked", 2], ["1+2", 3], ["2×2", 4], ["1", 1]] as const) {
     await preset(page, name);
     await expect(tiles(page)).toHaveCount(count);
@@ -87,7 +87,7 @@ test("every preset builds its tile count", async ({ page }) => {
 
 test("dragging a divider changes the tile sizes and stops at the minimum", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
-  await openAndTakeControl(page);
+  await openSim(page);
   await preset(page, "2 side by side");
   const divider = page.getByRole("separator", { name: "Resize", exact: true });
   const before = await widthOf(page, 0);
@@ -109,7 +109,7 @@ test("dragging a divider changes the tile sizes and stops at the minimum", async
 
 test("a focused divider moves with the arrow keys", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
-  await openAndTakeControl(page);
+  await openSim(page);
   await preset(page, "2 stacked");
   const divider = page.getByRole("separator", { name: "Resize", exact: true });
   await expect(divider).toHaveAttribute("aria-orientation", "horizontal");
@@ -124,38 +124,38 @@ test("a focused divider moves with the arrow keys", async ({ page }) => {
 });
 
 test("maximize shows one tile and restore brings the grid back", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await preset(page, "2×2");
   await expect(tiles(page)).toHaveCount(4);
-  await page.getByRole("button", { name: "Maximize tile 2" }).click();
+  await (await tileEntry(page, 2, "Maximize tile 2")).click();
   await expect(tiles(page)).toHaveCount(1);
-  await page.getByRole("button", { name: "Restore tile 2" }).click();
+  await (await tileEntry(page, 2, "Restore tile 2")).click();
   await expect(tiles(page)).toHaveCount(4);
 });
 
 test("close removes a tile and the last tile cannot be closed", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await preset(page, "1+2");
   await expect(tiles(page)).toHaveCount(3);
-  await page.getByRole("button", { name: "Close tile 3" }).click();
+  await (await tileEntry(page, 3, "Close tile 3")).click();
   await expect(tiles(page)).toHaveCount(2);
-  await page.getByRole("button", { name: "Close tile 2" }).click();
+  await (await tileEntry(page, 2, "Close tile 2")).click();
   await expect(tiles(page)).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "Close tile 1" })).toBeDisabled();
+  await expect(await tileEntry(page, 1, "Close tile 1")).toBeDisabled();
 });
 
 test("split buttons add a tile beside or under the tile", async ({ page }) => {
-  await openAndTakeControl(page);
-  await page.getByRole("button", { name: "Split tile 1 side by side" }).click();
+  await openSim(page);
+  await (await tileEntry(page, 1, "Split tile 1 side by side")).click();
   await expect(tiles(page)).toHaveCount(2);
   expect(Math.abs((await tiles(page).nth(0).boundingBox())!.y - (await tiles(page).nth(1).boundingBox())!.y)).toBeLessThan(2);
-  await page.getByRole("button", { name: "Split tile 2 stacked" }).click();
+  await (await tileEntry(page, 2, "Split tile 2 stacked")).click();
   await expect(tiles(page)).toHaveCount(3);
 });
 
 test("a reload keeps the layout, its sizes and the tabs", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
-  await openAndTakeControl(page);
+  await openSim(page);
   await preset(page, "2 side by side");
   const divider = page.getByRole("separator", { name: "Resize", exact: true });
   await divider.focus();
@@ -163,7 +163,6 @@ test("a reload keeps the layout, its sizes and the tabs", async ({ page }) => {
     await page.keyboard.press("ArrowLeft");
   }
   const width = await widthOf(page, 0);
-  await page.keyboard.press("Escape"); // the rail stands aside: its overlay covers the tabs' left end
   await page.getByRole("button", { name: "New tab" }).click();
   await expect(page.getByRole("tab")).toHaveCount(2);
   await preset(page, "2×2");
@@ -176,7 +175,7 @@ test("a reload keeps the layout, its sizes and the tabs", async ({ page }) => {
 });
 
 test("tabs hold whole layouts and a tab can mix two devices", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   const second = await openSecondDevice(page);
   try {
     await page.getByRole("button", { name: "New tab" }).click();
@@ -200,7 +199,7 @@ test("tabs hold whole layouts and a tab can mix two devices", async ({ page }) =
 });
 
 test("the focused tile rings its card", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   const second = await openSecondDevice(page);
   try {
     await preset(page, "2 side by side");
@@ -209,7 +208,7 @@ test("the focused tile rings its card", async ({ page }) => {
     // Two devices in the tab, two cards; the ring sits on the card of the focused tile. The rail shows first: the cards
     // live in it.
     await showRail(page);
-    await expect(page.locator(".card")).toHaveCount(3); // the General card and the two device cards
+    await expect(page.locator(".card")).toHaveCount(2); // the two device cards
     // Using the device list of tile 2 focused it; Alt+1 returns to tile 1.
     await page.keyboard.press("Alt+1");
     await expect(tiles(page).nth(0)).toHaveAttribute("data-focused", "true");
@@ -234,27 +233,27 @@ test("the focused tile rings its card", async ({ page }) => {
 });
 
 test("the default of a kind starts new tabs and Reset returns to it", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await preset(page, "1+2");
   await showRail(page);
+  await page.getByRole("button", { name: "Layout ▾" }).click();
   await page.getByRole("button", { name: "Save as default for this kind" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Saved as the default" })).toBeVisible();
-  await page.keyboard.press("Escape"); // the rail stands aside: its overlay covers the tabs' left end
   await page.getByRole("button", { name: "New tab" }).click();
   await expect(tiles(page)).toHaveCount(3);
   await preset(page, "1");
   await expect(tiles(page)).toHaveCount(1);
-  await showRail(page);
+  await page.getByRole("button", { name: "Layout ▾" }).click();
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(tiles(page)).toHaveCount(3);
 });
 
 test("a layout file exports and imports, and a wrong file is refused", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await preset(page, "2×2");
-  await showRail(page);
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("button", { name: "Settings ▾" }).click();
+  await page.getByRole("button", { name: "Export layout" }).click();
   const file = await download;
   const text = await (await import("node:fs/promises")).readFile((await file.path())!, "utf8");
   const exported = JSON.parse(text);
@@ -272,11 +271,11 @@ test("a layout file exports and imports, and a wrong file is refused", async ({ 
 });
 
 test("a tile whose view its stream does not offer takes a view that does", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await preset(page, "2×2");
-  await showRail(page);
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("button", { name: "Settings ▾" }).click();
+  await page.getByRole("button", { name: "Export layout" }).click();
   const exported = JSON.parse(await (await import("node:fs/promises")).readFile((await (await download).path())!, "utf8"));
   const tile = (view: string) => ({ ...exported.tabs[0].root.kids[0].kids[0], view });
   const edited = { ...exported, tabs: [{ name: "Stale", root: { t: "split", dir: "row", kids: [tile("vna_smith"), tile("trace")], sizes: [1, 1] } }] };
@@ -288,9 +287,9 @@ test("a tile whose view its stream does not offer takes a view that does", async
 
 test("on a narrow screen tiles keep their minimum size and the grid scrolls", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
-  await openAndTakeControl(page);
+  await openSim(page);
   for (let step = 1; step <= 5; ++step) {
-    await page.getByRole("button", { name: `Split tile ${step} side by side` }).click();
+    await (await tileEntry(page, step, `Split tile ${step} side by side`)).click();
     await expect(tiles(page)).toHaveCount(step + 1);
   }
   const scrolls = await page.locator(".grid-scroll").evaluate((el) => el.scrollWidth > el.clientWidth);
@@ -308,7 +307,7 @@ for (const [width, height] of [
 ] as const) {
   test(`screenshot of two devices in a 2×2 workspace at ${width}×${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await openAndTakeControl(page);
+    await openSim(page);
     const second = await openSecondDevice(page);
     try {
       await preset(page, "2×2");

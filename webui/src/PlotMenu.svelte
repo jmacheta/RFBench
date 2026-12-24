@@ -34,7 +34,7 @@
     try {
       await session.write(id, value);
     } catch (reason) {
-      session.takeError = reason instanceof Error ? reason.message : String(reason);
+      session.commandError = reason instanceof Error ? reason.message : String(reason);
     }
   }
 
@@ -55,7 +55,6 @@
       center: writableParameter(schema, "spectrum.center"),
       start: writableParameter(schema, "spectrum.start"),
       stop: writableParameter(schema, "spectrum.stop"),
-      hasControl: session.hasControl,
       setMarkers: (list) => void measure.update(streamId, { markers: list }),
       write: (parameter, value) => void write(parameter.id, value),
       autoscale: press.autoscale,

@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { controllerName, deviceColor, displayName, keepColors } from "./name";
+import { describe, expect, it } from "vitest";
+import { displayName } from "./name";
 
 describe("displayName", () => {
   it("names a device by its label and the last six characters of its serial", () => {
@@ -29,60 +29,8 @@ describe("displayName", () => {
     expect(displayName("", "   ", "d1")).toBe("d1");
   });
 });
-describe("deviceColor", () => {
-  it("is stable per id and differs between neighbouring ids", () => {
-    expect(deviceColor("d1")).toBe(deviceColor("d1"));
-    expect(deviceColor("d1")).not.toBe(deviceColor("d2"));
-  });
-  it("gives open devices different colours, also for ids of the same letters", () => {
-    keepColors([]);
-    expect(deviceColor("sim_12")).not.toBe(deviceColor("sim_21"));
-  });
-  it("gives a closed device's colour to the next one", () => {
-    keepColors([]);
-    const first = deviceColor("a");
-    keepColors([]);
-    expect(deviceColor("b")).toBe(first);
-  });
-  it("keeps a device's colour over a reload, whichever device is asked for first then", async () => {
-    const stored = new Map<string, string>();
-    vi.stubGlobal("window", { localStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value) } });
-    try {
-      keepColors([]);
-      const first = deviceColor("a");
-      const second = deviceColor("b");
-      vi.resetModules();
-      const reloaded = await import("./name");
-      expect(reloaded.deviceColor("b")).toBe(second);
-      expect(reloaded.deviceColor("a")).toBe(first);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-});
-
-describe("controllerName", () => {
-  it("says this window, another client or nobody, and never a client id", () => {
-    expect(controllerName("c1", "c1")).toBe("this window");
-    expect(controllerName("c2", "c1")).toBe("another client");
-    expect(controllerName(null, "c1")).toBe("—");
-    expect(controllerName(undefined, "c1")).toBe("—");
-  });
-});
-
 describe("displayName of a serial cut inside a separator", () => {
   it("does not start the short serial with the separator", () => {
     expect(displayName("Simulated VNA", "sim-vna-1", "sim:vna")).toBe("Simulated VNA · vna-1");
-  });
-});
-
-describe("the colours of more devices than there are colours", () => {
-  it("start over, and a closed device gives its colour back", () => {
-    keepColors([]);
-    const colors = ["a", "b", "c", "d", "e", "f", "g"].map(deviceColor);
-    expect(new Set(colors.slice(0, 6)).size).toBe(6);
-    expect(colors[6]).toBe(colors[0]);
-    keepColors(["a", "c", "d", "e", "f"]);
-    expect(deviceColor("h")).toBe(colors[1]);
   });
 });

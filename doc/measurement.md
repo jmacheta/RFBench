@@ -410,7 +410,7 @@ a marker id).
 - A relative line's y are dB offsets: from `ref_level` in the provenance (`spectrum.ref_level`), or from a marker's point
   (x and y both offset). It ignores `format`, compares log mag dB, and is skipped on linear units.
 - **`stop_on_fail`**: a failing verdict writes `false` to the `spectrum.continuous` parameter (when writable and true).
-  It is layer 2's only write to a device and happens whoever holds control.
+  It is layer 2's only write to a device.
 
 ## Ripple limits
 

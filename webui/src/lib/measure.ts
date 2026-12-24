@@ -1759,7 +1759,8 @@ export function markerKindLabel(kind: MarkerKind): string {
  * @return the summary text
  */
 export function markerSummary(marker: MarkerSetting): string {
-  const parts = [markerKindLabel(marker.kind), markerPlace(marker)];
+  const place = markerPlace(marker);
+  const parts = [markerKindLabel(marker.kind), ...(place === "T1" ? [] : [place])];
   if (marker.reference !== undefined && marker.reference !== "") {
     parts.push(`Δ ${marker.reference}`);
   }
@@ -1993,19 +1994,6 @@ export async function encodeFile(file: File): Promise<string> {
  */
 export function writableParameter(schema: SchemaJson | null, tag: string): SchemaParameter | undefined {
   return (schema?.parameters ?? []).find((parameter) => parameter.tag === tag && parameter.access !== "read");
-}
-
-/**
- * Whether a device write of a parameter may happen: the schema carries a writable one and this client has control. The
- * value itself comes from the active marker's readout, which the caller reads.
- *
- * @param parameter the writable parameter, or undefined
- * @param hasControl whether this client controls the device
- *
- * @return whether the write may happen; narrows the parameter to a defined one
- */
-export function mayWrite(parameter: SchemaParameter | undefined, hasControl: boolean): parameter is SchemaParameter {
-  return parameter !== undefined && hasControl;
 }
 
 /**

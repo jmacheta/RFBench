@@ -24,7 +24,7 @@ export const key_help = "←/→ move the marker · Shift+←/→ a tenth of the
 /**
  * The action of one key press. A move fixes the marker at its new x like a click; `↑`/`↓` add a Peak right / Peak left
  * marker of the active marker; `p`, `n` and `Delete` need or remove the active marker; `c` asks for the centre write,
- * which the caller allows only with a writable `spectrum.center` and control.
+ * which the caller allows only with a writable `spectrum.center`.
  *
  * @param key the event's key
  * @param shift whether Shift was held

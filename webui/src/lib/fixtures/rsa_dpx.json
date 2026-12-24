@@ -170,6 +170,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [
         1.0,
         3.0,
@@ -980,6 +981,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [
@@ -1099,10 +1101,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": false,
       "description": "aligns the reference time to the GNSS time.",
       "group": "position",
       "id": "gnss.time_align",

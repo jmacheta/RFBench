@@ -59,9 +59,7 @@ export const protocol_methods = {
   "device.close": "Devices.svelte",
   "device.open": "Devices.svelte",
   "device.read": "lib/session.svelte.ts",
-  "device.release_control": "lib/session.svelte.ts",
   "device.run": "lib/session.svelte.ts",
-  "device.take_control": "lib/session.svelte.ts",
   "device.unwatch": null,
   "device.watch": "lib/session.svelte.ts",
   "device.write": "lib/session.svelte.ts",
@@ -94,7 +92,6 @@ export const protocol_events = {
   "calibration.manual": "lib/session.svelte.ts",
   "device.busy": "lib/session.svelte.ts",
   "device.closed": "lib/session.svelte.ts",
-  "device.control": "lib/session.svelte.ts",
   "device.log": "lib/session.svelte.ts",
   "device.opening": "Devices.svelte",
   "device.progress": "lib/session.svelte.ts",
@@ -196,7 +193,7 @@ export const measure_set_keys: Record<SettingKey, string | null> = {
   "measurement.noise_offset": "lib/measure.ts",
   "measurement.peaks": "lib/measure.ts",
   "measurement.percent": "MeasureControls.svelte",
-  "measurement.start": "MarkersControls.svelte",
+  "measurement.start": "MeasureControls.svelte",
   "measurement.stop": "MeasureControls.svelte",
   "measurement.threshold": "MeasureControls.svelte",
   "measurement.tone1": "lib/measure.ts",
@@ -230,13 +227,13 @@ export const measure_set_keys: Record<SettingKey, string | null> = {
   "time_domain.gate": "TracesControls.svelte",
   "time_domain.gate.on": "MarkersControls.svelte",
   "time_domain.gate.shape": "TracesControls.svelte",
-  "time_domain.gate.start": "MarkersControls.svelte",
+  "time_domain.gate.start": "TracesControls.svelte",
   "time_domain.gate.stop": "MeasureControls.svelte",
   "time_domain.gate.type": "MarkersControls.svelte",
   "time_domain.kaiser_beta": "TracesControls.svelte",
   "time_domain.mode": "MeasureControls.svelte",
   "time_domain.points": "MeasureControls.svelte",
-  "time_domain.start": "MarkersControls.svelte",
+  "time_domain.start": "TracesControls.svelte",
   "time_domain.stop": "MeasureControls.svelte",
   "time_domain.velocity_factor": "MeasureControls.svelte",
   "time_domain.window": "MeasureControls.svelte",
@@ -329,7 +326,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "markers.formats.z_x": "lib/measure.ts",
   "markers.found": "MarkersControls.svelte",
   "markers.id": "MarkersControls.svelte",
-  "markers.left": "MarkersControls.svelte",
+  "markers.left": "TracePlot.svelte",
   "markers.noise": "MarkersControls.svelte",
   "markers.right": "MarkersControls.svelte",
   "markers.trace": "MarkersControls.svelte",
@@ -381,7 +378,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "measurement.offset": "MeasureControls.svelte",
   "measurement.on_periods": "lib/measure.ts",
   "measurement.on_periods.end": "MeasureControls.svelte",
-  "measurement.on_periods.start": "MarkersControls.svelte",
+  "measurement.on_periods.start": "lib/measure.ts",
   "measurement.peak": "MarkersControls.svelte",
   "measurement.peaks": "lib/measure.ts",
   "measurement.peaks.x": "MarkersControls.svelte",
@@ -438,7 +435,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "time_domain.time": "TracesControls.svelte",
   "time_domain.warnings": "MeasureControls.svelte",
   time_gate: "VnaPlot.svelte",
-  "time_gate.start": "MarkersControls.svelte",
+  "time_gate.start": "lib/measure.ts",
   "time_gate.stop": "MeasureControls.svelte",
   trace_mode: "lib/measure.ts",
   traces: "TracesControls.svelte",
@@ -484,8 +481,7 @@ export class ProtocolError extends Error {
    * @param target the parameter id the error names, when it has one
    */
   constructor(code: string, message: string, target?: string) {
-    // The server names a controlling client by its id, which means nothing to a user.
-    super(message.replace(/(controlled by )c\d+\b/, "$1another client"));
+    super(message);
     this.name = "ProtocolError";
     this.code = code;
     this.target = target;
@@ -752,7 +748,7 @@ export class ProtocolClient {
       };
       this.#pending.set(id, { resolve: answered, reject });
       socket.onopen = () => {
-        socket.send(JSON.stringify({ id, method: "hello", params: { client: "webui", protocol: 1 } }));
+        socket.send(JSON.stringify({ id, method: "hello", params: { client: "webui", protocol: 2 } }));
       };
       // A message still queued on a socket the client has let go of changes nothing.
       socket.onmessage = (event) => {

@@ -61,7 +61,7 @@ protected:
 
   ClientId hello() {
     ClientId const who = manager->connect();
-    call("hello", {{"client", "test"}, {"protocol", 1}}, who);
+    call("hello", {{"client", "test"}, {"protocol", 2}}, who);
     return who;
   }
 
@@ -114,7 +114,6 @@ protected:
 
   std::string open(std::string const &address) {
     std::string const id = ok("device.open", {{"address", address}}).value("device", std::string{});
-    ok("device.take_control", {{"device", id}});
     return id;
   }
 
@@ -374,12 +373,10 @@ TEST_F(LevelTest, AClientThatLeavesEndsItsRunWithTheOutputOff) {
   manager->disconnect(client);
   client = hello();
   auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(3); // the whole run would take longer
-  while(code_of(call("device.take_control", {{"device", generator}})).empty() &&
-        code_of(call("device.write", {{"device", generator}, {"changes", json::array()}})) == "busy" && std::chrono::steady_clock::now() < end) {
+  while(code_of(call("device.write", {{"device", generator}, {"changes", json::array()}})) == "busy" && std::chrono::steady_clock::now() < end) {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
   ASSERT_LT(std::chrono::steady_clock::now(), end) << "the run went on without its client";
-  ok("device.take_control", {{"device", sdr}});
   expect_as_before();
 }
 

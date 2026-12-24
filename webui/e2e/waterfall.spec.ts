@@ -1,30 +1,27 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { hideWaterfall, openAndTakeControl, openGroup, openSim, showWaterfall } from "./helpers";
+import { hideWaterfall, openSim, openGroup, showWaterfall } from "./helpers";
 import { waterfall_min_height } from "../src/lib/waterfall";
 
 /**
- * Writes settings as a controller of its own over the shared server: take control, write, and leave, which releases
- * the control again. The sim's second trace has no switch of its own until the channel is on, so the specs enable it
+ * Writes settings as a client of its own over the shared server. The sim's second trace has no switch of its own until the channel is on, so the specs enable it
  * this way.
  *
  * @param page the page to drive
  * @param device the device's session id
  * @param changes the changes
  */
-async function controlWrite(page: Page, device: string, changes: [string, unknown][]): Promise<void> {
+async function writeSettings(page: Page, device: string, changes: [string, unknown][]): Promise<void> {
   await page.evaluate(
     ([dev, ch]) =>
       new Promise<void>((resolve, reject) => {
         const socket = new WebSocket(`ws://${location.host}/ws`);
         socket.onerror = () => reject(new Error("socket"));
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
+        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data));
           if (message.id === 1) {
-            socket.send(JSON.stringify({ id: 2, method: "device.take_control", params: { device: dev } }));
+            socket.send(JSON.stringify({ id: 2, method: "device.write", params: { device: dev, changes: ch } }));
           } else if (message.id === 2) {
-            socket.send(JSON.stringify({ id: 3, method: "device.write", params: { device: dev, changes: ch } }));
-          } else if (message.id === 3) {
             socket.close();
             if (message.error !== undefined) {
               reject(new Error(JSON.stringify(message.error)));
@@ -54,7 +51,7 @@ async function colorCount(canvas: Locator): Promise<number> {
 // The waterfall on the sim's spectrum stream. Every wait stays within 10 s.
 
 test("the waterfall switch shows the canvas, fills it with rows, hides it and is remembered", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   const plot = page.locator('[data-stream="spectrum"]');
   await expect(plot).toBeVisible({ timeout: 10_000 });
   const canvas = page.locator('canvas[data-waterfall="spectrum"]');
@@ -84,7 +81,7 @@ test("the waterfall switch shows the canvas, fills it with rows, hides it and is
 });
 
 test("a window change clears the waterfall", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await openGroup(page, "Bandwidth");
   const rbwAuto = page.getByLabel("RBW auto");
   if (!(await rbwAuto.isChecked())) {
@@ -114,7 +111,7 @@ test("screenshots of the plot with the waterfall on, light and dark", async ({ p
   test.setTimeout(30_000); // two schemes, each waiting for more than 100 sweeps to arrive
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
-    await openAndTakeControl(page);
+    await openSim(page);
     await page.setViewportSize({ width: 1280, height: 800 });
     await showWaterfall(page);
     await page.keyboard.press("Escape"); // the rail stands aside: the screenshot shows the plots
@@ -126,7 +123,7 @@ test("screenshots of the plot with the waterfall on, light and dark", async ({ p
 });
 
 test("the Display popup of a waterfall tile sets its rows, palette and scale, and a reload keeps them", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await showWaterfall(page);
   await page.keyboard.press("Escape"); // the rail stands aside: its overlay would cover the tile's Display button
   const canvas = page.locator('canvas[data-waterfall="spectrum"]');
@@ -168,7 +165,7 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
   await expect(page.locator(".wf-label")).toHaveCount(0);
   const device = deviceId(page);
   // The sim's second trace joins the stream.
-  await controlWrite(page, device, [["trace[2].enabled", true]]);
+  await writeSettings(page, device, [["trace[2].enabled", true]]);
   try {
     const first = page.locator('canvas[data-waterfall="spectrum"][data-channel="trace[1]"]');
     const second = page.locator('canvas[data-waterfall="spectrum"][data-channel="trace[2]"]');
@@ -205,7 +202,7 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     await expect(readout).toContainText(/^trace\[1\] · /);
     // The readout reads a row with the level and the unit the row was drawn with: with the device stopped the rows
     // stand still, and a palette change leaves the readout's level untouched.
-    await controlWrite(page, device, [["continuous", false]]);
+    await writeSettings(page, device, [["continuous", false]]);
     // The rows stand still: two reads of data-rows agree.
     await expect
       .poll(async () => {
@@ -229,16 +226,16 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     await expect(readout).toBeVisible();
     const levelAfter = (await readout.textContent())?.match(/· (−?[\d,]+) dBm$/)?.[1] ?? "";
     expect(levelAfter).toBe(levelBefore);
-    await controlWrite(page, device, [["continuous", true]]);
+    await writeSettings(page, device, [["continuous", true]]);
     // The sim goes back to its single channel.
-    await controlWrite(page, device, [["trace[2].enabled", false]]);
+    await writeSettings(page, device, [["trace[2].enabled", false]]);
     await expect(second).toHaveCount(0, { timeout: 10_000 });
     await expect(page.locator(".wf-label")).toHaveCount(0);
     await hideWaterfall(page);
   } finally {
     // A failed check must not leave the shared sim stopped or with its second trace on for the next test.
-    await controlWrite(page, device, [["continuous", true]]).catch(() => {});
-    await controlWrite(page, device, [["trace[2].enabled", false]]).catch(() => {});
+    await writeSettings(page, device, [["continuous", true]]).catch(() => {});
+    await writeSettings(page, device, [["trace[2].enabled", false]]).catch(() => {});
   }
 });
 
@@ -281,7 +278,7 @@ test("screenshots of the multi-channel waterfall, light and dark", async ({ page
     await page.setViewportSize({ width: 1280, height: 800 });
     await showWaterfall(page);
     const device = deviceId(page);
-    await controlWrite(page, device, [["trace[2].enabled", true]]);
+    await writeSettings(page, device, [["trace[2].enabled", true]]);
     try {
       await page.keyboard.press("Escape"); // the rail stands aside: the screenshot shows the plots
       const second = page.locator('canvas[data-waterfall="spectrum"][data-channel="trace[2]"]');
@@ -290,7 +287,7 @@ test("screenshots of the multi-channel waterfall, light and dark", async ({ page
     } finally {
       await hideWaterfall(page).catch(() => {});
       // The sim goes back to its single channel for the next run.
-      await controlWrite(page, device, [["trace[2].enabled", false]]).catch(() => {});
+      await writeSettings(page, device, [["trace[2].enabled", false]]).catch(() => {});
     }
   }
 });

@@ -1,6 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import * as fs from "node:fs";
-import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
+import { card, writeSettings, openGroup, OwnServer, showRail, openMemories } from "./helpers";
 
 // The memory sections of the Traces chip: storing a trace into a memory with "→ MEM", the section with its slot, time
 // and source trace, the show switch drawing the memory beside the live trace, saving and loading a slot back, the
@@ -88,7 +88,8 @@ test("a memory saved and loaded back keeps its place in the chip", async ({ page
   expect(path).not.toBeNull();
   // The trash clears the slot: it reads "empty"; the load brings the file back.
   await mem(page, "MEM1").getByRole("button", { name: "Clear MEM1" }).click();
-  await expect(mem(page, "MEM1").locator(".st")).toHaveText("MEM1 · empty");
+  await openMemories(page);
+  await expect(mem(page, "MEM1").locator(".st")).toHaveText("MEM1 · empty", { useInnerText: false });
   await page.getByLabel("Load MEM1").setInputFiles(path as string);
   await expect(mem(page, "MEM1").locator(".st")).toContainText("from T1");
 });
@@ -117,7 +118,7 @@ test("a trace math whose memory does not match the frame shows its reason under 
   await storeFrom(page, 1);
   await page.getByLabel("Math of trace 2").selectOption("mem");
   await expect(sect(page, 2).locator(".message")).toHaveCount(0);
-  await controlWrite(server, device, [["sweep.stop", 105e6]]); // the sim's window is 88–108 MHz; the memory holds 88–108
+  await writeSettings(server, device, [["sweep.stop", 105e6]]); // the sim's window is 88–108 MHz; the memory holds 88–108
   await expect(sect(page, 2)).toContainText("the memory's x axis does not match the frame's");
 });
 
@@ -174,6 +175,7 @@ test("a VNA memory saved and loaded back still reads about 0 dB / 0°", async ({
   expect(path).not.toBeNull();
   // The slot empties: the math reports it until the saved file is loaded back.
   await mem(page, "MEM1").getByRole("button", { name: "Clear MEM1" }).click();
+  await openMemories(page);
   await expect(dataSect(page)).toContainText("memory MEM1 holds no trace");
   await page.getByLabel("Load MEM1").setInputFiles(path as string);
   await expect(dataSect(page)).not.toContainText("memory MEM1 holds no trace");

@@ -99,9 +99,7 @@ device::Error decode_error(json const &object) {
   device::Error error{.code = device::code_from_name(name).value_or(device::Code::device_error),
                       .message = text_of(object, "message"),
                       .id = text_of(object, "target")};
-  if(name == "not_controller") {
-    error.code = device::Code::busy;
-  } else if(name == "no_such_device") {
+  if(name == "no_such_device") {
     error.code = device::Code::disconnected;
   } else if(name == "bad_request") {
     error.code = device::Code::invalid_argument;
@@ -201,8 +199,9 @@ device::Result<Notice> Mirror::apply(json const &message) {
   } else if(event == "device.closed") {
     json const &reason = member(params, "reason");
     gone = device::Error{.code = device::Code::disconnected,
-                         .message = reason.is_null() ? std::string{"the device was closed at the server"}
-                                                     : "the server lost the device: " + text_of(reason, "message"),
+                         .message = reason.is_null() || text_of(reason, "code") == "cancelled" // closed on request
+                                        ? std::string{"the device was closed at the server"}
+                                        : "the server lost the device: " + text_of(reason, "message"),
                          .id = ""};
   }
   return Notice{}; // an event this plugin has no use for

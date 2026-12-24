@@ -1,6 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { applyPreset, card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
+import { applyPreset, card, writeSettings, openGroup, OwnServer, showRail, tileEntry } from "./helpers";
 import { composeLayout } from "../src/lib/screenshot";
 
 // The tile exports: the CSV of the frame on screen, the Touchstone of a VNA frame's raw data and the tile's PNG
@@ -152,14 +152,10 @@ async function expectPng(page: Page, download: { path(): Promise<string | null> 
   expect(await plotInk(page, bytes, [{ x: 0, y: last.y + last.h, w: layout.width, h: layout.height }])).toBeGreaterThan(0);
 }
 
-/** Takes control of the device and stops its sweep, so the readouts and an export read one frozen frame. */
+/** Stops the device's sweep, so the readouts and an export read one frozen frame. */
 async function stopSweep(page: Page, address: string): Promise<void> {
   await showRail(page);
   const scope = card(page, address);
-  const take = scope.getByRole("button", { name: "Take control" });
-  if ((await take.count()) > 0) {
-    await take.click();
-  }
   await scope.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(scope.getByRole("button", { name: "Run", exact: true })).toBeVisible();
 }
@@ -185,7 +181,7 @@ test("the analyzer tile exports the frame on screen as CSV: the comment block, o
   await stopSweep(page, "sim:analyzer");
   const markerX = await markerHz(row);
   const markerLevel = await markerY(row);
-  const [download] = await Promise.all([page.waitForEvent("download"), tile(page, 1).getByRole("button", { name: /Export CSV/ }).click()]);
+  const [download] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, /Export CSV/)).click()]);
   expect(download.suggestedFilename()).toMatch(/^[A-Za-z0-9._-]+_spectrum_\d{8}-\d{6}\.csv$/);
   const text = await downloadText(download);
   const lines = text.split("\n");
@@ -213,7 +209,7 @@ test("a VNA tile exports the frame as CSV in the format shown and the raw data a
   const plot = tile(page, 1).locator("[data-vna-view]").first();
   await expect(plot).toHaveAttribute("data-channels", "S11", { timeout: 10_000 });
   await expect(plot).toHaveAttribute("data-x-min", /\d/, { timeout: 10_000 });
-  await expect(tile(page, 1).getByRole("button", { name: /Export Touchstone/ })).toHaveText("S1P");
+  await expect(await tileEntry(page, 1, /Export Touchstone/)).toHaveText("Touchstone (.s1p)");
   // A marker on S11 gives the value checks: the corner reads its magnitude and phase.
   await openGroup(page, "Markers", card(page, "sim:vna?speed=5"));
   await page.getByRole("group", { name: "Markers" }).getByRole("button", { name: "Add marker" }).click();
@@ -226,7 +222,7 @@ test("a VNA tile exports the frame as CSV in the format shown and the raw data a
     phase: Number.parseFloat((((el.querySelectorAll(".u")[1]?.textContent ?? "").split("∠")[1] ?? "").replaceAll(",", ".").replaceAll("−", "-"))),
   }));
   // The CSV: the one dB column the log-mag view shows, the x range against the plot, the value against the readout.
-  const [csv] = await Promise.all([page.waitForEvent("download"), tile(page, 1).getByRole("button", { name: /Export CSV/ }).click()]);
+  const [csv] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, /Export CSV/)).click()]);
   expect(csv.suggestedFilename()).toMatch(/^[A-Za-z0-9._-]+_s_parameters_\d{8}-\d{6}\.csv$/);
   const text = await downloadText(csv);
   const rows = csvRows(text);
@@ -237,7 +233,7 @@ test("a VNA tile exports the frame as CSV in the format shown and the raw data a
   expect(Math.abs(Number(nearest[1]) - mag)).toBeLessThanOrEqual(0.05);
   // The Touchstone of the smith tile: the raw re and im of the one reflection, the transmission left out.
   const points = await tile(page, 2).locator("canvas[data-vna-view]").getAttribute("data-points");
-  const [ts] = await Promise.all([page.waitForEvent("download"), tile(page, 2).getByRole("button", { name: /Export Touchstone/ }).click()]);
+  const [ts] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 2, /Export Touchstone/)).click()]);
   expect(ts.suggestedFilename()).toMatch(/\.s1p$/);
   const lines = (await downloadText(ts)).split("\n").filter((line) => line !== "");
   expect(lines[0]).toMatch(/^! .*device/);
@@ -254,11 +250,11 @@ test("a VNA tile exports the frame as CSV in the format shown and the raw data a
 
 test("the VNA tile exports s2p once all four S-parameters are measured", async ({ page }) => {
   const device = await openDevice(page, "sim:vna?speed=5");
-  const button = tile(page, 1).getByRole("button", { name: /Export Touchstone/ });
-  await expect(button).toHaveText("S1P", { timeout: 10_000 });
-  await controlWrite(server, device, [["s_parameters.select", "full"]]);
+  const button = await tileEntry(page, 1, /Export Touchstone/);
+  await expect(button).toHaveText("Touchstone (.s1p)", { timeout: 10_000 });
+  await writeSettings(server, device, [["s_parameters.select", "full"]]);
   // The frame's channels follow the schema: the plan turns s2p and the button names the file.
-  await expect(button).toHaveText("S2P", { timeout: 10_000 });
+  await expect(button).toHaveText("Touchstone (.s2p)", { timeout: 10_000 });
   const [ts] = await Promise.all([page.waitForEvent("download"), button.click()]);
   expect(ts.suggestedFilename()).toMatch(/\.s2p$/);
   const lines = (await downloadText(ts)).split("\n").filter((line) => line !== "");
@@ -273,7 +269,7 @@ test("every tile saves its screenshot as a PNG: the canvases composed with a hea
   await openDevice(page, "sim:analyzer");
   const plot = tile(page, 1).locator(".plot-canvas");
   await expect(plot).toHaveAttribute("data-series", "1", { timeout: 10_000 });
-  const [png] = await Promise.all([page.waitForEvent("download"), tile(page, 1).getByRole("button", { name: /Save PNG/ }).click()]);
+  const [png] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, /Save PNG/)).click()]);
   expect(png.suggestedFilename()).toMatch(/^[A-Za-z0-9._-]+_spectrum_\d{8}-\d{6}\.png$/);
   await expectPng(page, png, tile(page, 1).locator("canvas"));
   // The waterfall tile saves its own: the "2 stacked" preset puts the trace over its waterfall.
@@ -282,7 +278,7 @@ test("every tile saves its screenshot as a PNG: the canvases composed with a hea
   await expect
     .poll(async () => Number((await waterfall.getAttribute("data-rows")) ?? 0), { timeout: 10_000 })
     .toBeGreaterThan(0);
-  const [shot] = await Promise.all([page.waitForEvent("download"), tile(page, 2).getByRole("button", { name: /Save PNG/ }).click()]);
+  const [shot] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 2, /Save PNG/)).click()]);
   expect(shot.suggestedFilename()).toMatch(/\.png$/);
   await expectPng(page, shot, tile(page, 2).locator("canvas"));
 });

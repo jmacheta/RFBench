@@ -21,28 +21,25 @@ answer within the discovery deadline is left out with a line on standard error. 
 
 ## 2. Protocol
 
-The [server protocol](../protocol.md), version 1, client name `relay`. Frames are the device's raw frames; no layer-2
+The [server protocol](../protocol.md), version 2, client name `relay`. Frames are the device's raw frames; no layer-2
 method is ever sent, layer 2 runs in the local server.
 
 | Device model | At the remote server |
 | --- | --- |
-| `open` | `devices.list`, `device.open`, `device.take_control`, one `device.watch` and `device.unwatch` for the schema and values |
+| `open` | `devices.list`, `device.open`, one `device.watch` and `device.unwatch` for the schema and values |
 | `schema` | the last `device.schema` event |
 | `read` | `device.read` with `refresh: true` |
 | `write` | `device.write`, inside a `device.watch` with every stream `none` when the device is not watched |
 | `run`, cancel | `device.run`, `operation.cancel`; `operation.progress` and `operation.done` |
 | `acquire` | `device.watch` with `latest` for trace streams and `all` for `iq` streams (the spectra the other server computes are not in the mirrored schema: the local server computes its own); `device.unwatch` when the runner goes idle |
-| close | `device.close` when this connection's `device.open` opened it, else `device.release_control`; the connection's end releases the watch |
+| close | `device.close` when this connection's `device.open` opened it; the connection's end releases the watch |
 
-- **Control** is taken at open when it is free and asked for again before every write and action; it is never taken
-  from another client. While another client holds it, a write or action fails with `busy` and the message names the
-  holder.
-- A device the remote server had open before stays open after the local close. One this connection opened is closed
-  again, which the server refuses when another client holds control.
+- Other clients of the remote server may write to and close the device; the last write wins. A device the remote server
+  had open before stays open after the local close; one this connection opened is closed again, whoever else watches it.
 - Timestamps, units, tags, `settings_sequence`, log lines, busy states, sweep progress and errors pass through; a
   frame's `sequence` is the local runner's, so an `iq` frame after one the server dropped carries `gap`.
 
-**Errors.** `not_controller` reads as `busy`, `no_such_device` as `disconnected`, `bad_request` as `invalid_argument`. A
+**Errors.** `no_such_device` as `disconnected`, `bad_request` as `invalid_argument`. A
 lost connection, a server silent for 5 s (a quiet one is pinged with `devices.list` every second), a device closed at the
 server and a message that is malformed or beyond the limits are `disconnected`; a request whose answer does not come in
 time is `timeout`; a server of another protocol version is `unsupported` at open. A fragmented message is joined

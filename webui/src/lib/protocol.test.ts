@@ -122,7 +122,7 @@ async function connectedClient(): Promise<{ client: ProtocolClient; socket: Fake
   const client = new ProtocolClient("ws://test/ws", () => socket);
   const hello = client.connect();
   socket.open();
-  socket.answer(1, { server: "rfbench 0.0.1", protocol: 1, client: "c1", plugins: ["sim"] });
+  socket.answer(1, { server: "rfbench 0.0.1", protocol: 2, client: "c1", plugins: ["sim"] });
   await hello;
   return { client, socket };
 }
@@ -179,9 +179,9 @@ describe("ProtocolClient", () => {
     const hello = client.connect();
     socket.open();
     expect(socket.sent).toHaveLength(1);
-    expect(JSON.parse(socket.sent[0])).toEqual({ id: 1, method: "hello", params: { client: "webui", protocol: 1 } });
-    socket.answer(1, { server: "rfbench 0.0.1", protocol: 1, client: "c1", plugins: ["sim"] });
-    expect(await hello).toEqual({ server: "rfbench 0.0.1", protocol: 1, client: "c1", plugins: ["sim"] });
+    expect(JSON.parse(socket.sent[0])).toEqual({ id: 1, method: "hello", params: { client: "webui", protocol: 2 } });
+    socket.answer(1, { server: "rfbench 0.0.1", protocol: 2, client: "c1", plugins: ["sim"] });
+    expect(await hello).toEqual({ server: "rfbench 0.0.1", protocol: 2, client: "c1", plugins: ["sim"] });
     client.close();
   });
 
@@ -206,7 +206,7 @@ describe("ProtocolClient", () => {
 
   it("rejects the promise of a request whose response is an error", async () => {
     const { client, socket } = await connectedClient();
-    const failed = client.request("device.take_control", { device: "d1" });
+    const failed = client.request("device.open", { device: "d1" });
     socket.fail(2, { code: "busy", message: "held by c1", target: "d1" });
     const error = await failed.catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(ProtocolError);
@@ -355,13 +355,6 @@ describe("perf", () => {
   });
 });
 
-describe("ProtocolError", () => {
-  it("says another client instead of a client id", () => {
-    expect(new ProtocolError("busy", "the device is controlled by c7").message).toBe("the device is controlled by another client");
-    expect(new ProtocolError("not_controller", "the device is controlled by nobody").message).toBe("the device is controlled by nobody");
-  });
-});
-
 describe("what the client refuses or ignores", () => {
   /** A message whose header is the given text, followed by no data. */
   function headerOnly(header: string): ArrayBuffer {
@@ -404,7 +397,6 @@ describe("what the client refuses or ignores", () => {
     }
     socket.fail(2, {});
     await expect(waiting).rejects.toMatchObject({ name: "ProtocolError", code: "unknown", message: "" });
-    expect(new ProtocolError("busy", "controlled by c12").message).toBe("controlled by another client");
     client.close();
   });
 });

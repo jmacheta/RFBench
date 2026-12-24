@@ -9,8 +9,6 @@
 "\"device.close\""
 "\"device.watch\""
 "\"device.unwatch\""
-"\"device.take_control\""
-"\"device.release_control\""
 "\"device.read\""
 "\"device.write\""
 "\"device.run\""

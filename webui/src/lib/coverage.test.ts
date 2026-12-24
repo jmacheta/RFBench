@@ -6,6 +6,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { coverage_exceptions } from "./coverage_exceptions";
+import { chips } from "./groups";
 import { demod_modes, demod_results } from "./iq";
 import { devTraces, marker_kinds, measurements, trace_modes, zero_span_measurements } from "./measure";
 import type { SchemaJson } from "./panel";
@@ -141,4 +142,11 @@ describe("the web UI covers the core", () => {
     expect([...marker_kinds].sort()).toEqual([...protocol.marker_kinds].sort());
     expect([...new Set([...measurements, ...zero_span_measurements].map((entry) => entry.id))].sort()).toEqual([...protocol.measurement_modes].sort());
   });
+});
+
+// "More" hides the expert settings of a section: a section of nothing else would show only that key.
+it.each(schemas)("$name has no section of expert settings only", ({ schema }) => {
+  const advanced = new Set((schema.parameters ?? []).filter((parameter) => parameter.advanced || parameter.auto_of).map((parameter) => parameter.id));
+  const bare = chips(schema).filter((chip) => chip.actionIds.length === 0 && chip.parameterIds.every((id) => advanced.has(id)));
+  expect(bare.map((chip) => chip.id)).toEqual([]);
 });

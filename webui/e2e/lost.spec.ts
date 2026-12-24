@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { card, OwnServer, showRail } from "./helpers";
+import { card, OwnServer, showRail, tileEntry } from "./helpers";
 import { discover_interval_ms } from "../src/lib/discovery";
 
 // A server that goes away under a page: the banner, the frozen screen that still exports, and Reconnect. The spec stops
@@ -39,15 +39,11 @@ test("a server that stops under a sweep: the banner, nothing looks live or takes
   await expect(plot).toHaveAttribute("data-series", "1");
   await showRail(page);
   const scope = card(page, "sim:analyzer");
-  await scope.getByRole("button", { name: "Take control" }).click();
-  await expect(page.locator("section.tile .in-control")).toBeVisible();
   await expect(scope.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
   await expect(page.getByRole("alert")).toHaveCount(0);
 
   await stop();
   await expect(page.getByRole("alert")).toContainText(lost);
-  await expect(page.locator(".in-control")).toHaveCount(0);
-  await expect(scope.locator(".run-stop")).toBeDisabled();
   for (const selector of [".rail", ".plot-canvas", ".tabs", '[aria-label="Close tile 1"]', "section.tile select"]) {
     expect(await frozen(page, selector), selector).toBe(true);
   }
@@ -55,10 +51,9 @@ test("a server that stops under a sweep: the banner, nothing looks live or takes
   await page.keyboard.press("Alt+m");
   await expect(plot).toHaveAttribute("data-series", "1");
   expect(await frozen(page, ".plot-canvas")).toBe(true);
-  // The rail closes, and the last data still leaves the page.
-  await page.keyboard.press("Escape");
+  // The last data still leaves the page.
   for (const name of [/Export CSV/, /Save PNG/]) {
-    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name }).click()]);
+    const [download] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, name)).click()]);
     expect(download.suggestedFilename()).toMatch(/_spectrum_/);
   }
 });

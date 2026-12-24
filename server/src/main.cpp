@@ -296,7 +296,7 @@ int run_devices(CommandLine const &cmd) {
   DeviceManager manager{cmd.plugin_dirs, cmd.configured, {}, cmd.hosting};
   ClientId const client = manager.connect();
   auto const queue = manager.queue(client);
-  manager.request(client, {{"id", 1}, {"method", "hello"}, {"params", {{"client", "rfb"}, {"protocol", 1}}}});
+  manager.request(client, {{"id", 1}, {"method", "hello"}, {"params", {{"client", "rfb"}, {"protocol", 2}}}});
   manager.request(client, {{"id", 2}, {"method", "devices.discover"}});
   // The manager gives the round its 5 s deadline; the wait only covers the queue and the pool.
   auto const answer = wait_answer(queue, 2, std::chrono::seconds(15));

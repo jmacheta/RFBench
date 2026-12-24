@@ -7,23 +7,24 @@
   import RecordControls from "./RecordControls.svelte";
   import TracesControls from "./TracesControls.svelte";
   import { vnaPorts } from "./lib/calibration";
+  import { commaQuantity } from "./lib/format";
   import { chip_order, chips, type Chip } from "./lib/groups";
+  import { measureOf } from "./lib/measure.svelte";
+  import { chipSummary, markerSummary, measureSummary, traceSummary } from "./lib/summary";
   import type { Tile } from "./lib/layout";
-  import { deviceColor } from "./lib/name";
   import { stateChips } from "./lib/rail";
-  import { offersOf } from "./lib/views";
+  import { recordable, traceStreams } from "./lib/rendered";
   import type { SessionPool } from "./lib/session.svelte";
 
-  // One card of the device rail: the device's name and colour, its control, Run/Stop and Single, its state chips, and
-  // the schema's chips — the groups the mapping fills plus the layer-2 Traces and Measure — as keys that open their
-  // fields inside the card. It holds a share of its device's session while it lives. `timeTile` is the device's first
+  // One card of the device rail: the device's name, Run/Stop and Single, its state chips, and one list of
+  // sections in a fixed order — the groups the mapping fills plus the layer-2 Traces, Markers and Measure — each saying
+  // its current values in its header and opening its fields under it. A folded card is one line. It holds a share of its device's session while it lives. `timeTile` is the device's first
   // Time domain tile, whose Distance switch and channel the Traces chip's time boxes follow.
   let {
     deviceId,
     address,
     rung,
     timeTile = undefined,
-    expanded = false,
     collapsed = false,
     onCollapse = undefined,
   }: {
@@ -31,7 +32,6 @@
     address: string;
     rung: boolean;
     timeTile?: Tile;
-    expanded?: boolean; // the control panel of a device with nothing to plot: every group open, in its tile
     collapsed?: boolean;
     onCollapse?: () => void; // the card has a disclosure button when set
   } = $props();
@@ -44,8 +44,6 @@
 
   let cardEl = $state<HTMLElement | null>(null);
   // The Traces, Markers and Measure chips of layer 2, for a schema with a trace stream.
-  // A device with nothing to plot shows its fields in its tile, not a second time in the rail.
-  const plotless = $derived(session.schema !== null && offersOf(session.schema).length === 0);
   const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
   // The chip row: the chips the schema fills, with the layer-2 chips in their place, in the chip order.
@@ -60,8 +58,32 @@
       const at = chip_order.findIndex((entry) => entry.id === id);
       return at < 0 ? chip_order.length : at;
     };
-    return list.sort((a, b) => rank(a.id) - rank(b.id));
+    list.sort((a, b) => rank(a.id) - rank(b.id));
+    // Recording is a section of its own, after the device's.
+    if (session.schema !== null && recordable(session.schema, session.recording?.active === true)) {
+      list.push({ id: "record", label: "Record", parameterIds: [], actionIds: [] });
+    }
+    return list;
   });
+  // The stream the Traces, Markers and Measure sections work on, as their controls pick it.
+  function summaryOf(chip: Chip): string[] {
+    const schema = session.schema;
+    if (schema === null) {
+      return [];
+    }
+    if (chip.id === "record") {
+      const status = session.recording;
+      return status?.active === true ? [commaQuantity(status.seconds, "s", 3), commaQuantity(status.bytes, "B", 3)] : ["off"];
+    }
+    if (chip.id !== "traces" && chip.id !== "markers" && chip.id !== "measure") {
+      return chipSummary(schema, session.values, chip);
+    }
+    const measure = measureOf(session);
+    const streams = traceStreams(schema);
+    const stream = streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? "");
+    const settings = measure.of(stream);
+    return chip.id === "traces" ? traceSummary(settings, measure.hidden[stream] ?? []) : chip.id === "markers" ? markerSummary(settings) : measureSummary(settings);
+  }
   // The last frame's flag, for the calibration chip.
   let uncalibrated = $state(false);
   $effect(() => {
@@ -72,10 +94,13 @@
   });
   const status = $derived(stateChips(session.schema, session.values, uncalibrated));
   const calibratable = $derived(vnaPorts(session.schema) > 0);
+  // The calibration has its own row among the sections, which says its state.
+  const correction = $derived(status.find((chip) => chip.id === "correction"));
+  // The run state stands beside the name; the other states under the buttons.
+  const runState = $derived(session.unresponsive !== null ? "not responding" : (status.find((chip) => chip.id === "state")?.label ?? ""));
+  const others = $derived(status.filter((chip) => chip.id !== "state" && (chip.id !== "correction" || !calibratable) && (chip.id !== "output" || !collapsed)));
+  const output = $derived(status.find((chip) => chip.id === "output"));
   let calibrationDialog = $state<CalibrationDialog | null>(null);
-  // The colour of the device: its edge and its ring, the same colour as its tiles' dots.
-  const color = $derived(deviceColor(session.deviceId));
-
   // The ring ties the focused tile to its device: when the ring comes to this card, it scrolls into view.
   $effect(() => {
     if (rung) {
@@ -101,68 +126,85 @@
      never fires): the card takes Escape before the rail's window handler, so stopping it keeps the rail standing. -->
 <svelte:window onkeydowncapture={onKeydown} />
 
-<!-- With more than one chip open each block says whose it is. -->
-{#snippet heading(id: string)}
-  {#if session.openKeys.length > 1}
-    <h3 class="group">{chipRow.find((chip) => chip.id === id)?.label}</h3>
+{#snippet run()}
+  {#if session.runParameter !== null}
+    <button class="run-stop" class:primary={session.continuous === false} title="{session.continuous === false ? "Run" : "Stop"} the sweep of {session.deviceName} (Alt+R)" disabled={session.runPending !== null} onclick={() => session.setContinuous(session.continuous !== true)}><span class="sign" aria-hidden="true">{session.continuous === false ? "▶" : "■"}</span>{session.runPending !== null ? (session.runPending ? "Starting…" : "Stopping…") : session.continuous === false ? "Run" : "Stop"}</button>
   {/if}
 {/snippet}
 
-<section class="card" class:rung bind:this={cardEl} style="--card-color: {color}" data-device={session.deviceId} data-address={address} aria-label="Device {session.deviceName}">
+{#snippet panel(id: string)}
+  <Panel
+    client={session.client}
+    deviceId={session.deviceId}
+    values={session.values}
+    schema={session.schema}
+    openGroup={id}
+    onSettingsSequence={session.noteWrite}
+    onRun={(action) => session.runAction(action)}
+    onWrite={session.trackWrite}
+  />
+{/snippet}
+
+{#snippet section(chip: Chip, open: boolean)}
+  {@const summary = summaryOf(chip)}
+  <h3 class="section-head">
+    <button aria-expanded={open} aria-label={chip.label} aria-describedby="{session.deviceId}-sum-{chip.id}" onclick={() => session.toggleKey(chip.id)}>
+      <span class="sign" aria-hidden="true">{open ? "▾" : "▸"}</span>
+      <span class="name">{chip.label}</span>
+      <!-- Entries that do not fit wrap onto a line that is clipped away: none is cut in the middle. -->
+      <span class="summary" id="{session.deviceId}-sum-{chip.id}" title={summary.join(", ")}>{#each summary as item, at (at)}<span>{at > 0 ? ", " : ""}{item}</span>{/each}</span>
+    </button>
+  </h3>
+{/snippet}
+
+<section class="card" class:rung class:folded={collapsed} bind:this={cardEl} data-device={session.deviceId} data-address={address} aria-label="Device {session.deviceName}">
   <header class="cardhead">
     {#if onCollapse !== undefined}
-      <button class="disclose" aria-expanded={!collapsed} aria-label="{collapsed ? "Expand" : "Collapse"} {session.deviceName}" onclick={onCollapse}>{collapsed ? "▸" : "▾"}</button>
+      <button class="quiet disclose" aria-expanded={!collapsed} aria-label="{collapsed ? "Expand" : "Collapse"} {session.deviceName}" onclick={onCollapse}>{collapsed ? "▸" : "▾"}</button>
     {/if}
-    <span class="dot" style:background={color}></span>
-    <h2 title={session.deviceId}>{session.deviceName}</h2>
-    <span class="spacer"></span>
-    <button class="refresh" onclick={() => session.refresh()} disabled={session.refreshing}>Refresh</button>
-    {#if session.hasControl}
-      <span class="in-control" title="You control {session.deviceName}">In control</span>
-      <button onclick={() => session.releaseControl()}>Release control</button>
+    <h2 title="{session.deviceName} ({session.deviceId})">{session.deviceName}</h2>
+    {#if collapsed}
+      {#if output !== undefined}
+        <span class="chip warn" title={output.title}>{output.label}</span>
+      {/if}
+    {/if}
+    <span class="state" class:alarm={session.unresponsive !== null} title={session.unresponsive === null ? undefined : `No answer since ${session.unresponsive}`}>{runState}</span>
+    {#if collapsed}
+      {@render run()}
     {:else}
-      <button onclick={() => session.takeControl()}>Take control</button>
+      <button class="quiet refresh" aria-label="Refresh" title="Read the device's values again" onclick={() => session.refresh()} disabled={session.refreshing}>↻</button>
     {/if}
   </header>
   {#if !collapsed}
-  <div class="cardcontrols">
-    {#each status as chip (chip.id)}
-      {#if chip.id === "correction" && calibratable}
-        <button class="chip" class:cal={chip.cal} aria-haspopup="dialog" aria-label="Calibration: {session.calibrating ? 'in progress' : chip.label}" title={chip.title} onclick={() => calibrationDialog?.open()}>
-          {session.calibrating ? "calibrating…" : chip.label}
-        </button>
-      {:else}
-        <span class="chip" class:cal={chip.cal} class:warn={chip.warn} title={chip.title}>{chip.label}</span>
+  {#if runState === "streaming" && session.runParameter === null && session.singleAction === null}
+    <p class="self-run">Streams by itself: there is nothing to start.</p>
+  {/if}
+  {#if session.runParameter !== null || session.singleAction !== null}
+    <div class="cardcontrols">
+      {@render run()}
+      {#if session.singleAction !== null}
+        <button class="single" title="One sweep of {session.deviceName} (Alt+S)" onclick={() => session.runSingle()}>Single</button>
       {/if}
-    {/each}
-    {#if session.unresponsive !== null}
-      <span class="chip warn" title="No answer since {session.unresponsive}">not responding</span>
-    {/if}
-    <span class="spacer"></span>
-    {#if session.runParameter !== null}
-      <!-- The title sits on a span: a disabled button shows none in every browser. -->
-      <span title={session.hasControl ? `${session.continuous === false ? "Run" : "Stop"} the sweep of ${session.deviceName} (Alt+R)` : `Take control of ${session.deviceName} to run or stop it`}>
-        <button class="run-stop" disabled={!session.hasControl || session.runPending !== null} onclick={() => session.setContinuous(session.continuous !== true)}>{session.runPending !== null ? (session.runPending ? "Starting…" : "Stopping…") : session.continuous === false ? "Run" : "Stop"}</button>
-      </span>
-    {/if}
-    {#if session.singleAction !== null}
-      <span title={session.hasControl ? `One sweep of ${session.deviceName} (Alt+S)` : `Take control of ${session.deviceName} to start a single sweep`}>
-        <button class="single" disabled={!session.hasControl} onclick={() => session.runSingle()}>Single</button>
-      </span>
-    {/if}
-  </div>
-  <RecordControls {session} />
+    </div>
+  {/if}
+  {#if others.length > 0}
+    <div class="states">
+      {#each others as chip (chip.id)}
+        <span class="chip" class:cal={chip.cal} class:warn={chip.warn} title={chip.title}>{chip.label}</span>
+      {/each}
+    </div>
+  {/if}
   {#if calibratable}
     <CalibrationDialog bind:this={calibrationDialog} {session} />
   {/if}
   {#if session.error !== null}
     <p role="alert">{session.error}</p>
   {/if}
-  {#if session.takeError !== null}
-    <p role="alert">{session.takeError}</p>
+  {#if session.commandError !== null}
+    <p role="alert">{session.commandError}</p>
   {/if}
   <!-- The status strip of the device: the busy countdown, the running operations with their Cancel buttons and the
-       outcome of the last one, visible whichever chip is open or closed. -->
+       outcome of the last one, visible whichever section is open or closed. -->
   {#if session.stripVisible}
     <div class="status-strip" role="status" aria-label="Operation status">
       {#if session.busy !== null}
@@ -194,68 +236,36 @@
       {/if}
     </div>
   {/if}
-  {#if expanded}
-    {#if (session.schema?.streams ?? []).length === 0}
-      <p class="nodata">No data to plot: these are the controls of {session.deviceName}.</p>
-    {/if}
-    {#each chipRow as chip (chip.id)}
-      <h3 class="group">{chip.label}</h3>
-      <div class="fields">
-        <Panel
-          client={session.client}
-          deviceId={session.deviceId}
-          values={session.values}
-          schema={session.schema}
-          hasControl={session.hasControl}
-          openGroup={chip.id}
-          onSettingsSequence={session.noteWrite}
-          onRun={(action) => session.runAction(action)}
-          onWrite={session.trackWrite}
-        />
-      </div>
-    {/each}
-  {:else if !plotless}
-  <div class="keys" role="toolbar" aria-label="Chips">
-    {#if calibratable}
-      <button class="chipbtn" aria-haspopup="dialog" title="Calibrate {session.deviceName} with a calibration module" onclick={() => calibrationDialog?.open()}>Calibration</button>
-    {/if}
-    {#each chipRow as chip (chip.id)}
-      <button class="chipbtn" aria-expanded={session.openKeys.includes(chip.id)} onclick={() => session.toggleKey(chip.id)}>
-        {chip.label}
-      </button>
-    {/each}
-  </div>
-  {#if session.schema !== null}
-    <div class="fields">
-      {#each session.openGroups as groupId (groupId)}
-        {@render heading(groupId)}
-        <Panel
-          client={session.client}
-          deviceId={session.deviceId}
-          values={session.values}
-          schema={session.schema}
-          hasControl={session.hasControl}
-          openGroup={groupId}
-          onSettingsSequence={session.noteWrite}
-          onRun={(action) => session.runAction(action)}
-          onWrite={session.trackWrite}
-        />
+    <div class="sections">
+      {#if calibratable}
+        <h3 class="section-head">
+          <button aria-haspopup="dialog" aria-label="Calibration: {session.calibrating ? "in progress" : (correction?.label ?? "none")}" title={correction?.title ?? "Calibrate with a calibration module"} onclick={() => calibrationDialog?.open()}>
+            <span class="sign" aria-hidden="true">›</span>
+            <span class="name">Calibration</span>
+            <span class="summary" class:cal={correction?.cal}>{session.calibrating ? "calibrating…" : (correction?.label ?? "")}</span>
+          </button>
+        </h3>
+      {/if}
+      {#each chipRow as chip (chip.id)}
+        {@const open = session.openKeys.includes(chip.id)}
+        {@render section(chip, open)}
+        {#if open}
+          <div class="section-body">
+            {#if chip.id === "record"}
+              <RecordControls {session} />
+            {:else if chip.id === "measure" && hasTrace}
+              <MeasureControls {session} />
+            {:else if chip.id === "traces" && hasTrace}
+              <TracesControls {session} timeTile={timeTile} />
+            {:else if chip.id === "markers" && hasTrace}
+              <MarkersControls {session} />
+            {:else}
+              {@render panel(chip.id)}
+            {/if}
+          </div>
+        {/if}
       {/each}
     </div>
-  {/if}
-  {#if session.measureOpen && hasTrace}
-    {@render heading("measure")}
-    <MeasureControls {session} />
-  {/if}
-  {#if session.tracesOpen && hasTrace}
-    {@render heading("traces")}
-    <TracesControls {session} timeTile={timeTile} />
-  {/if}
-  {#if session.markersOpen && hasTrace}
-    {@render heading("markers")}
-    <MarkersControls {session} />
-  {/if}
-  {/if}
   {#if session.log.length > 0}
     <details class="device-log">
       <summary>Device log ({session.log.length})</summary>
@@ -271,156 +281,191 @@
 
 <style>
   .card {
-    background: var(--surface);
-    border: var(--border-w) solid var(--border);
-    border-left: 4px solid var(--card-color);
-    border-radius: var(--radius);
-    padding: var(--pad);
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
+    gap: var(--pad);
     flex: none;
+    background: var(--surface);
+    padding: var(--pad) var(--pad) var(--pad) 9px;
+    border-left: 3px solid transparent;
+    border-bottom: var(--border-w) solid var(--border);
+  }
+  .card.rung {
+    border-left-color: var(--accent);
+  }
+  .cardhead {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 26px;
+  }
+  .cardhead h2 {
+    flex: 1;
+    margin: 0;
+    min-width: 0;
+    font-size: var(--t-m);
+    overflow-wrap: anywhere;
+  }
+  .disclose,
+  .refresh {
+    flex: none;
+    padding: 0 6px;
+    color: var(--text-dim);
+  }
+  .state {
+    flex: none;
+    font-size: var(--t-s);
+    color: var(--text-dim);
+  }
+  .state.alarm {
+    color: var(--danger);
+  }
+  .cardcontrols {
+    display: flex;
+    gap: var(--pad);
+  }
+  .cardcontrols .run-stop {
+    flex: 2;
+    padding-block: 6px;
+  }
+  .single {
+    flex: 1;
+  }
+  .run-stop {
+    font-weight: 600;
+  }
+  .folded .run-stop {
+    flex: none;
+    min-width: 4.8rem;
+    padding-block: 2px;
+  }
+  .run-stop .sign {
+    margin-right: 6px;
+    font-size: 0.8em;
+  }
+  .states {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--gap);
+  }
+  .chip {
+    font-size: var(--t-s);
+    padding: 0 6px;
+    border: var(--border-w) solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text-dim);
+    white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chip.warn {
+    background: #b3261e;
+    border-color: #b3261e;
+    color: #fff;
+    font-weight: 600;
+  }
+  .chip.cal {
+    color: var(--text);
+    border-color: var(--text-dim);
+  }
+  /* The sections: one list, a line between them, the header as wide as the card. */
+  .sections {
+    margin: 0 calc(-1 * var(--pad)) 0 -9px;
+  }
+  .section-head {
+    margin: 0;
+    border-top: var(--border-w) solid var(--border);
+    font-weight: normal;
+  }
+  .section-head button {
+    display: grid;
+    grid-template-columns: 0.8rem 6.2rem minmax(0, 1fr);
+    align-items: baseline;
+    gap: 6px;
+    width: 100%;
+    padding: 6px var(--pad);
+    text-align: left;
+    background: none;
+    border: none;
+    border-radius: 0;
+  }
+  .section-head button:focus-visible {
+    outline-offset: -2px;
+  }
+  .section-head .sign {
+    color: var(--text-dim);
+    font-size: var(--t-s);
+  }
+  .section-head .name {
+    font-weight: 600;
+  }
+  .summary span {
+    white-space: pre;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .section-head .summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-self: start;
+    height: 1.4em;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+  }
+  .section-head .summary.cal {
+    color: var(--text);
+  }
+  .section-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+    padding: 0 var(--pad) var(--pad) calc(var(--pad) + 14px);
   }
   .device-log {
-    font-size: 0.8em;
+    font-size: var(--t-s);
     color: var(--text-dim);
   }
   .device-log ul {
-    margin: 0.2rem 0 0;
+    margin: var(--gap) 0 0;
     padding-left: 1rem;
     max-height: 10rem;
     overflow: auto;
     overflow-wrap: anywhere;
   }
-  .group {
-    margin: 0.4rem 0 0;
-    font-size: 0.85em;
-    color: var(--text-dim);
-  }
-  .nodata {
-    margin: 0.3rem 0;
-    color: var(--text-dim);
-  }
-  .card.rung {
-    box-shadow: 0 0 0 2px var(--card-color);
-  }
-  .cardhead {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    flex-wrap: wrap;
-  }
-  .cardhead h2 {
+  .self-run {
     margin: 0;
-    font-size: 0.95em;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .disclose {
-    flex: none;
-    padding: 0 0.25rem;
-    border: none;
-    background: none;
-    box-shadow: none;
-  }
-  .dot {
-    flex: none;
-    width: 0.7em;
-    height: 0.7em;
-    border-radius: 50%;
-  }
-  .cardcontrols {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    flex-wrap: wrap;
-  }
-  .chip {
-    font-size: 0.75em;
-    padding: 0 0.4em;
-    border-radius: var(--radius);
-    background: var(--surface-2);
+    font-size: var(--t-s);
     color: var(--text-dim);
-    white-space: nowrap;
   }
-  button.chip {
-    border: var(--border-w) solid var(--border);
-    box-shadow: none;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 100%;
-  }
-  .chip.warn {
-    background: #b3261e;
-    color: #fff;
-  }
-  .chip.cal {
-    background: var(--accent);
-    color: var(--surface);
-  }
-  .in-control {
-    font-size: 0.75em;
-    padding: 0 0.4em;
-    border-radius: var(--radius);
-    background: var(--accent);
-    color: var(--surface);
-    white-space: nowrap;
-  }
-  .spacer {
-    margin-left: auto;
-  }
-  .keys {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-  }
-  .chipbtn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    background: var(--surface-2);
-    border: var(--border-w) solid var(--border);
-    border-radius: var(--radius);
-    padding: 0.12rem 0.5rem;
-    font-size: 0.82em;
-    white-space: nowrap;
-  }
-  .chipbtn[aria-expanded="true"] {
-    background: var(--key-active-bg);
-    color: var(--key-active-text);
-    border-color: var(--key-active-bg);
-  }
-  .fields {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
+  p[role="alert"] {
+    margin: 0;
+    color: var(--danger);
   }
   .status-strip {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.25rem 0.75rem;
+    gap: var(--gap) 12px;
     background: var(--surface-2);
-    border: var(--border-w) solid var(--border);
     border-radius: var(--radius);
-    padding: 0.25rem 0.5rem;
-    font-size: 0.85em;
+    padding: var(--gap) var(--pad);
+    font-size: var(--t-s);
   }
   .operation {
     display: flex;
-    gap: 0.5rem;
+    gap: var(--pad);
     align-items: center;
   }
-  .note {
+  .note,
+  .operation-result,
+  .busy {
     color: var(--text-dim);
   }
   .operation-error {
-    color: #d13c1e;
-  }
-  .operation-result {
-    color: var(--text-dim);
-  }
-  .busy {
-    color: var(--text-dim);
+    color: var(--danger);
   }
 </style>

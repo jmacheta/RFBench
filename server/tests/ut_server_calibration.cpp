@@ -59,7 +59,7 @@ protected:
 
   ClientId hello() {
     ClientId const who = manager->connect();
-    call("hello", {{"client", "test"}, {"protocol", 1}}, who);
+    call("hello", {{"client", "test"}, {"protocol", 2}}, who);
     return who;
   }
 
@@ -114,7 +114,6 @@ protected:
 
   std::string open(std::string const &address) {
     std::string const id = ok("device.open", {{"address", address}}).value("device", std::string{});
-    ok("device.take_control", {{"device", id}});
     return id;
   }
 
@@ -323,7 +322,7 @@ TEST_F(CalibrationTest, ARefreshTellsTheOtherWatchersNothingNewAboutTheCalibrati
   call("device.watch", {{"device", vna}}, other);
   // Its own cached read is answered behind everything queued so far; frames keep coming, so there is no quiet to wait for.
   call("device.read", {{"device", vna}}, other);
-  values(vna); // the controller's refresh
+  values(vna); // a refresh
   std::vector<std::string> told;
   auto const end = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
   while(std::chrono::steady_clock::now() < end) {
@@ -511,9 +510,8 @@ TEST_F(CalibrationTest, ACancelInAnyStepRestoresBothDevicesAndKeepsTheCalibratio
 
 TEST_F(CalibrationTest, NobodyElseWritesWhileItRuns) {
   bench("speed=1&ecal=12");
-  ClientId const other = hello();
   bool checked = false;
-  json const done = operate("calibration.run", request(), [&](std::string const &note, std::string const &operation) {
+  json const done = operate("calibration.run", request(), [&](std::string const &note, std::string const & /*operation*/) {
     if(note != "measuring open") {
       return;
     }
@@ -521,15 +519,28 @@ TEST_F(CalibrationTest, NobodyElseWritesWhileItRuns) {
     EXPECT_EQ(code_of(call("device.write", {{"device", vna}, {"changes", json::array({json::array({"sweep.points", 11})})}})), "busy");
     EXPECT_EQ(code_of(call("device.write", {{"device", ecal}, {"changes", json::array({json::array({"port[1].standard", "load"})})}})), "busy");
     EXPECT_EQ(code_of(call("device.run", {{"device", vna}, {"action", "single_sweep"}})), "busy");
-    EXPECT_EQ(code_of(call("device.release_control", {{"device", vna}})), "busy");
     EXPECT_EQ(code_of(call("device.close", {{"device", ecal}})), "busy");
     EXPECT_EQ(code_of(call("calibration.clear", {{"device", vna}})), "busy");
     EXPECT_EQ(code_of(call("calibration.run", request())), "busy");
-    EXPECT_EQ(code_of(call("operation.cancel", {{"operation", operation}}, other)), "not_controller");
   });
   EXPECT_TRUE(checked);
   EXPECT_TRUE(done.contains("result")) << done.dump();
   write(vna, "sweep.points", 11);
+}
+
+TEST_F(CalibrationTest, AnyClientCancelsIt) {
+  bench("speed=1&ecal=12");
+  ClientId const other = hello();
+  bool cancelled = false;
+  json const done = operate("calibration.run", request(), [&](std::string const &note, std::string const &operation) {
+    if(note == "measuring open" && !cancelled) {
+      cancelled = true;
+      EXPECT_TRUE(call("operation.cancel", {{"operation", operation}}, other).contains("result"));
+    }
+  });
+  EXPECT_TRUE(cancelled);
+  EXPECT_EQ(done.value("/error/code"_json_pointer, std::string{}), "cancelled") << done.dump();
+  expect_ports_none();
 }
 
 TEST_F(CalibrationTest, AClientThatLeavesEndsItsCalibration) {
@@ -545,9 +556,8 @@ TEST_F(CalibrationTest, AClientThatLeavesEndsItsCalibration) {
       client));
   manager->disconnect(client);
   client = hello();
-  // The calibration is gone once the devices take a new controller's writes again.
+  // The calibration is gone once the devices take writes again.
   auto const end = std::chrono::steady_clock::now() + limit;
-  ok("device.take_control", {{"device", ecal}});
   auto const write_nothing = [&] { return call("device.write", {{"device", ecal}, {"changes", json::array()}}); };
   json answer = write_nothing();
   while(code_of(answer) == "busy" && std::chrono::steady_clock::now() < end) {
@@ -658,11 +668,6 @@ TEST_F(CalibrationTest, RefusesWhatIsNotAVnaOrAModuleAndMalformedRequests) {
     EXPECT_EQ(code_of(call("calibration.detect", request(bad))), "bad_request") << bad.dump();
   }
   EXPECT_NE(error_of(operate("calibration.run", request({{"set", "nothing"}}))).find("coefficients.set"), std::string::npos);
-  ClientId const other = hello();
-  EXPECT_EQ(code_of(call("calibration.run", request(), other)), "not_controller");
-  EXPECT_EQ(code_of(call("calibration.clear", {{"device", vna}}, other)), "not_controller");
-  ok("device.release_control", {{"device", ecal}});
-  EXPECT_EQ(code_of(call("calibration.run", request())), "not_controller");
 }
 
 // The user's hand on the simulated module: the standards of a manual calibration are switched by ordinary writes, and a
@@ -699,7 +704,7 @@ protected:
 
   // The module's table of one standard as a Touchstone file.
   std::string touchstone(std::string const &name) {
-    json const read = ok("device.read", {{"device", ecal}, {"ids", json::array({"coefficients." + name})}});
+    json const read = ok("device.read", {{"device", ecal}, {"ids", json::array({"coefficients." + name})}, {"refresh", true}});
     std::string text = "# Hz S RI R 50\n";
     for(auto const &row : read["values"]["coefficients." + name]["rows"]) {
       for(auto const &cell : row) {
@@ -815,8 +820,6 @@ TEST_F(ManualCalibrationTest, AReloadedPageGoesOnWithTheSameSession) {
   manager->disconnect(client);
   client = hello();
   sessions.clear();
-  ok("device.take_control", {{"device", vna}});
-  ok("device.take_control", {{"device", ecal}});
   ok("device.watch", {{"device", vna}});
   json const state = session_event()["session"];
   EXPECT_EQ(state["kits"], json::array({"module"}));
@@ -829,7 +832,7 @@ TEST_F(ManualCalibrationTest, AReloadedPageGoesOnWithTheSameSession) {
   EXPECT_EQ(ok("calibration.manual.solve", {{"device", vna}})["calibration"], "SOL 1 · 1.5 GHz–3.5 GHz");
 }
 
-TEST_F(ManualCalibrationTest, AHeldSettingIsRefusedOrEndsTheSessionAndSoDoesReleasingControl) {
+TEST_F(ManualCalibrationTest, AHeldSettingIsRefusedOrEndsTheSessionAndSoDoesAnotherClientsAbandon) {
   bench();
   ok("calibration.manual.start", {{"device", vna}, {"ports", {1}}});
   json const refused = call("device.write", {{"device", vna}, {"changes", json::array({json::array({"sweep.points", 201})})}});
@@ -846,7 +849,7 @@ TEST_F(ManualCalibrationTest, AHeldSettingIsRefusedOrEndsTheSessionAndSoDoesRele
 
   ok("calibration.manual.start", {{"device", vna}, {"ports", {1}}});
   session_event();
-  ok("device.release_control", {{"device", vna}});
+  EXPECT_TRUE(call("calibration.manual.abandon", {{"device", vna}}, hello()).contains("result"));
   EXPECT_TRUE(session_event()["session"].is_null());
 }
 

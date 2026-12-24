@@ -71,14 +71,14 @@ describe("clip signs", () => {
 describe("panel preferences", () => {
   const storage = (text: string | null) => ({ getItem: (key: string) => (key === panel_key ? text : null) });
   it("defaults on a missing or broken entry and clamps the width", () => {
-    expect(loadPanelPrefs(storage(null))).toEqual({ pinned: false, width: panel_width.initial, collapsed: [] });
-    expect(loadPanelPrefs(storage("{"))).toEqual({ pinned: false, width: panel_width.initial, collapsed: [] });
-    expect(loadPanelPrefs(storage(JSON.stringify({ pinned: true, width: 9000, collapsed: ["a", 1] })))).toEqual({ pinned: true, width: panel_width.max, collapsed: ["a"] });
+    expect(loadPanelPrefs(storage(null))).toEqual({ open: true, width: panel_width.initial, folds: {} });
+    expect(loadPanelPrefs(storage("{"))).toEqual({ open: true, width: panel_width.initial, folds: {} });
+    expect(loadPanelPrefs(storage(JSON.stringify({ open: false, width: 9000, folds: { a: true, b: 1 } })))).toEqual({ open: false, width: panel_width.max, folds: { a: true } });
   });
 
   it("stores what it is given and ignores a storage that refuses", () => {
     const written: string[] = [];
-    const prefs = { pinned: true, width: 400, collapsed: ["a"] };
+    const prefs = { open: false, width: 400, folds: { a: false } };
     savePanelPrefs(prefs, { setItem: (key, value) => written.push(key, value) });
     expect(loadPanelPrefs(storage(written[1]))).toEqual(prefs);
     expect(written[0]).toBe(panel_key);

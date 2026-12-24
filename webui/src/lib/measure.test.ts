@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, failingOf, addLimitPoint, defaultMeasurement, deleteMarker, detectorParameter, devTraces, offTraceSwitches, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, mayWrite, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, sFormatUnit, frameX, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, failingOf, addLimitPoint, defaultMeasurement, deleteMarker, detectorParameter, devTraces, offTraceSwitches, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, sFormatUnit, frameX, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -161,10 +161,7 @@ describe("placing and writing", () => {
     expect(writableParameter(schema, "spectrum.center")?.id).toBe("centre");
     expect(writableParameter(schema, "spectrum.ref_level")).toBeUndefined();
     expect(writableParameter(schema, "spectrum.detector")).toBeUndefined();
-    const centre = writableParameter(schema, "spectrum.center");
-    expect(mayWrite(centre, true)).toBe(true);
-    expect(mayWrite(centre, false)).toBe(false);
-    expect(mayWrite(undefined, true)).toBe(false);
+    expect(writableParameter(schema, "spectrum.center")).toBeDefined();
   });
 });
 
@@ -292,7 +289,7 @@ describe("MeasureState", () => {
         return Promise.resolve({ devices: [] });
       },
     } as unknown as ProtocolClient;
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     const state = measureOf(session);
     expect(measureOf(session)).toBe(state);
     await state.updateTrace("spectrum", 1, { mode: "average", count: 20 });
@@ -321,7 +318,7 @@ describe("MeasureState", () => {
         return Promise.resolve({ devices: [] });
       },
     } as unknown as ProtocolClient;
-    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    const state = measureOf(new SessionPool(client).acquire("d1"));
     await state.normalise("trace");
     expect(sent.map(([method]) => method)).toEqual(["measure.store", "measure.set"]);
     expect(sent[0][1]).toMatchObject({ slot: "MEM1", trace: 1 });
@@ -342,7 +339,7 @@ describe("MeasureState", () => {
         return params.excursion === -1 ? Promise.reject(new Error("excursion is negative")) : Promise.resolve({});
       },
     } as unknown as ProtocolClient;
-    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    const state = measureOf(new SessionPool(client).acquire("d1"));
     await state.update("spectrum", { excursion: 9 });
     await state.update("spectrum", { excursion: -1 });
     expect(state.error).toBe("excursion is negative");
@@ -355,7 +352,7 @@ describe("MeasureState", () => {
       on: () => () => undefined,
       request: (method: string) => (method === "measure.set" ? new Promise((resolve) => answers.push(resolve)) : Promise.resolve({ devices: [] })),
     } as unknown as ProtocolClient;
-    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    const state = measureOf(new SessionPool(client).acquire("d1"));
     const first = state.update("spectrum", { markers: addMarker([], "peak") });
     const second = state.update("spectrum", { markers: addMarker(state.of("spectrum").markers, "x", 95e6) });
     answers[0]({ markers: [{ id: "M1", kind: "peak" }] });
@@ -375,7 +372,7 @@ describe("MeasureState", () => {
         return method === "measure.limit.import" ? new Promise((resolve) => answers.push(resolve)) : Promise.resolve({ devices: [] });
       },
     } as unknown as ProtocolClient;
-    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    const state = measureOf(new SessionPool(client).acquire("d1"));
     const done = state.importLimits("spectrum", new File(["{}"], "l.json"));
     await vi.waitFor(() => expect(answers).toHaveLength(1));
     await state.update("spectrum", { excursion: 9 }); // replaces the server's list without the file's line
@@ -397,7 +394,7 @@ describe("MeasureState", () => {
       },
       request: (method: string) => Promise.resolve(method === "measure.store" ? { file: { base64: frameFile() } } : { devices: [{ device: "d1" }] }),
     } as unknown as ProtocolClient;
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     const state = measureOf(session);
     await state.update("spectrum", { markers: addMarker([], "peak") });
     await state.storeFrom("spectrum", 1);
@@ -411,13 +408,13 @@ describe("MeasureState", () => {
   });
   it("does not switch a slot's display on when the store is refused", async () => {
     const client = { on: () => () => undefined, request: (method: string) => (method === "measure.store" ? Promise.reject(new Error("no frame yet")) : Promise.resolve({ devices: [] })) } as unknown as ProtocolClient;
-    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    const state = measureOf(new SessionPool(client).acquire("d1"));
     await state.storeFrom("spectrum", 1);
     expect(state.shownSlots("spectrum")).toEqual([]);
   });
   it("shares the chosen stream per session", () => {
     const client = { on: () => () => undefined, request: () => Promise.resolve({ devices: [] }) } as unknown as ProtocolClient;
-    const pool = new SessionPool(client, "me");
+    const pool = new SessionPool(client);
     const state = measureOf(pool.acquire("d1"));
     expect(state.chosen).toBe("");
     state.pickStream("spectrum");
@@ -429,13 +426,13 @@ describe("MeasureState", () => {
       on: () => () => undefined,
       request: (method: string) => (method.startsWith("measure.") ? Promise.reject(new Error("trace 1: count is not within 2-10000")) : Promise.resolve({ devices: [] })),
     } as unknown as ProtocolClient;
-    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    const state = measureOf(new SessionPool(client).acquire("d1"));
     await state.updateTrace("spectrum", 1, { count: 1 });
     expect(state.error).toContain("count");
   });
   it("toggles the shown slots per session and stream", () => {
     const client = { on: () => () => undefined, request: () => Promise.resolve({ devices: [] }) } as unknown as ProtocolClient;
-    const pool = new SessionPool(client, "me");
+    const pool = new SessionPool(client);
     const state = measureOf(pool.acquire("d1"));
     expect(state.shownSlots("spectrum")).toEqual([]);
     state.toggleShow("spectrum", "MEM1");
@@ -452,7 +449,7 @@ describe("MeasureState", () => {
       on: () => () => undefined,
       request: (method: string) => (method === "measure.store" || method === "measure.load" ? Promise.resolve({ file: { base64: file } }) : Promise.resolve({ devices: [] })),
     } as unknown as ProtocolClient;
-    const pool = new SessionPool(client, "me");
+    const pool = new SessionPool(client);
     const state = measureOf(pool.acquire("d1"));
     await state.store("spectrum", "MEM1", 2);
     expect(state.fileOf("spectrum", "MEM1")?.header.time).toBe("2026-12-13T10:00:01.000000Z");
@@ -462,7 +459,7 @@ describe("MeasureState", () => {
     await state.clear("spectrum", "MEM1");
     expect(state.fileOf("spectrum", "MEM1")).toBeUndefined();
     const failing = { on: () => () => undefined, request: () => Promise.reject(new Error("no frame yet")) } as unknown as ProtocolClient;
-    const other = measureOf(new SessionPool(failing, "me").acquire("d1"));
+    const other = measureOf(new SessionPool(failing).acquire("d1"));
     await other.store("spectrum", "MEM1", 1);
     expect(other.error).toContain("no frame yet");
     expect(other.fileOf("spectrum", "MEM1")).toBeUndefined();
@@ -476,7 +473,7 @@ describe("MeasureState", () => {
         return Promise.resolve({ devices: [] });
       },
     } as unknown as ProtocolClient;
-    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    const state = measureOf(new SessionPool(client).acquire("d1"));
     await state.update("spectrum", { memory_math: "MEM1" });
     await state.update("spectrum", { memory_math: undefined });
     const sent = requests.filter((request) => request.method.startsWith("measure."));
@@ -493,7 +490,7 @@ describe("MeasureState", () => {
         return Promise.resolve({ devices: [] });
       },
     } as unknown as ProtocolClient;
-    const state = measureOf(new SessionPool(client, "me").acquire("d1"));
+    const state = measureOf(new SessionPool(client).acquire("d1"));
     expect(state.addServerTrace("spectrum")).toBe(1);
     expect(state.addServerTrace("spectrum")).toBe(2);
     const sent = requests.filter((request) => request.method === "measure.set");
@@ -631,8 +628,8 @@ describe("marker and memory summaries", () => {
     expect(markerKindLabel("noise")).toBe("Noise");
   });
   it("summarises a marker by kind, trace, delta reference and off", () => {
-    expect(markerSummary({ id: "M2", kind: "next_peak", of: "M1", trace_no: 1, reference: "M1" })).toBe("Next peak · T1 · Δ M1");
-    expect(markerSummary({ id: "M3", kind: "peak", enabled: false })).toBe("Peak · T1 · off");
+    expect(markerSummary({ id: "M2", kind: "next_peak", of: "M1", trace_no: 1, reference: "M1" })).toBe("Next peak · Δ M1");
+    expect(markerSummary({ id: "M3", kind: "peak", enabled: false })).toBe("Peak · off");
     expect(markerSummary({ id: "M4", kind: "x", x: 95e6, trace: "MEM1" })).toBe("Fixed · MEM1");
   });
   it("adopts the server's effective marker list, keeping what it sent", () => {
@@ -1504,7 +1501,7 @@ describe("frame texts", () => {
     expect(measureSegments(null)).toEqual([]);
   });
   it("words a marker's and a limit's summary", () => {
-    expect(markerSummary({ id: "M1", kind: "peak", reference: "", enabled: true })).toBe("Peak · T1");
+    expect(markerSummary({ id: "M1", kind: "peak", reference: "", enabled: true })).toBe("Peak");
     expect(markerSummary({ id: "M1", kind: "noise", trace_no: 2, reference: "M2", enabled: false })).toBe("Noise · T2 · Δ M2 · off");
     expect(limitSummary(limit({ relative: true }))).toContain("rel. ");
     expect(limitSummary(limit({ kind: "lower", trace_no: 3, relative: true, reference: "ref_level" }))).toBe("Lower · T3 · dBm · 2 points · rel. ref level");

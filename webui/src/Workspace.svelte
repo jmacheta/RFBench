@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { keepColors } from "./lib/name";
   import { onDestroy, onMount, setContext, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import type { Attachment } from "svelte/attachments";
@@ -8,6 +7,8 @@
   import Tile from "./Tile.svelte";
   import TileClosed from "./TileClosed.svelte";
   import Menu from "./Menu.svelte";
+  import Popup from "./Popup.svelte";
+  import SettingsMenu from "./SettingsMenu.svelte";
   import { followDrag } from "./tile_drag";
   import type { MenuItem } from "./lib/menu";
   import Divider from "./Divider.svelte";
@@ -24,6 +25,7 @@
     minSize,
     moveTile,
     moveToTab,
+    presets,
     neighbourOf,
     parseWorkspace,
     placesOf,
@@ -56,8 +58,8 @@
   import type { ProtocolClient } from "./lib/protocol";
   import type { PlaceOps, TileOps } from "./tile_ops";
 
-  // The workspace: tabs of split-tree layouts, the device panel over the plots or pinned beside them, and
-  // the focused tile's device the one its card rings.
+  // The workspace: a top bar with the tabs of split-tree layouts and the page's menus, the device panel docked beside
+  // the plots, and the focused tile's device the one whose card is marked and unfolded.
   let {
     client,
     pool,
@@ -74,10 +76,8 @@
     onScheme: (choice: SchemeChoice) => void;
   } = $props();
 
-  // The panel is hidden by default; one ☰ brings it, over the plots or, pinned, beside them.
+  // The panel is docked beside the plots, never over them; collapsed it is a strip.
   let prefs = $state<PanelPrefs>(loadPanelPrefs());
-  // svelte-ignore state_referenced_locally
-  let railOpen = $state(prefs.pinned);
   let workArea = $state<HTMLDivElement | null>(null);
   let workWidth = $state(0);
   // A narrow window leaves the plots their room.
@@ -90,7 +90,7 @@
 
   // A device opened by another client since shows when the panel opens.
   $effect(() => {
-    if (railOpen) {
+    if (prefs.open) {
       untrack(() => void listDevices());
     }
   });
@@ -230,7 +230,6 @@
     try {
       const result = await client.request<{ devices: ListedDevice[] }>("devices.list");
       devices = openDevicesOf(result.devices);
-      keepColors(devices.map((entry) => entry.id));
       listed = true;
     } catch {
       // the selects keep the devices they have
@@ -640,17 +639,6 @@
     }
   }
 
-  /** A press outside the open panel hides it unless it is pinned; a press on the panel acts on its controls. */
-  function onZoneMousedown(event: MouseEvent): void {
-    if (!railOpen || prefs.pinned) {
-      return;
-    }
-    const target = event.target;
-    if (!(target instanceof Element) || target.closest(".rail-dock") === null) {
-      railOpen = false;
-    }
-  }
-
   /** Alt+1 … 9 focuses a tile, Alt+M maximizes or restores the focused one, Alt+R runs or stops and Alt+S starts a single sweep. */
   function onKeydown(event: KeyboardEvent): void {
     if (!event.altKey) {
@@ -672,7 +660,7 @@
       document.querySelector<HTMLElement>(`[data-tile-id="${focused.id}"] [data-drag]`)?.click();
       return;
     }
-    if ((key === "r" || key === "s") && focusSession !== null && focusSession.hasControl) {
+    if ((key === "r" || key === "s") && focusSession !== null) {
       if (key === "r") {
         void focusSession.setContinuous(focusSession.continuous !== true);
       } else {
@@ -709,59 +697,66 @@
   </div>
 {:else}
 <div class="device-screen" class:dragging>
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="work-area" bind:this={workArea} bind:clientWidth={workWidth} onmousedown={onZoneMousedown}>
-    {#if railOpen}
-      <div class="rail-dock" class:pinned={prefs.pinned}>
-        <div class="rail-box" style:width="{railWidth}px">
-          <Rail
-            {tiles}
-            {devices}
-            focusedAddress={focused?.device ?? null}
-            {client}
-            onOpened={() => void listDevices()}
-            {schemeChoice}
-            {onScheme}
-            onPreset={usePreset}
-            onSaveDefault={saveDefault}
-            onReset={reset}
-            onExport={exportLayout}
-            onImport={importLayout}
-            {notice}
-            {kind}
-            layoutReady={focusSchema !== null && offersOf(focusSchema).length > 0}
-            pinned={prefs.pinned}
-            onPin={() => setPrefs({ pinned: !prefs.pinned })}
-            collapsed={prefs.collapsed}
-            onCollapse={(address) => setPrefs({ collapsed: prefs.collapsed.includes(address) ? prefs.collapsed.filter((entry) => entry !== address) : [...prefs.collapsed, address] })}
-            onClose={() => (railOpen = false)}
-          />
-        </div>
-        <Divider
-          row
-          sizes={[railWidth, Math.max(0, workWidth - railWidth)]}
-          index={0}
-          mins={[panel_width.min, panel_width.plots]}
-          label="Resize the device panel"
-          total={() => workArea?.clientWidth ?? 0}
-          onSizes={([width]) => setPrefs({ width: Math.round(Math.min(panel_width.max, width)) })}
-          onReset={() => setPrefs({ width: panel_width.initial })}
+  <header class="top-bar">
+    <button class="quiet" aria-label="All devices" title="The list of devices" onclick={() => (window.location.hash = "#/")}>‹ Devices</button>
+    <div class="tabs" role="tablist" aria-label="Layouts">
+      {#each workspace.tabs as _, index (index)}
+        <span class="tab" class:active={index === workspace.active}>
+          <button role="tab" data-workspace-tab={index} aria-selected={index === workspace.active} title={titleOf(index)} onclick={() => selectTab(index)}>{titleOf(index)}</button>
+          {#if workspace.tabs.length > 1}
+            <button class="tab-close" aria-label="Close tab {titleOf(index)}" title="Close tab" onclick={() => closeTab(index)}>×</button>
+          {/if}
+        </span>
+      {/each}
+      <button class="tab-add quiet" aria-label="New tab" title="New tab with this device's layout" onclick={newTab} disabled={focusSchema === null}>+</button>
+    </div>
+    {#if notice !== null}
+      <span class="notice" role="status" title={notice}>{notice}</span>
+    {/if}
+    <Popup label="Layout" text="Layout ▾">
+      {#snippet children(close)}
+        {@const ready = focusSchema !== null && offersOf(focusSchema).length > 0}
+        <h3>Presets</h3>
+        {#each presets as preset (preset.id)}
+          <button aria-label={`Preset ${preset.label}`} disabled={!ready} onclick={() => { close(); usePreset(preset.id); }}>{preset.label}</button>
+        {/each}
+        <hr />
+        <button onclick={() => { close(); saveDefault(); }} disabled={!ready || kind === null} title="Keep this layout for devices of kind {kind ?? ''}">Save as default for this kind</button>
+        <button onclick={() => { close(); reset(); }} disabled={!ready || kind === null} title="Back to the default of this kind">Reset</button>
+      {/snippet}
+    </Popup>
+    <SettingsMenu {schemeChoice} {onScheme} onExport={exportLayout} onImport={importLayout} />
+  </header>
+  <div class="work-area" bind:this={workArea} bind:clientWidth={workWidth}>
+    {#if prefs.open}
+      <div class="rail-box" style:width="{railWidth}px">
+        <Rail
+          {tiles}
+          {devices}
+          focusedAddress={focused?.device ?? null}
+          {client}
+          onOpened={() => void listDevices()}
+          folds={prefs.folds}
+          onFold={(address, folded) => setPrefs({ folds: { ...prefs.folds, [address]: folded } })}
+          onClose={() => setPrefs({ open: false })}
         />
+      </div>
+      <Divider
+        row
+        sizes={[railWidth, Math.max(0, workWidth - railWidth)]}
+        index={0}
+        mins={[panel_width.min, panel_width.plots]}
+        label="Resize the device panel"
+        total={() => workArea?.clientWidth ?? 0}
+        onSizes={([width]) => setPrefs({ width: Math.round(Math.min(panel_width.max, width)) })}
+        onReset={() => setPrefs({ width: panel_width.initial })}
+      />
+    {:else}
+      <div class="strip">
+        <button class="quiet" aria-label="Show the device rail" title="Show the device panel" onclick={() => setPrefs({ open: true })}>»</button>
       </div>
     {/if}
     <div class="plot-zone">
-      <button class="rail-btn" aria-label="Show the device rail" title="Show the device rail" hidden={railOpen} onclick={() => (railOpen = true)}>☰</button>
-      <div class="tabs" role="tablist" aria-label="Layouts">
-        {#each workspace.tabs as _, index (index)}
-          <span class="tab" class:active={index === workspace.active}>
-            <button role="tab" data-workspace-tab={index} aria-selected={index === workspace.active} onclick={() => selectTab(index)}>{titleOf(index)}</button>
-            {#if workspace.tabs.length > 1}
-              <button class="tab-close" aria-label="Close tab {titleOf(index)}" title="Close tab" onclick={() => closeTab(index)}>×</button>
-            {/if}
-          </span>
-        {/each}
-        <button class="tab-add" aria-label="New tab" title="New tab with this device's layout" onclick={newTab} disabled={focusSchema === null}>+</button>
-      </div>
       <div class="grid-scroll">
         {#if tab === undefined}
           <p>Waiting for the device schema…</p>
@@ -825,95 +820,96 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--gap);
     overflow: hidden;
   }
   .device-screen.dragging,
   .device-screen.dragging :global(*) {
     cursor: grabbing;
   }
-  .work-area {
-    position: relative;
-    flex: 1;
-    min-height: 0;
+  .top-bar {
     display: flex;
-    gap: var(--gap);
-  }
-  .plot-zone {
-    position: relative;
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: var(--gap);
-    min-height: 0;
-    min-width: 0;
-    overflow: hidden;
-    background: var(--surface);
-    border: var(--border-w) solid var(--border);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow);
-    padding: var(--pad);
-  }
-  /* The one ☰ at the top left; the tabs leave it room, so it covers no plot's content. */
-  .rail-btn {
-    position: absolute;
-    top: 0.35rem;
-    left: 0.45rem;
-    z-index: 20;
-    padding: 0.1rem 0.45rem;
-    background: var(--surface-2);
-  }
-  /* The panel and its divider: over the plots, or, pinned, beside them. */
-  .rail-dock {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 30;
-    display: flex;
-    min-height: 0;
-  }
-  .rail-dock.pinned {
-    position: static;
+    align-items: center;
+    gap: var(--pad);
     flex: none;
+    padding: var(--gap) var(--pad);
+    background: var(--surface);
+    border-bottom: var(--border-w) solid var(--border);
+  }
+  .work-area {
+    flex: 1;
+    min-height: 0;
+    display: flex;
   }
   .rail-box {
     display: flex;
+    flex: none;
     min-height: 0;
+  }
+  .strip {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--pad);
+    flex: none;
+    width: 32px;
+    padding-top: var(--gap);
+    background: var(--surface);
+    border-right: var(--border-w) solid var(--border);
+  }
+  .strip button {
+    padding: 2px 6px;
+  }
+  .plot-zone {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+    padding: var(--pad);
   }
   .tabs {
     display: flex;
-    gap: 2px;
-    align-items: flex-end;
-    flex: none;
+    gap: var(--gap);
+    align-items: center;
+    flex: 1;
+    min-width: 0;
     overflow-x: auto;
-    border-bottom: var(--border-w) solid var(--border);
-    padding-left: 2.4rem;
   }
   .tab {
     display: flex;
     align-items: center;
-    background: var(--surface-2);
-    border: var(--border-w) solid var(--border);
-    border-bottom: none;
-    border-radius: var(--radius) var(--radius) 0 0;
-    white-space: nowrap;
+    min-width: 6rem;
+    border-bottom: 2px solid transparent;
   }
   .tab.active {
-    box-shadow: inset 0 2px 0 var(--accent);
+    border-bottom-color: var(--accent);
   }
   .tab button {
     border: none;
     background: none;
-    box-shadow: none;
-    padding: 0.2rem 0.6rem;
+    padding: 4px 8px;
+  }
+  .tab button[role="tab"] {
+    min-width: 0;
+    max-width: 18rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .tab:not(.active) button[role="tab"] {
     color: var(--text-dim);
   }
   .tab .tab-close {
-    padding: 0.2rem 0.4rem 0.2rem 0;
-    opacity: 0.6;
+    padding-inline: 4px;
+    color: var(--text-dim);
+  }
+  .notice {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-dim);
+    font-size: var(--t-s);
   }
   /* The grid scrolls when its tiles' minimum sizes need more room than the area has. */
   .grid-scroll {

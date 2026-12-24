@@ -3,7 +3,7 @@
 The server speaks one protocol to the web UI (and later to other servers). It runs over a WebSocket at `ws://<host>:<port>/ws`;
 the same HTTP server serves the web UI's files at `/`. Text messages are JSON; frames of measured data are binary messages.
 
-Protocol version: `1`. Fields not described here are ignored by both sides.
+Protocol version: `2`. Fields not described here are ignored by both sides.
 
 ## HTTP
 
@@ -19,7 +19,7 @@ Request (client → server): `{"id": 7, "method": "device.write", "params": {...
 Response: `{"id": 7, "result": {...}}` or `{"id": 7, "error": {"code": "busy", "message": "...", "target": "rbw"}}`.
 Event (server → client): `{"event": "device.values", "params": {...}}`.
 
-Error `code`s are the device model's `Code` names plus `not_controller`, `no_such_device`, `bad_request`. `target` is `Error::id`, present only when the error names one. A text message that is not valid JSON, that is no JSON object, or that lacks `id` or `method` — or whose `method` is no string — gets error `bad_request` with `id`
+Error `code`s are the device model's `Code` names plus `no_such_device`, `bad_request`. `target` is `Error::id`, present only when the error names one. A text message that is not valid JSON, that is no JSON object, or that lacks `id` or `method` — or whose `method` is no string — gets error `bad_request` with `id`
 null; a `params` that is no object reads as absent; a method the server does not have gets `bad_request`. Times are ISO 8601 UTC with microseconds: `2026-12-08T19:10:00.123456Z`. In `device.write`, an unknown id or a value
 that does not convert to the parameter's type is a result with outcome `rejected`; an integer JSON number is accepted for a
 `real` parameter. An error means the
@@ -31,19 +31,17 @@ call was not carried out; a write entry the device refused is not an error but a
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `hello` | `{"client": "webui", "protocol": 1}` | `{"server": "rfbench <version>", "protocol": 1, "client": "c1", "plugins": ["tinysa", ...]}` |
+| `hello` | `{"client": "webui", "protocol": 2}` | `{"server": "rfbench <version>", "protocol": 2, "client": "c1", "plugins": ["tinysa", ...]}` |
 | `devices.discover` | `{}` | `{"devices": [{"address", "label", "serial", "in_use", "open": bool, "role"?}]}`; `role` is `calibration_module` for a module a VNA is calibrated with and absent otherwise |
-| `devices.list` | `{}` | `{"devices": [{"device", "address", "label", "serial", "controller": client id or null}]}` (open devices; `serial` the text `devices.discover` gave, empty when none); both lists are sorted by plugin (the address up to `:`), then `label`, then `address`) |
+| `devices.list` | `{}` | `{"devices": [{"device", "address", "label", "serial"}]}` (open devices; `serial` the text `devices.discover` gave, empty when none); both lists are sorted by plugin (the address up to `:`), then `label`, then `address`) |
 | `device.open` | `{"address"}` | `{"device": "<device id>"}`; opening an open address, or another address of a device with the same plugin and serial, returns its id |
-| `device.close` | `{"device"}` | `{}`; controller, or any client when nobody holds control |
+| `device.close` | `{"device"}` | `{}`; the watchers get `device.closed` |
 | `device.watch` | `{"device", "streams": {stream id: "latest" \| "all" \| "none"}}` (`streams` optional) | `{}`; then events `device.schema`, `device.values` (all values), frames; watching again changes the choice |
 | `device.unwatch` | `{"device"}` | `{}` |
-| `device.take_control` | `{"device"}` | `{}`, or error `busy` naming the holder |
-| `device.release_control` | `{"device"}` | `{}` |
-| `device.read` | `{"device", "ids": [], "refresh": bool}` | `{"values": {id: value}}`; empty `ids`: all. The controller's reads, and `refresh: true` from anyone, read the device; other reads are answered from the server's cache |
-| `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}`; controller only |
-| `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}`; controller only |
-| `operation.cancel` | `{"operation"}` | `{}` |
+| `device.read` | `{"device", "ids": [], "refresh": bool}` | `{"values": {id: value}}`; empty `ids`: all. `refresh: true` reads the device; every other read is answered from the server's cache, which holds the values the watchers have heard (a value it does not hold, such as a large table, needs `refresh`) |
+| `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}` |
+| `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}` |
+| `operation.cancel` | `{"operation"}` | `{}`; any client may cancel an operation |
 | `calibration.detect` | `{"device", "ecal", "ports", "stimulus_dbm", "allow_unstable"}` (all but `device` and `ecal` optional; [Calibration](#calibration)) | `{"operation": "<id>"}` |
 | `calibration.run` | as `calibration.detect`, and `"set"` | `{"operation": "<id>"}` |
 | `calibration.clear` | `{"device"}` | `{}`; the VNA's frames are raw again |
@@ -79,8 +77,8 @@ call was not carried out; a write entry the device refused is not an error but a
 | `measure.fixture.import` | `{"device", "stream", "port", "name", "file": "<base64>"}` | `{"fixtures": [...]}`; parses a Touchstone two-port file into a fixture of port 1 or 2, checks the list and answers with the effective one ([Fixture files](#fixture-files)) |
 | `measure.extension.auto` | `{"device", "stream", "port"}` | `{"delay", "loss", "loss_hz", "dc_loss", "max_delay"}`: the [auto extension](measurement.md#port-extension-and-fixtures) of the port from the device's last frame; `max_delay` is the alias-free limit of the delay in s. It changes nothing |
 | `measure.transducer.export` | `{"device", "stream", "name", "format"}` | `{"file": "<base64>"}`; the factor `name` as JSON (its `measure.set` object) or CSV (`format`, `json` the default, or `csv`) |
-| `record.start` | `{"device", "stream"?, "seconds"?, "bytes"?}` | `{"name": "<recording>"}`; controller only ([IQ recordings](#iq-recordings)) |
-| `record.stop` | `{"device"}` | `{}`; controller only; also `{}` when nothing is being recorded |
+| `record.start` | `{"device", "stream"?, "seconds"?, "bytes"?}` | `{"name": "<recording>"}` ([IQ recordings](#iq-recordings)) |
+| `record.stop` | `{"device"}` | `{}`; also `{}` when nothing is being recorded |
 | `recordings.list` | `{}` | `{"recordings": [...]}` ([IQ recordings](#iq-recordings)) |
 | `recordings.delete` | `{"name"}` | `{}`; removes both files of a recording |
 
@@ -93,25 +91,21 @@ every address's serial for the run. The id is final when `device.open` starts, s
 carries it from the first event (`device.opening` names the device by its address). Closing and reopening a device
 gives its id back, with or without a serial (the server remembers the id of each address). An open of a device whose close is still running waits for it, so the watchers hear
 that `device.closed` before the answer of the new open, and one id never has two live devices.
-A client id (`c1`, `c2`, ...) is assigned when the WebSocket connection is accepted; `hello` returns it and it appears
-in `device.control` events.
+A client id (`c1`, `c2`, ...) is assigned when the WebSocket connection is accepted; `hello` returns it and names it in the server log.
 
 A client silent for 5 s gets a WebSocket ping, and one that answers none of six (about 35 s) is disconnected, which
-releases what it controls. Browsers and most libraries answer pings by themselves. A send that makes no progress for
+ends its watches and cancels its running calibration. Browsers and most libraries answer pings by themselves. A send that makes no progress for
 10 s ends the connection too, as the pings of a client that stopped reading wait behind it: during a stream that fills
-the connection, its control is free after about 27 s (26.6 s measured over localhost). A stream so slow that it fills
+the connection, it ends after about 27 s (26.6 s measured over localhost). A stream so slow that it fills
 the send buffers only shortly before the sixth ping can add up to 20 s to the 35 s. A client that reads slowly stays
 connected while it takes some data every 10 s.
 
-- Opening does not take control and does not watch. A device stays open until `device.close` by its controller, a
-  `disconnected` error, or server exit; a device without a controller may be closed by any client.
-- Any client may `read`, `watch` and `devices.*`. `write`, `run` and `operation.cancel` need control; `close` needs control
-  when someone holds it.
-- `calibration.manual.*` need control of the VNA, `calibration.kit.*` none.
-- `calibration.clear` and `calibration.load` need control of the VNA, `calibration.detect` and `calibration.run` of both
-  devices, `calibration.save` none.
-- `calibration.level.*` need no control; a run makes both devices `busy` for everyone.
-- `take_control` succeeds when nobody holds control; control is released by `release_control`, `close` or disconnect.
+- Opening does not watch. A device stays open until a `device.close` by any client, a `disconnected` error, or server
+  exit.
+- There is no owner: every client may write, run, record, calibrate and close an open device. Writes are carried out one
+  after another and the last one wins; every watcher gets the changes. One operation or calibration runs at a time
+  (`busy`).
+- A `calibration.level.run` makes both devices `busy` for everyone.
 - `operation.progress` and `operation.done` go to the client that started the operation.
 - Operation ids are strings assigned by the server (`o1`, `o2`, ...), unique per server.
 
@@ -122,17 +116,14 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 
 | Method | Refusals beyond that |
 | --- | --- |
-| `hello` | `unsupported` when the `protocol` is present and no integer 1 |
+| `hello` | `unsupported` when the `protocol` is present and no integer 2 |
 | `device.open` | `bad_request` "there is no address" when the address is missing or no string; the address's parse error, `invalid_argument`; `invalid_argument` "there is no plugin named X"; the open's own error when `Driver::open` fails |
-| `device.close` | `not_controller` when another client holds control |
 | `device.watch` | `bad_request` when `streams` is no object, a mode of it is no string, or a mode is outside `latest`, `all` and `none` |
-| `device.take_control` | `busy` naming the holder when another client holds control |
-| `device.release_control` | `not_controller` when another client holds control |
 | `device.read` | `bad_request` when `ids` is no array or an entry of it is no string; the read's own error when the read reaches the device |
-| `device.write` | `not_controller`; `bad_request` when `changes` is no array or an entry of it is no `[id, value]` pair; the write's own error when the write reaches the device; after an error that reached the device (not `disconnected`), every watcher gets `device.values` with all values, read again, before the answer |
-| `device.run` | `not_controller`; `bad_request` when `action` is missing or no string or `arguments` is no object; an argument that does not convert answers `invalid_argument` with the conversion's message and no `target` (the error's id is empty) |
-| `operation.cancel` | `bad_request` when `operation` is missing, no string or unknown; `no_such_device` when the operation's device is gone; `not_controller` when the caller does not hold control |
-| `calibration.*` | `unsupported` when `device` is no network analyzer in its current mode or `ecal` no calibration module; `not_controller`; `busy` when a calibration uses a device |
+| `device.write` | `bad_request` when `changes` is no array or an entry of it is no `[id, value]` pair; the write's own error when the write reaches the device; after an error that reached the device (not `disconnected`), every watcher gets `device.values` with all values, read again, before the answer |
+| `device.run` | `bad_request` when `action` is missing or no string or `arguments` is no object; an argument that does not convert answers `invalid_argument` with the conversion's message and no `target` (the error's id is empty) |
+| `operation.cancel` | `bad_request` when `operation` is missing, no string or unknown; `no_such_device` when the operation's device is gone |
+| `calibration.*` | `unsupported` when `device` is no network analyzer in its current mode or `ecal` no calibration module; `busy` when a calibration uses a device |
 | `calibration.detect`, `calibration.run` | `bad_request` when `ecal` is missing or a field is malformed |
 | `calibration.detect`, `calibration.run` | `busy` while a manual calibration of the VNA is under way |
 | `calibration.manual.start` | `busy` while a manual calibration is under way; `bad_request` when `ports` is no list of different VNA ports, or there is no kit of that name; `unsupported` when the VNA measures no set of S-parameters of the ports; `io_error` for a damaged kits file |
@@ -144,15 +135,14 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `calibration.level.*` | `unsupported` when `device` is no such receiver or `generator` no generator; `busy` while a calibration uses a device; `bad_request` for a malformed field, no loss, a level above the limit, an unknown or damaged file, a `continue` nothing waits for |
 | `calibration.save` | `bad_request` when there is no calibration; `io_error` when the server cannot keep its copy |
 | `calibration.load` | `bad_request` when there is no saved calibration, the file is larger than 16 MiB, is no calibration, is damaged, has no solution, or belongs to another VNA without `force` |
-| `device.write`, `device.run`, `device.release_control`, `device.close` | `busy` while a calibration uses the device |
+| `device.write`, `device.run`, `device.close` | `busy` while a calibration uses the device |
 | `measure.set`, `measure.reset` | `bad_request` when `stream` names no trace stream of the device; `measure.set` also refuses malformed layer-2 settings ([Layer 2](#layer-2)) |
 | `measure.store`, `measure.clear`, `measure.save`, `measure.load` | `bad_request` when `stream` names no trace stream of the device or `slot` is no `MEM1`–`MEM4`; the file and slot refusals ([Memory slots](#memory-slots)) |
 | `measure.limit.import`, `measure.limit.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and line refusals ([Limit files](#limit-files)); the export also refuses `id is not a string`, `the stream has no limit line <id>` and `format is not json or csv` |
 | `measure.ripple.import`, `measure.ripple.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and table refusals ([Ripple files](#ripple-files)); the export also refuses `id is not a string`, `the stream has no ripple table <id>` and `format is not json or csv` |
 | `measure.transducer.import`, `measure.transducer.export` | `bad_request` when `stream` names no trace stream of the device; `transducers do not apply to an S-parameter stream`; the file, size and factor refusals ([Transducer files](#transducer-files)); the export also refuses `the stream has no transducer <name>` and `format is not json or csv` |
 | `measure.fixture.import`, `measure.extension.auto` | `bad_request` when `stream` names no trace stream of the device; `port extension and fixtures apply only to an S-parameter stream`; `port is not 1 or 2`; the import also refuses `name is not a non-empty string`, `the file is too large`, a parser's `line <n>: …` and a list that breaks a rule; the auto extension `no frame yet` and the fit's reason |
-| `record.start` | `not_controller`; `busy` while the device records; `bad_request` when both `seconds` and `bytes` are given or one is no positive number (`bytes` at least 8); `unsupported` when the device delivers no IQ stream or one of more than one channel; `io_error` when the files cannot be created or the free disk space is less than the limit and the reserve |
-| `record.stop` | `not_controller` |
+| `record.start` | `busy` while the device records; `bad_request` when both `seconds` and `bytes` are given or one is no positive number (`bytes` at least 8); `unsupported` when the device delivers no IQ stream or one of more than one channel; `io_error` when the files cannot be created or the free disk space is less than the limit and the reserve |
 | `recordings.delete` | `bad_request` when there is no recording of the name; `busy` while it is recorded or open as a device; `io_error` when a file cannot be removed |
 
 ### Events
@@ -164,9 +154,8 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `device.busy` | `{"device", "busy": bool, "until": "<ISO 8601 UTC>" or null (null while busy: waiting for an external event), "note"}` |
 | `device.opening` | `{"address", "until": ISO 8601 or null, "fraction", "note"}` — to the clients that asked to open, while `Driver::open` runs |
 | `device.unresponsive` | `{"device", "since": "<ISO 8601 UTC>" or null (null: responsive again)}` |
-| `device.control` | `{"device", "controller": client id or null}` |
 | `device.recording` | `{"device", "name", "active", "bytes", "seconds", "gaps", "reason", "limit_seconds" or "limit_bytes"}` — to the watchers: when a recording starts, every 500 ms, when it ends (`active` false, `reason` says why), and to a client that starts watching a recording device |
-| `device.closed` | `{"device", "reason": error object, or null when closed on request}` |
+| `device.closed` | `{"device", "reason": error object, or null for the client that asked for the close and when the server exits; the other watchers of a closed device get `cancelled`, "closed by another client"}` |
 | `device.log` | `{"device", "level", "message"}` — levels `debug` and above; `trace` stays in the server log |
 | `operation.progress` | `{"operation", "fraction" (null when unknown), "note"}` |
 | `device.progress` | `{"device", "fraction" (null when unknown), "note"}` — sweep progress reported by `acquire` |
@@ -184,7 +173,7 @@ stream at a time, `stream` or its first IQ stream.
 
 A recording has a limit: `seconds` or `bytes` of data, 10 s without either. It ends at the limit, on `record.stop`, when
 the device closes or its mode has no IQ stream any more, when the free disk space reaches the reserve of 1 GiB, and when
-the stream no longer carries one channel, and after 20 000 gaps and settings changes. A controller that disconnects does not end it. Writing never holds up the
+the stream no longer carries one channel, and after 20 000 gaps and settings changes. A client that disconnects does not end it, and any client may stop it. Writing never holds up the
 device: frames that the disk does not take in time, like frames the device lost, are a gap.
 
 The metadata is written when the recording starts, renewed while it runs and completed at its end
@@ -220,7 +209,7 @@ swept. `calibration.run` detects the same way, then measures open, short and loa
 per port pair with the VNA's own sweep settings (one port gives SOL, more give SOLT), and activates the result. The
 previous calibration stays until then.
 
-**While an operation runs** the two devices take no write, action, release or close (`busy`), and only the client that
+**While an operation runs** the two devices take no write, action or close (`busy`), and only the client that
 started it cancels it (`operation.cancel`); its disconnect cancels it too. `operation.progress` carries the step as
 `note` (`detecting ports: …`, `reading coefficients`, `measuring open`, `measuring short`, `measuring load`,
 `measuring through 1-2`) and the part done as `fraction`. When it ends, however it ends, every module port is `none`
@@ -259,8 +248,8 @@ takes no write or action meanwhile, `operation.cancel` ends it, and its `result`
 `calibration.manual.solve` computes the calibration once every step is done and activates it, with the same file, label,
 save and load as one made with a module.
 
-The calibration belongs to the VNA, not to a connection: a client that disconnects (a reloaded page) leaves it, and the
-next client that takes control goes on with it. It ends with `solve`, `abandon`, `device.release_control`, the device's
+The calibration belongs to the VNA, not to a connection: a client that disconnects (a reloaded page) leaves it, and any
+client goes on with it. It ends with `solve`, `abandon`, the device's
 close, or a change of a held setting: start, stop, points, IF bandwidth, stimulus level and average count. A
 `device.write` of a held parameter is refused; one that changes them otherwise (center and span, a preset, a mode) ends
 the calibration.
@@ -593,7 +582,7 @@ another appends a `deembed` entry with `vna_side` 1. There is no export: the cli
 ### Memory slots
 
 `measure.store`, `measure.clear`, `measure.save` and `measure.load` act on the memory slots MEM1–MEM4 of one client and
-stream ([measurement](measurement.md#memory-traces)); they need no control. `slot` is `MEM1`, `MEM2`, `MEM3` or `MEM4`.
+stream ([measurement](measurement.md#memory-traces)). `slot` is `MEM1`, `MEM2`, `MEM3` or `MEM4`.
 The slots are the client's state per (device, stream) and survive a `measure.set` that ends the processing; they are
 dropped when the client unwatches the device or disconnects.
 

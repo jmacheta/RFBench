@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
+import { applyPreset, card, writeSettings, openGroup, OwnServer, showRail } from "./helpers";
 
 // What the screen offers follows the data: the measurement choices per kind of data, a device with nothing to plot, the
 // calibration entry, the state of an empty plot and the plots' context menu. The spec runs its own server.
@@ -78,7 +78,7 @@ test("a change to a zero span drops the spectrum measurement", async ({ page }) 
   await select.selectOption({ label: "Channel power" });
   const corner = tile(page).getByTestId("readout-corner");
   await expect(corner).toContainText(/Channel power|dBm/);
-  await controlWrite(server, device, [["sweep.span", 0]]);
+  await writeSettings(server, device, [["sweep.span", 0]]);
   await expect.poll(() => options(select)).toEqual(["None", "Burst", "Gate", "AM depth"]);
   await expect(select).toHaveValue("");
   await expect(corner).toHaveCount(0);
@@ -87,7 +87,7 @@ test("a change to a zero span drops the spectrum measurement", async ({ page }) 
 test("the Calibration key opens a discovered module from the dialog", async ({ page }) => {
   await open(page, "sim:vna?ecal=12&speed=20");
   await showRail(page);
-  await card(page, "sim:vna?ecal=12&speed=20").getByRole("button", { name: "Calibration", exact: true }).click();
+  await card(page, "sim:vna?ecal=12&speed=20").getByRole("button", { name: /^Calibration:/ }).click();
   const dialog = page.getByRole("dialog", { name: /^Calibration of/ });
   await dialog.getByRole("button", { name: /^Open Simulated calibration module/ }).click();
   await expect(dialog.getByLabel("Module", { exact: true })).toBeVisible();
@@ -98,16 +98,24 @@ test("the Calibration key opens a discovered module from the dialog", async ({ p
 test("a device with nothing to plot shows its controls, and a tile's device list leaves it out", async ({ page }) => {
   const [vna] = await server.open("sim:vna?speed=5");
   await open(page, "sim:ecal");
-  await expect(tile(page).getByRole("button", { name: "Take control" })).toBeVisible();
-  await expect(tile(page).getByText("temperature.stable")).toBeVisible();
+  await expect(tile(page).getByText("No data to plot")).toBeVisible();
+  await showRail(page);
+  const controls = card(page, "sim:ecal");
+  const folded = controls.locator('.section-head button[aria-expanded="false"]');
+  while ((await folded.count()) > 0) {
+    await folded.first().click();
+  }
+  await expect(controls.getByText("temperature.stable")).toBeVisible();
   await expect(page.getByText("No trace streams")).toHaveCount(0);
   await expect(tile(page).getByRole("button", { name: /Save PNG/ })).toHaveCount(0);
   await expect(tile(page).getByLabel("View of tile 1")).toHaveCount(0);
-  await tile(page).getByRole("button", { name: "Read", exact: true }).first().click();
+  await controls.getByRole("button", { name: "Read", exact: true }).first().click();
   // The coefficient tables, as rows and columns.
-  await expect(tile(page).getByRole("table", { name: "coefficients.p1_open" }).getByRole("columnheader")).toHaveText(["frequency", "s11_re", "s11_im"]);
+  await expect(controls.getByRole("table", { name: "coefficients.p1_open" }).getByRole("columnheader")).toHaveText(["frequency", "s11_re", "s11_im"]);
   await showRail(page);
+  await page.getByRole("button", { name: "Layout ▾" }).click();
   await expect(page.getByRole("button", { name: "Preset 2×2" })).toBeDisabled();
+  await page.keyboard.press("Escape");
   await page.goto(`/#/device/${vna}`);
   await expect(tile(page).locator("[data-vna-view]").or(tile(page).locator(".plot-canvas")).first()).toBeVisible();
   await tile(page).getByRole("button", { name: "Device of tile 1" }).click();
@@ -118,25 +126,25 @@ test("a mode switch shows one plot for four, keeps the other device's tile and b
   await server.open("sim:vna?speed=5");
   const device = await open(page, "sim:analyzer");
   const tiles = page.locator("section.tile");
-  await controlWrite(server, device, [["mode", "iq"]]);
+  await writeSettings(server, device, [["mode", "iq"]]);
   await expect(tiles).toHaveCount(1);
   // Four plots in this mode, and the second tile given to another device.
   await showRail(page);
-  await page.getByRole("button", { name: "Preset 2×2" }).click();
+  await applyPreset(page, "2×2");
   await expect(tiles).toHaveCount(4);
   const picker = (index: number): Locator => tile(page, index).getByRole("button", { name: `Device of tile ${index}` });
   await picker(2).click();
   await page.getByRole("listbox").getByRole("option", { name: /network analyzer/ }).click();
   await expect(picker(2)).toContainText("network");
-  await controlWrite(server, device, [["mode", "analyzer"]]);
+  await writeSettings(server, device, [["mode", "analyzer"]]);
   await expect(tiles).toHaveCount(2);
   await expect(tile(page, 1).locator(".plot-canvas")).toBeVisible();
   await expect(picker(2)).toContainText("network");
   // The way through a mode with no data, and back to the four as they were.
-  await controlWrite(server, device, [["mode", "generator"]]);
+  await writeSettings(server, device, [["mode", "generator"]]);
   await expect(tile(page, 1).getByText("No data to plot")).toBeVisible();
   await expect(tiles).toHaveCount(2);
-  await controlWrite(server, device, [["mode", "iq"]]);
+  await writeSettings(server, device, [["mode", "iq"]]);
   await expect(tiles).toHaveCount(4);
   await expect(picker(2)).toContainText("network");
   await expect(picker(4)).not.toContainText("network");
@@ -144,17 +152,16 @@ test("a mode switch shows one plot for four, keeps the other device's tile and b
 
 test("a plot without a current sweep says why", async ({ page }) => {
   const [device] = await server.open("sim:vna?speed=0.05");
-  await controlWrite(server, device, [["continuous", false]]);
+  await writeSettings(server, device, [["continuous", false]]);
   await page.goto(`/#/device/${device}`);
   await expect(tile(page).getByTestId("no-data")).toContainText("Stopped: press Run or Single");
-  await controlWrite(server, device, [["continuous", true]]);
+  await writeSettings(server, device, [["continuous", true]]);
   await expect(tile(page).getByTestId("no-data")).toContainText(/Waiting|Sweeping|busy/);
 });
 
-test("the context menu adds markers, writes the window with control only and works from the keyboard", async ({ page }) => {
+test("the context menu adds markers, writes the window and works from the keyboard", async ({ page }) => {
   await open(page, "sim:analyzer");
   await rightClick(page, 0.25);
-  await expect(entry(page, "Centre here")).toHaveAttribute("aria-disabled", "true");
   await entry(page, "Add marker here").click();
   await expect(menu(page)).toHaveCount(0);
   await expect(plot(page)).toHaveAttribute("data-marker-pos", /M1:/);
@@ -181,7 +188,6 @@ test("the context menu adds markers, writes the window with control only and wor
   await page.mouse.click(5, 700); // outside closes
   await expect(menu(page)).toHaveCount(0);
   await showRail(page);
-  await page.getByRole("button", { name: "Take control" }).click();
   await page.keyboard.press("Escape");
   const x = await plot(page).getAttribute("data-x-min");
   await rightClick(page, 0.25);

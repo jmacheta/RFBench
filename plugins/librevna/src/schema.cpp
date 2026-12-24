@@ -7,6 +7,7 @@
 #include "rfbench/device/helpers.hpp"
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -190,6 +191,16 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
       schema.groups.push_back(Group{.id = id, .label = label, .parent = ""});
     }
   }
+  mark_advanced(schema.parameters, std::array{
+                                       Advanced{.id = "dft_window", .default_value = Value{std::string{"kaiser"}}},
+                                       Advanced{.id = "dft_mode", .default_value = Value{true}},
+                                       Advanced{.id = "signal_id", .default_value = Value{true}},
+                                       Advanced{.id = "apply_receiver_correction", .default_value = Value{true}},
+                                       Advanced{.id = "apply_source_correction", .default_value = Value{false}},
+                                       Advanced{.id = "acquisition.limit", .default_value = Value{std::int64_t{0}}},
+                                       Advanced{.id = "sweep.suppress_peaks", .default_value = Value{true}},
+                                       Advanced{.id = "dwell_time", .default_value = Value{0.0}},
+                                   });
   return schema;
 }
 

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boxOf, openAndTakeControl, openGroup } from "./helpers";
+import { boxOf, openSim, openGroup } from "./helpers";
 
 // The UI stays responsive while a fast stream runs. The sim's sweeps reach their 10 ms floor at sweep time 0.01, so the
 // spectrum stream runs at ~100 frames/s. Every wait stays within 10 s.
@@ -60,7 +60,7 @@ test("a Center write shows its value within 200 ms while a fast stream runs", as
       }
     });
   });
-  await openAndTakeControl(page);
+  await openSim(page);
   await makeStreamFast(page);
   await page.waitForTimeout(300);
   // A setup write to a known value: the measured write must differ from what the field shows; Center lives in
@@ -112,7 +112,7 @@ test("the plot redraws at most once per animation frame and only with the latest
     };
     requestAnimationFrame(tick);
   });
-  await openAndTakeControl(page);
+  await openSim(page);
   await makeStreamFast(page);
   await page.waitForTimeout(1_000); // the stream runs at ~100 frames/s
   await page.evaluate(() => {

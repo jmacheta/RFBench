@@ -131,11 +131,7 @@ void DeviceManager::Impl::do_list(std::weak_ptr<Client> const &who, nlohmann::js
       if(!entry->ready()) {
         continue;
       }
-      listed.push_back(nlohmann::json{{"device", device_id},
-                                      {"address", entry->address},
-                                      {"label", entry->label},
-                                      {"serial", entry->serial},
-                                      {"controller", entry->controller.has_value() ? nlohmann::json(*entry->controller) : nlohmann::json{}}});
+      listed.push_back(nlohmann::json{{"device", device_id}, {"address", entry->address}, {"label", entry->label}, {"serial", entry->serial}});
     }
   }
   // Sorted like the discovery list, so the order does not follow the ids' text order.

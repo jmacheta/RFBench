@@ -63,15 +63,17 @@
     return out;
   });
   const offSwitches = $derived(offTraceSwitches(schema, channels));
-  // The memory slots, in slot order: every slot is a section, the empty ones reading "empty".
+  // The memory slots, in slot order: each held one is a section, the empty ones wait behind one line.
   const memories = $derived(memory_slots);
+  const filled = $derived(memory_slots.filter((slot) => measure.fileOf(stream, slot) !== undefined));
+  const empty = $derived(memory_slots.filter((slot) => measure.fileOf(stream, slot) === undefined));
   // The open sections of this chip; the state lives here, not in the settings.
   let openSects = $state<Record<string, boolean>>({});
   let writeError = $state("");
 
   /** Writes one device parameter; a refusal is shown in the chip. */
   async function write(parameter: SchemaParameter | undefined, value: unknown): Promise<void> {
-    if (parameter === undefined || !session.hasControl) {
+    if (parameter === undefined) {
       return;
     }
     writeError = "";
@@ -809,8 +811,7 @@
                   id={`${session.deviceId}-trace-${trace.id}-mode`}
                   aria-label={mode.label || mode.id}
                   value={(session.values[mode.id] as string) ?? ""}
-                  disabled={!session.hasControl || mode.access === "read"}
-                  title={session.hasControl ? undefined : "Take control to write the device"}
+                  disabled={mode.access === "read"}
                   onchange={(event) => void write(mode, event.currentTarget.value)}
                 >
                   {#each mode.choices ?? [] as choice (choice.id)}
@@ -826,8 +827,7 @@
                   id={`${session.deviceId}-trace-${trace.id}-det`}
                   aria-label={`Detector of trace ${trace.id}`}
                   value={(session.values[detector.id] as string) ?? ""}
-                  disabled={!session.hasControl || detector.access === "read"}
-                  title={session.hasControl ? undefined : "Take control to write the device"}
+                  disabled={detector.access === "read"}
                   onchange={(event) => void write(detector, event.currentTarget.value)}
                 >
                   {#each detector.choices ?? [] as choice (choice.id)}
@@ -845,8 +845,7 @@
                   id={`${session.deviceId}-trace-${trace.id}-count`}
                   aria-label={`Sweep count of trace ${trace.id}`}
                   value={String((session.values[count.id] as number) ?? 10)}
-                  disabled={!session.hasControl || count.access === "read"}
-                  title={session.hasControl ? undefined : "Take control to write the device"}
+                  disabled={count.access === "read"}
                   onchange={(event) => commitNumber(event.currentTarget, "Sweep count", (value) => void write(count, value))}
                 />
                 <span class="unitcol"></span>
@@ -860,8 +859,6 @@
                   id={`${session.deviceId}-trace-${trace.id}-enable`}
                   aria-label={enable.label || enable.id}
                   checked={session.values[enable.id] === true}
-                  disabled={!session.hasControl}
-                  title={session.hasControl ? undefined : "Take control to write the device"}
                   onchange={(event) => void write(enable, event.currentTarget.checked)}
                 />
                 <span class="unitcol"></span>
@@ -963,24 +960,20 @@
       {/if}
     </div>
   {/each}
-  {#if offSwitches.length > 0}
-    <div class="pgrid">
-      {#each offSwitches as enable (enable.id)}
-        <div class="lab"><label for={`${session.deviceId}-off-${enable.id}`}>{enable.label || enable.id}</label></div>
-        <input
-          type="checkbox"
-          class="switch"
-          id={`${session.deviceId}-off-${enable.id}`}
-          aria-label={enable.label || enable.id}
-          checked={session.values[enable.id] === true}
-          disabled={!session.hasControl}
-          title={session.hasControl ? undefined : "Take control to write the device"}
-          onchange={(event) => void write(enable, event.currentTarget.checked)}
-        />
-        <span class="unitcol"></span>
-      {/each}
+  {#each offSwitches as enable (enable.id)}
+    <div class="sect">
+      <div class="shead">
+        <span class="shexpand">
+          <span class="nm">T{enable.id.match(/\[(\d+)\]/)?.[1] ?? ""}</span>
+          <span class="badge">dev</span>
+          <span class="st">off</span>
+        </span>
+        <span class="sp">
+          <input type="checkbox" class="switch" aria-label={enable.label || enable.id} checked={session.values[enable.id] === true} onchange={(event) => void write(enable, event.currentTarget.checked)} />
+        </span>
+      </div>
     </div>
-  {/if}
+  {/each}
   <div class="bar">
     {#if normalisable}
       <button title={normalised ? "Show the levels again" : "Store trace 1 as the reference (connect a through first) and show the gain against it in dB"} onclick={() => void measure.normalise(stream)}>
@@ -995,7 +988,7 @@
   {#if !complex && memoryReason !== ""}
     <p class="message">{memoryReason}</p>
   {/if}
-  {#each memories as slot (slot)}
+  {#snippet memory(slot: (typeof memory_slots)[number])}
     {@const open = openSects[slot] === true}
     <div class="sect" data-memory={slot}>
       <div class="shead">
@@ -1036,7 +1029,25 @@
         </div>
       {/if}
     </div>
+  {/snippet}
+  {#each filled as slot (slot)}
+    {@render memory(slot)}
   {/each}
+  {#if empty.length > 0}
+    <div class="sect" data-memories-empty>
+      <div class="shead">
+        <button class="shexpand" aria-expanded={openSects["empty"] === true} onclick={() => (openSects["empty"] = !openSects["empty"])}>
+          <span class="nm">{filled.length === 0 ? "Memories" : "Empty memories"}</span>
+          <span class="st">{filled.length === 0 ? "none" : empty.length}</span>
+        </button>
+      </div>
+    </div>
+    {#if openSects["empty"] === true}
+      {#each empty as slot (slot)}
+        {@render memory(slot)}
+      {/each}
+    {/if}
+  {/if}
   {#if measure.error !== null}
     <p role="alert">{measure.error}</p>
   {/if}
@@ -1049,126 +1060,22 @@
   .traces {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.85em;
-  }
-  .sect {
-    display: flex;
-    flex-direction: column;
-    border: var(--border-w) solid var(--border);
-    border-radius: var(--radius);
-    overflow: hidden;
-  }
-  .shead {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    width: 100%;
-    background: var(--surface-2);
-    padding: 0.2rem 0.4rem;
-  }
-  .shexpand {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    flex: 1;
-    min-width: 0;
-    text-align: left;
-    background: none;
-    border: none;
-    padding: 0;
-    font: inherit;
-    cursor: pointer;
+    gap: var(--gap);
   }
   .dot {
     flex: none;
     width: 0.7em;
     height: 0.7em;
     border-radius: 50%;
-  }
-  .nm {
-    font-weight: 600;
-    white-space: nowrap;
+    align-self: center;
   }
   .badge {
-    font-size: 0.75em;
-    padding: 0 0.35em;
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--text-dim);
-    white-space: nowrap;
-  }
-  .st {
-    flex: 1;
-    min-width: 0;
-    color: var(--text-dim);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .sp {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    flex: none;
-  }
-  .trash {
-    padding: 0 0.3rem;
-    font-size: 0.9em;
-  }
-  .sbody {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    padding: 0.3rem 0.4rem;
-  }
-  .pgrid {
-    display: grid;
-    /* the label column takes what the 7rem value and the narrow unit column leave, so the longest labels fit */
-    grid-template-columns: minmax(5rem, 1fr) 7rem 2.4rem;
-    column-gap: 0.4rem;
-    row-gap: 0.15rem;
-    align-items: center;
-  }
-  .lab {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    color: var(--text-dim);
-    font-size: 0.9em;
-  }
-  .lab label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .box {
-    width: 100%;
-    min-width: 0;
-    font-family: var(--font-readout);
-    font-size: 0.85em;
-    padding: 0.1rem 0.3rem;
-    text-align: right;
-  }
-  .box.wide {
-    grid-column: 2 / 4;
-    width: 100%;
-    text-align: left;
-    font-family: inherit;
-  }
-  .unitcol {
-    font-size: 0.8em;
+    font-size: var(--t-s);
     color: var(--text-dim);
   }
-  .switch {
-    justify-self: start;
+  .message {
+    color: var(--danger);
     margin: 0;
-  }
-  .bar {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    flex-wrap: wrap;
   }
   .load {
     display: flex;
@@ -1178,9 +1085,5 @@
   .load input {
     max-width: 8em;
     font-size: 0.8em;
-  }
-  .message {
-    color: #d13c1e;
-    margin: 0;
   }
 </style>

@@ -1,6 +1,6 @@
 # The server core: the device manager, the protocol and the HTTP/WebSocket server, and the rfb command line. The sources
 # are split by concern: the device manager and its clients, the send queue, discovery and the device list, open and
-# close and control, watch and the frame fan-out, the writes and actions, and the answering and logging of requests.
+# close, watch and the frame fan-out, the writes and actions, and the answering and logging of requests.
 # argparse: the rfb command line; spdlog: the server's logging, the std::format backend keeps the project free of fmt;
 # civetweb (cmake/requirements.cmake): the HTTP and WebSocket layer.
 project(server LANGUAGES CXX)

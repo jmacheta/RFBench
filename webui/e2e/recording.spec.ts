@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { controlWrite, OwnServer, ring, showRail } from "./helpers";
+import { writeSettings, OwnServer, ring, showRail, openGroup } from "./helpers";
 
 // Recording the sim's IQ stream and playing it back, on a server of its own whose data directory is a temporary one.
 
@@ -21,11 +21,10 @@ test.afterAll(async () => {
 
 test("records the sim's IQ stream, lists it, plays it back and deletes it", async ({ page }) => {
   const [sim] = await server.open("sim:analyzer");
-  await controlWrite(server, sim, [["mode", "iq"]]);
+  await writeSettings(server, sim, [["mode", "iq"]]);
 
   await page.goto(`${server.base}/#/device/${sim}`);
-  await showRail(page);
-  await ring(page).getByRole("button", { name: "Take control" }).click();
+  await openGroup(page, "Record");
   const recording = ring(page).getByRole("group", { name: "IQ recording" });
   await recording.getByLabel("Recording limit", { exact: true }).fill("60");
   await recording.getByRole("button", { name: "Record" }).click();
@@ -41,7 +40,7 @@ test("records the sim's IQ stream, lists it, plays it back and deletes it", asyn
   expect((await table.locator("caption").boundingBox())!.width).toBeLessThanOrEqual(1);
   const row = table.getByRole("row").filter({ hasText: "Simulated analyzer" });
   await expect(row).toContainText("MS/s");
-  const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });
+  const discovered = page.getByRole("table").filter({ hasText: "Devices" }).first();
   await expect(discovered).toContainText("sim:analyzer");
   await expect(discovered).not.toContainText("file:");
   const file = await page.request.get(`${server.base}${await row.getByRole("link", { name: /^Download the data/ }).getAttribute("href")}`);

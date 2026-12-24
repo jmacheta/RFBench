@@ -743,7 +743,7 @@
                     <span class="unitcol">{ys.unit}</span>
                   {/each}
                 </div>
-                <div class="bar">
+                <div class="bar two">
                   <button
                     class="full"
                     aria-label={`Add a point to ${line.id}`}
@@ -760,7 +760,7 @@
             {/if}
           </div>
         {/each}
-        <div class="bar">
+        <div class="bar two">
           <button data-testid="add-limit" title="Adds an upper line at 0 across the shown window" onclick={addLine}>+ Add line</button>
           <button data-testid="import-button" onclick={() => fileInput?.click()}>Import…</button>
           <input
@@ -837,7 +837,7 @@
                 }}
               />
             </div>
-            <div class="bar">
+            <div class="bar two">
               <button title="Connect an open or a short at the end of the port's line first" onclick={() => void measure.autoExtension(stream, port).then((limit) => (maxDelay = limit ?? maxDelay))}>
                 Auto port {port} (open or short)
               </button>
@@ -873,7 +873,7 @@
                 </div>
               {/if}
             {/each}
-            <div class="bar">
+            <div class="bar two">
               <button onclick={() => fixtureInputs[port - 1]?.click()}>Import .s2p to port {port}…</button>
               <input
                 hidden
@@ -990,7 +990,7 @@
                       <span class="unitcol">dB</span>
                     {/each}
                   </div>
-                  <div class="bar">
+                  <div class="bar two">
                     <button
                       class="full"
                       aria-label={`Add a point to ${factor.name}`}
@@ -1011,7 +1011,7 @@
           {#each header?.transducers?.warnings ?? [] as warning (warning)}
             <p class="twarn" data-testid="transducer-warning">{warning}</p>
           {/each}
-          <div class="bar">
+          <div class="bar two">
             <button data-testid="add-transducer" title="Adds a 0 dB loss across the shown window" onclick={addTransducer}>+ Add factor</button>
             <button onclick={() => transducerInput?.click()}>Import…</button>
             <input
@@ -1148,7 +1148,7 @@
                     </button>
                   {/if}
                 </div>
-                <div class="bar">
+                <div class="bar two">
                   <button aria-label={`Export ${table.id} as JSON`} onclick={() => void measure.exportRipple(stream, table.id, "json")}>Export JSON</button>
                   <button aria-label={`Export ${table.id} as CSV`} onclick={() => void measure.exportRipple(stream, table.id, "csv")}>Export CSV</button>
                 </div>
@@ -1156,7 +1156,7 @@
             {/if}
           </div>
         {/each}
-        <div class="bar">
+        <div class="bar two">
           <button data-testid="add-ripple" title="Adds a ripple table over the shown window" disabled={rippleTables.length >= 8} onclick={addTable}>+ Add table</button>
           <button data-testid="import-ripple-button" onclick={() => rippleInput?.click()}>Import…</button>
           <input
@@ -1190,42 +1190,7 @@
   .measure {
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
-    font-size: 0.85em;
-  }
-  .pgrid {
-    display: grid;
-    grid-template-columns: minmax(5rem, 1fr) 7rem 3.4rem;
-    column-gap: 0.4rem;
-    row-gap: 0.15rem;
-    align-items: center;
-    min-width: 0;
-  }
-  .lab {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    color: var(--text-dim);
-    font-size: 0.9em;
-  }
-  .lab label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .box {
-    width: 100%;
-    min-width: 0;
-    font-family: var(--font-readout);
-    font-size: 0.85em;
-    padding: 0.1rem 0.3rem;
-    text-align: right;
-  }
-  .box.wide {
-    grid-column: 2 / 4;
-    width: 100%;
-    text-align: left;
-    font-family: inherit;
+    gap: var(--gap);
   }
   .roval {
     color: var(--text-dim);
@@ -1234,11 +1199,12 @@
   .rowval {
     grid-column: 2 / 4;
   }
-  .unitcol {
-    white-space: nowrap;
-    overflow: hidden;
-    font-size: 0.8em;
-    color: var(--text-dim);
+  .bar.two {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .bar .full {
+    grid-column: 1 / 3;
   }
   .message {
     grid-column: 2 / 4;
@@ -1247,54 +1213,7 @@
     margin: 0;
   }
   p.message {
-    color: #d13c1e;
-  }
-  /* The Limit lines section, in the sections' style of the Traces card. */
-  .sect {
-    display: flex;
-    flex-direction: column;
-    border: var(--border-w) solid var(--border);
-    border-radius: var(--radius);
-    overflow: hidden;
-  }
-  .shead {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    width: 100%;
-    background: var(--surface-2);
-    padding: 0.2rem 0.4rem;
-  }
-  .shexpand {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    flex: 1;
-    min-width: 0;
-    text-align: left;
-    background: none;
-    border: none;
-    padding: 0;
-    font: inherit;
-    cursor: pointer;
-  }
-  .nm {
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .st {
-    flex: 1;
-    min-width: 0;
-    color: var(--text-dim);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .sp {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    flex: none;
+    color: var(--danger);
   }
   .opt {
     display: flex;
@@ -1312,31 +1231,10 @@
     gap: 0.2rem;
     white-space: nowrap;
   }
-  .sbody {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    padding: 0.3rem 0.4rem;
-  }
-  .bar {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.3rem;
-  }
-  .bar .full {
-    grid-column: 1 / 3;
-  }
-  .trash {
-    padding: 0 0.3rem;
-    font-size: 0.9em;
-  }
   /* An add button spans the chip grid's columns. */
   .addadj {
     grid-column: 1 / 4;
     margin-top: 0.15rem;
-  }
-  .switch {
-    margin: 0;
   }
   .ptlab {
     flex-direction: row;

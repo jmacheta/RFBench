@@ -25,7 +25,6 @@ test("DPX mode shows the persistence with its traces and markers and the spectro
   const [id] = await server.open(address);
   await page.goto(`${server.base}/#/device/${id}`);
   await showRail(page);
-  await card(page, address).getByRole("button", { name: "Take control" }).click();
   await setMode(page, "dpx");
 
   // Two stacked tiles: the persistence over the spectrogram, chosen by the streams' shapes.
@@ -62,7 +61,6 @@ test("DPX mode shows the persistence with its traces and markers and the spectro
   await openGroup(page, "Traces");
   await expect(page.getByLabel("Traces stream")).toHaveCount(0);
 
-  await card(page, address).getByRole("button", { name: "Take control" }).click();
   await setMode(page, "analyzer");
   await expect(view(1)).toHaveValue("spectrum|trace");
   await expect(page.locator("[data-heatmap]")).toHaveCount(0);

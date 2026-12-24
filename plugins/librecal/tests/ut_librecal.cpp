@@ -99,8 +99,8 @@ std::filesystem::path scripted(std::vector<Exchange> const &more, std::string co
                                   {":TEMPerature:STABLE?", "TRUE"},
                                   {":HEATer:POWer?", "0.05"}};
   exchanges.insert(exchanges.end(), more.begin(), more.end());
-  auto const file =
-      std::filesystem::path{::testing::TempDir()} / (std::string{::testing::UnitTest::GetInstance()->current_test_info()->name()} + ".jsonl");
+  // In the build directory, where ctest runs it: tests of two trees at once do not share it.
+  auto const file = std::filesystem::current_path() / (std::string{::testing::UnitTest::GetInstance()->current_test_info()->name()} + ".jsonl");
   std::ofstream out{file};
   out << R"({"rfbench_serial_recording":1})" << '\n';
   for(auto const &[command, reply] : exchanges) {

@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -124,7 +125,7 @@ TEST(LibreVna, ARecordedSwitchOfModesFollowsTheSendsOfTheBench) {
 TEST(LibreVna, ARecordedErrorLineCarriesItsMessageUnderData) {
   auto fake = std::make_shared<FakeDevice>();
   fake->fail_receive = Error{.code = Code::io_error, .message = "the link broke", .id = ""};
-  auto const path = std::filesystem::temp_directory_path() / "librevna_recorder_error_line.jsonl";
+  auto const path = std::filesystem::temp_directory_path() / ("librevna_recorder_error_line_" + std::to_string(std::random_device{}()) + ".jsonl");
   {
     auto recorded = record_packets(std::make_unique<FakeLink>(fake), path);
     ASSERT_TRUE(recorded.has_value()) << (recorded.has_value() ? "" : recorded.error().message);

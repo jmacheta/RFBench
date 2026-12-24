@@ -252,7 +252,7 @@ Answer DeviceManager::Impl::calibration_manual(ClientId const &client, std::shar
   return json::object();
 }
 
-// calibration.kit.list, save and delete; they name no device and need no control.
+// calibration.kit.list, save and delete; they name no device.
 void DeviceManager::Impl::do_kits(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                                   json const &params, RequestLog const &log) {
   QueuedAnswer answered;

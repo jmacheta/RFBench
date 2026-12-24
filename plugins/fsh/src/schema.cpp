@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "rfbench/device/helpers.hpp"
+
 namespace rfbench::plugins::fsh {
 
 using namespace rfbench::device;
@@ -447,6 +449,14 @@ Schema FshDevice::analyzer_schema() const {
   schema.actions.push_back(std::move(ndb));
 
   schema.streams.push_back(trace_stream("spectrum", "Spectrum", "trace[1]"));
+  mark_advanced(schema.parameters, std::array{
+                                       Advanced{.id = "sweep.center_step"},
+                                       Advanced{.id = "freq.offset", .default_value = Value{0.0}},
+                                       Advanced{.id = "display.ref_position"},
+                                       Advanced{.id = "display.scale"},
+                                       Advanced{.id = "ref_level.offset", .default_value = Value{0.0}},
+                                       Advanced{.id = "input_impedance"},
+                                   });
   return schema;
 }
 

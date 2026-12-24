@@ -1,8 +1,9 @@
 <script lang="ts">
   import Parameter from "./Parameter.svelte";
-  import { chips, chipSections } from "./lib/groups";
+  import { chips, chipSections, type Section } from "./lib/groups";
   import { inForce } from "./lib/rendered";
   import { buildPanel, type ActionModel, type JsonValue, type ParameterModel, type SchemaJson, type SectionModel } from "./lib/panel";
+  import { loadMore, saveMore } from "./lib/panel_prefs";
   import type { ProtocolClient } from "./lib/protocol";
 
   // The fields of one open chip of a device card: its parameters in the chip grid and its actions as buttons; the
@@ -12,7 +13,6 @@
     deviceId,
     values,
     schema,
-    hasControl,
     openGroup,
     onSettingsSequence,
     onRun,
@@ -22,7 +22,6 @@
     deviceId: string;
     values: Record<string, JsonValue>;
     schema: SchemaJson | null;
-    hasControl: boolean;
     openGroup: string | null;
     onSettingsSequence?: (sequence: number) => void;
     onRun: (action: ActionModel) => void;
@@ -64,11 +63,36 @@
   const drawn = $derived(
     (open?.parameterIds ?? []).filter((id) => models.parameters.has(id) && inForce(schemaParams.get(id), values, schema?.parameters ?? [])),
   );
-  const sections = $derived(schema === null || openGroup === null ? [] : chipSections(schema, openGroup, drawn));
+  // Everyday parameters first; the expert ones under "More", which stays as the user left it.
+  const expert = $derived(drawn.filter((id) => schemaParams.get(id)?.advanced === true));
+  const everyday = $derived(drawn.filter((id) => schemaParams.get(id)?.advanced !== true));
+  const sectionsOf = (ids: string[]) => (schema === null || openGroup === null ? [] : chipSections(schema, openGroup, ids));
+  const sections = $derived(sectionsOf(everyday));
+  const moreSections = $derived(sectionsOf(expert));
+  let opened = $state(loadMore());
+  const moreOpen = $derived(openGroup !== null && opened.includes(openGroup));
+  // The expert settings that are not as the plugin says they start: the closed More names them.
+  const changed = $derived(
+    expert.flatMap((id) => {
+      const parameter = schemaParams.get(id);
+      const value = values[id];
+      return parameter?.default_value !== undefined && value !== undefined && value !== null && value !== parameter.default_value ? [parameter.label || id] : [];
+    }),
+  );
+
+  function toggleMore(): void {
+    if (openGroup !== null) {
+      saveMore(openGroup, !moreOpen);
+      opened = loadMore();
+    }
+  }
+
   // The Transducers parameters sit in the Amplitude chip under their own sub-heading.
   const transducerSubhead = $derived(
     drawn.find((id) => (schemaParams.get(id)?.tag ?? "").startsWith("correction.transducer")) ?? null,
   );
+  // A lone sub-heading says nothing the section's name does not.
+  const headed = $derived(sections.filter((section) => section.label !== "" && !section.continued).length + (transducerSubhead === null ? 0 : 1) > 1);
   // The table a group of many tables shows.
   let pickedTable = $state("");
 
@@ -98,45 +122,58 @@
     {parameter}
     value={values[parameter.id]}
     autoValue={parameter.auto === null ? undefined : values[parameter.auto.id]}
-    writable={hasControl}
     onSettingsSequence={onSettingsSequence}
     onWrite={onWrite}
   />
 {/snippet}
 
+{#snippet list(shown: Section[], headings: boolean)}
+  {#each shown as section, at (at)}
+    {#if headings && section.label !== "" && !section.continued}
+      <div class="subhead">{section.label}</div>
+    {/if}
+    {#if section.tables}
+      {@const picked = section.ids.includes(pickedTable) ? pickedTable : section.ids[0]}
+      <select class="pick" aria-label="{section.label || "Table"} shown" value={picked} onchange={(event) => (pickedTable = event.currentTarget.value)}>
+        {#each section.ids as id (id)}
+          <option value={id}>{models.parameters.get(id)?.label}</option>
+        {/each}
+      </select>
+      {#key picked}
+        {@render row(picked)}
+      {/key}
+    {:else}
+      {#each section.ids as id (id)}
+        {#if headings && id === transducerSubhead}
+          <div class="subhead">Transducers</div>
+        {/if}
+        {@render row(id)}
+      {/each}
+    {/if}
+  {/each}
+{/snippet}
+
 {#if open !== null}
   <div class="chip-panel">
-    {#each sections as section, at (at)}
-      {#if section.label !== "" && !section.continued}
-        <div class="subhead">{section.label}</div>
-      {/if}
-      {#if section.tables}
-        {@const picked = section.ids.includes(pickedTable) ? pickedTable : section.ids[0]}
-        <select class="pick" aria-label="{section.label || "Table"} shown" value={picked} onchange={(event) => (pickedTable = event.currentTarget.value)}>
-          {#each section.ids as id (id)}
-            <option value={id}>{models.parameters.get(id)?.label}</option>
-          {/each}
-        </select>
-        {#key picked}
-          {@render row(picked)}
-        {/key}
-      {:else}
-        {#each section.ids as id (id)}
-          {#if id === transducerSubhead}
-            <div class="subhead">Transducers</div>
-          {/if}
-          {@render row(id)}
-        {/each}
-      {/if}
-    {/each}
+    {@render list(sections, headed)}
     {#each open.actionIds as id (id)}
       {@const action = models.actions.get(id)}
       {#if action !== undefined}
-        <button class="action-key" title={action.description} disabled={!hasControl} onclick={() => startAction(action)}>
+        <button class="action-key" title={action.description} onclick={() => startAction(action)}>
           {action.label}
         </button>
       {/if}
     {/each}
+    {#if expert.length > 0}
+      <button class="quiet more" aria-expanded={moreOpen} onclick={toggleMore}>
+        <span aria-hidden="true">{moreOpen ? "▾" : "▸"}</span>
+        More ({expert.length})
+        {#if changed.length > 0}<span class="changed">· {changed.join(", ")}</span>{/if}
+      </button>
+      {#if moreOpen}
+        {@render list(moreSections, false)}
+      {/if}
+    {/if}
   </div>
 {/if}
 <dialog bind:this={dialogEl} onclose={() => (pendingAction = null)}>
@@ -170,18 +207,28 @@
     padding: 0.1rem 0.3rem;
   }
   .subhead {
-    font-size: 0.76em;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: var(--t-s);
+    font-weight: 600;
     color: var(--text-dim);
-    margin: 0.3rem 0 0;
+    margin: var(--gap) 0 0;
   }
   .action-key {
-    margin-top: 0.3rem;
+    margin-top: var(--gap);
     width: 100%;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    font-size: 0.8em;
+  }
+  .more {
+    display: flex;
+    gap: var(--gap);
+    align-items: baseline;
+    align-self: stretch;
+    margin-top: var(--gap);
+    padding-inline: 0;
+    color: var(--text-dim);
+    text-align: left;
+    white-space: normal;
+  }
+  .changed {
+    color: var(--warn);
   }
   .dialog-buttons {
     display: flex;

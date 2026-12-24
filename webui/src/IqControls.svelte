@@ -84,8 +84,9 @@
 </script>
 
 {#snippet box(field: Field)}
-  <label for={`${session.deviceId}-iq-${field.id}`}>{field.label}</label>
+  <div class="lab"><div class="lab"><label for={`${session.deviceId}-iq-${field.id}`}>{field.label}</label></div></div>
   <input
+    class="box wide"
     type="text"
     inputmode="decimal"
     id={`${session.deviceId}-iq-${field.id}`}
@@ -100,18 +101,19 @@
 {#if source !== ""}
   <div class="sect" data-iq-views>
     <div class="shead"><span class="nm">IQ views</span></div>
-    <div class="grid">
+    <div class="pgrid">
       {#if sources.length > 1}
-        <label for={`${session.deviceId}-iq-source`}>Stream</label>
-        <select id={`${session.deviceId}-iq-source`} value={source} onchange={(event) => (chosen = event.currentTarget.value)}>
+        <div class="lab"><label for={`${session.deviceId}-iq-source`}>Stream</label></div>
+        <select class="box wide" id={`${session.deviceId}-iq-source`} value={source} onchange={(event) => (chosen = event.currentTarget.value)}>
           {#each sources as id (id)}
             <option value={id}>{id}</option>
           {/each}
         </select>
       {/if}
       {#if channels.length > 1}
-        <label for={`${session.deviceId}-iq-channel`}>Input</label>
+        <div class="lab"><label for={`${session.deviceId}-iq-channel`}>Input</label></div>
         <select
+          class="box wide"
           id={`${session.deviceId}-iq-channel`}
           value={channels.includes(setting.source ?? "") ? setting.source : channels[0]}
           onchange={(event) => update({ source: event.currentTarget.value })}
@@ -124,8 +126,8 @@
       {#each fields as field (field.id)}
         {@render box(field)}
       {/each}
-      <label for={`${session.deviceId}-iq-demod`}>Demodulation</label>
-      <select id={`${session.deviceId}-iq-demod`} value={demod} onchange={(event) => update({ demod: event.currentTarget.value as IqViewSetting["demod"] })}>
+      <div class="lab"><label for={`${session.deviceId}-iq-demod`}>Demodulation</label></div>
+      <select class="box wide" id={`${session.deviceId}-iq-demod`} value={demod} onchange={(event) => update({ demod: event.currentTarget.value as IqViewSetting["demod"] })}>
         {#each demod_modes as mode (mode.id)}
           <option value={mode.id}>{mode.label}</option>
         {/each}
@@ -136,8 +138,8 @@
         {/each}
       {/if}
       {#if demod === "fm"}
-        <label for={`${session.deviceId}-iq-deemphasis`}>De-emphasis</label>
-        <select id={`${session.deviceId}-iq-deemphasis`} value={String(setting.deemphasis ?? 0)} onchange={(event) => update({ deemphasis: Number(event.currentTarget.value) })}>
+        <div class="lab"><label for={`${session.deviceId}-iq-deemphasis`}>De-emphasis</label></div>
+        <select class="box wide" id={`${session.deviceId}-iq-deemphasis`} value={String(setting.deemphasis ?? 0)} onchange={(event) => update({ deemphasis: Number(event.currentTarget.value) })}>
           <option value="0">Off</option>
           <option value="0.00005">50 µs</option>
           <option value="0.000075">75 µs</option>
@@ -153,20 +155,9 @@
 <style>
   .shead {
     font-weight: 600;
-    margin: 0.3rem 0;
-  }
-  .grid {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 0.25rem 0.5rem;
-    align-items: center;
-  }
-  input,
-  select {
-    min-width: 0;
   }
   .error {
-    color: var(--error, #c92a2a);
-    margin: 0.2rem 0 0;
+    color: var(--danger);
+    margin: var(--gap) 0 0;
   }
 </style>

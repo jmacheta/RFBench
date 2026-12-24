@@ -25,12 +25,12 @@ device::Result<std::unique_ptr<Session>> Session::connect(ServerAddress const &s
     return std::unexpected(link.error());
   }
   std::unique_ptr<Session> session{new Session(std::move(*link), server.spec, host)};
-  auto const hello = session->request("hello", {{"client", "relay"}, {"protocol", 1}}, progress, silence_limit);
+  auto const hello = session->request("hello", {{"client", "relay"}, {"protocol", 2}}, progress, silence_limit);
   if(!hello.has_value()) {
     return std::unexpected(hello.error());
   }
   auto const protocol = hello->find("protocol");
-  if(protocol == hello->end() || *protocol != 1) {
+  if(protocol == hello->end() || *protocol != 2) {
     return std::unexpected(
         device::Error{.code = device::Code::unsupported, .message = "remote " + server.spec + " speaks another protocol version", .id = ""});
   }

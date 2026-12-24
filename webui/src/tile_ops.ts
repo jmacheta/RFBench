@@ -1,3 +1,4 @@
+import type { Snippet } from "svelte";
 import type { Attachment } from "svelte/attachments";
 import type { Direction, Tile } from "./lib/layout";
 import type { MenuItem } from "./lib/menu";
@@ -41,7 +42,19 @@ export interface PlaceOps {
   menu: (event: MouseEvent, id: string) => void;
 }
 
-/** The export entries a tile offers its view's context menu. */
+/** What a view adds to its tile's one tool row. */
+export interface TileTools {
+  /** The view's own controls, drawn in the row. */
+  controls?: Snippet;
+  /** The rarely used ones: in the row where the tile is wide, else in its "more" menu. */
+  extra?: Snippet;
+  /** The view's entries of the tile's "more" menu. */
+  menu: () => MenuItem[];
+}
+
+/** What a tile offers its view: the export entries for the view's context menu, and room in the tool row. */
 export interface TileExports {
   items: () => { label: string; reason?: string; run: () => void }[];
+  /** Puts the view's tools into the row; returns the function that takes them out again. */
+  tools: (tools: TileTools) => () => void;
 }

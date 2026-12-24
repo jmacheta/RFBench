@@ -407,6 +407,33 @@ void SoapyDevice::build_schema() {
     schema.actions.push_back(std::move(action));
   }
 
+  // An element's gain is expert: the overall gain is offered beside it.
+  mark_advanced(schema.parameters, std::array{
+                                       Advanced{.id = "rf.dc_offset_mode", .default_value = Value{true}},
+                                       Advanced{.id = "rf.dc_offset.re", .default_value = Value{0.0}},
+                                       Advanced{.id = "rf.dc_offset.im", .default_value = Value{0.0}},
+                                       Advanced{.id = "rf.iq_balance.re"},
+                                       Advanced{.id = "rf.iq_balance.im"},
+                                       Advanced{.id = "gain.lna"},
+                                       Advanced{.id = "gain.tia"},
+                                       Advanced{.id = "gain.pga"},
+                                       Advanced{.id = "rx[2].rf.dc_offset_mode", .default_value = Value{true}},
+                                       Advanced{.id = "rx[2].rf.dc_offset.re", .default_value = Value{0.0}},
+                                       Advanced{.id = "rx[2].rf.dc_offset.im", .default_value = Value{0.0}},
+                                       Advanced{.id = "rx[2].rf.iq_balance.re"},
+                                       Advanced{.id = "rx[2].rf.iq_balance.im"},
+                                       Advanced{.id = "rx[2].gain.lna"},
+                                       Advanced{.id = "rx[2].gain.tia"},
+                                       Advanced{.id = "rx[2].gain.pga"},
+                                       Advanced{.id = "rf.oversampling", .default_value = Value{std::int64_t{0}}},
+                                       Advanced{.id = "rf.gfir"},
+                                       Advanced{.id = "trace.window"},
+                                       Advanced{.id = "rf.iq_tracking", .default_value = Value{true}},
+                                       Advanced{.id = "rf.freq_correction"},
+                                       Advanced{.id = "clock.reference_rate"},
+                                       Advanced{.id = "generator.offset"},
+                                   });
+
   built_schema = std::move(schema);
 }
 
