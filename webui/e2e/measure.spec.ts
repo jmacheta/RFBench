@@ -315,12 +315,12 @@ test("each measurement selected shows a value", async ({ page }) => {
   await expect.poll(async () => Number.isFinite(await headline(page))).toBe(true);
 });
 
-test("the channel power in a narrow window reads the sim's tone level", async ({ page }) => {
+test("the channel power around the tone reads the sim's tone level", async ({ page }) => {
   await openMeasure(page);
   await page.getByLabel("Measurement", { exact: true }).selectOption("channel_power");
-  // The window holds the tone's centre point alone, so the summed power is the tone level, −40 dBm, within 0.5 dB.
-  await setField(page, "Start", "99.99M");
-  await setField(page, "Stop", "100.01M");
+  // The window holds the whole tone (RBW 30 kHz), so the power is its level, −40 dBm, however close the points lie.
+  await setField(page, "Start", "99.9M");
+  await setField(page, "Stop", "100.1M");
   await expect.poll(async () => await headline(page)).toBeGreaterThan(-40.5);
   await expect.poll(async () => await headline(page)).toBeLessThan(-39.5);
 });

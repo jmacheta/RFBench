@@ -174,6 +174,7 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
       {Id{"sweep.points"}, Value{sweep.points}},
       {Id{"rbw"}, Value{sweep.rbw_hz}},
       {Id{"rbw.auto"}, Value{sweep.rbw_auto}},
+      {Id{"enbw_ratio"}, Value{enbw_ratio}},
       {Id{"detector"}, Value{sweep.detector}},
       {Id{"trace[1].mode"}, Value{sweep.trace_mode}},
       {Id{"sweep_time"}, Value{sweep.sweep_time_s}},
@@ -268,6 +269,18 @@ std::vector<double> SimDevice::processed_trace(Sweep const &sweep, std::size_t c
   return raw; // the implicit move on return
 }
 
+namespace {
+
+// The same samples 6 dB weaker, as a second antenna would hear them.
+std::vector<std::complex<float>> half_of(std::vector<std::complex<float>> samples) {
+  for(auto &sample : samples) {
+    sample *= 0.5F;
+  }
+  return samples;
+}
+
+} // namespace
+
 Result<void> SimDevice::acquire_iq(Sink &sink) {
   for(;;) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
@@ -307,13 +320,7 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
       double const imaginary_part = noise(rng) + tone.imag();
       samples.emplace_back(static_cast<float>(real_part), static_cast<float>(imaginary_part));
     }
-    std::vector<std::complex<float>> second;
-    if(options.two_receivers) { // the same tone 6 dB weaker, as a second antenna would hear it
-      second.reserve(samples.size());
-      for(auto const sample : samples) {
-        second.push_back(sample * 0.5F);
-      }
-    }
+    auto second = options.two_receivers ? half_of(samples) : std::vector<std::complex<float>>{};
     frame.channels.push_back(Channel{.id = Id{"rx[1]"}, .unit = "", .data = std::move(samples)}); // complex samples are linear, unit ""
     if(options.two_receivers) {
       frame.channels.push_back(Channel{.id = Id{"rx[2]"}, .unit = "", .data = std::move(second)});

@@ -275,6 +275,10 @@ private:
     frame.x = device::Axis{.points = device::Grid{.start = 0, .stop = 1, .count = 2}, .unit = is("wrong x unit") ? "s" : "Hz"};
     frame.channels = {
         device::Channel{.id = is("wrong channel") ? "d" : "c", .unit = "dBm", .data = std::vector<float>(is("short channel") ? 1 : 2, -1.0F)}};
+    frame.provenance = {{device::Id{"rbw"}, Value{1.0}}};
+    if(!is("a setting missing from the frame")) {
+      frame.provenance.emplace_back("level", Value{level});
+    }
     return frame;
   }
 
@@ -395,6 +399,7 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::acquire, "wrong channel", "the channels are not the stream's"},
       {Check::acquire, "short channel", "holds 1 values"},
       {Check::acquire, "wrong x unit", "has the wrong x unit"},
+      {Check::acquire, "a setting missing from the frame", "the frame's provenance has no value of level"},
       {Check::acquire, "frame from the future", "newer than the device's settings"},
       {Check::stop, "slow to stop", "idle ended acquire after"},
       {Check::stop, "go is not cancellable", "go is not cancellable"},

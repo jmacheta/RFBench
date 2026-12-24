@@ -110,6 +110,16 @@ void check_iq_provenance(Frame const &frame, Schema const &schema) {
   }
 }
 
+// Every frame says what it was measured with: the value of each readable shapes_data parameter.
+void check_provenance(Frame const &frame, Schema const &schema) {
+  for(auto const &parameter : schema.parameters) {
+    if(parameter.shapes_data && parameter.access != device::Access::write) {
+      EXPECT_NE(device::find_value(frame.provenance, parameter.id), nullptr)
+          << frame.stream << ": the frame's provenance has no value of " << parameter.id << ", which shapes its data";
+    }
+  }
+}
+
 // A two-dimensional frame's y axis is in the unit its stream states, and only such a stream's frames have one.
 void check_y_axis(Frame const &frame, device::Stream const &stream) {
   EXPECT_EQ(frame.y.has_value() ? frame.y->unit : std::string{}, stream.y_unit) << frame.stream << ": the frame's y axis is not the stream's";
@@ -144,6 +154,7 @@ void check_frame(Frame const &frame, Schema const &schema, Fixture const &fixtur
     EXPECT_EQ(size, per_channel) << frame.stream << " " << channel.id << " holds " << size << " values";
   }
   check_y_axis(frame, *stream);
+  check_provenance(frame, schema);
   if(stream->kind == device::StreamKind::iq) {
     check_iq_provenance(frame, schema);
   }

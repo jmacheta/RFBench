@@ -454,23 +454,6 @@
       "tag": "",
       "type": "real",
       "unit": "dBm"
-    },
-    {
-      "access": "read",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "Equivalent noise bandwidth divided by RBW.",
-      "group": "",
-      "id": "enbw_ratio",
-      "label": "ENBW ratio",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": true,
-      "tag": "spectrum.enbw_ratio",
-      "type": "real",
-      "unit": ""
     }
   ],
   "streams": [

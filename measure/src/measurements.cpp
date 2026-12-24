@@ -40,17 +40,17 @@ struct Band {
  *
  * @return the width, in the frame's x unit; 0 for a single point
  */
-double width_of(std::vector<double> const &x, std::size_t index) {
-  if(x.size() < 2) {
+double width_of(std::vector<double> const &grid, std::size_t index) {
+  if(grid.size() < 2) {
     return 0;
   }
   if(index == 0) {
-    return x[1] - x[0];
+    return grid[1] - grid[0];
   }
-  if(index + 1 == x.size()) {
-    return x[index] - x[index - 1];
+  if(index + 1 == grid.size()) {
+    return grid[index] - grid[index - 1];
   }
-  return (x[index + 1] - x[index - 1]) / 2;
+  return (grid[index + 1] - grid[index - 1]) / 2;
 }
 
 /**
@@ -564,6 +564,64 @@ void run_peak_table(MeasurementResult &out, Prepared const &prepared, Measuremen
   out.value = out.peaks.front().y;
 }
 
+/**
+ * The noise bandwidth a band's points are weighed by, with a warning where it is a guess or the points miss signals.
+ *
+ * @param out the result that takes the warnings
+ * @param prepared the prepared channel, its noise bandwidth is set
+ * @param rbw the RBW
+ * @param enbw_ratio its noise bandwidth divided by it, where the frame says so
+ */
+void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, double rbw, std::optional<double> enbw_ratio) {
+  constexpr double rounding = 1.01; // a spacing of one RBW is fine, whatever the grid's rounding
+  prepared.noise_bandwidth = rbw * enbw_ratio.value_or(1.0);
+  if(!enbw_ratio.has_value()) {
+    out.warnings.emplace_back("no ENBW ratio, using 1");
+  }
+  if((prepared.x_max - prepared.x_min) > rounding * rbw * static_cast<double>(prepared.x.size() - 1)) {
+    out.warnings.emplace_back("point spacing above RBW: a narrow signal between the points is missed");
+  }
+}
+
+// What a measurement is run with beside the prepared channel.
+struct Run {
+  TraceMode mode;
+  double excursion;
+  std::string x_unit;
+};
+
+void run_measurement(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec, Run const &how) {
+  if(spec.id == "channel_power") {
+    run_channel_power(out, prepared, spec);
+  } else if(spec.id == "aclr") {
+    run_aclr(out, prepared, spec);
+  } else if(spec.id == "obw") {
+    out.unit = how.x_unit;
+    run_obw(out, prepared, spec);
+  } else if(spec.id == "cnr") {
+    run_cnr(out, prepared, prov, how.mode, spec);
+  } else if(spec.id == "harmonics") {
+    run_harmonics(out, prepared, spec);
+  } else if(spec.id == "toi") {
+    run_toi(out, prepared, spec);
+  } else if(spec.id == "peak_table") {
+    run_peak_table(out, prepared, spec, how.excursion);
+  } else if(spec.id == "burst") {
+    run_burst(out, prepared, prov, spec);
+  } else if(spec.id == "gate") {
+    run_gate(out, prepared, spec);
+  } else if(spec.id == "phase_noise") {
+    run_phase_noise(out, prepared, prov, how.mode, spec);
+  } else if(spec.id == "sem") {
+    run_sem(out, prepared, prov, spec);
+  } else if(spec.id == "spurious") {
+    run_spurious(out, prepared, prov, spec, how.excursion);
+  } else { // am; check() refuses any other id
+    out.unit = "%";
+    run_am(out, prepared);
+  }
+}
+
 } // namespace
 
 MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schema const &schema, MeasurementSpec const &spec, TraceMode mode,
@@ -626,43 +684,9 @@ MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schem
     return out;
   }
   if(spec.id == "channel_power" || spec.id == "aclr" || spec.id == "cnr") {
-    prepared.noise_bandwidth = prov.rbw.value() * prov.enbw_ratio.value_or(1.0);
-    if(!prov.enbw_ratio.has_value()) {
-      out.warnings.emplace_back("no ENBW ratio, using 1");
-    }
-    if((prepared.x_max - prepared.x_min) > 1.01 * prov.rbw.value() * static_cast<double>(prepared.x.size() - 1)) {
-      out.warnings.emplace_back("point spacing above RBW: a narrow signal between the points is missed");
-    }
+    set_noise_bandwidth(out, prepared, *prov.rbw, prov.enbw_ratio);
   }
-  if(spec.id == "channel_power") {
-    run_channel_power(out, prepared, spec);
-  } else if(spec.id == "aclr") {
-    run_aclr(out, prepared, spec);
-  } else if(spec.id == "obw") {
-    out.unit = frame.x.unit;
-    run_obw(out, prepared, spec);
-  } else if(spec.id == "cnr") {
-    run_cnr(out, prepared, prov, mode, spec);
-  } else if(spec.id == "harmonics") {
-    run_harmonics(out, prepared, spec);
-  } else if(spec.id == "toi") {
-    run_toi(out, prepared, spec);
-  } else if(spec.id == "peak_table") {
-    run_peak_table(out, prepared, spec, excursion);
-  } else if(spec.id == "burst") {
-    run_burst(out, prepared, prov, spec);
-  } else if(spec.id == "gate") {
-    run_gate(out, prepared, spec);
-  } else if(spec.id == "phase_noise") {
-    run_phase_noise(out, prepared, prov, mode, spec);
-  } else if(spec.id == "sem") {
-    run_sem(out, prepared, prov, spec);
-  } else if(spec.id == "spurious") {
-    run_spurious(out, prepared, prov, spec, excursion);
-  } else { // am; check() refuses any other id
-    out.unit = "%";
-    run_am(out, prepared);
-  }
+  run_measurement(out, prepared, prov, spec, {.mode = mode, .excursion = excursion, .x_unit = frame.x.unit});
   return out;
 }
 

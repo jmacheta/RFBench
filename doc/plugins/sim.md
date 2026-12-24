@@ -37,7 +37,7 @@ An option that is not in the table, a `speed` that is not above 0, an `rx_channe
 | `sweep.start`, `sweep.stop` | real, Hz | 0–6 GHz | rw | yes | `spectrum.start`, `spectrum.stop` |
 | `sweep.center`, `sweep.span` | real, Hz | 0–6 GHz | rw | yes | `spectrum.center`, `spectrum.span` |
 | `sweep.points` | integer | 11–10001 | rw | yes | `spectrum.points` |
-| `enbw_ratio` | real | 1.065 | r | no | `spectrum.enbw_ratio` |
+| `enbw_ratio` | real | 1.065, `analyzer` mode only | r | yes | `spectrum.enbw_ratio` |
 | `rbw`, `rbw.auto` | real, Hz (allowed 1-3-10 steps 10 Hz–3 MHz); boolean | | rw | yes | `spectrum.rbw` |
 | `detector` | choice | `peak`, `sample`, `rms` (labels Peak, Sample, RMS; tag_value the id) | rw | yes | `spectrum.detector` |
 | `trace[1].mode` | choice | `clear_write`, `max_hold`, `average` (labels Clear/write, Max hold, Average; tag_value the id) | rw | yes | `spectrum.trace_mode` |
