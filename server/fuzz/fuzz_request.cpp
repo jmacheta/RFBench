@@ -43,11 +43,14 @@ void send(DeviceManager &manager, nlohmann::json const &request) {
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size) {
+  static std::unique_ptr<DeviceManager> manager;
+  if(data == nullptr) { // the replay's end: the device threads stop before exit() destroys what they use
+    manager.reset();
+    return 0;
+  }
   std::string const text(data, data + size); // the input as bytes of text
-  // Made with the static, so that exit() destroys it, and joins its threads, before the loggers it created.
-  static std::unique_ptr<DeviceManager> manager = make_manager();
   static int inputs = 0;
-  if(inputs++ == inputs_per_manager) {
+  if(!manager || inputs++ == inputs_per_manager) {
     manager.reset();
     manager = make_manager();
     inputs = 0;
