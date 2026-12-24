@@ -14,7 +14,33 @@
     }
   ],
   "device_label": "Tektronix RSA507A B010676 (firmware FW 3.4)",
-  "groups": [],
+  "groups": [
+    {
+      "id": "bandwidth",
+      "label": "Bandwidth",
+      "parent": ""
+    },
+    {
+      "id": "amplitude",
+      "label": "Amplitude",
+      "parent": ""
+    },
+    {
+      "id": "position",
+      "label": "Position",
+      "parent": ""
+    },
+    {
+      "id": "setup",
+      "label": "Setup",
+      "parent": ""
+    },
+    {
+      "id": "sweep",
+      "label": "Sweep",
+      "parent": ""
+    }
+  ],
   "parameters": [
     {
       "access": "read_write",
@@ -153,7 +179,7 @@
       "choices": [],
       "columns": [],
       "description": "trace points per bitmap column.",
-      "group": "",
+      "group": "sweep",
       "id": "dpx.points_per_pixel",
       "label": "Points per column",
       "log_scale": false,
@@ -170,7 +196,7 @@
       "choices": [],
       "columns": [],
       "description": "the level of the bitmap's first row.",
-      "group": "",
+      "group": "amplitude",
       "id": "dpx.level_top",
       "label": "Top level",
       "log_scale": false,
@@ -193,7 +219,7 @@
       "choices": [],
       "columns": [],
       "description": "the level of the bitmap's last row.",
-      "group": "",
+      "group": "amplitude",
       "id": "dpx.level_bottom",
       "label": "Bottom level",
       "log_scale": false,
@@ -212,11 +238,17 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "dpx.persistence.infinite",
+        "values": [
+          "false"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
       "description": "how long a hit stays in the bitmap.",
-      "group": "",
+      "group": "sweep",
       "id": "dpx.persistence",
       "label": "Persistence",
       "log_scale": true,
@@ -239,7 +271,7 @@
       "choices": [],
       "columns": [],
       "description": "hits never fade.",
-      "group": "",
+      "group": "sweep",
       "id": "dpx.persistence.infinite",
       "label": "Infinite persistence",
       "log_scale": false,
@@ -385,7 +417,7 @@
       "choices": [],
       "columns": [],
       "description": "adds the spectrogram stream.",
-      "group": "",
+      "group": "sweep",
       "id": "dpx.spectrogram",
       "label": "Spectrogram",
       "log_scale": false,
@@ -398,11 +430,17 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "dpx.spectrogram",
+        "values": [
+          "true"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
       "description": "the time one line of the spectrogram covers.",
-      "group": "",
+      "group": "sweep",
       "id": "dpx.spectrogram.line_time",
       "label": "Time per line",
       "log_scale": true,
@@ -421,6 +459,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "dpx.spectrogram",
+        "values": [
+          "true"
+        ]
+      },
       "auto_of": "",
       "choices": [
         {
@@ -441,7 +485,7 @@
       ],
       "columns": [],
       "description": "how a spectrogram line combines its spectra.",
-      "group": "",
+      "group": "sweep",
       "id": "dpx.spectrogram.detector",
       "label": "Line detector",
       "log_scale": false,
@@ -481,7 +525,7 @@
       "choices": [],
       "columns": [],
       "description": "the library picks the input attenuator from the reference level.",
-      "group": "",
+      "group": "amplitude",
       "id": "attenuation.auto",
       "label": "Attenuation auto",
       "log_scale": false,
@@ -606,7 +650,7 @@
       "choices": [],
       "columns": [],
       "description": "the Model the analyzer reports at open.",
-      "group": "",
+      "group": "setup",
       "id": "info.model",
       "label": "Model",
       "log_scale": false,
@@ -623,7 +667,7 @@
       "choices": [],
       "columns": [],
       "description": "the Serial number the analyzer reports at open.",
-      "group": "",
+      "group": "setup",
       "id": "info.serial",
       "label": "Serial number",
       "log_scale": false,
@@ -640,7 +684,7 @@
       "choices": [],
       "columns": [],
       "description": "the Firmware the analyzer reports at open.",
-      "group": "",
+      "group": "setup",
       "id": "info.firmware",
       "label": "Firmware",
       "log_scale": false,
@@ -657,7 +701,7 @@
       "choices": [],
       "columns": [],
       "description": "the FPGA the analyzer reports at open.",
-      "group": "",
+      "group": "setup",
       "id": "info.fpga",
       "label": "FPGA",
       "log_scale": false,
@@ -674,7 +718,7 @@
       "choices": [],
       "columns": [],
       "description": "the Hardware the analyzer reports at open.",
-      "group": "",
+      "group": "setup",
       "id": "info.hardware",
       "label": "Hardware",
       "log_scale": false,
@@ -691,7 +735,7 @@
       "choices": [],
       "columns": [],
       "description": "the API version the analyzer reports at open.",
-      "group": "",
+      "group": "setup",
       "id": "info.api_version",
       "label": "API version",
       "log_scale": false,
@@ -708,7 +752,7 @@
       "choices": [],
       "columns": [],
       "description": "the analyzer reports it is too hot; the library gives no degrees.",
-      "group": "",
+      "group": "setup",
       "id": "status.over_temperature",
       "label": "Over temperature",
       "log_scale": false,
@@ -725,7 +769,7 @@
       "choices": [],
       "columns": [],
       "description": "the analyzer has reached its operating temperature.",
-      "group": "",
+      "group": "setup",
       "id": "status.warmed_up",
       "label": "Warmed up",
       "log_scale": false,
@@ -742,7 +786,7 @@
       "choices": [],
       "columns": [],
       "description": "the library asks for an alignment (always true after the preset).",
-      "group": "",
+      "group": "setup",
       "id": "status.alignment_needed",
       "label": "Alignment needed",
       "log_scale": false,
@@ -780,7 +824,7 @@
       ],
       "columns": [],
       "description": "the frequency reference the analyzer locks to; a source the device cannot lock to reads back as it was.",
-      "group": "",
+      "group": "setup",
       "id": "clock.source",
       "label": "Clock source",
       "log_scale": false,
@@ -793,11 +837,17 @@
     {
       "access": "read",
       "allowed": [],
+      "applies_when": {
+        "id": "clock.source",
+        "values": [
+          "external"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
       "description": "the frequency of the external reference; no value while the source is not external.",
-      "group": "",
+      "group": "setup",
       "id": "clock.reference_rate",
       "label": "Reference rate",
       "log_scale": false,
@@ -835,7 +885,7 @@
       ],
       "columns": [],
       "description": "where the analyzer's reference time comes from.",
-      "group": "",
+      "group": "setup",
       "id": "status.reference_time_source",
       "label": "Reference time source",
       "log_scale": false,
@@ -852,7 +902,7 @@
       "choices": [],
       "columns": [],
       "description": "the bias voltage at the GNSS antenna input.",
-      "group": "",
+      "group": "position",
       "id": "gnss.antenna_power",
       "label": "GNSS antenna power",
       "log_scale": false,
@@ -869,7 +919,7 @@
       "choices": [],
       "columns": [],
       "description": "the GNSS receiver is on; the position and the corrections need it.",
-      "group": "",
+      "group": "position",
       "id": "gps.receiver",
       "label": "GPS receiver",
       "log_scale": false,
@@ -882,6 +932,12 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "gps.receiver",
+        "values": [
+          "true"
+        ]
+      },
       "auto_of": "",
       "choices": [
         {
@@ -912,7 +968,7 @@
       ],
       "columns": [],
       "description": "the satellite systems the receiver uses; no value while the receiver is off.",
-      "group": "",
+      "group": "position",
       "id": "gnss.system",
       "label": "GNSS system",
       "log_scale": false,
@@ -950,7 +1006,7 @@
       ],
       "columns": [],
       "description": "how the GNSS receiver corrects the reference frequency.",
-      "group": "",
+      "group": "position",
       "id": "gnss.freq_correction",
       "label": "GNSS frequency correction",
       "log_scale": false,
@@ -993,7 +1049,7 @@
       ],
       "columns": [],
       "description": "what the frequency correction is doing.",
-      "group": "",
+      "group": "position",
       "id": "status.gnss_freq_correction",
       "label": "GNSS correction state",
       "log_scale": false,
@@ -1031,7 +1087,7 @@
       ],
       "columns": [],
       "description": "the quality of the frequency correction.",
-      "group": "",
+      "group": "position",
       "id": "status.gnss_freq_quality",
       "label": "GNSS correction quality",
       "log_scale": false,
@@ -1048,7 +1104,7 @@
       "choices": [],
       "columns": [],
       "description": "aligns the reference time to the GNSS time.",
-      "group": "",
+      "group": "position",
       "id": "gnss.time_align",
       "label": "GNSS time alignment",
       "log_scale": false,
@@ -1065,7 +1121,7 @@
       "choices": [],
       "columns": [],
       "description": "the reference time is aligned to the GNSS time.",
-      "group": "",
+      "group": "position",
       "id": "status.gnss_time_aligned",
       "label": "GNSS time aligned",
       "log_scale": false,
@@ -1225,7 +1281,7 @@
       "choices": [],
       "columns": [],
       "description": "the last frame's ADC overranged.",
-      "group": "",
+      "group": "setup",
       "id": "status.adc_overrange",
       "label": "ADC overrange",
       "log_scale": false,
@@ -1242,7 +1298,7 @@
       "choices": [],
       "columns": [],
       "description": "the reference oscillator was not locked during the last frame.",
-      "group": "",
+      "group": "setup",
       "id": "status.ref_osc_unlock",
       "label": "Reference oscillator unlocked",
       "log_scale": false,
@@ -1259,7 +1315,7 @@
       "choices": [],
       "columns": [],
       "description": "the supply voltage was low during the last frame.",
-      "group": "",
+      "group": "setup",
       "id": "status.low_supply",
       "label": "Low supply voltage",
       "log_scale": false,
@@ -1276,7 +1332,7 @@
       "choices": [],
       "columns": [],
       "description": "the last frame lost ADC data.",
-      "group": "",
+      "group": "setup",
       "id": "status.data_lost",
       "label": "Data lost",
       "log_scale": false,
@@ -1293,7 +1349,7 @@
       "choices": [],
       "columns": [],
       "description": "the device's overrange event after the last frame.",
-      "group": "",
+      "group": "setup",
       "id": "status.event_overrange",
       "label": "Overrange event",
       "log_scale": false,
@@ -1310,7 +1366,7 @@
       "choices": [],
       "columns": [],
       "description": "the device's trigger event after the last frame.",
-      "group": "",
+      "group": "setup",
       "id": "status.event_trigger",
       "label": "Trigger event",
       "log_scale": false,
@@ -1327,7 +1383,7 @@
       "choices": [],
       "columns": [],
       "description": "the device's 1PPS event after the last frame.",
-      "group": "",
+      "group": "setup",
       "id": "status.event_1pps",
       "label": "1PPS event",
       "log_scale": false,

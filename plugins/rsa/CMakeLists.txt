@@ -1,6 +1,6 @@
 # The rsa plugin: the Tektronix RSA507A behind its vendor library. The device is a static library so the module and the
 # tests share it; no source file is compiled into two targets. The sources are split by concern: the vendor library and
-# its status codes, the schema and the values, the read, the write, the acquire loop and the frames, and the device and
+# its status codes, the schema and the values, the read, the write and its entries, the acquire loop and the frames, and the device and
 # discovery seam.
 project(rsa LANGUAGES CXX)
 
@@ -14,6 +14,7 @@ add_library(
   src/rsa_device.cpp
   src/schema.cpp
   src/write.cpp
+  src/write_entries.cpp
 )
 target_include_directories(
   rfbench_rsa PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>

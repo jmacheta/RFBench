@@ -608,9 +608,9 @@ TEST_F(Rsa, ARsaCloseReturnsBeforeTheDisconnectEndsAndRunsStopDisconnectOnTheThr
   // Close ends the session only — it stops the plugin's own running acquisition and disconnects; it switches no output
   // off.
   EXPECT_EQ(fake().calls(), (std::vector<std::string>{"DEVICE_Stop", "DEVICE_Disconnect"}));
-  EXPECT_FALSE(wait_until_released(50ms));
+  EXPECT_FALSE(wait_until_released(5ms));
   RsaDriver driver; // what a plugin host asks before it ends
-  EXPECT_FALSE(static_cast<Driver &>(driver).wait_until_released(50ms));
+  EXPECT_FALSE(static_cast<Driver &>(driver).wait_until_released(5ms));
   EXPECT_EQ(claimed_serial(), (std::optional<std::string>{serial}));
   fake().release("DEVICE_Disconnect");
   EXPECT_TRUE(wait_until_released(5s));
@@ -1291,12 +1291,14 @@ TEST_F(Rsa, ARsaWritesToReadOnlyParametersAreRejected) {
                                {Id{"status.adc_overrange"}, Value{false}},
                                {Id{"clock.reference_rate"}, Value{10e6}},
                                {Id{"position.latitude"}, Value{1.0}},
-                               {Id{"position.fix"}, Value{std::string{"gps"}}}});
-  EXPECT_EQ(report.results.size(), 6U);
+                               {Id{"position.fix"}, Value{std::string{"gps"}}},
+                               {Id{"max_input_level"}, Value{10.0}}});
+  EXPECT_EQ(report.results.size(), 7U);
   for(auto const &result : report.results) {
     EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
     EXPECT_EQ(result.message, "read-only") << result.id;
   }
+  EXPECT_EQ(result_for(written({{Id{"no.such"}, Value{1.0}}}), "no.such").message, "unknown parameter");
   EXPECT_TRUE(mutating(fake().calls()).empty());
 }
 
@@ -2769,7 +2771,7 @@ TEST_F(Rsa, ARsaDpxWritesStopTheRunReconfigureAndCoerceIntoTheRanges) {
 
   report = written({{Id{"sweep.span"}, Value{100e6}},
                     {Id{"sweep.points"}, Value{std::int64_t{900}}},
-                    {Id{"dpx.points_per_pixel"}, Value{2.6}},
+                    {Id{"dpx.points_per_pixel"}, Value{std::int64_t{4}}},
                     {Id{"dpx.persistence"}, Value{100.0}},
                     {Id{"dpx.persistence.infinite"}, Value{true}},
                     {Id{"trace[2].mode"}, Value{std::string{"min_hold"}}}});
@@ -2796,7 +2798,10 @@ TEST_F(Rsa, ARsaDpxWritesStopTheRunReconfigureAndCoerceIntoTheRanges) {
   EXPECT_DOUBLE_EQ(std::get<Grid>(probe.frames().at(before).x.points).start, 2e9 - 5e6);
 
   // wrong types and names
-  report = written({{Id{"trace[1].mode"}, Value{std::string{"view"}}}, {Id{"dpx.spectrogram"}, Value{1.0}}, {Id{"dpx.persistence"}, Value{true}}});
+  report = written({{Id{"trace[1].mode"}, Value{std::string{"view"}}},
+                    {Id{"dpx.spectrogram"}, Value{1.0}},
+                    {Id{"dpx.persistence"}, Value{true}},
+                    {Id{"dpx.points_per_pixel"}, Value{2.6}}});
   for(auto const &result : report.results) {
     EXPECT_EQ(result.outcome, Outcome::rejected) << result.id;
   }

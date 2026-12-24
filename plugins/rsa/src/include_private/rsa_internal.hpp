@@ -1,12 +1,14 @@
 #ifndef RFBENCH_PLUGIN_RSA_INTERNAL_HPP
 #define RFBENCH_PLUGIN_RSA_INTERNAL_HPP
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -69,10 +71,11 @@ constexpr std::array<Named, 6> windows = {{{.id = "kaiser", .label = "Kaiser", .
                                            {.id = "rectangle", .label = "Rectangle", .value = v::SpectrumWindow_Rectangle},
                                            {.id = "flat_top", .label = "Flat top", .value = v::SpectrumWindow_FlatTop},
                                            {.id = "hann", .label = "Hann", .value = v::SpectrumWindow_Hann}}};
-constexpr std::array<Named, 4> detectors = {{{.id = "peak", .label = "Positive peak", .value = v::SpectrumDetector_PosPeak},
-                                             {.id = "neg_peak", .label = "Negative peak", .value = v::SpectrumDetector_NegPeak},
-                                             {.id = "rms", .label = "RMS", .value = v::SpectrumDetector_AverageVRMS},
-                                             {.id = "sample", .label = "Sample", .value = v::SpectrumDetector_Sample}}};
+constexpr std::array<Named, 4> detectors = {
+    {{.id = "peak", .label = "Positive peak", .value = v::SpectrumDetector_PosPeak, .tag_value = "peak"},
+     {.id = "neg_peak", .label = "Negative peak", .value = v::SpectrumDetector_NegPeak, .tag_value = "neg_peak"},
+     {.id = "rms", .label = "RMS", .value = v::SpectrumDetector_AverageVRMS, .tag_value = "rms"},
+     {.id = "sample", .label = "Sample", .value = v::SpectrumDetector_Sample, .tag_value = "sample"}}};
 // The trigger choices: the shared ids, the vendor's enum and the choice's tag_value — the ids that are not a shared
 // tag_value carry `vendor:`.
 constexpr std::array<Named, 2> trigger_modes = {{{.id = "auto", .label = "Auto", .value = v::freeRun, .tag_value = "auto"},
@@ -178,13 +181,9 @@ inline double to_dbm(double level, v::SpectrumVerticalUnits unit) {
 }
 
 // The table entry of an id, nullptr when the table holds no such id.
-template <std::size_t Count> Named const *find_named(std::array<Named, Count> const &table, std::string_view id) {
-  for(Named const &named : table) {
-    if(id == named.id) {
-      return &named;
-    }
-  }
-  return nullptr;
+inline Named const *find_named(std::span<Named const> table, std::string_view id) {
+  auto const found = std::ranges::find_if(table, [id](Named const &named) { return id == named.id; });
+  return found == table.end() ? nullptr : &*found;
 }
 
 // The id a vendor value has in the table, "" when the table holds no such value.
@@ -366,26 +365,6 @@ inline GroupFlags groups_of(std::string_view id) {
   return found == table.end() ? GroupFlags{0} : found->second;
 }
 
-// Value equality: the variant has no operator==, so the alternatives are compared here.
-inline bool values_equal(device::Value const &first, device::Value const &second) {
-  if(first.index() != second.index()) {
-    return false;
-  }
-  if(auto const *number = std::get_if<double>(&first); number != nullptr) {
-    return *number == std::get<double>(second);
-  }
-  if(auto const *flag = std::get_if<bool>(&first); flag != nullptr) {
-    return *flag == std::get<bool>(second);
-  }
-  if(auto const *integer = std::get_if<std::int64_t>(&first); integer != nullptr) {
-    return *integer == std::get<std::int64_t>(second);
-  }
-  if(auto const *text = std::get_if<std::string>(&first); text != nullptr) {
-    return *text == std::get<std::string>(second);
-  }
-  return true; // monostate
-}
-
 // What one GGA sentence says (NMEA 0183): the fix quality, and with a fix the coordinates in degrees (south and west
 // negative), the altitude above mean sea level in m and the satellites in use.
 struct Gga {
@@ -490,46 +469,18 @@ struct Pending {
 // What a ready wait ended with (acquire.cpp).
 enum class Wait : std::uint8_t { ready, stopped, waiting_for_trigger };
 
-// One vendor call a write sends, with the request entries it settles.
-enum class WriteCallKind : std::uint8_t {
-  center,
-  settings,
-  reference,
-  auto_attenuation,
-  attenuation,
-  preamp,
-  detector,
-  trace_type,
-  trigger_mode,
-  trigger_source,
-  trigger_transition,
-  trigger_level,
-  trigger_position,
-  generator_on,
-  generator_off,
-  generator_level,
-  keep_level,
-  clock_source,
-  gnss_enable,
-  gnss_system,
-  gnss_antenna,
-  gnss_freq_correction,
-  gnss_time_align,
-  iq_config,
-  iq_stream,
-  dpx, // the whole DPX configuration
-  no_call
-};
+// What a write's vendor call is, for the few rules that depend on it; `local` sends nothing to the library.
+enum class CallKind : std::uint8_t { plain, local, center, settings, iq_config, generator_on };
 
+// Sends one call and returns the library's status; `function` receives the vendor function's name.
+using Send = std::function<int(char const *&function)>;
+
+// One vendor call a write sends, with the request entries it settles.
 struct WriteCall {
-  WriteCallKind kind = WriteCallKind::no_call;
-  double number = 0;
-  bool flag = false;
+  CallKind kind = CallKind::plain;
+  Send send;
   std::vector<std::size_t> entries; // indices into the request
 };
-
-// A call that sends something to the library (write.cpp).
-inline bool has_call(WriteCallKind kind) { return kind != WriteCallKind::keep_level && kind != WriteCallKind::no_call; }
 
 // What a write accumulates as it validates, sends and reads back (write.cpp).
 struct WriteState {
@@ -564,20 +515,27 @@ struct WriteState {
   bool window_coerced = false; // an edge entry collapsed the window onto the written edge
   bool zero_span = false;      // the working span is 0
   bool generator_failed = false;
-  // The two shared calls, created at their first entry; the indices address calls that validation does not erase.
-  bool center_call = false;
-  std::size_t center_call_index = 0;
-  bool settings_call = false;
-  std::size_t settings_call_index = 0;
+  // The shared calls, created at their first entry; the indices address calls that validation does not erase.
+  std::optional<std::size_t> center_call;
+  std::optional<std::size_t> settings_call;
   // The IQ stream's working bandwidth of an IQ-mode write and its one IQSTREAM_SetAcqBandwidth call.
   double stream_bandwidth_hz = 0;
-  bool stream_call = false;
-  std::size_t stream_call_index = 0;
+  std::optional<std::size_t> stream_call;
   // The DPX mode's working settings and the one configuration call of its entries.
   DpxSettings dpx;
-  bool dpx_call = false;
-  std::size_t dpx_call_index = 0;
+  std::optional<std::size_t> dpx_call;
 };
+
+// A parameter of the schema with its description and access; the choices of one of the tables above (schema.cpp).
+[[nodiscard]] device::Parameter make_parameter(device::Id const &id, std::string const &label, std::string description, device::Type type,
+                                               device::Access access, std::string unit, bool shapes, std::string tag);
+void add_choices(device::Parameter &parameter, std::span<Named const> table);
+
+// Adds the entry to a call that several entries share, creating it at the first.
+void add_to_shared_call(WriteState &state, std::optional<std::size_t> &call, CallKind kind, std::size_t entry, Send send);
+
+struct Get;    // one Get of the read-back list (read.cpp)
+struct Setter; // a parameter that goes to one vendor function (write_entries.cpp)
 
 // One open analyzer. Every method runs on the runner's one thread; the only thread besides it is the detached close of
 // the destructor.
@@ -640,7 +598,7 @@ private:
   device::Result<void> refresh_reference(GroupFlags groups);
   device::Result<void> refresh_gnss(GroupFlags groups);
   device::Result<void> refresh_receiver();
-  device::Result<void> refresh_corrections();
+  device::Result<void> run_gets(std::span<Get const> gets, GroupFlags groups);
   device::Result<void> refresh_platform(GroupFlags groups);
   device::Result<void> read_nav_messages();
   device::Result<void> read_power();
@@ -658,24 +616,29 @@ private:
   // The DPX mode (dpx.cpp).
   [[nodiscard]] device::Schema build_dpx_schema(device::Schema schema) const;
   [[nodiscard]] std::optional<device::Value> dpx_value_of(device::Id const &id) const;
-  [[nodiscard]] static std::string check_dpx_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  [[nodiscard]] std::string check_dpx_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   int configure_dpx(DpxSettings settings, char const *&function);
   device::Result<void> start_dpx();
   device::Result<void> acquire_dpx(device::Sink &sink);
   device::Result<void> take_dpx_frame(device::Sink &sink, device::Values const &provenance);
 
-  // The write (write.cpp): the validation, the calls and their read-back.
-  void validate_entries(device::Values const &changes, WriteState &state) const;
+  // The entries of a write (write_entries.cpp): their validation and the vendor calls they become.
+  void validate_entries(device::Values const &changes, WriteState &state);
+  [[nodiscard]] std::string check_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   [[nodiscard]] std::string check_sweep_entry(device::Id const &id, device::Value const &value, WriteState &state) const;
-  [[nodiscard]] std::string check_settings_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
-  [[nodiscard]] static std::string check_sweep_time_entry(device::Value const &value, std::size_t index, WriteState &state);
-  [[nodiscard]] static std::string check_control_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
-  [[nodiscard]] static std::string check_trace_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
-  [[nodiscard]] static std::string check_trigger_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   [[nodiscard]] std::string check_stream_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
-  [[nodiscard]] static std::string check_reference_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
-  [[nodiscard]] static std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  [[nodiscard]] std::string check_settings_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
+  [[nodiscard]] std::string check_setter_entry(Setter const &setter, device::Value const &value, std::size_t index, WriteState &state) const;
+  [[nodiscard]] std::string check_trace_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
+  [[nodiscard]] std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  void check_plugin_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
+  void add_center_call(WriteState &state, std::size_t index) const;
+  void add_settings_call(WriteState &state, std::size_t index) const;
+  void add_setter_call(WriteState &state, std::string_view id, double number, std::size_t index) const;
   void reject_sweep_entries(WriteState &state) const;
+
+  // The write (write.cpp): the calls and their read-back.
+  void add_iq_config_call(device::Values const &changes, WriteState &state);
   device::Result<void> send_calls(device::Values const &changes, WriteState &state);
   static void reject_call_entries(WriteCall const &call, int status, std::string const &message, device::Values const &changes, WriteState &state);
   void fail_generator_entries(WriteState &state, device::Values const &changes, std::optional<double> const &level_before);
