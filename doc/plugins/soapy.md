@@ -161,6 +161,7 @@ tags. `shapes_data`: window, trace settings, gain, antenna, receive chain, `rece
 | `sweep.start`, `.stop`, `.center`, `.span` | Hz | device range; span ≥ 0 | `spectrum.*` | both |
 | `sweep.points` | int | 101–32768 | `spectrum.points` | both |
 | `rbw` | Hz | §3b step 5 | `spectrum.rbw` | both |
+| `enbw_ratio` | real | read only, 1: the RBW is the window's noise bandwidth | `spectrum.enbw_ratio` | both |
 | `detector`, `trace[1].mode`, `.average_count` | choice, choice, int | §3 | `spectrum.detector`, `.trace_mode`, `.average_count` | both |
 | `sweep_time` | s | 0.01–600 (zero span) | `spectrum.sweep_time` | both |
 | `ref_level`, `display.range` | dBFS, dB | default 0, 100 | `spectrum.ref_level`, `.display_range` | both |

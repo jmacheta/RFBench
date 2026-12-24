@@ -143,6 +143,12 @@ void SoapyDevice::build_schema() {
     list.push_back(std::move(param));
   }
   {
+    auto param =
+        make("enbw_ratio", "ENBW ratio", "the RBW is the noise bandwidth of the FFT window, so 1.", Type::real, "", true, "spectrum.enbw_ratio");
+    param.access = Access::read;
+    list.push_back(std::move(param));
+  }
+  {
     auto param = make("detector", "Detector", "how the FFT bins of one output point combine.", Type::choice, "", true, "spectrum.detector");
     param.choices = {Choice{.id = "peak", .label = "Positive peak", .tag_value = "peak"},
                      Choice{.id = "neg_peak", .label = "Negative peak", .tag_value = "neg_peak"},
@@ -428,6 +434,7 @@ void SoapyDevice::build_schema() {
                                        Advanced{.id = "rf.oversampling", .default_value = Value{std::int64_t{0}}},
                                        Advanced{.id = "rf.gfir"},
                                        Advanced{.id = "trace.window"},
+                                       Advanced{.id = "enbw_ratio"},
                                        Advanced{.id = "rf.iq_tracking", .default_value = Value{true}},
                                        Advanced{.id = "rf.freq_correction"},
                                        Advanced{.id = "clock.reference_rate"},
@@ -485,6 +492,9 @@ Value SoapyDevice::value_of(Id const &id) const {
   if(id == "rbw") {
     // The resolved RBW: ENBW × rate / FFT size, always the number
     return Value{sample_rate > 0 && fft_size > 0 ? enbw_of(effective_window()) * sample_rate / static_cast<double>(fft_size) : 0.0};
+  }
+  if(id == "enbw_ratio") {
+    return Value{1.0};
   }
   if(id == "ref_level") {
     return Value{ref_level};
