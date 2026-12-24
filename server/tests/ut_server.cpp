@@ -15,6 +15,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string>
@@ -2789,7 +2790,7 @@ TEST_F(Server, MeasureLoadFitsAChannelTheDevicesLastFrameLacks) {
 }
 
 TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {
-  auto const log_file = std::filesystem::temp_directory_path() / "rfbench_ut_server_statistics.log";
+  auto const log_file = std::filesystem::temp_directory_path() / ("rfbench_ut_server_statistics_" + std::to_string(std::random_device{}()) + ".log");
   std::error_code ignored;
   std::filesystem::remove(log_file, ignored);
   rfbench::server::logging::start(rfbench::device::Level::info, log_file);
