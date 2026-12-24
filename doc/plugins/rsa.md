@@ -118,7 +118,7 @@ Open reads all of it; a write reads the first sixteen entries (everything a writ
 
 `write(changes)`:
 
-1. The request is validated entry by entry in order against the rules of §4 and the working values (the values read back last, changed by the entries before it). A rejected entry gets `Outcome::rejected`, a message and no vendor call.
+1. The request is validated entry by entry in order: first against the schema (`check_change`: "unknown parameter", "read-only", a value of another type than the parameter's, where a real takes a whole number and an integer takes no real, or a choice that is not offered), then against the rules of §4 and the working values (the values read back last, changed by the entries before it). A rejected entry gets `Outcome::rejected`, a message and no vendor call.
 2. If any entry remains that needs a vendor call (every entry except `continuous`, `display.range` and a `generator.level` written while the output is off): a running IQ stream ends with `IQSTREAM_Stop`, then a pending acquisition and a running device end with `DEVICE_Stop` (the library changes settings only while stopped: SoapyRSA; the pending acquisition is dropped, device model §4.2), `running` becomes false.
 3. Calls in request order (device model §4.2), one per entry (`clock.source` → `CONFIG_SetFrequencyReferenceSource`, `gps.receiver` → `GNSS_SetEnable`, `gnss.system` → `GNSS_SetSatSystem`, `gnss.antenna_power` → `GNSS_SetAntennaPower`, `gnss.freq_correction` → `CONFIG_SetModeGnssFreqRefCorrection`, `gnss.time_align` → `CONFIG_SetEnableGnssTimeRefAlign` (a choice sends its vendor enum, a boolean its flag, nothing is checked by the plugin: the vendor status rejects, §2g); `ref_level`, `preamp`, `attenuation.auto`, `attenuation` (`CONFIG_SetRFAttenuator(−n)`), `detector` (`SPECTRUM_SetTraceType(Trace1, true, d)`), the five trigger entries (`trigger.mode` → `TRIG_SetTriggerMode`, `trigger.source` → `TRIG_SetTriggerSource`, `trigger.slope` → `TRIG_SetTriggerTransition`, `trigger.level` → `TRIG_SetIFPowerTriggerLevel`, `trigger.position` → `TRIG_SetTriggerPositionPercent`, each with its vendor enum or number) likewise; `trace[2].enabled` and `trace[2].detector` share one `SPECTRUM_SetTraceType(Trace2, enable, detector)`, those of trace 3 one for `Trace3`; `ref_level` is sent to `CONFIG_SetReferenceLevel` in dBm, converted from the unit the working state holds (§4); the generator entries by §4, generator rules), except that the center entries (`sweep.center`, `sweep.start`, `sweep.stop`) share **one** `CONFIG_SetCenterFreq` and the sweep entries (`sweep.start`, `sweep.stop`, `sweep.span`, `rbw`, `sweep.points`, `window`, `vbw`, `vbw.enabled`, `unit.power`) share **one** `SPECTRUM_SetSettings` (the struct from the last `SPECTRUM_GetSettings`; `enableVBW`, `vbw` and `verticalUnit` carry the working values, so a write that names none of them sends the device's own), each at the position of the first of them, with their final working values, except that the `SPECTRUM_SetSettings` call goes after the `CONFIG_SetCenterFreq` call of the same write, whatever the order of the entries.
 3a. A write that ends in zero span (§4) and names a sweep entry, `rbw` or `sweep_time` ends its calls with the IQ configuration of §4; `sweep_time` alone makes no call outside zero span.
@@ -213,6 +213,10 @@ plugin's `ranges`; a write outside a range is `coerced` to the nearest limit and
 coerced up to the next odd count (RSA_API.h: the trace length must be odd; both limits are odd). The Status column
 states each row's bench verification: a date is the day the row was measured on the bench, `unverified` that it could
 not be verified there, `later` and `not offered` that the row is not implemented; an empty cell is implemented.
+
+**Groups.** A parameter without a tag names the web UI chip it sits in: `bandwidth` (`window`, `vbw.enabled`, `iq.bandwidth`), `amplitude` (`attenuation.auto`, `dpx.level_*`), `sweep` (`dpx.points_per_pixel`, `dpx.persistence*`, `dpx.spectrogram*`), `position` (the GNSS parameters) and `setup` (the rest).
+
+**In force only with another value** (`applies_when`): `vbw` with `vbw.enabled`; `trigger.source` and `trigger.position` with `trigger.mode` `normal`; `trigger.slope` with `trigger.source` `external` or `video`; `trigger.level` with `video`; `clock.reference_rate` with `clock.source` `external`; `gnss.system` with `gps.receiver`; `dpx.persistence` without `dpx.persistence.infinite`; `dpx.spectrogram.line_time` and `.detector` with `dpx.spectrogram`.
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -437,6 +441,8 @@ it. The advanced tier (label `hardware_rf`) needs the setup `rsa_loopback_<dB>db
 through that attenuation into the unit's own input, at least 20 dB — and skips unless `RFBENCH_RF_SETUP` names it; the
 noise-floor bounds are assertions on what the RF input sees, and the two tests that switch the generator on need the
 attenuator cabling to be safe ([bench rules](../development/hardware_bench.md)).
+
+**To check on the instrument** (the read and write paths have run on the fake only): the whole basic tier, then the whole advanced tier with `rsa_loopback_<dB>db`, the two DPX tests included.
 
 | Test | Tier | What it does and expects |
 | --- | --- | --- |
