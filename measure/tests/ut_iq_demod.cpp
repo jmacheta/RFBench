@@ -45,11 +45,12 @@ Samples make(Signal const &signal, std::size_t count) {
   std::mt19937 random{7}; // NOLINT(cert-msc32-c,cert-msc51-cpp): the same noise every run
   std::normal_distribution<double> gauss{0, 1};
   for(std::size_t n = 0; n < count; ++n) {
-    double const t = static_cast<double>(n) / rate;
-    double const angle = two_pi * signal.tone * t;
+    double const time = static_cast<double>(n) / rate;
+    double const angle = two_pi * signal.tone * time;
     double const message = std::cos(angle) + (signal.harmonic * std::cos(2 * angle));
     double const integral = (std::sin(angle) + (signal.harmonic * std::sin(2 * angle) / 2)) / signal.tone; // rad per Hz of deviation
-    double const phase = (two_pi * ((signal.offset * t) + (signal.drift * t * t / 2))) + (signal.fm * integral) + (signal.pm * message) + 0.3;
+    double const phase =
+        (two_pi * ((signal.offset * time) + (signal.drift * time * time / 2))) + (signal.fm * integral) + (signal.pm * message) + 0.3;
     auto const clean = std::polar(signal.amplitude * (1 + (signal.am * message)), phase);
     samples[n] = std::complex<float>(clean + std::complex<double>{gauss(random), gauss(random)} * signal.noise);
   }
@@ -161,11 +162,11 @@ TEST(IqDemod, AShortCaptureSaysSoInsteadOfNumbers) {
 
 TEST(IqDemod, ACwHasNoRateAndNoiseHasNoCarrier) {
   for(Demod const demod : {Demod::am, Demod::fm, Demod::pm}) {
-    auto const cw = demodulate(spec_of(demod), {.offset = 3000, .noise = 0.0001});
-    EXPECT_FALSE(cw.has("rate")) << static_cast<int>(demod);
-    EXPECT_FALSE(cw.has("thd"));
-    EXPECT_NEAR(cw.number("carrier_error"), 3000, 5);
-    EXPECT_EQ(cw.warning(), "");
+    auto const carrier = demodulate(spec_of(demod), {.offset = 3000, .noise = 0.0001});
+    EXPECT_FALSE(carrier.has("rate")) << static_cast<int>(demod);
+    EXPECT_FALSE(carrier.has("thd"));
+    EXPECT_NEAR(carrier.number("carrier_error"), 3000, 5);
+    EXPECT_EQ(carrier.warning(), "");
     auto const noise = demodulate(spec_of(demod), {.noise = 0.01, .amplitude = 0});
     EXPECT_EQ(noise.warning(), "no carrier") << static_cast<int>(demod);
     EXPECT_FALSE(noise.has("half_peak"));

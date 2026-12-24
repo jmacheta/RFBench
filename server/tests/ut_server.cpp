@@ -4134,8 +4134,9 @@ TEST_F(IqServer, TheDemodulationOfTheSimsModulatedToneReadsItsSettings) {
     double tolerance;
   };
   // the sim's rate of every modulation is 1 kHz; the AM depth is read against the mean envelope as the sim defines it
-  for(auto const &one :
-      {Case{"am", "tone.am.depth", 30, "%", 0.2}, Case{"fm", "tone.fm.deviation", 5000, "Hz", 20}, Case{"pm", "tone.pm.deviation", 1, "rad", 0.01}}) {
+  for(auto const &one : {Case{.demod = "am", .setting = "tone.am.depth", .value = 30, .unit = "%", .tolerance = 0.2},
+                         Case{.demod = "fm", .setting = "tone.fm.deviation", .value = 5000, .unit = "Hz", .tolerance = 20},
+                         Case{.demod = "pm", .setting = "tone.pm.deviation", .value = 1, .unit = "rad", .tolerance = 0.01}}) {
     auto const write = [&](char const *id, nlohmann::json value) {
       ASSERT_TRUE(
           ask(client, "device.write", {{"changes", nlohmann::json::array({nlohmann::json::array({id, std::move(value)})})}}).contains("result"));

@@ -43,6 +43,7 @@ constexpr std::string_view time_suffix = ".time";
 constexpr std::string_view constellation_suffix = ".constellation";
 constexpr std::string_view demod_suffix = ".demod";
 constexpr std::string_view audio_suffix = ".audio";
+constexpr std::array<std::string_view, demod_ids.size()> demod_units = {"", "%", "Hz", "rad"}; // of the demodulated signal
 // ponytail: the demodulation holds the whole capture and fits it in one pass, so a demodulated capture is bounded
 constexpr std::size_t max_demod_outputs = 1U << 21U;
 
@@ -535,7 +536,7 @@ struct IqView::State {
   void finish_demod(device::Frame const &block, device::Schema const &schema, std::vector<std::shared_ptr<device::Frame const>> &out, bool volts,
                     double span) const {
     auto const result = demodulate(demod_samples, input.rate / static_cast<double>(decimation), spec, bandwidth, volts);
-    std::string const unit = spec.demod == Demod::am ? "%" : spec.demod == Demod::fm ? "Hz" : "rad";
+    std::string const unit{demod_units[static_cast<std::size_t>(spec.demod)]};
     Envelope envelope;
     envelope.buckets.assign(buckets, {});
     for(std::size_t done = 0; done < result.signal.size();) {
