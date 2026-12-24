@@ -34,6 +34,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/measure/level.hpp"
 #include "rfbench/measure/measure.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/logging.hpp"
@@ -77,9 +78,10 @@ inline std::string level_name(device::Level level) {
 }
 
 // The events of the protocol; event() takes no other name.
-inline constexpr std::array<std::string_view, 13> event_names{
-    "calibration.manual", "device.busy",   "device.closed",       "device.control", "device.log",     "device.opening",    "device.recording",
-    "device.progress",    "device.schema", "device.unresponsive", "device.values",  "operation.done", "operation.progress"};
+inline constexpr std::array<std::string_view, 15> event_names{
+    "calibration.level", "calibration.level.prompt", "calibration.manual", "device.busy",     "device.closed", "device.control",
+    "device.log",        "device.opening",           "device.recording",   "device.progress", "device.schema", "device.unresponsive",
+    "device.values",     "operation.done",           "operation.progress"};
 
 // An event name, checked against the list at compile time.
 struct EventName {
@@ -288,6 +290,9 @@ public:
     std::shared_ptr<CalibrationRun> calibrating;    // the calibration that uses the device; nobody else writes to it
     std::unique_ptr<ActiveCalibration> calibration; // the correction of a VNA's frames
     std::shared_ptr<ManualCalibration> manual;      // the manual calibration under way; it outlives its client
+    // The active level calibration of a receiver, and per stream what it last said of the channels.
+    std::shared_ptr<measure::LevelCalibration const> level;
+    std::map<device::Id, std::vector<measure::LevelChannel>> level_status;
     // Opens that arrived while it was closing; they run once it has left the table.
     std::vector<std::function<void()>> after_close;
     // Layer 2: the processor of each client and trace stream that has settings.
@@ -491,7 +496,7 @@ public:
   // The computed streams of IQ (iq_streams.cpp).
   void feed_computed(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame, std::vector<std::shared_ptr<IqJob>> &retired);
   void run_job(std::stop_token const &stop, DeviceEntry &entry, IqJob &job);
-  void deliver_computed(DeviceEntry &entry, IqJob const &job, std::shared_ptr<device::Frame const> const &frame);
+  void deliver_computed(DeviceEntry &entry, IqJob const &job, std::shared_ptr<device::Frame const> const &computed);
 
   // The IQ recordings (record.cpp). The mutex is held for recording_event and being_recorded.
   void do_record_start(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
@@ -555,6 +560,19 @@ public:
   void stop_calibrations();
 
   class Sequence; // the thread of one calibration or port detection
+  class RunCalls; // the calls such a thread makes on a device and waits for
+
+  // Level calibration: the requests and the correction of the dBFS frames (level_calibration.cpp), the thread that
+  // measures one (level_sequence.cpp). The mutex is held for all but do_level.
+  void do_level(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
+                std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
+  Answer level_request(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, std::string const &method, nlohmann::json const &params);
+  Answer level_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params);
+  [[nodiscard]] std::shared_ptr<device::Frame const> level_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &frame);
+  [[nodiscard]] static nlohmann::json level_event(DeviceEntry const &entry);
+  void activate_level(DeviceEntry &entry, std::shared_ptr<measure::LevelCalibration const> calibration);
+  void autoload_level(DeviceEntry &entry);
+  class LevelSequence;
 
   // The worker pool: a task runs to completion; stop() lets the threads end once the queue is empty.
   void post(std::function<void()> task);

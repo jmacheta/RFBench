@@ -157,6 +157,9 @@ void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client>
           queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
         }
         push_state(entry, *queue);
+        if(entry.level != nullptr) {
+          queue->push_text(level_event(entry));
+        }
         if(entry.manual != nullptr) {
           queue->push_text(manual_event(entry));
         }
@@ -210,6 +213,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
     device::Values reported = values;
     label_calibration(entry, reported);
     check_manual(entry);
+    autoload_level(entry);
     if(entry.label.empty()) {
       entry.label = entry.cache.schema.device_label;
     }
@@ -261,7 +265,7 @@ void DeviceManager::Impl::on_acquire_started(DeviceEntry &entry) {
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   std::vector<std::shared_ptr<IqJob>> retired; // destroyed, and so joined, after the lock is released
   std::scoped_lock const lock{mutex};
-  auto const frame = calibrate_frame(entry, raw);
+  auto const frame = level_frame(entry, calibrate_frame(entry, raw));
   if(entry.recording && frame->stream == entry.recorder->stream()) {
     entry.recorder->push(frame, entry.cache.schema_of_iq); // the recording takes the stream whatever the clients watch
   }

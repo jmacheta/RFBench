@@ -144,8 +144,16 @@ void DeviceManager::Impl::publish_calibration(DeviceEntry &entry) {
 std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   if(entry.calibrating != nullptr && entry.calibrating->vna == entry.id) {
     std::scoped_lock const lock{entry.calibrating->mutex};
-    entry.calibrating->frame = raw;
-    entry.calibrating->arrived = std::chrono::steady_clock::now();
+    if(entry.calibrating->stream.empty()) {
+      entry.calibrating->frame = raw;
+      entry.calibrating->arrived = std::chrono::steady_clock::now();
+    } else if(raw->stream == entry.calibrating->stream) {
+      constexpr std::size_t held_blocks = 256;
+      entry.calibrating->frames.push_back(raw);
+      if(entry.calibrating->frames.size() > held_blocks) {
+        entry.calibrating->frames.pop_front();
+      }
+    }
     entry.calibrating->changed.notify_all();
   }
   if(entry.calibration == nullptr || raw->channels.empty() || !std::holds_alternative<std::vector<std::complex<float>>>(raw->channels.front().data)) {

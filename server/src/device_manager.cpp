@@ -212,6 +212,8 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
   static constexpr auto calibration = +[](Impl &impl, MethodCall const &call) {
     impl.do_calibration(call.client, call.who, call.id, call.method, call.device, call.params, call.log);
   };
+  static constexpr auto level =
+      +[](Impl &impl, MethodCall const &call) { impl.do_level(call.client, call.who, call.id, call.method, call.device, call.params, call.log); };
   static constexpr auto kits =
       +[](Impl &impl, MethodCall const &call) { impl.do_kits(call.client, call.who, call.id, call.method, call.params, call.log); };
   static constexpr std::array table{
@@ -299,6 +301,15 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
       Method{.name = "calibration.manual.measure", .names_device = true, .handle = calibration},
       Method{.name = "calibration.manual.solve", .names_device = true, .handle = calibration},
       Method{.name = "calibration.manual.abandon", .names_device = true, .handle = calibration},
+      Method{.name = "calibration.level.run", .names_device = true, .handle = level},
+      Method{.name = "calibration.level.continue", .names_device = true, .handle = level},
+      Method{.name = "calibration.level.list", .names_device = true, .handle = level},
+      Method{.name = "calibration.level.load", .names_device = true, .handle = level},
+      Method{.name = "calibration.level.clear", .names_device = true, .handle = level},
+      Method{.name = "calibration.level.rename", .names_device = true, .handle = level},
+      Method{.name = "calibration.level.delete", .names_device = true, .handle = level},
+      Method{.name = "calibration.level.export", .names_device = true, .handle = level},
+      Method{.name = "calibration.level.import", .names_device = true, .handle = level},
       Method{.name = "calibration.kit.list", .names_device = false, .handle = kits},
       Method{.name = "calibration.kit.save", .names_device = false, .handle = kits},
       Method{.name = "calibration.kit.delete", .names_device = false, .handle = kits},

@@ -1013,6 +1013,16 @@ TEST_F(Soapy, ASoapySwitchingTheReceiverAndBackKeepsEachChannelsSettings) {
   EXPECT_DOUBLE_EQ(real(values(), "rx[2].gain.lna"), 7.0);
 }
 
+TEST_F(Soapy, ASoapyAGainWriteReadsBackTheOtherGainsItMoved) {
+  open("lime");
+  fake::fake().element_gains["LNA"] = 7; // the driver distributes the overall gain over the elements
+  (void)written({{Id{"gain"}, Value{11.0}}});
+  EXPECT_DOUBLE_EQ(real(values(), "gain.lna"), 7.0);
+  fake::fake().gain = 4; // and the total follows an element
+  (void)written({{Id{"gain.lna"}, Value{9.0}}});
+  EXPECT_DOUBLE_EQ(real(values(), "gain"), 4.0);
+}
+
 TEST_F(Soapy, ASoapyTheReceiverChoiceDoesNotWriteWhatWasNeverSet) {
   open("lime");
   auto const before = fake::fake().calls().size();

@@ -14,6 +14,7 @@ add_library(
   src/iq_demod.cpp
   src/iq_view.cpp
   src/kit.cpp
+  src/level.cpp
   src/limits.cpp
   src/markers.cpp
   src/measurements.cpp
@@ -45,8 +46,14 @@ endif ()
 
 if (RFBENCH_TESTS)
   add_executable(
-    rfbench_ut_measure tests/ut_calibration.cpp tests/ut_deembed.cpp tests/ut_iq_demod.cpp tests/ut_iq_view.cpp tests/ut_measure.cpp
-                       tests/ut_spectrum.cpp
+    rfbench_ut_measure
+    tests/ut_calibration.cpp
+    tests/ut_deembed.cpp
+    tests/ut_iq_demod.cpp
+    tests/ut_iq_view.cpp
+    tests/ut_level.cpp
+    tests/ut_measure.cpp
+    tests/ut_spectrum.cpp
   )
   target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure GTest::gtest_main)
   gtest_discover_tests(rfbench_ut_measure)

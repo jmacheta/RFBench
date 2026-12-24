@@ -106,10 +106,11 @@ void DeviceManager::Impl::run_job(std::stop_token const &stop, DeviceEntry &entr
 }
 
 // One computed frame to the watchers that want its stream with the job's settings, through their layer 2.
-void DeviceManager::Impl::deliver_computed(DeviceEntry &entry, IqJob const &job, std::shared_ptr<device::Frame const> const &frame) {
+void DeviceManager::Impl::deliver_computed(DeviceEntry &entry, IqJob const &job, std::shared_ptr<device::Frame const> const &computed) {
   if(!entry.ready()) {
     return;
   }
+  auto const frame = level_frame(entry, computed);
   entry.last_frames[frame->stream] = frame;
   nlohmann::json extra;
   if(auto const warning = measure::input_warning(*frame, *entry.cache.spectrum_schema, entry.cache.values); warning.has_value()) {

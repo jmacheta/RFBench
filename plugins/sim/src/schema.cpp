@@ -232,6 +232,21 @@ Schema SimDevice::schema_for(Mode mode) const {
     rx_stream.group = "iq";
     rx_stream.channels = {Id{"rx[1]"}};
     schema.streams.push_back(rx_stream);
+    if(options.cable) {
+      Parameter antennas = grouped("antenna", "Antenna", Type::choice, "", "iq");
+      antennas.description = "The input the simulated receiver listens on.";
+      antennas.choices = {option("a", "A"), option("b", "B")};
+      antennas.shapes_data = true;
+      add(antennas);
+      for(auto const &[id, label, max, step] :
+          {std::tuple{"gain", "Gain", 40.0, 0.0}, std::tuple{"gain.lna", "LNA gain", 30.0, 10.0}, std::tuple{"gain.pga", "PGA gain", 10.0, 5.0}}) {
+        Parameter gain = grouped(id, label, Type::real, "dB", "iq");
+        gain.description = "Gain of the simulated receiver.";
+        gain.ranges = {{0, max, step}};
+        gain.shapes_data = true;
+        add(gain);
+      }
+    }
   }
   {
     Parameter frequency = grouped("tone.frequency", "Tone frequency", Type::real, "Hz", "tone");

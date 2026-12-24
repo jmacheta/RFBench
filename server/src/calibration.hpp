@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -33,6 +34,12 @@ struct CalibrationRun {
   std::shared_ptr<device::Frame const> frame;    // the VNA's last raw frame that has not been looked at
   std::chrono::steady_clock::time_point arrived; // when `frame` came
   std::atomic<bool> finished{false};             // its thread has left the manager alone
+  // Of a level calibration: the stream whose blocks are queued in `frames` instead of `frame`, and the operator's answers
+  // to the prompts.
+  std::string stream;
+  std::deque<std::shared_ptr<device::Frame const>> frames;
+  bool prompting = false;
+  std::optional<double> answered_level_dbm; // what the operator set, when it is not the level asked for
 
   void cancel() {
     std::scoped_lock const lock{mutex};

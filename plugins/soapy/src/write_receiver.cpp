@@ -64,8 +64,8 @@ WriteResult SoapyDevice::write_gain(Control const &control, Value const &value) 
   if(auto const set = sdr->set_gain(soapysdr_rx, channel_index, std::clamp(number, gain_range.min, gain_range.max)); !set.has_value()) {
     return rejected(control.id, set.error().message);
   }
-  double const back = sdr->get_gain(soapysdr_rx, channel_index);
-  receivers.at(control.slot).gain = back;
+  read_gains(control.slot);
+  double const back = receivers.at(control.slot).gain;
   return read_back_result(control.id, std::abs(back - number) <= value_tolerance_abs, Value{back});
 }
 
@@ -78,8 +78,8 @@ WriteResult SoapyDevice::write_element_gain(Control const &control, Value const 
   if(auto const set = sdr->set_gain(soapysdr_rx, channel_index, element, std::clamp(number, bounds.min, bounds.max)); !set.has_value()) {
     return rejected(control.id, set.error().message);
   }
-  double const back = sdr->get_gain(soapysdr_rx, channel_index, element);
-  receivers.at(control.slot).element_gains[element] = back;
+  read_gains(control.slot);
+  double const back = receivers.at(control.slot).element_gains[element];
   return read_back_result(control.id, std::abs(back - number) <= value_tolerance_abs, Value{back});
 }
 

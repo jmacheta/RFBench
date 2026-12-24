@@ -73,6 +73,7 @@ skip unless their setup is named, but `'^hardware$'` is the basic tier alone.
 | Setup name | Cabling |
 | --- | --- |
 | `tinysa_antenna` | an antenna on the tinySA's RF port |
+| `tinysa_lime_<dB>db` (dB >= 20) | the tinySA's RF port through a <dB> dB attenuator into the LimeSDR's RX1, antenna LNAW |
 | `fsh_input_10db` | FSH port 2 (tracking generator) through a 10 dB attenuator into port 1 |
 | `rsa_loopback_<dB>db` (dB >= 20) | the RSA tracking generator through a <dB> dB attenuator into the RSA's RF input |
 | `librevna_thru` | LibreVNA port 1 through a 3 dB attenuator to port 2 |

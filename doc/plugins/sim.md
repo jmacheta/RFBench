@@ -20,6 +20,7 @@ the `ecal` option is listed with that VNA's serial. Address options:
 | `calibrated` | `sim:vna` only, 1: `calibration.active` is `SOLT` instead of `None` | 0 |
 | `ecal` | `sim:vna` only, two digits: the `sim:ecal` port each VNA port is cabled to through an error box, 0: none | the filter directly |
 | `incomplete` | `sim:vna` only, 1: every frame says `complete` false | 0 |
+| `cable` | `sim:analyzer` only, 1: the `iq` mode receives what a `sim:analyzer` in `generator` mode sends ([the cable](#the-cable)) | 0 |
 | `clock_offset` | `sim:vna` only: seconds added to the frame times, as of a machine whose clock is off | 0 |
 | `unstable` | `sim:ecal` only, 1: `temperature.stable` is false | 0 |
 | `fail_write` | `sim:ecal` only: this write (from 1) answers `io_error` | 0 (never) |
@@ -111,6 +112,13 @@ Behaviour (coercion as above):
 - The device under test (`vna_model.cpp`) is a passive, reciprocal 5-pole Chebyshev band-pass at 2.45 GHz (fractional bandwidth
   12 %) between two 60 ps lines, so magnitude, phase, Smith chart, VSWR and group delay agree.
 - Noise: complex Gaussian 110 dB below full reflection at -40 dBm and 1 kHz, following stimulus and IF bandwidth.
+
+## The cable
+
+With `cable=1` the `iq` mode has `antenna` (`a`, `b`), `gain` (0–40 dB), `gain.lna` (steps of 10) and `gain.pga` (steps
+of 5), and hears, instead of its own tone, the generator of the process through 20 dB of loss. It reads
+`dBm_at_input + 10 - 10·log10(f / 100 MHz) + 1.2·lna + pga - 22` dBFS, 6 dB less on antenna `b`; above full scale the
+block says `overload`. The generator gives no more than -12 dBm, and at 5 MHz a fixed -30 dBm arrives whatever its level.
 
 ## Device `sim:ecal`
 

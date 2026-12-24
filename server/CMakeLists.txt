@@ -18,6 +18,9 @@ add_library(
   src/discovery.cpp
   src/http_server.cpp
   src/iq_streams.cpp
+  src/level_calibration.cpp
+  src/level_file.cpp
+  src/level_sequence.cpp
   src/logging.cpp
   src/measure_files.cpp
   src/measure_header.cpp
@@ -50,7 +53,7 @@ add_dependencies(rfb rfb-plugin-host)
 if (RFBENCH_TESTS)
   # The test-only plugin of the event and id tests: it stays in this directory, so `rfb` never loads it and no normal discovery finds it.
   rfbench_add_plugin(evtest SOURCES tests/evtest_plugin.cpp OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-  add_executable(rfbench_ut_server tests/ut_record.cpp tests/ut_rfb.cpp tests/ut_server.cpp tests/ut_server_calibration.cpp)
+  add_executable(rfbench_ut_server tests/ut_record.cpp tests/ut_rfb.cpp tests/ut_server.cpp tests/ut_server_calibration.cpp tests/ut_server_level.cpp)
   # The calibration tests compare corrected frames with the simulated device under test, so they link its model.
   target_link_libraries(
     rfbench_ut_server
@@ -118,11 +121,14 @@ if (RFBENCH_TESTS)
 
   # The layer-2 hardware tests: the LibreVNA's thru division through the manager, over the librevna module (the advanced tier skips unless
   # RFBENCH_RF_SETUP names librevna_thru), the LibreVNA's calibration with the LibreCAL (setup librevna_librecal), and the noise-marker comparison
-  # over the fsh module (skips unless RFBENCH_RF_SETUP names fsh_input_10db and RFBENCH_FSH_HOST is set). All plugin modules share the output
-  # directory, so the manager loads every one of them.
+  # over the fsh module (skips unless RFBENCH_RF_SETUP names fsh_input_10db and RFBENCH_FSH_HOST is set), and the level calibration (setup
+  # tinysa_lime_<dB>db). All plugin modules share the output directory, so the manager loads every one of them.
   add_executable(rfbench_hw_measure tests/hw_measure.cpp)
   target_link_libraries(rfbench_hw_measure PRIVATE rfbench_server rfbench_measure rfbench_test_support GTest::gtest_main)
   target_compile_definitions(rfbench_hw_measure PRIVATE RFBENCH_HW_MEASURE_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_librevna>")
-  add_dependencies(rfbench_hw_measure rfbench_plugin_librevna rfbench_plugin_fsh rfbench_plugin_librecal)
+  add_dependencies(rfbench_hw_measure rfbench_plugin_librevna rfbench_plugin_fsh rfbench_plugin_librecal rfbench_plugin_tinysa)
+  if (TARGET rfbench_plugin_soapy)
+    add_dependencies(rfbench_hw_measure rfbench_plugin_soapy)
+  endif ()
   gtest_discover_tests(rfbench_hw_measure PROPERTIES LABELS hardware_rf TIMEOUT 300)
 endif ()

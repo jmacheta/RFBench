@@ -6,6 +6,7 @@ project(sim LANGUAGES CXX)
 add_library(
   rfbench_sim STATIC
   src/acquire.cpp
+  src/cable.cpp
   src/ecal_device.cpp
   src/read_write.cpp
   src/schema.cpp

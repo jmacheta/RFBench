@@ -10,6 +10,7 @@ The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` 
 | `rfb` | `build/<preset>/<Config>/rfb` | — |
 | plugin modules `rfbench_plugin_<name>.so` (Windows: `.dll`) | `build/<preset>/<Config>/plugins/` | `<directory of rfb>/plugins/`, or every `--plugins <dir>` given |
 | saved calibrations `<VNA serial>.json` | `$XDG_DATA_HOME/rfbench/calibration/` (`~/.local/share/...`; Windows: `%LOCALAPPDATA%\rfbench\calibration\`) | `calibration.load` without a file |
+| level calibrations `<serial or address>/<name>.json`, `last` | `$XDG_DATA_HOME/rfbench/level_calibration/` (Windows: `%LOCALAPPDATA%\rfbench\level_calibration\`) | `calibration.level.*`; `last` is loaded when the device opens |
 | calibration kits `kits.json` | `$XDG_DATA_HOME/rfbench/calibration_kits/` (Windows: `%LOCALAPPDATA%\rfbench\calibration_kits\`) | `calibration.kit.*` and `calibration.manual.start` |
 | IQ recordings `<name>.sigmf-data`, `.sigmf-meta` | `$XDG_DATA_HOME/rfbench/recordings/` (Windows: `%LOCALAPPDATA%\rfbench\recordings\`) | `record.start` writes them, the [file plugin](plugins/file.md) plays them, `GET /recordings/<file>` downloads them |
 | web UI files | `build/<preset>/<Config>/webui/` | `<directory of rfb>/webui/`, or `--webui <dir>` |
@@ -197,6 +198,7 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
 | one per device | `DeviceRunner` watchdog | unresponsive check |
 | one per client | server | sends that client's messages |
 | one per calibration or manual step | server | switches the module, sweeps the VNA, restores both (`server/src/calibration_sequence.cpp`) |
+| one per level calibration | server | drives the generator and the receiver, restores both (`server/src/level_sequence.cpp`) |
 | one per recording | server | writes the IQ frames and the metadata (`server/src/recorder.cpp`) |
 | one per computation on IQ | server | the spectrum or the views over time of one `iq` stream with one set of settings, then layer 2 of its clients (`server/src/iq_streams.cpp`) |
 
@@ -230,6 +232,10 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
   `DeviceEntry` (`server/src/calibration_manual.cpp`), checked against its held settings wherever the value cache changes;
   no connection owns it. The requests and the correction are in `calibration.cpp`, the file format in
   `calibration_file.cpp`, the kits file in `calibration_kits.cpp`.
+- **Level calibration.** A run uses the run record of the VNA calibration (both devices `busy`, cancel, disconnect, lost
+  device); the `frame` event queues the receiver's raw IQ blocks for it. The requests and the correction of dBFS frames
+  (in the `frame` event and on computed frames, ahead of layer 2) are in `level_calibration.cpp`, the files in
+  `level_file.cpp`.
 - **Layer 2.** Each `DeviceEntry` holds a `measure::Processor` per (client, stream) that has settings — the processor
   keeps the state of every layer-2 trace 1–6 of the stream (doc/measurement.md#traces) — under the
   manager mutex. `measure.set` and `measure.reset` change it under that mutex; `device.unwatch` and disconnect drop the

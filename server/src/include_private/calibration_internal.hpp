@@ -158,18 +158,14 @@ struct Request {
 using Frame = std::shared_ptr<device::Frame const>;
 
 // The thread's side of one operation: blocking calls on the two devices that a cancel or a lost device end.
-class DeviceManager::Impl::Sequence {
+// The calls a calibration's thread makes on a device's runner, each waited for; a cancel or a lost device ends the wait.
+class DeviceManager::Impl::RunCalls {
 public:
   using Entry = std::shared_ptr<DeviceManager::Impl::DeviceEntry>;
 
-  Sequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry vna_entry, Entry ecal_entry, Vna vna, Ecal ecal, Request request)
-      : manager(manager), run(std::move(run)), vna_entry(std::move(vna_entry)), ecal_entry(std::move(ecal_entry)), vna(std::move(vna)),
-        ecal(std::move(ecal)), request(std::move(request)) {}
+protected:
+  RunCalls(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run) : manager(manager), run(std::move(run)) {}
 
-  // Runs the operation, restores both devices and reports the end.
-  void operator()();
-
-private:
   // Why the run must stop now; nothing while it goes on. The restoring calls only stop for a lost device.
   [[nodiscard]] std::optional<Error> stopped_locked() const {
     if(!run->lost.empty()) {
@@ -236,6 +232,20 @@ private:
     return {};
   }
 
+  DeviceManager::Impl &manager; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): it joins the threads
+  std::shared_ptr<CalibrationRun> run;
+};
+
+class DeviceManager::Impl::Sequence : private DeviceManager::Impl::RunCalls {
+public:
+  Sequence(DeviceManager::Impl &manager, std::shared_ptr<CalibrationRun> run, Entry vna_entry, Entry ecal_entry, Vna vna, Ecal ecal, Request request)
+      : RunCalls(manager, std::move(run)), vna_entry(std::move(vna_entry)), ecal_entry(std::move(ecal_entry)), vna(std::move(vna)),
+        ecal(std::move(ecal)), request(std::move(request)) {}
+
+  // Runs the operation, restores both devices and reports the end.
+  void operator()();
+
+private:
   // The module's standards, by port number; a through names its lower port only, the other follows.
   Result<void> switch_ports(std::map<unsigned, std::string> const &standards) {
     Values changes;
@@ -323,8 +333,6 @@ private:
   Result<nlohmann::json> calibrate();
   [[nodiscard]] std::string restore();
 
-  DeviceManager::Impl &manager; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): it joins the threads
-  std::shared_ptr<CalibrationRun> run;
   Entry vna_entry;
   Entry ecal_entry;
   Vna vna;

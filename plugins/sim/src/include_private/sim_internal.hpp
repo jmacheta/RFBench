@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "rfbench/device/clock.hpp"
@@ -83,6 +84,20 @@ struct ToneModulation {
  * @return the sample, of magnitude 1 except for AM
  */
 [[nodiscard]] std::complex<double> modulated_tone(ToneModulation const &modulation, double offset_hz, double time_s);
+
+// The cable from the simulated generator to the simulated receiver: what the generator sends now.
+struct CableSignal {
+  bool on = false;
+  double hz = 0;
+  double dbm = 0;
+};
+
+[[nodiscard]] CableSignal cable_signal();
+void set_cable_signal(CableSignal const &signal);
+
+// What the cabled receiver reads of the signal, dB relative to full scale: 20 dB of cable, a response that rises 10 dB
+// per decade, gain steps that are not the nominal ones and a second antenna 6 dB down.
+[[nodiscard]] double cabled_dbfs(CableSignal const &signal, double lna_db, double pga_db, bool second_antenna);
 
 // The device mode; a change of it changes the schema.
 enum class Mode { analyzer, generator, iq, dpx };
@@ -245,6 +260,7 @@ public:
    * @param options the address options
    */
   SimDevice(device::Clock const &clock, SimOptions const &options);
+  ~SimDevice() override; // a generator that goes away stops sending
 
   device::Schema schema() override;
   using device::Device::read;
@@ -372,6 +388,10 @@ private:
   [[nodiscard]] device::WriteResult write_mode(device::Id const &id, device::Value const &value);
   [[nodiscard]] device::WriteResult write_real(device::Id const &id, device::Value const &value, WindowPlan const &window);
   // The write of one of the three frequencies: outside 0-6 GHz it clamps to the nearest limit.
+  [[nodiscard]] device::WriteResult write_cable_gain(device::Id const &id, double wanted);
+  [[nodiscard]] std::optional<device::Value> cable_value(device::Id const &id) const; // of the cabled receiver's controls
+  // Puts the cable's signal into a frame's provenance and overload flag; the tone's frequency and amplitude, 0 when off.
+  [[nodiscard]] std::pair<double, double> hear_cable(device::Frame &frame);
   [[nodiscard]] device::WriteResult write_frequency(device::Id const &id, device::Value const &value, double wanted);
   [[nodiscard]] device::WriteResult write_window(device::Id const &id, double wanted, WindowPlan const &window);
   [[nodiscard]] device::WriteResult write_integer(device::Id const &id, std::int64_t wanted);
@@ -407,6 +427,11 @@ private:
   // iq settings
   double iq_center_hz = 100e6;
   double iq_sample_rate_hz = 1e6;
+  // the cabled receiver's controls, and whether this device has been the cable's generator
+  std::string antenna = "a";
+  double lna_db = 10;
+  double pga_db = 10;
+  bool drives_cable = false;
   std::int64_t iq_overflow_every = 0;
   ToneModulation modulation;
   // bookkeeping

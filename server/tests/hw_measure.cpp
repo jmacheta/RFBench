@@ -1,7 +1,8 @@
 // The server's layer-2 hardware tests: the LibreVNA's S21 of the thru (port 1 through 3 dB to port 2) divided by its
 // stored memory reads ≈ 0 dB / 0° over the sweep, through the manager's measure.store and the memory_math setting; and
 // the FSH's own noise marker agrees with the layer-2 noise marker over the quiet band fsh_input_10db; and the LibreVNA
-// calibrated with the LibreCAL reads the module's standards as its factory coefficients say. They skip unless
+// calibrated with the LibreCAL reads the module's standards as its factory coefficients say; and the level calibration of a
+// LimeSDR with a tinySA shows the generator's level. They skip unless
 // RFBENCH_HARDWARE=1 and RFBENCH_RF_SETUP names their setup; the fixtures end the devices at their end, also on
 // failure.
 
@@ -21,6 +22,8 @@
 #include <optional>
 #include <print>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -29,6 +32,7 @@
 #include "rfbench/measure/measure.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/test_support/hw_tiers.hpp"
+#include "rfbench/test_support/posix.hpp"
 
 namespace {
 
@@ -691,6 +695,153 @@ TEST_F(HwMeasureFsh, AFshNoiseMarkerAgreesWithTheLayerTwoNoiseMarker) {
     std::println("[M] the detector {}: the layer-2 minus FSH difference {:+.2f} ± {:.2f} dB (mean ± SE, n = {})", detector, mean, standard_error,
                  diffs.size());
     EXPECT_LE(std::abs(mean), tolerance) << "the mean difference of the detector " << detector << " exceeds the tolerance";
+  }
+}
+
+// The level calibration on the bench: the tinySA through an attenuator into the LimeSDR's RX1, antenna LNAW. A short
+// calibration above 30 MHz, then the shown dBm agrees with the generator's level less the attenuator at a frequency and a
+// gain that were not measured.
+class HwLevel : public ::testing::Test {
+protected:
+  void SetUp() override {
+    if(!hardware_requested()) {
+      GTEST_SKIP() << "RFBENCH_HARDWARE=1 is not set";
+    }
+    auto const attenuation = rf_setup_parameter("tinysa_lime_", "db");
+    if(!attenuation.has_value()) {
+      GTEST_SKIP() << "RFBENCH_RF_SETUP does not name tinysa_lime_<dB>db (the tinySA through <dB> dB into the LimeSDR's RX1, LNAW)";
+    }
+    loss_db = *attenuation;
+    data = std::filesystem::temp_directory_path() / ("rfbench_hw_level_" + std::to_string(getpid()));
+    setenv("XDG_DATA_HOME", data.string().c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
+    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS}, std::vector<std::string>{});
+    client = manager->connect();
+    call("hello", {{"client", "test"}, {"protocol", 1}});
+    std::string sdr_address;
+    std::string generator_address;
+    for(auto const &entry : call("devices.discover").value("devices", nlohmann::json::array())) {
+      auto const address = entry.value("address", std::string{});
+      if(address.starts_with("soapy:driver=lime")) {
+        sdr_address = address;
+      } else if(address.starts_with("tinysa:")) {
+        generator_address = address;
+      }
+    }
+    if(sdr_address.empty() || generator_address.empty()) {
+      GTEST_SKIP() << "the LimeSDR and the tinySA are not both on the bus";
+    }
+    sdr = call("device.open", {{"address", sdr_address}}).value("device", std::string{});
+    generator = call("device.open", {{"address", generator_address}}).value("device", std::string{});
+    ASSERT_FALSE(sdr.empty());
+    ASSERT_FALSE(generator.empty());
+    call("device.take_control", {{"device", sdr}});
+    call("device.take_control", {{"device", generator}});
+  }
+
+  void TearDown() override {
+    if(!generator.empty()) {
+      write(generator, {{"mode", "generator"}});
+      write(generator, {{"generator.output", false}});
+      write(generator, {{"mode", "analyzer"}});
+    }
+    manager.reset();
+    std::error_code ignored;
+    std::filesystem::remove_all(data, ignored);
+  }
+
+  nlohmann::json call(std::string const &method, nlohmann::json params = nlohmann::json::object()) {
+    int const id = ++next_id;
+    manager->request(client, {{"id", id}, {"method", method}, {"params", std::move(params)}});
+    auto const answer = wait_answer(*manager, client, id);
+    EXPECT_TRUE(answer.has_value() && answer->contains("result")) << method << " " << (answer ? answer->dump() : "no answer");
+    return answer ? answer->value("result", nlohmann::json::object()) : nlohmann::json::object();
+  }
+
+  void write(std::string const &device, std::vector<std::pair<std::string, nlohmann::json>> const &changes) {
+    nlohmann::json list = nlohmann::json::array();
+    for(auto const &[id, value] : changes) {
+      list.push_back(nlohmann::json::array({id, value}));
+    }
+    auto const result = call("device.write", {{"device", device}, {"changes", std::move(list)}});
+    for(auto const &one : result.value("results", nlohmann::json::array())) {
+      EXPECT_NE(one.value("outcome", std::string{}), "rejected") << one.dump();
+    }
+  }
+
+  // The parameters of the operation.done of an operation, empty when it did not come.
+  nlohmann::json done(std::string const &operation) {
+    auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(55);
+    while(std::chrono::steady_clock::now() < end) {
+      auto const message = next_message(*manager, client, std::chrono::milliseconds(200));
+      if(message.has_value() && message->frame == nullptr && message->text.value("event", std::string{}) == "operation.done" &&
+         message->text["params"].value("operation", std::string{}) == operation) {
+        return message->text["params"];
+      }
+    }
+    return nlohmann::json::object();
+  }
+
+  // The highest level and the unit of an IQ spectrum frame computed after the last write has settled.
+  std::pair<double, std::string> peak() {
+    auto const settled = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while(std::chrono::steady_clock::now() < settled) {
+      next_message(*manager, client, std::chrono::milliseconds(50));
+    }
+    auto const frame =
+        wait_decoded_frame(*manager, client, [](nlohmann::json const &head) { return head.value("stream", std::string{}) == "iq.spectrum"; });
+    if(!frame.has_value()) {
+      ADD_FAILURE() << "no spectrum";
+      return {0, ""};
+    }
+    auto const &values = std::get<std::vector<float>>(frame->channels.front().data);
+    return {*std::ranges::max_element(values), frame->channels.front().unit};
+  }
+
+  std::unique_ptr<DeviceManager> manager;
+  ClientId client;
+  std::filesystem::path data;
+  std::string sdr;
+  std::string generator;
+  double loss_db = 0;
+  int next_id = 0;
+};
+
+TEST_F(HwLevel, ACalibratedLimeSdrShowsTheGeneratorsLevel) {
+  constexpr double reference_gain_db = 45;
+  constexpr double other_gain_db = 30;
+  constexpr double check_hz = 173e6;
+  constexpr double check_level_dbm = -30;
+  constexpr double tolerance_db = 2; // the generator, the attenuator and the gain steps between two measured frequencies
+  write(sdr, {{"antenna", "lnaw"}});
+  write(sdr, {{"gain", reference_gain_db}});
+  auto const operation = call("calibration.level.run", {{"device", sdr},
+                                                        {"name", "bench"},
+                                                        {"generator", generator},
+                                                        {"loss_db", loss_db},
+                                                        {"start_hz", 50e6},
+                                                        {"stop_hz", 500e6},
+                                                        {"points", 4},
+                                                        {"max_points", 7},
+                                                        {"gain_points", 2},
+                                                        {"settle_ms", 200}})
+                             .value("operation", std::string{});
+  auto const end = done(operation);
+  ASSERT_TRUE(end.contains("result")) << end.dump();
+  EXPECT_FALSE(end.contains("restore_problem")) << end.dump();
+
+  write(generator, {{"mode", "generator"}});
+  write(generator, {{"generator.level", check_level_dbm}, {"generator.frequency", check_hz}});
+  write(generator, {{"generator.output", true}});
+  call("device.watch", {{"device", sdr}, {"streams", {{"iq.spectrum", "latest"}}}});
+  call("measure.set", {{"device", sdr}, {"stream", "iq.spectrum"}, {"spectrum", {{"window", "flat_top"}}}});
+  write(sdr, {{"sweep.span", 4e6}});
+  write(sdr, {{"sweep.center", check_hz - 1e6}});
+  for(double const gain : {reference_gain_db, other_gain_db}) {
+    write(sdr, {{"gain", gain}});
+    auto const [level, unit] = peak();
+    std::println("[M] gain {:g} dB: {:.2f} {} for {:g} dBm at the input", gain, level, unit, check_level_dbm - loss_db);
+    EXPECT_EQ(unit, "dBm");
+    EXPECT_NEAR(level, check_level_dbm - loss_db, tolerance_db) << "gain " << gain;
   }
 }
 

@@ -53,6 +53,15 @@ call was not carried out; a write entry the device refused is not an error but a
 | `calibration.manual.measure` | `{"device", "step"}` | `{"operation": "<id>"}` |
 | `calibration.manual.solve` | `{"device"}` | `{"calibration": "<label>"}` |
 | `calibration.manual.abandon` | `{"device"}` | `{}` |
+| `calibration.level.run` | `{"device", "name", "generator", "loss_db" \| "loss" \| "loss_s2p", "start_hz", "stop_hz", "points", "max_points", "gain", "gain_points", "level_dbm", "settle_ms"}` ([Level calibration](#level-calibration)) | `{"operation": "<id>"}` |
+| `calibration.level.continue` | `{"device", "operation", "level_dbm"?}` | `{}` |
+| `calibration.level.list` | `{"device"}` | `{"calibrations": [<summary>], "active": "<name>" \| null}` |
+| `calibration.level.load` | `{"device", "name"}` | `<summary>` |
+| `calibration.level.clear` | `{"device"}` | `{}` |
+| `calibration.level.rename` | `{"device", "name", "to"}` | `{}` |
+| `calibration.level.delete` | `{"device", "name"}` | `{}` |
+| `calibration.level.export` | `{"device", "name"}` | `{"file": "<base64>"}` |
+| `calibration.level.import` | `{"device", "name", "file": "<base64>"}` | `<summary>` |
 | `calibration.kit.list` | `{}` | `{"kits": [<kit>]}` ([Kits](#kits)) |
 | `calibration.kit.save` | `{"kit": <kit>}` | `{}`; a kit of the same name is replaced |
 | `calibration.kit.delete` | `{"name"}` | `{}` |
@@ -101,6 +110,7 @@ connected while it takes some data every 10 s.
 - `calibration.manual.*` need control of the VNA, `calibration.kit.*` none.
 - `calibration.clear` and `calibration.load` need control of the VNA, `calibration.detect` and `calibration.run` of both
   devices, `calibration.save` none.
+- `calibration.level.*` need no control; a run makes both devices `busy` for everyone.
 - `take_control` succeeds when nobody holds control; control is released by `release_control`, `close` or disconnect.
 - `operation.progress` and `operation.done` go to the client that started the operation.
 - Operation ids are strings assigned by the server (`o1`, `o2`, ...), unique per server.
@@ -131,6 +141,7 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `calibration.manual.abandon` | `bad_request` without a manual calibration |
 | `calibration.kit.save`, `delete` | `bad_request` for a kit that is malformed or (delete) unknown; `io_error` when the kits file is damaged or cannot be written |
 | `device.write` | `busy` for a setting a manual calibration holds |
+| `calibration.level.*` | `unsupported` when `device` is no such receiver or `generator` no generator; `busy` while a calibration uses a device; `bad_request` for a malformed field, no loss, a level above the limit, an unknown or damaged file, a `continue` nothing waits for |
 | `calibration.save` | `bad_request` when there is no calibration; `io_error` when the server cannot keep its copy |
 | `calibration.load` | `bad_request` when there is no saved calibration, the file is larger than 16 MiB, is no calibration, is damaged, has no solution, or belongs to another VNA without `force` |
 | `device.write`, `device.run`, `device.release_control`, `device.close` | `busy` while a calibration uses the device |
@@ -160,6 +171,8 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `operation.progress` | `{"operation", "fraction" (null when unknown), "note"}` |
 | `device.progress` | `{"device", "fraction" (null when unknown), "note"}` — sweep progress reported by `acquire` |
 | `calibration.manual` | `{"device", "session": {"ports", "kits", "steps": [{"step", "standard", "ports", "done"}]} \| null, "reason"?}` ([Manual calibration](#manual-calibration)) |
+| `calibration.level` | `{"device", "calibration", "streams"}` ([Level calibration](#level-calibration)) |
+| `calibration.level.prompt` | `{"operation", "frequency_hz", "level_dbm", "output"}` ([Level calibration](#level-calibration)) |
 | `operation.done` | `{"operation", "result": {id: value}}` or `{"operation", "error": {...}}`; a calibration's may carry `restore_problem` beside either ([Calibration](#calibration)) |
 
 ## IQ recordings
@@ -271,6 +284,51 @@ model, the numbers printed on a kit, each optional ([measurement](measurement.md
 
 or `{"touchstone": "<the file's text>"}`: a one-port file of a reflection, a two-port file of the through (50 Ω, port 1
 on the lower VNA port). The server keeps the kits in its data directory.
+
+## Level calibration
+
+The level of a receiver that reads dB relative to full scale in dBm ([measurement](measurement.md#level-calibration)).
+`device` is a device with an `iq` stream, a center it can write (`spectrum.center`, else `iq.center`) and a tagged
+sample rate. Calibrations are files per device serial (address without one) and name; the one used last is loaded when
+the device opens. `name` is 1–64 letters, digits, spaces, `_`, `.` or `-`, not starting with `.`.
+
+`calibration.level.run` measures one receiver and antenna, as the device is set, and adds that curve to the calibration
+`name` (replacing the same receiver and antenna), saves and activates it. With two receivers, set `receiver` to one first.
+
+| field | meaning |
+| --- | --- |
+| `generator` | the id of an open device with `generator.*` parameters, or `"manual"` |
+| `loss_db`, `loss`, `loss_s2p` | the loss from generator to receiver, one is required: dB (0 for none), `[[Hz, dB], ...]`, or a base64 two-port Touchstone file (its S21) |
+| `start_hz`, `stop_hz` | default: what generator and receiver share, from 1 MHz; required with `"manual"` |
+| `points`, `max_points` | log grid, then midpoints where the line between two points is off by more than 0.5 dB (15 and 40; by hand 8 and 12) |
+| `gain` | the reference gain in dB (default: the current one) |
+| `gain_points` | frequencies at which every gain element is stepped (3; 0: none) |
+| `level_dbm` | the generator level to begin with (default: -50 dBm at the input) |
+| `settle_ms` | waited before every reading (300) |
+
+The input never gets more than -20 dBm, or 20 dB below `device.max_input_level` where that is lower: `level_dbm` above
+it is refused and the level is raised only up to it. The level is otherwise raised or lowered by 10 dB while the tone is
+less than 20 dB above the noise or clips. The run first checks that the reading rises with the output on. The generator
+ends switched off (also after an error, a cancel, the client's disconnect), in its former mode and settings; the receiver's
+settings are restored. While it runs, writes to both devices answer `busy`.
+
+With `"manual"` the server sends `calibration.level.prompt` `{operation, frequency_hz, level_dbm, output}` and waits for
+`calibration.level.continue`; its `level_dbm` states what was set when that is not the level asked.
+
+`operation.progress` of a measured point adds `"point": {"hz", "k_db"?, "flags"}`. `operation.done` has
+`result` = `<summary>` with `skipped` `[{"hz", "why", "element"?, "value"?}]` (`weak`, `clipped`, `frequency`); a point flag
+With an open generator every point is also read 10 dB lower; where that step does not read as 10 dB the level is lowered
+until it does, and later points stay below it. `nonlinear` marks a point where no step did.
+
+`<summary>` is `{"name", "time", "source", "curves": [{"receiver", "antenna", "start_hz", "stop_hz", "points", "flagged"}]}`;
+a list entry that cannot be read is `{"name", "problem"}`.
+
+`calibration.level.import` takes an exported file, or a CSV table of `Hz,dB` rows (dBm = dBFS + dB) that holds for the
+receiver, antenna and gains the device is set to; it does not activate it. `calibration.level.clear` deactivates.
+
+`calibration.level` `{device, calibration: <summary> | null, streams: {"<stream>": [{"channel", "covered", "offset_db"?,
+"why"?}]}}` is sent when the calibration or a channel's state changes and to a client that starts watching. `offset_db` is
+K at the middle of the frame: a reference level in dBFS shows at `ref_level + offset_db` dBm.
 
 ## JSON encoding of model types
 

@@ -294,14 +294,15 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
         {Id{"iq.center"}, Value{iq_center_hz}},
         {Id{"iq.sample_rate"}, Value{iq_sample_rate_hz}},
     };
-    double const delta_hz = tone_hz - iq_center_hz;
-    bool const tone_on = std::abs(delta_hz) <= iq_sample_rate_hz / 2;
+    auto const [signal_hz, amplitude] = options.cable ? hear_cable(frame) : std::pair{tone_hz, 1.0};
+    double const delta_hz = signal_hz - iq_center_hz;
+    bool const tone_on = std::abs(delta_hz) <= iq_sample_rate_hz / 2 && amplitude > 0;
     std::normal_distribution<double> noise(0.0, 0.001); // -60 dBFS
     std::vector<std::complex<float>> samples{};
     samples.reserve(iq_block_samples);
     for(auto sample_index : iota(std::uint32_t{0}, iq_block_samples)) {
       double const time_s = iq_time_s + (static_cast<double>(sample_index) / iq_sample_rate_hz);
-      std::complex<double> const tone = tone_on ? modulated_tone(modulation, delta_hz, time_s) : std::complex<double>{};
+      std::complex<double> const tone = tone_on ? amplitude * modulated_tone(modulation, delta_hz, time_s) : std::complex<double>{};
       double const real_part = noise(rng) + tone.real();
       double const imaginary_part = noise(rng) + tone.imag();
       samples.emplace_back(static_cast<float>(real_part), static_cast<float>(imaginary_part));

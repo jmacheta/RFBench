@@ -326,6 +326,7 @@ private:
   // The device state read back from the device (soapy_device.cpp).
   void read_ranges();
   void read_settings();
+  void read_gains(std::size_t slot);
   // The receive controls: the reads at open and by read, the sensor refresh and poll, the action.
   void read_sensors();
   void read_receive_controls();

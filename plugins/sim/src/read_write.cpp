@@ -142,6 +142,10 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     iq_blocks = 0;
     iq_time_s = 0; // the iq stream restarts and x starts again at 0
   }
+  drives_cable = drives_cable || mode == Mode::generator;
+  if(drives_cable) {
+    set_cable_signal({.on = mode == Mode::generator && generator_output, .hz = generator_hz, .dbm = generator_dbm});
+  }
   report.schema_changed = schema_changed;
   report.settings_sequence = settings_sequence;
   return report;
@@ -206,6 +210,9 @@ WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan c
     double const coerced = nearest_on_log_scale(wanted, iq_sample_rates);
     iq_sample_rate_hz = coerced;
     return WriteResult{.id = id, .outcome = wanted == coerced ? Outcome::applied : Outcome::coerced, .value = Value{coerced}, .message = ""};
+  }
+  if(id == "gain" || id == "gain.lna" || id == "gain.pga") {
+    return write_cable_gain(id, wanted);
   }
   if(id == "tone.frequency" || id == "generator.frequency" || id == "iq.center") {
     return write_frequency(id, value, wanted);
@@ -355,6 +362,8 @@ WriteResult SimDevice::write_choice(Id const &id, std::string const &wanted) {
     trace_mode = wanted;
   } else if(id == "tone.modulation") {
     modulation.kind = wanted;
+  } else if(id == "antenna") {
+    antenna = wanted;
   } else {
     // The reference-level number converts with the unit, as the FSH does, so the axis stays on the trace.
     ref_level = from_dbm(to_dbm(unit, ref_level), wanted);
@@ -482,7 +491,7 @@ Value SimDevice::value_of(Id const &id) const {
   if(id == "iq.overflow_every") {
     return Value{iq_overflow_every};
   }
-  return Value{};
+  return cable_value(id).value_or(Value{});
 }
 
 void SimDevice::recompute_derived() {

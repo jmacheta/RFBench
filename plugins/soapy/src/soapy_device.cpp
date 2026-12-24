@@ -217,15 +217,22 @@ void SoapyDevice::read_settings() {
   bandwidth = sdr->get_bandwidth(soapysdr_rx, channel_index);
   for(auto const &[entry_index, receiver_channel] : enumerate(stream_channels())) {
     Receiver &receiver = receivers.at(static_cast<std::size_t>(entry_index));
-    receiver.gain = sdr->get_gain(soapysdr_rx, receiver_channel);
-    receiver.element_gains.clear();
-    for(std::string const &element : gain_elements) {
-      receiver.element_gains[element] = sdr->get_gain(soapysdr_rx, receiver_channel, element);
-    }
+    read_gains(static_cast<std::size_t>(entry_index));
     receiver.antenna = sdr->get_antenna(soapysdr_rx, receiver_channel);
   }
   read_receive_controls();
   provenance_valid = false;
+}
+
+// The overall gain and every element together: a write of one moves the others.
+void SoapyDevice::read_gains(std::size_t slot) {
+  std::size_t const channel_index = stream_channels()[slot];
+  Receiver &receiver = receivers.at(slot);
+  receiver.gain = sdr->get_gain(soapysdr_rx, channel_index);
+  receiver.element_gains.clear();
+  for(std::string const &element : gain_elements) {
+    receiver.element_gains[element] = sdr->get_gain(soapysdr_rx, channel_index, element);
+  }
 }
 
 // Reads the sensors the device lists with their info: the global list and the current RX channel's.
