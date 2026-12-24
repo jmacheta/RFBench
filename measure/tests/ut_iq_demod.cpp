@@ -83,7 +83,7 @@ struct Result {
   [[nodiscard]] std::vector<float> const &data() const { return std::get<std::vector<float>>(time->channels.at(0).data); }
 };
 
-Result demodulate(IqViewSpec spec, Signal const &signal, std::size_t count = 40000) {
+Result demodulate(IqViewSpec const &spec, Signal const &signal, std::size_t count = 40000) {
   IqView view{spec};
   Source source;
   auto const frames = view.add(source.block(make(signal, count)), iq_schema());
@@ -177,7 +177,7 @@ TEST(IqDemod, ACwHasNoRateAndNoiseHasNoCarrier) {
 
 TEST(IqDemod, TheFiltersAreThreeDecibelsDownAtTheirCornersAndDeemphasisRollsOff) {
   Signal const signal{.fm = 5000};
-  auto const swing = [&](IqViewSpec spec) { return demodulate(spec, signal).number("half_peak"); };
+  auto const swing = [&](IqViewSpec const &spec) { return demodulate(spec, signal).number("half_peak"); };
   auto spec = spec_of(Demod::fm);
   spec.low_pass = 1000;
   EXPECT_NEAR(swing(spec), 5000 / std::numbers::sqrt2, 40);
