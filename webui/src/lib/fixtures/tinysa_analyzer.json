@@ -11,6 +11,36 @@
       "prompt": "",
       "results": [],
       "tag": "spectrum.single_sweep"
+    },
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "the device's screen as a PNG file.",
+      "group": "setup",
+      "id": "screen.capture",
+      "label": "Screenshot",
+      "long_running": false,
+      "prompt": "",
+      "results": [
+        {
+          "access": "read_write",
+          "allowed": [],
+          "auto_of": "",
+          "choices": [],
+          "columns": [],
+          "description": "",
+          "group": "",
+          "id": "screen.png",
+          "label": "Screen",
+          "log_scale": false,
+          "ranges": [],
+          "shapes_data": false,
+          "tag": "",
+          "type": "bytes",
+          "unit": ""
+        }
+      ],
+      "tag": ""
     }
   ],
   "device_label": "tinySA ULTRA+ ZS407 (tinySA4_v1.4-347-gb87432b)",
@@ -930,6 +960,104 @@
       "tag": "",
       "type": "choice",
       "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the samples the device averages for every point; the sweep takes longer. The device does not report it.",
+      "group": "sweep",
+      "id": "repeat",
+      "label": "Samples per point",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 10000.0,
+          "min": 1.0,
+          "step": 1.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "integer",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "inside the direct band the input bypasses the first mixer; the device does not report its state.",
+      "group": "setup",
+      "id": "direct",
+      "label": "Direct sampling",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "direct",
+        "values": [
+          "true"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the low edge of the direct band.",
+      "group": "setup",
+      "id": "direct.start",
+      "label": "Direct from",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 7300000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "direct",
+        "values": [
+          "true"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the high edge of the direct band.",
+      "group": "setup",
+      "id": "direct.stop",
+      "label": "Direct to",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 7300000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": true,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
     },
     {
       "access": "read_write",

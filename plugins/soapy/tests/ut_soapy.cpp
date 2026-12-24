@@ -148,7 +148,12 @@ private:
 
 class QuietHost final : public Host {
 public:
-  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
+  std::vector<std::string> warnings;
+  void log(Level level, std::string message) override {
+    if(level == Level::warning) {
+      warnings.push_back(std::move(message));
+    }
+  }
   [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
@@ -2758,6 +2763,33 @@ TEST_F(Generator, ASoapyOpensWithTheOutputOffAndSettingsWriteNothingWhileItIsOff
 }
 
 // A killed process leaves the Pluto's TX LO and gain as they were; a LimeSDR is never written at open.
+TEST_F(Generator, ASoapyOpenBringsAPlutoRadioBackToFdd) {
+  fake::fake().set_pluto();
+  fake::fake().iio_present = true;
+  fake::fake().iio_attrs["ad9361-phy.ensm_mode"] = "alert";
+  open("plutosdr");
+  EXPECT_EQ(fake::fake().iio_attrs["ad9361-phy.ensm_mode"], "fdd");
+  ASSERT_EQ(host.warnings.size(), 1U);
+  EXPECT_NE(host.warnings.front().find("alert"), std::string::npos) << host.warnings.front();
+}
+
+TEST_F(Generator, ASoapyAPlutoReceiverThatRepeatsOneValueIsReportedUntilItDeliversAgain) {
+  open_pluto();
+  auto const fault = [this] { return std::get<std::string>(*find(values({Id{"status.receiver_fault"}}), "status.receiver_fault")); };
+  fake::fake().tone_bin = 8; // the default tone stands at DC: one repeated value
+  acquire_until(probe.frames().size() + 2000);
+  EXPECT_EQ(fault(), "");
+  fake::fake().tone_amplitude = 0;
+  acquire_until(probe.frames().size() + 2000);
+  EXPECT_NE(fault().find("constant data"), std::string::npos) << fault();
+  EXPECT_EQ(host.warnings.size(), 1U);
+  auto const reports = probe.changed_reports();
+  EXPECT_TRUE(std::ranges::any_of(reports, [](Values const &report) { return find(report, "status.receiver_fault") != nullptr; }));
+  fake::fake().tone_amplitude = 1;
+  acquire_until(probe.frames().size() + 20);
+  EXPECT_EQ(fault(), "");
+}
+
 TEST_F(Generator, ASoapyOpenSwitchesAPlutoTransmitterOffAndLeavesALimeAlone) {
   fake::fake().set_pluto(); // the script holds a leftover gain of 79 dB
   open("plutosdr");
@@ -3335,6 +3367,52 @@ TEST_F(Tracking, ASoapyTrackingOutputGoesOffWhenTheSweepStopsAndWhenTheModeChang
   ASSERT_EQ(output(true).outcome, Outcome::applied);
   acquire_until_idle(probe.frames().size() + 1);
   EXPECT_TRUE(output_is_on());
+}
+
+// A gap in what the transmitter sends takes away part of a step's signal while the rest stays: the step is captured
+// once more, and only once.
+TEST_F(Tracking, ASoapyTrackingCapturesAStepThatLostItsSignalOnceMore) {
+  open_tracking();
+  fake::fake().no_stream_time = true; // as the plutosdr, whose stale samples are dropped by count
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  // a tone 300 kHz above the LO, inside the part of every step that is read
+  fake::fake().tone_bin = std::llround(300e3 / fake::fake().sample_rate * static_cast<double>(fft_size()));
+  // and a stronger one beside it that no gap takes away
+  fake::fake().steady_bin = std::llround(600e3 / fake::fake().sample_rate * static_cast<double>(fft_size()));
+  fake::fake().steady_amplitude = 1.0;
+  fake::fake().tone_amplitude = 0.5;
+  (void)sweep(); // the next sweep has one to compare with
+  struct Taken {
+    int reads = 0;
+    std::ptrdiff_t strong = 0; // the points that carry the tone
+  };
+  auto const take = [&] {
+    int const before = fake::fake().read_count;
+    Frame const frame = sweep();
+    auto const &levels = std::get<std::vector<float>>(frame.channels.at(0).data);
+    return Taken{.reads = fake::fake().read_count - before, .strong = std::ranges::count_if(levels, [](float level) { return level > -20; })};
+  };
+  fake::fake().frequency_writes.clear();
+  Taken const whole = take();
+  auto const steps = static_cast<int>(fake::fake().frequency_writes.size());
+  ASSERT_GT(steps, 1);
+  ASSERT_GT(whole.strong, 0);
+  int const per_step = whole.reads / steps;
+  // the first `captures` captures of the second step of the next sweep carry no tone
+  auto const silence_second_step = [&](int captures) {
+    fake::fake().silent_reads.clear();
+    for(int read = per_step + 1; read <= per_step * (1 + captures); ++read) {
+      fake::fake().silent_reads.insert(fake::fake().read_count + read);
+    }
+  };
+  silence_second_step(1);
+  Taken const recovered = take();
+  EXPECT_EQ(recovered.reads, whole.reads + per_step) << "one more capture, past the blocks queued before it";
+  EXPECT_EQ(recovered.strong, whole.strong);
+  silence_second_step(2);
+  Taken const lost = take();
+  EXPECT_EQ(lost.reads, whole.reads + per_step) << "the second capture stands";
+  EXPECT_LT(lost.strong, whole.strong);
 }
 
 TEST_F(Tracking, ASoapyACarrierHoldsThePlutoRateDownAndGivesItBack) {

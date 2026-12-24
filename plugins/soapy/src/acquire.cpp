@@ -4,6 +4,7 @@
 #include "soapy_internal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -101,6 +102,20 @@ std::vector<float> detect_points(std::span<float const> bins, std::string const 
 }
 
 Error stalled_receiver() { return Error{.code = Code::timeout, .message = "soapy: the RX stream delivers no samples", .id = ""}; }
+
+// The mean power in dB of every group of neighbouring bins: narrow enough that a gap in a tracking sweep's signal shows,
+// wide enough that noise stays well within lost_step_db from one capture to the next.
+void append_group_levels(std::span<float const> magnitude, std::vector<float> &levels) {
+  std::size_t const width = std::min(lost_group_bins, magnitude.size());
+  for(std::size_t first = 0; first < magnitude.size(); first += width) {
+    float power = 0;
+    // the last group reaches back so it is as wide as the others
+    for(float const level : magnitude.subspan(std::min(first, magnitude.size() - width), width)) {
+      power += std::pow(10.0F, level / 10);
+    }
+    levels.push_back(10 * std::log10(power / static_cast<float>(width)));
+  }
+}
 
 } // namespace
 
@@ -357,6 +372,7 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
   if(cs16) {
     convert_cs16(filled);
   }
+  watch_for_constant(sink, filled);
   block_clipped = block_clips({read_buffer.data(), filled}); // the clipping check runs on the converted buffer
   if(mimo) {
     block_clipped = block_clipped || block_clips({read_buffer2.data(), filled});
@@ -446,24 +462,43 @@ Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Si
   if(tracking()) {
     generator->track(lo_hz, lo_hz < sub_start ? plan.below : plan.above);
   }
-  mark_stale(); // the previous LO and the retune
-  stale_samples = stale_before_ns == 0 ? plutosdr_stale_buffers * stream_buffer : 0;
-  // The step's one block, dropping the stale samples and seeing the stop within the read.
-  bool dropped_read = false;
-  auto const block = read_step_block(sink, dropped_read);
-  if(dropped_read) {
-    dropped = true;
-    return {};
-  }
-  if(!block.has_value()) {
-    return std::unexpected(block.error());
-  }
-  auto const count = block.value();
-  step_clipped = step_clipped || block_clipped; // the sweep's frame carries overload when any step's block clipped
+  // The step's one block, dropping the stale samples and seeing the stop within the read; its bins cropped to the
+  // sub-window. A tracking step with a part far below the same part in the sweep before has lost some of the signal the
+  // transmitter sends (a gap in it): the step is captured once more and the second capture stands, whatever it reads.
   CropIndices const crop = crop_indices(lo_hz, sub_start, sub_stop);
+  std::array<std::vector<float>, 2> magnitude;
+  std::vector<float> levels;
+  for(bool again = false;; again = true) {
+    mark_stale(); // the previous LO and the retune; on the second capture, the blocks queued while the signal was lost
+    stale_samples = stale_before_ns == 0 ? plutosdr_stale_buffers * stream_buffer : 0;
+    bool dropped_read = false;
+    auto const block = read_step_block(sink, dropped_read);
+    if(dropped_read) {
+      dropped = true;
+      return {};
+    }
+    if(!block.has_value()) {
+      return std::unexpected(block.error());
+    }
+    levels.clear();
+    for(std::size_t const slot : iota(std::size_t{0}, bins.size())) {
+      std::vector<float> const whole = trace_magnitude(block.value(), slot == 0 ? read_buffer : read_buffer2);
+      magnitude.at(slot).assign(whole.begin() + static_cast<long>(crop.first), whole.begin() + static_cast<long>(crop.last) + 1);
+      append_group_levels(magnitude.at(slot), levels);
+    }
+    bool const lost = tracking() && generator->reads_on() && step < tracked_levels.size() &&
+                      !std::ranges::equal(levels, tracked_levels[step], [](float now, float before) { return now >= before - lost_step_db; });
+    if(again || !lost) {
+      break;
+    }
+  }
+  if(tracking()) {
+    tracked_levels.resize(std::max(tracked_levels.size(), step + 1));
+    tracked_levels[step] = std::move(levels);
+  }
+  step_clipped = step_clipped || block_clipped; // the sweep's frame carries overload when any step's block clipped
   for(std::size_t const slot : iota(std::size_t{0}, bins.size())) {
-    std::vector<float> const magnitude = trace_magnitude(count, slot == 0 ? read_buffer : read_buffer2);
-    bins[slot].insert(bins[slot].end(), magnitude.begin() + static_cast<long>(crop.first), magnitude.begin() + static_cast<long>(crop.last) + 1);
+    bins[slot].insert(bins[slot].end(), magnitude.at(slot).begin(), magnitude.at(slot).end());
   }
   sink.report(static_cast<double>(step + 1) / static_cast<double>(plan.n_steps), "sweep"); // the sweep's progress
   return {};
@@ -483,6 +518,7 @@ Result<void> SoapyDevice::acquire_stepped(Sink &sink) {
       stream_sequence = settings_sequence;
       provenance_valid = false; // the frame of the new run carries the new values
       stale_before_ns = 0;
+      tracked_levels.clear(); // the sweep before was taken with other settings
     }
     SweepPlan const plan = sweep_plan();
     std::vector<std::vector<float>> bins(stream_channels().size()); // one stitched bin vector per channel
@@ -549,6 +585,30 @@ void SoapyDevice::count_by_host_clock(double block_s) {
   }
 }
 
+// A real converter's noise never repeats one value for this long: the receiver stands still, and nothing else says so.
+void SoapyDevice::watch_for_constant(Sink &sink, std::size_t count) {
+  constexpr std::size_t limit = std::size_t{1} << 16U; // 33 ms at 2 MS/s
+  if(driver_key != "PlutoSDR" || count == 0) {
+    return;
+  }
+  std::span const block{read_buffer.data(), count};
+  if(std::ranges::all_of(block, [this](auto const &sample) { return sample == repeated; })) {
+    repeated_samples += count;
+  } else {
+    repeated = block.back();
+    repeated_samples = std::ranges::all_of(block, [this](auto const &sample) { return sample == repeated; }) ? count : 0;
+  }
+  std::string const fault = repeated_samples < limit ? "" : "the receiver delivers constant data; opening the unit over ip: restores its radio state";
+  if(fault == receiver_fault) {
+    return;
+  }
+  receiver_fault = fault;
+  if(!fault.empty() && host != nullptr) {
+    host->log(Level::warning, "soapy: " + fault);
+  }
+  sink.changed({{Id{"status.receiver_fault"}, Value{fault}}}, settings_sequence);
+}
+
 // One block's delivery of the iq run: the cs16 conversion, the driver clock's jump check, the stale drop, the iq frame
 // and, at the trace rate, the trace frame. The caller has seen the stop and checked the read's result.
 void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
@@ -559,6 +619,7 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
   if(cs16) {
     convert_cs16(count);
   }
+  watch_for_constant(sink, count);
   block_clipped = block_clips({read_buffer.data(), count}); // the clipping check runs on the converted buffer
   if(mimo) {
     block_clipped = block_clipped || block_clips({read_buffer2.data(), count});

@@ -58,11 +58,13 @@ public:
    *
    * @param block a frame of the IQ stream
    * @param schema the device's schema, for the tags of the provenance
+   * @param demodulate false while nobody takes `<stream>.demod` and `<stream>.audio`: a capture then completes without them
    *
    * @return for every capture the block completed, at most 30 per second of stream time: the frame of `<stream>.time`,
    *         then the one of `<stream>.constellation` and, with a demodulation, `<stream>.demod` and `<stream>.audio`
    */
-  [[nodiscard]] std::vector<std::shared_ptr<device::Frame const>> add(device::Frame const &block, device::Schema const &schema);
+  [[nodiscard]] std::vector<std::shared_ptr<device::Frame const>> add(device::Frame const &block, device::Schema const &schema,
+                                                                      bool demodulate = true);
 
   /** Says that blocks were dropped before the next one: the capture restarts and the next frame carries `gap`. */
   void drop();

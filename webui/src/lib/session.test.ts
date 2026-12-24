@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ProtocolClient } from "./protocol";
 import { actionModel } from "./panel";
+import { downloadBlob } from "./download";
 import { SessionPool } from "./session.svelte";
+
+vi.mock("./download", () => ({ downloadBlob: vi.fn() }));
 
 /** A client that records its requests and lets a test send events. */
 function fakeClient(open: string[] = []) {
@@ -227,6 +230,19 @@ describe("an action's result", () => {
     await session.runAction(action);
     emit("operation.done", { operation: "o1", result: { frequency: 100e6 } });
     expect(session.operationStatus).toEqual({ label: "Counter", text: "Frequency: 100 MHz", error: false });
+  });
+
+  it("saves a bytes entry as a file named by its id", async () => {
+    const { client, emit } = fakeClient();
+    const session = new SessionPool(client, "me").acquire("d1");
+    const action = actionModel({ id: "screen.capture", label: "Screenshot", results: [{ id: "screen.png", label: "Screen", type: "bytes" }] });
+    await session.runAction(action);
+    emit("operation.done", { operation: "o1", result: { "screen.png": { base64: "iVBO" } } });
+    expect(vi.mocked(downloadBlob)).toHaveBeenCalledTimes(1);
+    const [blob, name] = vi.mocked(downloadBlob).mock.calls[0]!;
+    expect(name).toBe("screen.png");
+    expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([0x89, 0x50, 0x4e]);
+    expect(session.operationStatus).toEqual({ label: "Screenshot", text: "Screen: saved as screen.png", error: false });
   });
 
   it("keeps the device's last log lines", () => {

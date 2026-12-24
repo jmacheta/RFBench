@@ -296,6 +296,13 @@ TEST(IqDemod, TheSpectrumEndsAtFourTimesTheLowPassAndTheDeemphasisIsFmsAlone) {
   EXPECT_EQ(device::as_number(found->second).value_or(NAN), 0.0);
 }
 
+TEST(IqDemod, AnUnwatchedDemodulationIsLeftOutAndTheNextWatchedCaptureHasIt) {
+  IqView view{spec_of(Demod::am)};
+  Source source;
+  EXPECT_EQ(view.add(source.block(make({.am = 0.3}, 12000)), iq_schema(), false).size(), 2U);
+  EXPECT_EQ(view.add(source.block(make({.am = 0.3}, 40000)), iq_schema(), true).size(), 4U);
+}
+
 TEST(IqDemod, OffSendsNoDemodulatedFrames) {
   IqView view{{.span = 10e-3}};
   Source source;

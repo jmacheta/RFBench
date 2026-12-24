@@ -200,17 +200,22 @@ Result<SigmfRecording> read_recording(std::filesystem::path const &directory, st
   recording.data = recording_path(directory, name, sigmf_data_extension);
   recording.meta = recording_path(directory, name, sigmf_meta_extension);
   std::error_code failed;
-  auto const meta_bytes = std::filesystem::file_size(recording.meta, failed);
-  if(failed || meta_bytes > sigmf_max_meta_bytes) {
-    return refused("the metadata file is missing or too large");
-  }
   if(!std::filesystem::is_regular_file(recording.data, failed)) {
     return refused("the data file is missing");
   }
   auto const data_bytes = std::filesystem::file_size(recording.data, failed);
+  // Read to its end, whatever its size was a moment ago: a running recorder replaces the file.
   std::ifstream file{recording.meta, std::ios::binary};
-  std::string text(static_cast<std::size_t>(meta_bytes), '\0');
-  if(failed || !file.read(text.data(), static_cast<std::streamsize>(text.size()))) {
+  std::string text;
+  std::vector<char> part(std::size_t{64} << 10U);
+  while(file.good() && text.size() <= sigmf_max_meta_bytes) {
+    file.read(part.data(), static_cast<std::streamsize>(part.size()));
+    text.append(part.data(), static_cast<std::size_t>(file.gcount()));
+  }
+  if(!file.is_open() || text.size() > sigmf_max_meta_bytes) {
+    return refused("the metadata file is missing or too large");
+  }
+  if(failed || file.bad()) {
     return std::unexpected(Error{.code = Code::io_error, .message = "the recording cannot be read", .id = ""});
   }
   auto parsed = parse_sigmf_meta(text);
@@ -219,7 +224,7 @@ Result<SigmfRecording> read_recording(std::filesystem::path const &directory, st
   }
   recording.info = std::move(*parsed);
   recording.samples = data_bytes / std::max<std::size_t>(sigmf_sample_bytes(recording.info.datatype), 1); // parsed, so never 0
-  recording.bytes = data_bytes + meta_bytes;
+  recording.bytes = data_bytes + text.size();
   return recording;
 }
 

@@ -1524,6 +1524,9 @@ TEST_P(PlutoHardware, APlutoSdrStreamsTenSecondsOfIqAtTwoMSpsWithNoGap) {
   EXPECT_GT(sink.iq_frames(), 0U);
   EXPECT_EQ(sink.gaps(), 0U) << "the iq stream reported a gap within 10 s at 2 MS/s";
   EXPECT_EQ(sink.discontinuities(), 0U) << "the iq x axis is not consecutive";
+  auto const fault = dev().read(std::vector<Id>{"status.receiver_fault"}, progress);
+  ASSERT_TRUE(fault.has_value());
+  EXPECT_EQ(std::get<std::string>(fault->at(0).second), "") << "the receiver stands still";
 }
 
 TEST_P(PlutoHardware, APlutoSdrFindsTheHighestSustainableSampleRate) {
@@ -2339,6 +2342,47 @@ TEST_P(PlutoTransmit, TheTrackingSweepRepeatsAndStandsAboveTheOutputOff) {
     EXPECT_FALSE(output_is_on()) << "the output outlived the sweep";
     EXPECT_DOUBLE_EQ(chip_gain(), 0.0);
   }
+}
+
+// A gap in what the transmitter sends leaves part of a step without signal, and the step is captured once more; a gap
+// that outlasts the second capture shows. Over 150 sweeps of a window of many steps at most one has a point far below
+// what the first sweep read there.
+TEST_P(PlutoTransmit, TheTrackingSweepLosesNoStepOverHundredsOfSweeps) {
+  written({{Id{"sweep.start"}, Value{485e6}},
+           {Id{"sweep.stop"}, Value{515e6}},
+           {Id{"rbw"}, Value{30e3}},
+           {Id{"sweep.points"}, Value{std::int64_t{201}}},
+           {Id{"detector"}, Value{std::string{"rms"}}},
+           {Id{"gain"}, Value{50.0}},
+           {Id{"generator.tracking"}, Value{true}}});
+  switch_on(tx_gain_limit_db);
+  auto sweep = [this] {
+    CountingSink sink;
+    sink.stop_after_trace_frames(1);
+    sink.leave_running();
+    sink.deadline(std::chrono::steady_clock::now() + 60s);
+    EXPECT_TRUE(dev().acquire(sink).has_value());
+    auto const frame = sink.last_trace().value_or(Frame{});
+    auto const *values = frame.channels.empty() ? nullptr : std::get_if<std::vector<float>>(&frame.channels[0].data);
+    return values == nullptr ? std::vector<float>{} : *values;
+  };
+  auto const first = sweep();
+  ASSERT_FALSE(first.empty());
+  constexpr int sweeps = 150; // about two minutes at 0.83 s a sweep
+  int lost = 0;
+  auto const start = std::chrono::steady_clock::now();
+  for(int count = 0; count < sweeps; ++count) {
+    auto const next = sweep();
+    ASSERT_EQ(next.size(), first.size());
+    float fall = 0;
+    for(std::size_t index = 0; index < next.size(); ++index) {
+      fall = std::max(fall, first[index] - next[index]);
+    }
+    lost += fall > 10 ? 1 : 0;
+  }
+  std::println("[tracking {}] {} of {} sweeps lost a step, {:.2f} s a sweep", GetParam(), lost, sweeps,
+               std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() / sweeps);
+  EXPECT_LE(lost, 1);
 }
 
 // A carrier while the receiver sweeps a window of many steps: it stands at its frequency, so no step reads what the

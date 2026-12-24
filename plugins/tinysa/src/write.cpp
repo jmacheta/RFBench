@@ -128,7 +128,50 @@ Result<WriteResult> TinySaDevice::write_mode(std::string const &wanted, WriteSta
       current_schema = build_schema();
     }
   }
+  if(in_generator_mode()) {
+    if(auto const error = refresh_modulations(state.progress); !error.has_value()) {
+      return std::unexpected(error.error());
+    }
+    current_schema = build_schema();
+  }
   state.schema_changed = before != std::pair{in_generator_mode(), level_range_dbm};
+  return result;
+}
+
+// The usage line of `modulation` lists the words the firmware takes; a firmware with ctcss prints its state.
+Result<void> TinySaDevice::refresh_modulations(Progress &progress) {
+  auto const usage = ask("modulation", progress);
+  if(!usage.has_value()) {
+    return std::unexpected(usage.error());
+  }
+  takes_burst = usage->contains("|burst|");
+  takes_ctcss = usage->contains("|ctcss");
+  return takes_ctcss ? refresh_ctcss(progress) : Result<void>{};
+}
+
+Result<void> TinySaDevice::refresh_ctcss(Progress &progress) {
+  auto const body = ask("modulation ctcss", progress);
+  if(!body.has_value()) {
+    return std::unexpected(body.error());
+  }
+  auto const word = value_line(*body);
+  ctcss = word == "on" || word == "off" ? std::optional{word == "on"} : std::nullopt;
+  return {};
+}
+
+// The burst period and on time: the device keeps the on time a microsecond inside the period and moves it without saying,
+// so the plugin does the same with what it knows.
+Result<WriteResult> TinySaDevice::write_burst_time(Parameter const &parameter, double wanted, WriteState &state) {
+  bool const on_time = parameter.id == "generator.modulation.on_time";
+  double sent = fit(parameter, wanted);
+  if(on_time && burst_period_s.has_value()) {
+    sent = std::min(sent, *burst_period_s - min_burst_on_time_s);
+  }
+  auto result = send_and_keep(parameter.id, (on_time ? "modulation ontime " : "modulation period ") + format_plain(sent, burst_time_decimals),
+                              sent != wanted, on_time ? burst_on_time_s : burst_period_s, sent, state);
+  if(taken(result) && !on_time && burst_on_time_s.has_value()) {
+    burst_on_time_s = std::min(*burst_on_time_s, sent - min_burst_on_time_s);
+  }
   return result;
 }
 
@@ -285,8 +328,33 @@ Result<WriteResult> TinySaDevice::apply_number(Parameter const &parameter, doubl
   if(id.starts_with("generator.sweep.")) {
     return write_generator_sweep(parameter, wanted, state);
   }
+  if(id == "generator.modulation.period" || id == "generator.modulation.on_time") {
+    return write_burst_time(parameter, wanted, state);
+  }
+  if(id == "generator.modulation.count" || id == "repeat") {
+    return write_count(parameter, wanted, state);
+  }
+  return write_unreported(parameter, wanted, state);
+}
 
-  // The generator's other numbers: the device reports none of them, the plugin's copy answers.
+// The whole counts: the bursts a trigger starts and the samples of a point.
+Result<WriteResult> TinySaDevice::write_count(Parameter const &parameter, double wanted, WriteState &state) {
+  auto const whole = std::llround(fit(parameter, wanted));
+  bool const coerced = static_cast<double>(whole) != wanted;
+  if(parameter.id == "generator.modulation.count") {
+    return send_and_keep(parameter.id, "modulation count " + std::to_string(whole), coerced, burst_count, whole, state);
+  }
+  auto result = send_and_keep(parameter.id, "repeat " + std::to_string(whole), coerced, repeat, whole, state);
+  if(taken(result)) {
+    state.read_back_sweep_time = true; // more samples a point make the sweep longer
+  }
+  return result;
+}
+
+// The numbers the device does not report: the plugin's copy answers.
+Result<WriteResult> TinySaDevice::write_unreported(Parameter const &parameter, double wanted, WriteState &state) {
+  Id const &id = parameter.id;
+  double const chosen = fit(parameter, wanted);
   struct Setting {
     std::string_view id;
     std::string_view command;
@@ -301,6 +369,8 @@ Result<WriteResult> TinySaDevice::apply_number(Parameter const &parameter, doubl
       Setting{
           .id = "generator.modulation.deviation", .command = "modulation deviation ", .copy = &TinySaDevice::modulation_deviation_hz, .whole = true},
       Setting{.id = "generator.level_change", .command = "levelchange ", .copy = &TinySaDevice::level_change_db, .whole = false},
+      Setting{.id = "direct.start", .command = "direct start ", .copy = &TinySaDevice::direct_start_hz, .whole = true},
+      Setting{.id = "direct.stop", .command = "direct stop ", .copy = &TinySaDevice::direct_stop_hz, .whole = true},
   };
   std::span<Setting const> const known{settings};
   auto const setting = std::ranges::find(known, id, &Setting::id);
@@ -349,6 +419,10 @@ Result<WriteResult> TinySaDevice::apply_choice(Id const &id, std::string const &
     return rejected(id, "read-only");
   }
   auto result = send_and_keep(id, std::string{setting->command} + wanted, false, this->*(setting->copy), wanted, state);
+  if(taken(result) && id == "generator.modulation") {
+    current_schema = build_schema(); // the burst's trigger action comes and goes with burst
+    state.schema_changed = takes_burst;
+  }
   if(taken(result) && id == "trace[1].mode") {
     state.read_back_calc = true; // the device prints the mode in caps; the read-back is the value
   }
@@ -362,6 +436,18 @@ Result<WriteResult> TinySaDevice::apply_boolean(Id const &id, bool wanted, Write
   }
   if(id == "generator.output") {
     return write_generator_output(wanted, state);
+  }
+  if(id == "direct") {
+    return send_and_keep(id, wanted ? "direct on" : "direct off", false, direct, wanted, state);
+  }
+  if(id == "generator.modulation.ctcss") {
+    auto result = send_entry(id, wanted ? "modulation ctcss on" : "modulation ctcss off", false, state);
+    if(taken(result)) {
+      if(auto const error = refresh_ctcss(state.progress); !error.has_value()) {
+        return std::unexpected(error.error());
+      }
+    }
+    return result;
   }
   if(id == "preamp") {
     return send_and_keep(id, wanted ? "lna on" : "lna off", false, lna, wanted, state);
@@ -535,15 +621,68 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
   return report;
 }
 
+// `capture` prints the screen's pixels after the echo, then the prompt. The pixels are binary and may hold the prompt's
+// bytes, so the reply is complete when it has its length.
+Result<Bytes> TinySaDevice::capture_screen(Progress &progress) {
+  bool const basic = model == Model::basic;
+  std::uint32_t const width = basic ? basic_screen_width : ultra_screen_width;
+  std::uint32_t const height = basic ? basic_screen_height : ultra_screen_height;
+  std::size_t const size = std::size_t{width} * height * 2;
+  auto const written = stream->write(std::string{"capture\r"});
+  if(!written.has_value()) {
+    return std::unexpected(to_device_error(written.error()));
+  }
+  std::string_view constexpr echo = "capture\r\n";
+  auto const deadline = std::chrono::steady_clock::now() + capture_wait;
+  std::string reply;
+  for(;;) {
+    if(auto const stop = progress.stop_requested(); stop == StopReason::close || stop == StopReason::cancel) {
+      return std::unexpected(Error{.code = Code::cancelled, .message = "tinysa: the capture was ended", .id = ""});
+    }
+    if(std::chrono::steady_clock::now() >= deadline) {
+      return std::unexpected(device_error("the screen did not come in full"));
+    }
+    auto const got = stream->read_until(prompt, slice);
+    if(!got.has_value()) {
+      if(got.error().status == transport::Status::timeout) {
+        continue;
+      }
+      return std::unexpected(to_device_error(got.error()));
+    }
+    reply += *got;
+    auto const start = reply.find(echo);
+    if(start == std::string::npos) {
+      reply.clear(); // the late reply of an earlier command
+      continue;
+    }
+    if(reply.size() - start - echo.size() >= size + prompt.size()) {
+      return png_of_rgb565(std::string_view{reply}.substr(start + echo.size(), size), width, height);
+    }
+  }
+}
+
 Result<Values> TinySaDevice::run(Id const &action, Values const &arguments, Progress &progress) {
-  (void)arguments; // single_sweep takes none
+  (void)arguments; // no action takes any
   if(std::ranges::find(current_schema.actions, action, &Action::id) == current_schema.actions.end()) {
     return std::unexpected(Error{.code = Code::invalid_argument, .message = "tinysa: unknown action", .id = action});
   }
   if(auto const kept = keep_pending_scan(progress); !kept.has_value()) {
     return std::unexpected(kept.error());
   }
-  armed = true; // the schema's one action, single_sweep: acquire delivers the armed scan
+  if(action == "screen.capture") {
+    auto png = capture_screen(progress);
+    if(!png.has_value()) {
+      return std::unexpected(png.error());
+    }
+    return Values{{"screen.png", Value{std::move(*png)}}};
+  }
+  if(action == "generator.burst_trigger") {
+    if(auto const sent = ask("modulation trigger", progress); !sent.has_value()) {
+      return std::unexpected(sent.error());
+    }
+    return Values{};
+  }
+  armed = true; // single_sweep: acquire delivers the armed scan
   return Values{};
 }
 

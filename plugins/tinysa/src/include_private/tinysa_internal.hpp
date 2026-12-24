@@ -31,25 +31,32 @@ using std::views::iota;
 using SteadyTime = std::chrono::steady_clock::time_point;
 using WallTime = std::chrono::system_clock::time_point;
 
-constexpr std::string_view prompt = "ch> ";           // the shell prompt after every reply
-constexpr auto slice = std::chrono::milliseconds(50); // the longest wait without a stop check
-constexpr int sweep_time_decimals = 3;                // the sweeptime command takes milliseconds
-constexpr auto scan_wait = std::chrono::minutes(10);  // the least wait for a scan's output before it is given up
-constexpr double scan_limit_factor = 3;               // or this many times its estimate, when that is longer
-constexpr double display_divisions = 10;              // the screen's vertical divisions; the display range is the scale times this
-constexpr double max_attenuation_db = 31.0;           // the attenuate command's highest step
-constexpr double min_sweep_time_s = 0.003;            // the sweeptime command's lowest value
-constexpr double max_sweep_time_s = 60.0;             // the sweeptime command's highest value
-constexpr double min_display_range_db = 5.0;          // the display.range parameter's lowest value
-constexpr double max_display_range_db = 200.0;        // the display.range parameter's highest value
-constexpr double min_ext_gain_db = -100.0;            // the ext_gain parameter's lowest value
-constexpr double max_ext_gain_db = 100.0;             // the ext_gain parameter's highest value
-constexpr double min_modulation_hz = 100.0;           // the modulation command's lowest frequency
-constexpr double max_modulation_hz = 6000.0;          // the modulation command's highest frequency
-constexpr double max_depth_percent = 100.0;           // the AM depth's highest value
-constexpr double min_deviation_hz = 100.0;            // the deviation's step on the device
-constexpr double max_deviation_hz = 100e3;            // the plugin's bound; the firmware documents none
-constexpr double max_level_change_db = 90.0;          // the levelchange command's widest delta
+constexpr std::string_view prompt = "ch> ";             // the shell prompt after every reply
+constexpr auto slice = std::chrono::milliseconds(50);   // the longest wait without a stop check
+constexpr int sweep_time_decimals = 3;                  // the sweeptime command takes milliseconds
+constexpr auto capture_wait = std::chrono::seconds(10); // a whole screen takes under a second
+constexpr auto scan_wait = std::chrono::minutes(10);    // the least wait for a scan's output before it is given up
+constexpr double scan_limit_factor = 3;                 // or this many times its estimate, when that is longer
+constexpr double display_divisions = 10;                // the screen's vertical divisions; the display range is the scale times this
+constexpr double max_attenuation_db = 31.0;             // the attenuate command's highest step
+constexpr double min_sweep_time_s = 0.003;              // the sweeptime command's lowest value
+constexpr double max_sweep_time_s = 60.0;               // the sweeptime command's highest value
+constexpr double min_display_range_db = 5.0;            // the display.range parameter's lowest value
+constexpr double max_display_range_db = 200.0;          // the display.range parameter's highest value
+constexpr double min_ext_gain_db = -100.0;              // the ext_gain parameter's lowest value
+constexpr double max_ext_gain_db = 100.0;               // the ext_gain parameter's highest value
+constexpr double min_modulation_hz = 50.0;              // the modulation command's lowest frequency; CTCSS tones start at 67 Hz
+constexpr double max_modulation_hz = 6000.0;            // the modulation command's highest frequency
+constexpr double max_depth_percent = 100.0;             // the AM depth's highest value
+constexpr double min_deviation_hz = 100.0;              // the deviation's step on the device
+constexpr double max_deviation_hz = 100e3;              // the plugin's bound; the firmware documents none
+constexpr double max_level_change_db = 90.0;            // the levelchange command's widest delta
+constexpr double min_burst_on_time_s = 1e-6;            // the shortest ON and OFF time of the burst keying
+constexpr double min_burst_period_s = 2 * min_burst_on_time_s;
+constexpr double max_burst_period_s = 89.0; // the keying timer's longest period
+constexpr int burst_time_decimals = 9;      // the burst times go out in seconds
+constexpr double max_burst_count = 65535;
+constexpr double max_repeat = 10000; // the most samples the firmware averages for one point
 
 constexpr double min_channel_width_hz = 100.0;     // the narrowest channel offered
 constexpr double default_channel_width_hz = 200e3; // the channel width before a write
@@ -75,6 +82,12 @@ constexpr double basic_min_hz = 0.1e6;
 constexpr double basic_max_hz = 350e6;
 constexpr std::int64_t ultra_points = 450;
 constexpr std::int64_t basic_points = 290;
+
+// The screen per model, which `capture` sends row by row, two bytes a pixel.
+constexpr std::uint32_t ultra_screen_width = 480;
+constexpr std::uint32_t ultra_screen_height = 320;
+constexpr std::uint32_t basic_screen_width = 320;
+constexpr std::uint32_t basic_screen_height = 240;
 
 // The generator's low output, where its level is specified, per model.
 constexpr double generator_min_hz = 100e3;
@@ -128,6 +141,9 @@ inline ModelInfo model_info(Model model) {
   }
   return {};
 }
+
+// A screen as a PNG file (png.cpp): `pixels` holds two bytes a pixel, RGB565 big endian, width x height of them.
+[[nodiscard]] device::Bytes png_of_rgb565(std::string_view pixels, std::uint32_t width, std::uint32_t height);
 
 // The shell text helpers (shell.cpp): trimming, the reply's lines, the numbers with and without units, and the formats
 // the device's commands take.
@@ -242,6 +258,16 @@ private:
   device::Result<void> drain_stale_input(device::Progress &progress);
 
   // true: the prompt arrived; false: pause or idle ended the wait, or for a command the scan waits for its trigger
+  device::Result<device::Bytes> capture_screen(device::Progress &progress);
+  // The parameters of the burst keying and the CTCSS test tone, on a firmware that lists them.
+  void add_burst_settings(device::Schema &schema) const;
+  device::Result<device::WriteResult> write_burst_time(device::Parameter const &parameter, double wanted, WriteState &state);
+  device::Result<device::WriteResult> write_count(device::Parameter const &parameter, double wanted, WriteState &state);
+  device::Result<device::WriteResult> write_unreported(device::Parameter const &parameter, double wanted, WriteState &state);
+  device::Result<void> refresh_ctcss(device::Progress &);
+  // What the firmware's modulation command takes, from its usage line; asked in the generator mode.
+  device::Result<void> refresh_modulations(device::Progress &);
+
   device::Result<bool> read_scan(device::Progress &progress, bool for_command = false);
   void extend_overdue_scan(SteadyTime now, device::Progress &progress);
   device::Result<std::optional<device::Frame>> finish_scan(device::Progress &progress); // the pending scan's frame, none when no scan
@@ -364,6 +390,16 @@ private:
   std::optional<double> modulation_hz;
   std::optional<double> modulation_depth;
   std::optional<double> modulation_deviation_hz;
+  bool takes_burst = false; // the firmware's modulation usage lists burst
+  bool takes_ctcss = false; // and ctcss
+  std::optional<double> burst_period_s;
+  std::optional<double> burst_on_time_s;
+  std::optional<std::int64_t> burst_count;
+  std::optional<bool> ctcss;          // as `modulation ctcss` prints it
+  std::optional<std::int64_t> repeat; // no value until a write: a bare `repeat` sets 1, so it is never asked
+  std::optional<bool> direct;         // no value until a write, as the two edges below
+  std::optional<double> direct_start_hz;
+  std::optional<double> direct_stop_hz;
   std::optional<double> level_change_db;
   std::optional<double> sweep_start_hz; // the generator's sweep window as the device reports it after a write
   std::optional<double> sweep_stop_hz;
@@ -381,6 +417,14 @@ private:
     modulation_hz.reset();
     modulation_depth.reset();
     modulation_deviation_hz.reset();
+    burst_period_s.reset();
+    burst_on_time_s.reset();
+    burst_count.reset();
+    repeat.reset();
+    lna.reset();
+    agc.reset();
+    trigger_mode.reset();
+    trigger_level_dbm.reset();
     level_change_db.reset();
     sweep_start_hz.reset();
     sweep_stop_hz.reset();

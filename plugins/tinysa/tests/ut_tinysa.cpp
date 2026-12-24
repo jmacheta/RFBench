@@ -1,5 +1,6 @@
 // The tinysa plugin replayed against recorded sessions: the recordings are hardware sessions; the only edits are added
-// {"dir":"quiet"} lines, each making one 50 ms read time out, and the `rbw`, `attenuate` and `sweeptime` exchanges that
+// {"dir":"quiet"} lines, each making one 50 ms read time out, the `modulation` and `modulation ctcss` exchanges (the
+// bench unit's replies) that follow the generator's `level`, and the `rbw`, `attenuate` and `sweeptime` exchanges that
 // follow a mode command, copied from the session's last reply to each before that point. No hardware is touched here.
 
 #include <algorithm>
@@ -282,7 +283,10 @@ std::map<std::string, std::string> open_answers() {
           {"sweeptime", "sweeptime\r\n192ms\r\n"},
           {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
           {"vbat", "vbat\r\n4275 mV\r\n"},
-          {"status", "status\r\nready\r\n"}};
+          {"status", "status\r\nready\r\n"},
+          // asked in the generator mode
+          {"modulation", "modulation\r\nusage: modulation off|am|fm|freq|depth|deviation|burst|period|ontime|count|trigger|ctcss [value]\r\n"},
+          {"modulation ctcss", "modulation ctcss\r\noff\r\n"}};
 }
 
 // A silent command of a scripted device is given up after this, not after the product's 2 s.
@@ -556,8 +560,9 @@ TEST(TinySa, ATinySaOpensIntoTheAnalyzer) {
   EXPECT_EQ(schema.streams[0].id, "spectrum");
   ASSERT_EQ(schema.streams[0].channels.size(), 1U);
   EXPECT_EQ(schema.streams[0].channels[0], "trace[1]");
-  ASSERT_EQ(schema.actions.size(), 1U);
+  ASSERT_EQ(schema.actions.size(), 2U);
   EXPECT_EQ(schema.actions[0].id, "single_sweep");
+  EXPECT_EQ(schema.actions[1].id, "screen.capture");
 
   auto const values = session->device().read({}, session->progress()); // read({}) answers every readable value
   ASSERT_TRUE(values.has_value()) << values.error().message;
@@ -1591,16 +1596,20 @@ TEST(TinySa, ATinySaReportsTheMaximumInputOfItsModel) {
   for(auto const &[version, info, expected_dbm] :
       {std::tuple{"tinySA4_v1.4-347", "tinySA ULTRA+ ZS407", 6.0}, std::tuple{"tinySA_v0.1-123", "tinySA", 10.0}}) {
     auto stream = std::make_unique<ScriptedStream>();
-    stream->answers = {{"", "?\r\n"},
-                       {"version", std::string{"version\r\n"} + version + "\r\n"},
-                       {"info", std::string{"info\r\n"} + info + "\r\n"},
-                       {"sweep", "sweep\r\n88000000 108000000 290\r\n"},
-                       {"rbw", "rbw\r\n100kHz\r\n"},
-                       {"attenuate", "attenuate\r\n30\r\n"},
-                       {"sweeptime", "sweeptime\r\n192ms\r\n"},
-                       {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
-                       {"vbat", "vbat\r\n4275 mV\r\n"},
-                       {"status", "status\r\nready\r\n"}};
+    stream->answers = {
+        {"", "?\r\n"},
+        {"version", std::string{"version\r\n"} + version + "\r\n"},
+        {"info", std::string{"info\r\n"} + info + "\r\n"},
+        {"sweep", "sweep\r\n88000000 108000000 290\r\n"},
+        {"rbw", "rbw\r\n100kHz\r\n"},
+        {"attenuate", "attenuate\r\n30\r\n"},
+        {"sweeptime", "sweeptime\r\n192ms\r\n"},
+        {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
+        {"vbat", "vbat\r\n4275 mV\r\n"},
+        {"status", "status\r\nready\r\n"},
+        // asked in the generator mode
+        {"modulation", "modulation\r\nusage: modulation off|am|fm|freq|depth|deviation|burst|period|ontime|count|trigger|ctcss [value]\r\n"},
+        {"modulation ctcss", "modulation ctcss\r\noff\r\n"}};
     QuietHost host;
     TestProgress progress;
     auto device = open_tinysa(std::move(stream), host, progress);
@@ -1621,16 +1630,20 @@ TEST(TinySa, ATinySaReportsTheMaximumInputOfItsModel) {
 // strips it, so every value parses as if the flush had never come.
 TEST(TinySa, ATinySaStripsTheFlushedEmptyBlockFromAReply) {
   auto stream = std::make_unique<ScriptedStream>();
-  stream->answers = {{"", "?\r\n"}, // the sync's empty line: the shell answers `?`
-                     {"version", "version\r\n{}tinySA4_v1.4-347\r\n"},
-                     {"info", "info\r\n{}\r\ntinySA ULTRA+ ZS407\r\n"},
-                     {"sweep", "sweep\r\n{}88000000 108000000 450\r\n"},
-                     {"rbw", "rbw\r\n100kHz\r\n"},
-                     {"attenuate", "attenuate\r\n30\r\n"},
-                     {"sweeptime", "sweeptime\r\n192ms\r\n"},
-                     {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
-                     {"vbat", "vbat\r\n4275 mV\r\n"},
-                     {"status", "status\r\nready\r\n"}};
+  stream->answers = {
+      {"", "?\r\n"}, // the sync's empty line: the shell answers `?`
+      {"version", "version\r\n{}tinySA4_v1.4-347\r\n"},
+      {"info", "info\r\n{}\r\ntinySA ULTRA+ ZS407\r\n"},
+      {"sweep", "sweep\r\n{}88000000 108000000 450\r\n"},
+      {"rbw", "rbw\r\n100kHz\r\n"},
+      {"attenuate", "attenuate\r\n30\r\n"},
+      {"sweeptime", "sweeptime\r\n192ms\r\n"},
+      {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
+      {"vbat", "vbat\r\n4275 mV\r\n"},
+      {"status", "status\r\nready\r\n"},
+      // asked in the generator mode
+      {"modulation", "modulation\r\nusage: modulation off|am|fm|freq|depth|deviation|burst|period|ontime|count|trigger|ctcss [value]\r\n"},
+      {"modulation ctcss", "modulation ctcss\r\noff\r\n"}};
   QuietHost host;
   TestProgress progress;
   auto device = open_tinysa(std::move(stream), host, progress);
@@ -1648,16 +1661,20 @@ TEST(TinySa, ATinySaStripsTheFlushedEmptyBlockFromAReply) {
 // number is rejected with its message and sends nothing to the device.
 TEST(TinySa, ATinySaRejectsTheControlWritesWithoutSendingAnything) {
   auto stream = std::make_unique<ScriptedStream>();
-  stream->answers = {{"", "?\r\n"},
-                     {"version", "version\r\ntinySA4_v1.4-347\r\n"},
-                     {"info", "info\r\ntinySA ULTRA+ ZS407\r\n"},
-                     {"sweep", "sweep\r\n88000000 108000000 450\r\n"},
-                     {"rbw", "rbw\r\n100kHz\r\n"},
-                     {"attenuate", "attenuate\r\n30\r\n"},
-                     {"sweeptime", "sweeptime\r\n192ms\r\n"},
-                     {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
-                     {"vbat", "vbat\r\n4275 mV\r\n"},
-                     {"status", "status\r\nready\r\n"}};
+  stream->answers = {
+      {"", "?\r\n"},
+      {"version", "version\r\ntinySA4_v1.4-347\r\n"},
+      {"info", "info\r\ntinySA ULTRA+ ZS407\r\n"},
+      {"sweep", "sweep\r\n88000000 108000000 450\r\n"},
+      {"rbw", "rbw\r\n100kHz\r\n"},
+      {"attenuate", "attenuate\r\n30\r\n"},
+      {"sweeptime", "sweeptime\r\n192ms\r\n"},
+      {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
+      {"vbat", "vbat\r\n4275 mV\r\n"},
+      {"status", "status\r\nready\r\n"},
+      // asked in the generator mode
+      {"modulation", "modulation\r\nusage: modulation off|am|fm|freq|depth|deviation|burst|period|ontime|count|trigger|ctcss [value]\r\n"},
+      {"modulation ctcss", "modulation ctcss\r\noff\r\n"}};
   ScriptedStream const *const spy = stream.get();
   QuietHost host;
   TestProgress progress;
@@ -2027,6 +2044,106 @@ TEST(TinySa, ATinySaRejectsUnusableValuesWithoutSendingAnything) {
   EXPECT_EQ(session.stream->writes.size(), sent_before) << "a rejected value reached the device";
 }
 
+TEST(TinySa, ATinySaBurstSettingsSendTheirCommandsOnlyUnderBurst) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  for(auto const *command : {"modulation burst", "modulation period 0.002", "modulation ontime 0.0005", "modulation ontime 0.000999",
+                             "modulation period 0.001", "modulation count 3", "modulation trigger"}) {
+    session.stream->answers[command] = std::string{command} + "\r\n";
+  }
+  session.set("mode", Value{std::string{"generator"}});
+  auto const has_trigger = [&] { return std::ranges::contains(session.device->schema().actions, Id{"generator.burst_trigger"}, &Action::id); };
+  EXPECT_FALSE(has_trigger()) << "a trigger without burst";
+  EXPECT_FALSE(session.device->run("generator.burst_trigger", {}, session.progress).has_value());
+
+  EXPECT_EQ(session.set("generator.modulation", Value{std::string{"burst"}}).outcome, Outcome::applied);
+  EXPECT_TRUE(has_trigger());
+  EXPECT_EQ(session.set("generator.modulation.period", Value{2e-3}).outcome, Outcome::applied);
+  EXPECT_EQ(session.set("generator.modulation.on_time", Value{5e-4}).outcome, Outcome::applied);
+  EXPECT_EQ(session.set("generator.modulation.count", Value{std::int64_t{3}}).outcome, Outcome::applied);
+  // the on time ends a microsecond inside the period, whichever of the two is written
+  EXPECT_EQ(session.set("generator.modulation.period", Value{1e-3}).outcome, Outcome::applied);
+  auto const clamped = session.set("generator.modulation.on_time", Value{5e-3});
+  EXPECT_EQ(clamped.outcome, Outcome::coerced);
+  EXPECT_NEAR(std::get<double>(clamped.value), 999e-6, 1e-12);
+  EXPECT_TRUE(session.device->run("generator.burst_trigger", {}, session.progress).has_value());
+  for(auto const *command : {"modulation burst", "modulation period 0.002", "modulation ontime 0.0005", "modulation count 3",
+                             "modulation ontime 0.000999", "modulation trigger"}) {
+    EXPECT_EQ(session.sent(command), 1U) << command;
+  }
+}
+
+// A firmware whose usage lists neither word is offered neither.
+TEST(TinySa, ATinySaFirmwareWithoutBurstOffersNone) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["modulation"] = "modulation\r\nusage: modulation off|am|fm|freq|depth|deviation\r\n";
+  session.set("mode", Value{std::string{"generator"}});
+  Schema const schema = session.device->schema();
+  EXPECT_FALSE(std::ranges::contains(schema.parameters, Id{"generator.modulation.period"}, &Parameter::id));
+  EXPECT_FALSE(std::ranges::contains(schema.parameters, Id{"generator.modulation.ctcss"}, &Parameter::id));
+  EXPECT_EQ(session.sent("modulation ctcss"), 0U);
+  EXPECT_EQ(session.set("generator.modulation", Value{std::string{"burst"}}).outcome, Outcome::rejected);
+}
+
+TEST(TinySa, ATinySaCtcssToneIsReadBack) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["modulation ctcss on"] = "modulation ctcss on\r\n";
+  session.set("mode", Value{std::string{"generator"}});
+  EXPECT_FALSE(std::get<bool>(session.value("generator.modulation.ctcss")));
+  session.stream->answers["modulation ctcss"] = "modulation ctcss\r\non\r\n";
+  auto const result = session.set("generator.modulation.ctcss", Value{true});
+  EXPECT_EQ(result.outcome, Outcome::applied);
+  EXPECT_TRUE(std::get<bool>(result.value));
+  EXPECT_EQ(session.sent("modulation ctcss on"), 1U);
+}
+
+// `repeat` without a number sets one sample: the plugin never sends it bare.
+TEST(TinySa, ATinySaRepeatAndDirectSendTheirCommands) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  for(auto const *command : {"repeat 8", "direct on", "direct start 965000000", "direct stop 985000000"}) {
+    session.stream->answers[command] = std::string{command} + "\r\n";
+  }
+  auto const report = session.device->write(
+      {{Id{"repeat"}, Value{std::int64_t{8}}}, {Id{"direct"}, Value{true}}, {Id{"direct.start"}, Value{965e6}}, {Id{"direct.stop"}, Value{985e6}}},
+      session.progress);
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  for(auto const &result : report->results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+  for(auto const *command : {"repeat 8", "direct on", "direct start 965000000", "direct stop 985000000"}) {
+    EXPECT_EQ(std::ranges::count(session.stream->writes, std::string{command} + "\r"), 1) << command;
+  }
+  auto const read = session.device->read(std::vector<Id>{"repeat", "direct"}, session.progress);
+  ASSERT_TRUE(read.has_value()) << read.error().message;
+  EXPECT_EQ(std::ranges::count(session.stream->writes, std::string{"repeat\r"}), 0);
+}
+
+// The screen's bytes may hold the prompt: the reply ends at its length, and the file is a PNG of the screen.
+TEST(TinySa, ATinySaScreenCaptureIsAPngOfTheScreen) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  std::string pixels(std::size_t{480} * 320 * 2, '\0');
+  pixels[0] = '\xF8'; // the first pixel is pure red
+  pixels.replace(1000, 4, "ch> ");
+  session.stream->answers["capture"] = "capture\r\n" + pixels;
+  auto const result = session.device->run("screen.capture", {}, session.progress);
+  ASSERT_TRUE(result.has_value()) << result.error().message;
+  ASSERT_EQ(result->size(), 1U);
+  EXPECT_EQ(result->at(0).first, "screen.png");
+  auto const &png = std::get<Bytes>(result->at(0).second);
+  auto const byte = [&](std::size_t index) { return std::to_integer<unsigned>(png.at(index)); };
+  EXPECT_EQ(byte(1), 'P');
+  EXPECT_EQ((byte(18) * 256) + byte(19), 480U);
+  EXPECT_EQ((byte(22) * 256) + byte(23), 320U);
+  // signature 8, IHDR 25, the data chunk's length and type 8, the zlib header 2, the block header 5, the first row's filter 1
+  EXPECT_EQ(byte(49), 255U);
+  EXPECT_EQ(byte(50), 0U);
+  EXPECT_EQ(byte(51), 0U);
+}
+
 TEST(TinySa, ATinySaCommandTheDeviceDoesNotKnowRejectsItsEntry) {
   ScriptedSession session;
   ASSERT_NE(session.device, nullptr);
@@ -2229,12 +2346,29 @@ TEST(TinySa, ATinySaSchemaHoldsOnlyWhatItsModeHas) {
   auto const report = session.device->write({{Id{"mode"}, Value{std::string{"generator"}}}}, session.progress);
   ASSERT_TRUE(report.has_value()) << report.error().message;
   EXPECT_TRUE(report->schema_changed);
-  EXPECT_EQ(parameter_ids(*session.device),
-            (std::vector<Id>{"mode", "generator.frequency", "generator.level", "generator.output", "generator.modulation",
-                             "generator.modulation.frequency", "generator.modulation.depth", "generator.modulation.deviation",
-                             "generator.sweep.start", "generator.sweep.stop", "generator.sweep.span", "generator.sweep.time",
-                             "generator.level_change", "calibration.output", "max_input_level", "battery", "status"}));
-  EXPECT_TRUE(session.device->schema().actions.empty());
+  EXPECT_EQ(parameter_ids(*session.device), (std::vector<Id>{"mode",
+                                                             "generator.frequency",
+                                                             "generator.level",
+                                                             "generator.output",
+                                                             "generator.modulation",
+                                                             "generator.modulation.frequency",
+                                                             "generator.modulation.depth",
+                                                             "generator.modulation.deviation",
+                                                             "generator.modulation.ctcss",
+                                                             "generator.modulation.period",
+                                                             "generator.modulation.on_time",
+                                                             "generator.modulation.count",
+                                                             "generator.sweep.start",
+                                                             "generator.sweep.stop",
+                                                             "generator.sweep.span",
+                                                             "generator.sweep.time",
+                                                             "generator.level_change",
+                                                             "calibration.output",
+                                                             "max_input_level",
+                                                             "battery",
+                                                             "status"}));
+  ASSERT_EQ(session.device->schema().actions.size(), 1U);
+  EXPECT_EQ(session.device->schema().actions[0].id, "screen.capture");
   EXPECT_TRUE(session.device->schema().streams.empty());
   auto const ran = session.device->run("single_sweep", {}, session.progress);
   ASSERT_FALSE(ran.has_value());

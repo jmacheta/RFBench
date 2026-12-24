@@ -119,6 +119,7 @@ public:
   std::uint64_t f_stop = 0;
   std::int64_t points = 0;
   std::int64_t stage_count = 1; // the network analyzer's stages of the last SweepSettings
+  std::uint16_t stages = 0;     // and its whole stages word: each port's stage (FW Protocol.hpp:175)
   std::int16_t cdbm = 0;        // the excitation start of the last SweepSettings
   std::int16_t cdbm_stop = 0;   // the excitation stop: the firmware walks it across the points (FW VNA.cpp:226)
   bool standby = false;         // the standby bit: the device configures and waits for InitiateSweep
@@ -283,7 +284,8 @@ public:
       suppress_peaks = (config & 0x04U) != 0;
       fixed_power = (config & 0x08U) != 0;
       log_sweep = (config & 0x10U) != 0;
-      stage_count = static_cast<std::int64_t>(fake_detail::at<std::uint16_t>(packet.payload, 25) & 0x07) + 1;
+      stages = fake_detail::at<std::uint16_t>(packet.payload, 25);
+      stage_count = static_cast<std::int64_t>(stages & 0x07) + 1;
       cdbm_stop = fake_detail::at<std::int16_t>(packet.payload, 27);
       dwell_us = fake_detail::at<std::uint16_t>(packet.payload, 29);
       zero_span = f_start == f_stop && cdbm == cdbm_stop;

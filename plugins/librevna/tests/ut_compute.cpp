@@ -69,6 +69,16 @@ TEST(LibreVna, ASParametersComeOutOfTheReceiverValuesAsTheGuiComputesThem) {
   EXPECT_DOUBLE_EQ(full_values.at(2).real(), 0.03125); // S12: stage 1, 0.125 / 4
   EXPECT_DOUBLE_EQ(full_values.at(3).real(), 0.125);   // S22: stage 1, 0.5 / 4
 
+  // Reverse: one stage, driven by port 2, whose reference (here with port 2's bit alone) gives S12 and S22.
+  auto const reverse =
+      datapoint_payload(450000000, -3000, 3, {{0.5F, 0.0F}, {0.25F, 0.0F}, {2.0F, 0.0F}}, {descr_of(0, 0x01), descr_of(0, 0x02), descr_of(0, 0x12)});
+  auto const reverse_point = parse_vna_datapoint(reverse);
+  ASSERT_TRUE(reverse_point.has_value());
+  auto const reverse_values = sparameters_of(reverse_point.value(), excited_ports("reverse"));
+  ASSERT_EQ(reverse_values.size(), 2U);
+  EXPECT_DOUBLE_EQ(reverse_values.at(0).real(), 0.25);  // S12
+  EXPECT_DOUBLE_EQ(reverse_values.at(1).real(), 0.125); // S22
+
   // A value the lookup cannot find is NaN, as the GUI's returns it (FW Protocol.hpp:96).
   auto const bare = datapoint_payload(450000000, -3000, 3, {{0.5F, 0.0F}}, {descr_of(0, 0x01)});
   auto const bare_point = parse_vna_datapoint(bare);

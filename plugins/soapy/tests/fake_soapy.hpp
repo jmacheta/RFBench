@@ -141,6 +141,9 @@ struct Fake {
   double tone_amplitude_mod = 0;   // the depth of the tone's amplitude modulation; the envelope is 1 + depth·cos(2π·rate·t)
   double tone_mod_rate_hz = 0;     // the modulation rate in Hz; t runs on the fake's stream clock
   int burst_reads = 0;             // the tone is on for the first n read_stream calls and off after; 0 keeps it on
+  std::set<int> silent_reads;      // the read_stream calls (by read_count) whose block carries no tone
+  std::int64_t steady_bin = 0;     // a second tone of the first channel that silent_reads and burst_reads leave on
+  double steady_amplitude = 0;     // its amplitude; 0 is none
   double dc_amplitude = 0.0;       // a constant (DC) component at the LO, the spike the LO leakage makes
   double noise_sigma = 0;          // the per-component sigma of the Gaussian noise added to every sample; 0 adds none
   int overflow_nth = 0;            // the nth read_stream call returns SOAPY_SDR_OVERFLOW; 0 never
@@ -243,6 +246,9 @@ struct Fake {
     tx_written = 0;
     tx_samples.clear();
     tone_bin = 0;
+    silent_reads.clear();
+    steady_bin = 0;
+    steady_amplitude = 0;
     tone_amplitude = 1.0;
     tone_amplitude_mod = 0;
     tone_mod_rate_hz = 0;
@@ -461,7 +467,7 @@ struct Fake {
     // The tone's amplitude over the block: the burst switch and the AM envelope, whose time runs on the fake's clock.
     double const block_start_s = static_cast<double>(stream_time_ns) / 1e9;
     double const rate = sample_rate > 0 ? sample_rate : 1.0;
-    bool const burst_on = burst_reads == 0 || count <= static_cast<int>(burst_reads);
+    bool const burst_on = (burst_reads == 0 || count <= static_cast<int>(burst_reads)) && !silent_reads.contains(count);
     auto amplitude_at = [&](std::size_t sample, double base) {
       double const envelope =
           tone_amplitude_mod > 0
@@ -482,8 +488,11 @@ struct Fake {
         double const ni = noise_sigma > 0 ? noise(rng) : 0.0;
         double const nq = noise_sigma > 0 ? noise(rng) : 0.0;
         double const amplitude = amplitude_at(sample, base);
-        double const re = amplitude * std::cos(phase) + dc_amplitude + ni;
-        double const im = amplitude * std::sin(phase) + nq;
+        double const steady = channel == 0 ? steady_amplitude : 0.0;
+        double const steady_phase =
+            two_pi * static_cast<double>(steady_bin) * static_cast<double>(tone_position + sample) / static_cast<double>(period);
+        double const re = amplitude * std::cos(phase) + steady * std::cos(steady_phase) + dc_amplitude + ni;
+        double const im = amplitude * std::sin(phase) + steady * std::sin(steady_phase) + nq;
         if(cs16_stream) {
           // The module's CS16 read fills interleaved I/Q int16 pairs at the device's full scale (PlutoSDR_Streaming.cpp:401-404).
           auto *out16 = static_cast<std::int16_t *>(buffs[channel]);

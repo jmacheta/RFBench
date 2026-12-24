@@ -471,9 +471,16 @@ Result<void> SoapyDevice::switch_generator_on() {
   return switched;
 }
 
-Result<std::unique_ptr<Device>> open_soapy(std::unique_ptr<Soapy> sdr, [[maybe_unused]] Host &host, Progress &progress, Clock const &clock,
+Result<std::unique_ptr<Device>> open_soapy(std::unique_ptr<Soapy> sdr, Host &host, Progress &progress, Clock const &clock,
                                            std::string const &stream_format, std::string const &driver) {
+  // The AD9361 of a plutosdr unit left outside `fdd` (seen in `alert`) delivers constant data until the state is written
+  // back. Only the Ethernet transport reaches it; elsewhere the read answers nothing.
+  if(auto const mode = sdr->iio_device_attr_read("ad9361-phy", "ensm_mode"); mode.has_value() && *mode != "fdd") {
+    auto const written = sdr->iio_device_attr_write("ad9361-phy", "ensm_mode", "fdd");
+    host.log(Level::warning, "soapy: the AD9361 stood in " + *mode + (written.has_value() ? ", set to fdd" : ", and setting fdd failed"));
+  }
   auto device = std::make_unique<SoapyDevice>(std::move(sdr), stream_format, driver, &clock);
+  device->host = &host;
   progress.busy_until(clock.now() + std::chrono::seconds(10), "opening the SDR");
   auto const initialized = device->initialize(progress);
   progress.not_busy();

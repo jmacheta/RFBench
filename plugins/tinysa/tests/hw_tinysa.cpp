@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -789,6 +790,93 @@ TEST_F(TinySaHardware, ATinySaGeneratesWithEverySetting) {
   expect_write_ok({{Id{"generator.output"}, Value{false}}}, "the output off");
   expect_write_ok({{Id{"calibration.output"}, Value{std::string{"30"}}}}, "the calibration output on");
   expect_write_ok({{Id{"calibration.output"}, Value{std::string{"off"}}}}, "the calibration output off");
+}
+
+// The burst keying, its trigger and the CTCSS tone, on the device's output: each entry is taken, and the output ends off.
+TEST_F(TinySaHardware, ATinySaGeneratesBurstsAndACtcssTone) {
+  open();
+  auto const before = device->read(std::vector<Id>{"sweep.start", "sweep.stop"}, progress);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  restore_settings = {{Id{"generator.output"}, Value{false}}, {Id{"mode"}, Value{std::string{"analyzer"}}}};
+  restore_settings.insert(restore_settings.end(), before->begin(), before->end());
+  expect_write_ok({{Id{"mode"}, Value{std::string{"generator"}}}}, "the generator mode");
+  auto const ctcss = device->read({Id{"generator.modulation.ctcss"}}, progress);
+  ASSERT_TRUE(ctcss.has_value()) << ctcss.error().message;
+  auto const was = std::get<bool>(ctcss->at(0).second); // the device keeps it in its configuration
+  expect_write_ok({{Id{"generator.frequency"}, Value{433.92e6}}}, "the frequency");
+  expect_write_ok({{Id{"generator.level"}, Value{-30.0}}}, "the level");
+  expect_write_ok({{Id{"generator.output"}, Value{true}}}, "the output on");
+  for(auto const &entry : Values{{Id{"generator.modulation"}, Value{std::string{"burst"}}},
+                                 {Id{"generator.modulation.period"}, Value{10e-3}},
+                                 {Id{"generator.modulation.on_time"}, Value{2.5e-3}},
+                                 {Id{"generator.modulation.count"}, Value{std::int64_t{5}}}}) {
+    expect_write_ok({entry}, entry.first.c_str());
+  }
+  auto const triggered = device->run("generator.burst_trigger", {}, progress);
+  EXPECT_TRUE(triggered.has_value()) << triggered.error().message;
+  expect_write_ok({{Id{"generator.modulation"}, Value{std::string{"fm"}}}}, "FM");
+  expect_write_ok({{Id{"generator.modulation.frequency"}, Value{88.5}}}, "a CTCSS tone");
+  expect_write_ok({{Id{"generator.modulation.ctcss"}, Value{!was}}}, "the 1 kHz tone");
+  auto const back = device->read({Id{"generator.modulation.ctcss"}}, progress);
+  ASSERT_TRUE(back.has_value()) << back.error().message;
+  EXPECT_EQ(std::get<bool>(back->at(0).second), !was) << "as the device prints it";
+  expect_write_ok({{Id{"generator.modulation.ctcss"}, Value{was}}}, "the tone as it was");
+  expect_write_ok({{Id{"generator.modulation"}, Value{std::string{"off"}}}}, "the modulation off");
+  expect_write_ok({{Id{"generator.output"}, Value{false}}}, "the output off");
+}
+
+// The screen as a PNG, and a scan after it. With RFBENCH_RECORD_DIR the picture is written there to be looked at.
+TEST_F(TinySaHardware, ATinySaCapturesItsScreenAndKeepsScanning) {
+  open();
+  expect_write_ok({{Id{"continuous"}, Value{false}}}, "stopped");
+  restore_settings = {{Id{"continuous"}, Value{true}}};
+  auto const scan_once = [&] {
+    BenchSink sink;
+    std::jthread const guard{[&](std::stop_token const &stop) {
+      for(int i = 0; i < 200 && !stop.stop_requested(); ++i) {
+        std::this_thread::sleep_for(100ms);
+      }
+      sink.request_close();
+    }};
+    EXPECT_TRUE(device->run("single_sweep", {}, progress).has_value());
+    EXPECT_TRUE(device->acquire(sink).has_value());
+    return sink.frame_count();
+  };
+  EXPECT_EQ(scan_once(), 1U);
+  auto const captured = device->run("screen.capture", {}, progress);
+  ASSERT_TRUE(captured.has_value()) << captured.error().message;
+  auto const &png = std::get<Bytes>(captured->at(0).second);
+  ASSERT_GT(png.size(), 480U * 320U * 3U);
+  EXPECT_EQ(std::to_integer<char>(png[1]), 'P');
+  if(auto const dir = record_dir(); dir.has_value()) {
+    std::ofstream out{dir.value() / "screen.png", std::ios::binary};
+    std::ranges::transform(png, std::ostreambuf_iterator<char>{out}, [](std::byte byte) { return std::to_integer<char>(byte); });
+  }
+  EXPECT_EQ(scan_once(), 1U) << "the device keeps measuring after a capture";
+}
+
+// More samples a point make the scan longer; the direct path is switched on and off again.
+TEST_F(TinySaHardware, ATinySaAveragesSamplesPerPointAndSwitchesTheDirectPath) {
+  open();
+  auto const before = device->read(std::vector<Id>{"sweep.start", "sweep.stop", "continuous"}, progress);
+  ASSERT_TRUE(before.has_value()) << before.error().message;
+  restore_settings = {{Id{"repeat"}, Value{std::int64_t{1}}}, {Id{"direct"}, Value{false}}};
+  restore_settings.insert(restore_settings.end(), before->begin(), before->end());
+  expect_write_ok({{Id{"sweep.start"}, Value{965e6}}, {Id{"sweep.stop"}, Value{985e6}}, {Id{"continuous"}, Value{false}}}, "the direct band");
+  auto const seconds_of = [&](Values const &changes) {
+    expect_write_ok(changes, "the setting");
+    BenchSink sink;
+    sink.pause_after_frames(1);
+    EXPECT_TRUE(device->run("single_sweep", {}, progress).has_value());
+    EXPECT_TRUE(device->acquire(sink).has_value());
+    auto const frames = sink.frames();
+    EXPECT_EQ(frames.size(), 1U);
+    return frames.empty() ? 0.0 : std::chrono::duration<double>(frames.front()->time - frames.front()->time_start).count();
+  };
+  double const once = seconds_of({{Id{"repeat"}, Value{std::int64_t{1}}}});
+  double const sixteen = seconds_of({{Id{"repeat"}, Value{std::int64_t{16}}}});
+  EXPECT_GT(sixteen, 2 * once) << once << " s and " << sixteen << " s";
+  expect_write_ok({{Id{"direct"}, Value{true}}, {Id{"direct.start"}, Value{965e6}}, {Id{"direct.stop"}, Value{985e6}}}, "direct on");
 }
 
 // A window entry that would leave start above stop is coerced onto the written edge with span 0. The unit test of the

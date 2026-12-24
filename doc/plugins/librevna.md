@@ -235,7 +235,8 @@ switches its outputs off in its teardown (§5), and the stimulus levels stay ins
   drops the pending cycle
   (device model §4.2); in continuous operation the next `acquire` starts a new one with the new settings.
 - **`s_parameters.select`** (network analyzer mode): `forward` measures `s11`, `s21` and excites port 1 only; `full` adds `s12`, `s22` and excites
-  both ports (§2e). The change is a copy update plus a schema change (the stream's channels); there are no GUI traces to create any more.
+  both ports (§2e); `reverse` measures `s12`, `s22` and excites port 2 only, leaving port 1 quiet, in the time of a forward sweep (bench 2026-12-24,
+  501 points, IF bandwidth 1 kHz: 0.78 s forward and reverse, 1.31 s full). The change is a copy update plus a schema change (the stream's channels); there are no GUI traces to create any more.
 - **`trace[2].enabled`** (analyzer mode): the copy update adds or removes the channel `trace[2]` of the stream `spectrum` — a schema change, as the
   sim's `trace[2].enabled` does (sim.md §4); the device reports port 2 in every result either way (§2e).
 - **Reference.** `clock.source` and `reference.output` update the copies and send **one** `Reference` packet with both (the packet carries the
@@ -324,7 +325,7 @@ transfer; the frame carries the points that arrived, at their `pointNum` positio
 ## 2e. What the plugin computes (the GUI's lines it follows)
 
 - **S-parameters** from the receiver values, exactly as the GUI assembles them (GUI `librevnadriver.cpp:764`–`796`): for every excited port `j` with
-  its stage `s_j` (from `s_parameters.select`: `forward` excites `{1}`, stage count 0; `full` excites `{1, 2}`, port 1 in stage 0, port 2 in stage 1 —
+  its stage `s_j` (from `s_parameters.select`: `forward` excites `{1}`, stage count 0; `full` excites `{1, 2}`, port 1 in stage 0, port 2 in stage 1, `reverse` excites `{2}` alone in stage 0, port 1 in stage 1 —
   GUI `librevnadriver.cpp:490`–`520`, `vna.cpp:1990`–`2009` with `tracemodel.cpp:229`): `S_ij = receiver(i, stage s_j) / reference(j, stage s_j)`,
   both found by the firmware's own lookup (FW `Protocol.hpp:81`–`97`: the description byte's stage field equals `s_j` and its source bits contain the
   port bit and, for the reference, bit 4; first match in packet order wins). The reference value of hardware 1 carries all port bits (`0x13` in stage
@@ -494,7 +495,7 @@ the groups its mode uses.
 | `if_bandwidth` | real, Hz, log scale | `MINIFBW` to `MAXIFBW` | rw | yes | `vna.if_bandwidth` | `SweepSettings.if_bandwidth` |
 | `trace[1].average_count` | integer | 1 and up; the plugin's passes per frame (§2e) | rw | yes | `spectrum.average_count` | copy only (the device does not average) |
 | `generator.level` | real, dBm | `MINPOW` to `MAXPOW`, coerced; the stimulus, on during a sweep; inert while `sweep.type` is `power` | rw | yes | `generator.level` | `SweepSettings.cdbm_excitation_start/stop` |
-| `s_parameters.select` | choice | `forward` (s11, s21), `full` (all four) — the device has fixed ports, so there is no third choice | rw | yes | `vna.parameters` | the excited ports and stages of `SweepSettings` |
+| `s_parameters.select` | choice | `forward` (s11, s21), `full` (all four), `reverse` (s12, s22) | rw | yes | `vna.parameters` | the excited ports and stages of `SweepSettings` |
 | `calibration.active` | text | `None` always: the plugin applies no error correction (the server does, and then sets the label), and the network analyzer frame says `uncalibrated` | r | yes | `vna.calibration` | — |
 | `continuous`; action `single_sweep` | boolean, default true | | rw | no | `spectrum.continuous`, `spectrum.single_sweep` | copy; `armed` (§2d) |
 | `acquisition.limit` | integer | 0 to 65535, coerced; 0 (the default) is unlimited: the number of frames the plugin delivers before it stops a continuous run (§2d) | rw | no | | copy only |
@@ -652,6 +653,7 @@ frames carry `uncalibrated` true (§2d).
 | `ALibreVnaReadsBackAndCoercesEverySetting` | basic | IF bandwidth 0.001 Hz, 1 point and −90 dBm are `coerced`; window start above stop; RBW 1 Hz `coerced`; detector, trace mode and RBW read back |
 | `ALibreVnaSwitchesModes` | basic | analyzer → network analyzer → analyzer → generator → analyzer; each mode reads back and the schema has the mode's ids; the generator output reads false after the switch back |
 | `ALibreVnaWritesBackTheS12AndS22Traces` | basic | `s_parameters.select` `full`: four channels, one frame; `forward`: two |
+| `ALibreVnaReverseSweepTakesHalfTheTimeOfTheFullOne` | basic | a reverse sweep takes a forward one's time, under 0.7 of a full one's, and reads port 2 as the full one does |
 | `ALibreVnaDrivesTheGeneratorAndLeavesItOff` | basic | generator mode: frequency 433.92 MHz, level −30 dBm, port 2, output on; read back; output off; after close and re-open the output reads false (the copy) |
 | `ALibreVnaCloseDuringASweepReturnsWithin200Ms` | basic | analyzer, RBW 13 Hz at 2 MHz span, `acquire` on a thread; 2 s in, a `close` request: `acquire` returns within 200 ms, the destructor within 200 ms |
 | `ALibreVnaRunsInARunnerForSixtySeconds` (`hw_long`) | basic | network analyzer, standard write, a `DeviceRunner`: ≥ 1 frame within 15 s; a `write` of `if_bandwidth` 20 kHz during acquisition delivers its values; at 30 s `continuous` false: no frame until 55 s; sequences non-decreasing; never `unresponsive` |

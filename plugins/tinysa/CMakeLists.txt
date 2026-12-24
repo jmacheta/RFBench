@@ -7,6 +7,7 @@ project(tinysa LANGUAGES CXX)
 add_library(
   rfbench_tinysa STATIC
   src/acquire.cpp
+  src/png.cpp
   src/read.cpp
   src/schema.cpp
   src/shell.cpp

@@ -94,6 +94,10 @@ constexpr double lime_tracking_rate_hz = 10e6;
 // The buffers of the plutosdr's receive stream that can still hold the previous LO after a retune: four queued ones and
 // the one being filled.
 constexpr std::size_t plutosdr_stale_buffers = 5;
+// A group of this many neighbouring bins of a tracking step, this far below the same group of the sweep before, has
+// lost the signal the transmitter sends.
+constexpr std::size_t lost_group_bins = 8;
+constexpr float lost_step_db = 10;
 // No buffer length: what a rate write left of the stream's.
 constexpr std::size_t stale_buffer = ~std::size_t{0};
 
@@ -263,6 +267,8 @@ public:
   device::Result<device::Values> run(device::Id const &action, device::Values const &arguments, device::Progress &progress) override;
   device::Result<void> acquire(device::Sink &sink) override;
 
+  device::Host *host = nullptr; // for the warnings of a running acquisition
+
 private:
   device::Result<void> start_stream();
   device::Result<void> acquire_run(device::Sink &sink);
@@ -425,7 +431,13 @@ private:
   std::unique_ptr<Soapy> sdr;
   std::unique_ptr<Generator> generator; // after sdr, so it goes first; null without a TX channel
   bool reported_output = false;         // what the clients were last told, so a fault is reported once
-  std::string reported_fault;           // the generator.fault the clients were last told
+  // A receiver whose radio stands still (an AD9361 outside `fdd`) repeats one value: the samples it has repeated, and
+  // the status.receiver_fault text the clients were last told.
+  std::complex<float> repeated{};
+  std::size_t repeated_samples = 0;
+  std::string receiver_fault;
+  void watch_for_constant(device::Sink &sink, std::size_t count);
+  std::string reported_fault; // the generator.fault the clients were last told
   std::uint64_t reported_underruns = 0;
 
   // The RX wire format this device sets up; the CS16 path converts the module's int16 blocks by cs16_full_scale.
@@ -545,6 +557,9 @@ private:
   bool block_clipped = false;
   bool zero_span_clipped = false;
   bool step_clipped = false;
+  // While tracking, the bin group levels of every step of the sweep before: what a step that lost some of the
+  // transmitter's signal is seen by.
+  std::vector<std::vector<float>> tracked_levels;
 
   // The stream and its buffers, reused across frames
   void *stream = nullptr;
