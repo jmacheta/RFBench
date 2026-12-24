@@ -1,6 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { applyPreset, card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
+import { applyPreset, card, writeSettings, openGroup, OwnServer, showRail } from "./helpers";
 import { composeLayout } from "../src/lib/screenshot";
 
 // The tile exports: the CSV of the frame on screen, the Touchstone of a VNA frame's raw data and the tile's PNG
@@ -152,14 +152,10 @@ async function expectPng(page: Page, download: { path(): Promise<string | null> 
   expect(await plotInk(page, bytes, [{ x: 0, y: last.y + last.h, w: layout.width, h: layout.height }])).toBeGreaterThan(0);
 }
 
-/** Takes control of the device and stops its sweep, so the readouts and an export read one frozen frame. */
+/** Stops the device's sweep, so the readouts and an export read one frozen frame. */
 async function stopSweep(page: Page, address: string): Promise<void> {
   await showRail(page);
   const scope = card(page, address);
-  const take = scope.getByRole("button", { name: "Take control" });
-  if ((await take.count()) > 0) {
-    await take.click();
-  }
   await scope.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(scope.getByRole("button", { name: "Run", exact: true })).toBeVisible();
 }
@@ -256,7 +252,7 @@ test("the VNA tile exports s2p once all four S-parameters are measured", async (
   const device = await openDevice(page, "sim:vna?speed=5");
   const button = tile(page, 1).getByRole("button", { name: /Export Touchstone/ });
   await expect(button).toHaveText("S1P", { timeout: 10_000 });
-  await controlWrite(server, device, [["s_parameters.select", "full"]]);
+  await writeSettings(server, device, [["s_parameters.select", "full"]]);
   // The frame's channels follow the schema: the plan turns s2p and the button names the file.
   await expect(button).toHaveText("S2P", { timeout: 10_000 });
   const [ts] = await Promise.all([page.waitForEvent("download"), button.click()]);

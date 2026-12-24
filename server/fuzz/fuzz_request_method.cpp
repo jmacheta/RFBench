@@ -26,7 +26,7 @@ constexpr int inputs_per_manager = 2000;
 std::unique_ptr<DeviceManager> make_manager() {
   auto manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_FUZZ_PLUGINS}, std::vector<std::string>{});
   ClientId const client = manager->connect();
-  manager->request(client, nlohmann::json{{"id", 1}, {"method", "hello"}, {"params", {{"client", "fuzz"}, {"protocol", 1}}}});
+  manager->request(client, nlohmann::json{{"id", 1}, {"method", "hello"}, {"params", {{"client", "fuzz"}, {"protocol", 2}}}});
   manager->request(client, nlohmann::json{{"id", 2}, {"method", "device.open"}, {"params", {{"address", "sim:analyzer"}}}});
   return manager;
 }
@@ -57,7 +57,7 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
     return names;
   }();
   ClientId const client = manager->connect();
-  manager->request(client, nlohmann::json{{"id", 0}, {"method", "hello"}, {"params", {{"client", "fuzz"}, {"protocol", 1}}}});
+  manager->request(client, nlohmann::json{{"id", 0}, {"method", "hello"}, {"params", {{"client", "fuzz"}, {"protocol", 2}}}});
   manager->request(client, nlohmann::json{{"id", 1}, {"method", methods[data[0] % methods.size()]}, {"params", params}});
   manager->disconnect(client);
   return 0;

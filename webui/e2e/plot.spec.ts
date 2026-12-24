@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { boxOf, openAndTakeControl, openGroup } from "./helpers";
+import { boxOf, openSim, openGroup } from "./helpers";
 
 // The webServer's rfb loads every plugin next to it, so discovery may list real devices too; only the sim rows are
 // asserted (as the server tests do). Every wait stays within 15 s.
 
 test("a span write moves the x axis to the new window and the plot ends fresh", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   // RBW auto goes back on so the sweeps of this test stay short whatever an earlier spec left RBW at; it lives in
   // Bandwidth.
   await openGroup(page, "Bandwidth");
@@ -35,7 +35,7 @@ test("a span write moves the x axis to the new window and the plot ends fresh", 
 });
 
 test("an 8 s sweep shows the busy countdown and it decreases", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   // The sweep time field is read-only while its auto switch is on, so auto goes off first; both live in Sweep.
   await openGroup(page, "Sweep");
   const auto = page.getByLabel("Sweep time auto");
@@ -56,7 +56,7 @@ test("an 8 s sweep shows the busy countdown and it decreases", async ({ page }) 
 });
 
 test("fixes the y axis to the display range, follows a ref_level write and Autoscale releases it", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   const plot = page.locator('[data-stream="spectrum"]');
   await expect(plot).toBeVisible({ timeout: 10_000 });
   // The sim's defaults: reference level −20 dBm, display range 100 dB, so the axis is −120…−20.
@@ -78,7 +78,7 @@ test("fixes the y axis to the display range, follows a ref_level write and Autos
 });
 
 test("a unit write moves the reference level unit and the y axis label with it", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   const plot = page.locator('[data-stream="spectrum"]');
   await expect(plot).toBeVisible({ timeout: 10_000 });
   // The sim's default unit is dBm.

@@ -36,7 +36,7 @@
     client
       .connect()
       .then((result) => {
-        pool = new SessionPool(client, result.client);
+        pool = new SessionPool(client);
         hello = result;
       })
       .catch((reason: unknown) => {
@@ -104,7 +104,7 @@
       <Workspace {client} {pool} {deviceId} {scheme} {schemeChoice} onScheme={setScheme} />
     {/key}
   {:else}
-    <Devices {client} clientId={hello.client} />
+    <Devices {client} />
   {/if}
 </main>
 

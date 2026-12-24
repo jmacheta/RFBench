@@ -245,12 +245,6 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
       Method{.name = "device.unwatch",
              .names_device = true,
              .handle = +[](Impl &impl, MethodCall const &call) { impl.do_unwatch(call.client, call.who, call.id, call.device, call.log); }},
-      Method{.name = "device.take_control",
-             .names_device = true,
-             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_take_control(call.client, call.who, call.id, call.device, call.log); }},
-      Method{.name = "device.release_control",
-             .names_device = true,
-             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_release_control(call.client, call.who, call.id, call.device, call.log); }},
       Method{.name = "device.read",
              .names_device = true,
              .handle = +[](Impl &impl, MethodCall const &call) { impl.do_read(call.who, call.id, call.device, call.params, call.log); }},
@@ -328,26 +322,16 @@ void DeviceManager::Impl::dispatch(ClientId const &client, std::weak_ptr<Client>
   entry->handle(*this, MethodCall{.client = client, .who = who, .id = id, .method = method, .device = device_id, .params = params, .log = log});
 }
 
-std::expected<std::shared_ptr<DeviceManager::Impl::DeviceEntry>, Refusal>
-DeviceManager::Impl::find_entry(std::string const &device_id, std::weak_ptr<Client> const &caller, Need need) const {
+std::expected<std::shared_ptr<DeviceManager::Impl::DeviceEntry>, Refusal> DeviceManager::Impl::find_entry(std::string const &device_id,
+                                                                                                          Need need) const {
   auto const found = devices.find(device_id);
   if(found == devices.end() || !found->second->ready()) {
     return refused("no_such_device", "there is no device " + device_id);
   }
-  auto const &entry = found->second;
-  if(need == Need::device) {
-    return entry;
-  }
-  auto const client = caller.lock();
-  auto const &controller = entry->controller;
-  bool const controls = client != nullptr && controller.has_value() && *controller == client->id;
-  if(!controls && (need != Need::use_no_other || controller.has_value())) {
-    return refused("not_controller", "the device is controlled by " + controller.value_or("nobody"));
-  }
-  if(need != Need::controller && entry->calibrating != nullptr) {
+  if(need == Need::use && found->second->calibrating != nullptr) {
     return refused("busy", device_id + " is in use by a calibration");
   }
-  return entry;
+  return found->second;
 }
 
 // hello: the first request of a connection; it answers with the client id, the protocol and the loaded plugins.
@@ -355,8 +339,8 @@ DeviceManager::Impl::find_entry(std::string const &device_id, std::weak_ptr<Clie
 void DeviceManager::Impl::do_hello(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params,
                                    RequestLog const &log) {
   if(auto const protocol = params.find("protocol"); protocol != params.end()) {
-    if(!protocol->is_number_integer() || protocol->get<int>() != 1) {
-      reply_error(who, id, "unsupported", "this server speaks protocol 1", "", log);
+    if(!protocol->is_number_integer() || protocol->get<int>() != 2) {
+      reply_error(who, id, "unsupported", "this server speaks protocol 2", "", log);
       return;
     }
   }
@@ -371,14 +355,13 @@ void DeviceManager::Impl::do_hello(ClientId const &client, std::weak_ptr<Client>
     names.push_back(name);
   }
   reply(who, id,
-        nlohmann::json{{"server", std::string("rfbench ") + RFBENCH_VERSION}, {"protocol", 1}, {"client", client}, {"plugins", std::move(names)}},
+        nlohmann::json{{"server", std::string("rfbench ") + RFBENCH_VERSION}, {"protocol", 2}, {"client", client}, {"plugins", std::move(names)}},
         log);
 }
 
-// A client that went away: out of every watcher set, its control released, its queue closed.
+// A client that went away: out of every watcher set, its calibration cancelled, its queue closed.
 void DeviceManager::Impl::disconnect(ClientId const &client) {
   std::shared_ptr<Client> self;
-  std::vector<std::string> released;
   {
     std::scoped_lock const lock{mutex};
     auto const found = clients.find(client);
@@ -395,15 +378,7 @@ void DeviceManager::Impl::disconnect(ClientId const &client) {
       if(entry->calibrating != nullptr && entry->calibrating->client == client) {
         entry->calibrating->cancel();
       }
-      if(entry->controller.has_value() && *entry->controller == client) {
-        entry->controller.reset();
-        push_to_watchers(*entry, event("device.control", {{"device", device_id}, {"controller", nullptr}}));
-        released.push_back("control of " + entry->id + " released by " + client);
-      }
     }
-  }
-  for(std::string const &line : released) {
-    logging::server_log(device::Level::info, line); // outside the manager mutex
   }
   self->queue->close(); // the client's sender ends with it
 }

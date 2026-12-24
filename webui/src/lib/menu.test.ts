@@ -15,7 +15,6 @@ function context(patch: Partial<MenuContext> = {}): MenuContext & { sent: Marker
     activeX: null,
     xUnit: "Hz",
     center,
-    hasControl: false,
     setMarkers: (markers) => sent.push(markers),
     write: (_parameter, value) => written.push(value),
     sent,
@@ -38,8 +37,7 @@ describe("plotMenu", () => {
 
   it("writes only on a frequency axis, disabled without control", () => {
     expect(labels(context({ xUnit: "s" }))).not.toContain("Centre here");
-    expect(plotMenu(context()).find((item) => item.label === "Centre here")?.reason).toBe("take control of the device first");
-    const held = context({ hasControl: true });
+    const held = context();
     const item = plotMenu(held).find((entry) => entry.label === "Centre here");
     expect(item?.reason).toBeUndefined();
     item?.run();
@@ -82,7 +80,6 @@ describe("what a menu entry does", () => {
       activeX: 50,
       start: { id: "start" } as never,
       stop: { id: "stop" } as never,
-      hasControl: true,
       autoscale: { on, toggle: () => (on = false) },
       resetZoom: () => (reset = true),
       axes: [{ label: "Range", run: () => undefined }],

@@ -100,9 +100,8 @@ test("each tile picks its own channel and view", async ({ page }) => {
 
 test("a window write reaches every tile", async ({ page }) => {
   await openVna(page);
-  await showRail(page); // the rail is hidden by default; the control button lives in the card
+  await showRail(page); // the rail is hidden by default; the fields live in the card
   const vna = card(page, "sim:vna?speed=5");
-  await vna.getByRole("button", { name: "Take control" }).click();
   await openGroup(page, "Frequency", vna);
   for (const [label, text] of [["Center", "2.45G"], ["Span", "400M"], ["Points", "201"]]) {
     const field = vna.getByLabel(label, { exact: true });

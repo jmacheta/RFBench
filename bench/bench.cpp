@@ -326,11 +326,10 @@ void server_stage(Case const &one, Options const &options, int clients, std::chr
     if(!client.connect(http->port())) {
       return;
     }
-    client.call("hello", {{"protocol", 1}});
+    client.call("hello", {{"protocol", 2}});
     if(i == 0) {
       device = client.call("device.open", {{"address", one.address}}).value("device", "");
       if(!one.writes.empty()) {
-        client.call("device.take_control", {{"device", device}});
         Json changes = Json::array();
         for(auto const &[id, value] : one.writes) {
           changes.push_back({id, value});

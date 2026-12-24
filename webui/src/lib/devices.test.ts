@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { addressOf, idOf, openDevicesOf } from "./devices";
 
 const listed = [
-  { device: "d2", address: "sim:analyzer", label: "Simulated analyzer", serial: "sim-1", controller: null },
-  { device: "d1", address: "sim:analyzer?seed=2", label: "Simulated analyzer", serial: "sim-2", controller: null },
+  { device: "d2", address: "sim:analyzer", label: "Simulated analyzer", serial: "sim-1" },
+  { device: "d1", address: "sim:analyzer?seed=2", label: "Simulated analyzer", serial: "sim-2" },
 ];
 
 describe("open devices", () => {

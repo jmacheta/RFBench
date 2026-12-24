@@ -65,13 +65,11 @@ try {
   const row = page.getByRole("row").filter({ hasText: "soapy:" });
   await row.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20000 });
-  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button lives in the device card.
+  // The rail is hidden by default; the one ☰ brings it as an overlay.
   const rail = page.getByRole("button", { name: "Show the device rail" });
   if (await rail.isVisible()) {
     await rail.click();
   }
-  await page.getByRole("button", { name: "Take control" }).click();
-  await page.getByRole("button", { name: "Release control" }).waitFor();
 
   // Centre 100 MHz so the trace shows a band around it; the write is best-effort (the screenshot works at any centre).
   try {
@@ -98,7 +96,6 @@ try {
   if (await rail.isVisible()) {
     await rail.click();
   }
-  await page.getByRole("button", { name: "Release control" }).click();
   await browser.close();
   console.log(`screenshot in ${shots}lime.png`);
 } catch (error) {

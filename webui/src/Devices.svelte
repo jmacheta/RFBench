@@ -2,11 +2,11 @@
   import { onMount } from "svelte";
   import { discover_interval_ms, scheduleDiscovery } from "./lib/discovery";
   import { errorMessage } from "./lib/format";
-  import { controllerName, displayName } from "./lib/name";
+  import { displayName } from "./lib/name";
   import type { ProtocolClient } from "./lib/protocol";
   import Recordings from "./Recordings.svelte";
 
-  let { client, clientId }: { client: ProtocolClient; clientId: string } = $props();
+  let { client }: { client: ProtocolClient } = $props();
 
   /** One entry of `devices.discover`. */
   interface FoundDevice {
@@ -23,7 +23,6 @@
     address: string;
     label?: string;
     serial?: string;
-    controller?: string | null;
   }
 
   /** The params of the `device.closed` event. */
@@ -97,10 +96,6 @@
       error = errorMessage(reason);
     }
   };
-
-  /** Who controls the open device at an address, in words (never a client id). */
-  const controllerOf = (address: string): string =>
-    controllerName(openDevices.find((entry) => entry.address === address)?.controller, clientId);
 
   /** The other addresses discovery found for the same instrument, one over the network and one over USB. */
   const alsoAt = (found: FoundDevice): string[] =>
@@ -196,7 +191,6 @@
       <tr>
         <th>Device</th>
         <th>In use</th>
-        <th>Controller</th>
         <th>Actions</th>
       </tr>
     </thead>
@@ -211,7 +205,6 @@
             {/if}
           </td>
           <td>{device.in_use ? "yes" : "no"}</td>
-          <td>{controllerOf(device.address)}</td>
           <td>
             <button aria-label={`Open ${device.address}`} onclick={() => open(device.address)} disabled={opening}>
               Open
@@ -232,7 +225,6 @@
     <thead>
       <tr>
         <th>Device</th>
-        <th>Controller</th>
         <th>Actions</th>
       </tr>
     </thead>
@@ -243,7 +235,6 @@
             <a href={`#/device/${entry.device}`}>{nameOf(entry)}</a>
             <span class="device-detail">{entry.address}</span>
           </td>
-          <td>{controllerName(entry.controller, clientId)}</td>
           <td>
             <button aria-label={`Close ${nameOf(entry)}`} onclick={() => close(entry.device)}>
               Close

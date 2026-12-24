@@ -77,9 +77,9 @@ inline std::string level_name(device::Level level) {
 }
 
 // The events of the protocol; event() takes no other name.
-inline constexpr std::array<std::string_view, 13> event_names{
-    "calibration.manual", "device.busy",   "device.closed",       "device.control", "device.log",     "device.opening",    "device.recording",
-    "device.progress",    "device.schema", "device.unresponsive", "device.values",  "operation.done", "operation.progress"};
+inline constexpr std::array<std::string_view, 12> event_names{"calibration.manual",  "device.busy",      "device.closed",   "device.log",
+                                                              "device.opening",      "device.recording", "device.progress", "device.schema",
+                                                              "device.unresponsive", "device.values",    "operation.done",  "operation.progress"};
 
 // An event name, checked against the list at compile time.
 struct EventName {
@@ -267,7 +267,7 @@ public:
     mutable std::filesystem::path directory;
   };
 
-  // One open device: its runner, its events, its watchers, its controller and its cache.
+  // One open device: its runner, its events, its watchers and its cache.
   struct DeviceEntry {
     std::string id; // <plugin>_<serial> or <plugin>_<n>
     std::string address;
@@ -278,13 +278,13 @@ public:
     // Null until the first schema event; declared after the events, so that closing the runner still finds them alive.
     std::shared_ptr<device::DeviceRunner> runner;
     std::set<ClientId> watchers;
-    std::optional<ClientId> controller;
     Cache cache;
     FrameStats stats;
     std::vector<OpenWaiter> opening;
     std::shared_ptr<device::PluginLibrary> library;
     bool dead = false;                              // the device closed itself; no request joins it any more
     bool closing = false;                           // device.close took it; it keeps its id and address until the runner has closed
+    std::optional<ClientId> closer;                 // whose device.close it was
     std::shared_ptr<CalibrationRun> calibrating;    // the calibration that uses the device; nobody else writes to it
     std::unique_ptr<ActiveCalibration> calibration; // the correction of a VNA's frames
     std::shared_ptr<ManualCalibration> manual;      // the manual calibration under way; it outlives its client
@@ -427,12 +427,10 @@ public:
   // Queues the result of a request, or its refusal.
   [[nodiscard]] static QueuedAnswer answer(std::weak_ptr<Client> const &who, nlohmann::json const &id, Answer result, RequestLog const &log);
 
-  // What a request needs of its device beside its being there: nothing, to control it, or to use it, which a
-  // calibration forbids. `no_other` lets a request through that nobody controls the device for.
-  enum class Need : std::uint8_t { device, controller, use, use_no_other };
-  // The open device of this id as `caller` may address it, or why not; the mutex must be held.
-  [[nodiscard]] std::expected<std::shared_ptr<DeviceEntry>, Refusal>
-  find_entry(std::string const &device_id, std::weak_ptr<Client> const &caller = {}, Need need = Need::device) const;
+  // What a request needs of its device beside its being there: nothing, or to use it, which a calibration forbids.
+  enum class Need : std::uint8_t { device, use };
+  // The open device of this id, or why not; the mutex must be held.
+  [[nodiscard]] std::expected<std::shared_ptr<DeviceEntry>, Refusal> find_entry(std::string const &device_id, Need need = Need::device) const;
   static void write_answer(QueuedAnswer const &queued);
   void push_to_watchers(DeviceEntry const &entry, nlohmann::json const &message);
   void stats_loop();
@@ -449,7 +447,7 @@ public:
   void probe_serial(std::string const &address, std::shared_ptr<device::PluginLibrary> const &library);
   void do_list(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log);
 
-  // Open, close and control (open_close.cpp).
+  // Open and close (open_close.cpp).
   void send_opening(std::shared_ptr<DeviceEntry> const &entry, nlohmann::json params, std::string note);
   void send_log(std::shared_ptr<DeviceEntry> const &entry, std::string level, std::string message,
                 std::optional<std::weak_ptr<Client>> const &opening);
@@ -464,10 +462,7 @@ public:
   void finish_close(std::shared_ptr<DeviceEntry> const &entry);
   void fail_open(std::shared_ptr<DeviceEntry> const &entry, device::Error const &error);
   void do_close(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id, RequestLog const &log);
-  void do_take_control(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
-                       RequestLog const &log);
-  void do_release_control(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
-                          RequestLog const &log);
+  void push_closed(DeviceEntry const &entry, std::optional<device::Error> const &reason);
   void on_closed(DeviceEntry &entry, std::optional<device::Error> reason);
 
   // Watch and the frame fan-out, and the runner's data events (watch.cpp).

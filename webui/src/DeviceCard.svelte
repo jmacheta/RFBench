@@ -117,12 +117,6 @@
     <h2 title={session.deviceId}>{session.deviceName}</h2>
     <span class="spacer"></span>
     <button class="refresh" onclick={() => session.refresh()} disabled={session.refreshing}>Refresh</button>
-    {#if session.hasControl}
-      <span class="in-control" title="You control {session.deviceName}">In control</span>
-      <button onclick={() => session.releaseControl()}>Release control</button>
-    {:else}
-      <button onclick={() => session.takeControl()}>Take control</button>
-    {/if}
   </header>
   {#if !collapsed}
   <div class="cardcontrols">
@@ -140,15 +134,10 @@
     {/if}
     <span class="spacer"></span>
     {#if session.runParameter !== null}
-      <!-- The title sits on a span: a disabled button shows none in every browser. -->
-      <span title={session.hasControl ? `${session.continuous === false ? "Run" : "Stop"} the sweep of ${session.deviceName} (Alt+R)` : `Take control of ${session.deviceName} to run or stop it`}>
-        <button class="run-stop" disabled={!session.hasControl || session.runPending !== null} onclick={() => session.setContinuous(session.continuous !== true)}>{session.runPending !== null ? (session.runPending ? "Starting…" : "Stopping…") : session.continuous === false ? "Run" : "Stop"}</button>
-      </span>
+      <button class="run-stop" title="{session.continuous === false ? "Run" : "Stop"} the sweep of {session.deviceName} (Alt+R)" disabled={session.runPending !== null} onclick={() => session.setContinuous(session.continuous !== true)}>{session.runPending !== null ? (session.runPending ? "Starting…" : "Stopping…") : session.continuous === false ? "Run" : "Stop"}</button>
     {/if}
     {#if session.singleAction !== null}
-      <span title={session.hasControl ? `One sweep of ${session.deviceName} (Alt+S)` : `Take control of ${session.deviceName} to start a single sweep`}>
-        <button class="single" disabled={!session.hasControl} onclick={() => session.runSingle()}>Single</button>
-      </span>
+      <button class="single" title="One sweep of {session.deviceName} (Alt+S)" onclick={() => session.runSingle()}>Single</button>
     {/if}
   </div>
   <RecordControls {session} />
@@ -158,8 +147,8 @@
   {#if session.error !== null}
     <p role="alert">{session.error}</p>
   {/if}
-  {#if session.takeError !== null}
-    <p role="alert">{session.takeError}</p>
+  {#if session.commandError !== null}
+    <p role="alert">{session.commandError}</p>
   {/if}
   <!-- The status strip of the device: the busy countdown, the running operations with their Cancel buttons and the
        outcome of the last one, visible whichever chip is open or closed. -->
@@ -206,7 +195,6 @@
           deviceId={session.deviceId}
           values={session.values}
           schema={session.schema}
-          hasControl={session.hasControl}
           openGroup={chip.id}
           onSettingsSequence={session.noteWrite}
           onRun={(action) => session.runAction(action)}
@@ -234,7 +222,6 @@
           deviceId={session.deviceId}
           values={session.values}
           schema={session.schema}
-          hasControl={session.hasControl}
           openGroup={groupId}
           onSettingsSequence={session.noteWrite}
           onRun={(action) => session.runAction(action)}
@@ -357,16 +344,7 @@
   .chip.cal {
     background: var(--accent);
     color: var(--surface);
-  }
-  .in-control {
-    font-size: 0.75em;
-    padding: 0 0.4em;
-    border-radius: var(--radius);
-    background: var(--accent);
-    color: var(--surface);
-    white-space: nowrap;
-  }
-  .spacer {
+  }  .spacer {
     margin-left: auto;
   }
   .keys {

@@ -4,7 +4,7 @@
   import { downloadBlob } from "./lib/download";
   import { commaDecimals, errorMessage, commaQuantity } from "./lib/format";
   import { decodeBytes, encodeFile } from "./lib/measure";
-  import { controllerName, displayName } from "./lib/name";
+  import { displayName } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import type { JsonValue } from "./lib/panel";
   import ManualCalibration from "./ManualCalibration.svelte";
@@ -57,8 +57,6 @@
     }
   });
   const byHand = $derived(method === "manual" || session.manual !== null);
-  const controlled = $derived(module === null || byHand ? [session] : [session, module]);
-  const held = $derived(controlled.every((entry) => entry.hasControl));
   const idle = $derived(!session.calibrating);
 
   function tagged(tag: string): JsonValue | undefined {
@@ -238,24 +236,6 @@
       {/if}
     {/if}
 
-    {#each controlled as entry (entry.deviceId)}
-      {#if !entry.hasControl}
-        <p class="control">
-          {#if entry.controller}
-            {nameOf(entry)} is controlled by {controllerName(entry.controller, "")}.
-          {:else}
-            You do not control {nameOf(entry)}.
-          {/if}
-        </p>
-      {/if}
-      {#if entry.takeError !== null}
-        <p role="alert">{nameOf(entry)}: {entry.takeError}</p>
-      {/if}
-    {/each}
-    {#if !held}
-      <button onclick={() => controlled.filter((entry) => !entry.hasControl).forEach((entry) => void entry.takeControl())}>Take control</button>
-    {/if}
-
     {#if byHand}
       <ManualCalibration {session} />
     {:else if running !== null}
@@ -305,15 +285,15 @@
       {#if running !== null}
         <button onclick={() => session.cancelOperation(session.calibration!.operation!)}>Abort</button>
       {:else}
-        <button class="primary" disabled={module === null || !held || !idle || problem !== null || stimulusProblem !== null || (unstable && !allowUnstable)} onclick={() => start()}>Start</button>
-        <button title="Only find which module port each Auto VNA port is on" disabled={module === null || !held || !idle || problem !== null || stimulusProblem !== null || (unstable && !allowUnstable)} onclick={() => start(true)}>Detect ports</button>
+        <button class="primary" disabled={module === null || !idle || problem !== null || stimulusProblem !== null || (unstable && !allowUnstable)} onclick={() => start()}>Start</button>
+        <button title="Only find which module port each Auto VNA port is on" disabled={module === null || !idle || problem !== null || stimulusProblem !== null || (unstable && !allowUnstable)} onclick={() => start(true)}>Detect ports</button>
       {/if}
     </div>
     <div class="bar">
       <button disabled={label === ""} onclick={save}>Save</button>
-      <button disabled={!session.hasControl || !idle} onclick={() => fileInput?.click()}>Load file…</button>
-      <button disabled={!session.hasControl || !idle} title="The copy the server kept at the last save for this VNA" onclick={() => void load({})}>Load saved copy</button>
-      <button disabled={!session.hasControl || !idle || label === ""} onclick={clear}>Clear</button>
+      <button disabled={!idle} onclick={() => fileInput?.click()}>Load file…</button>
+      <button disabled={!idle} title="The copy the server kept at the last save for this VNA" onclick={() => void load({})}>Load saved copy</button>
+      <button disabled={!idle || label === ""} onclick={clear}>Clear</button>
       <span class="spacer"></span>
       <button onclick={() => dialog?.close()}>Close</button>
       <input
@@ -369,11 +349,7 @@
   .bar[hidden] {
     display: none;
   }
-  .current,
-  .control {
-    color: var(--text-dim);
-  }
-  .grid {
+  .current,  .grid {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     gap: 0.25rem 0.6rem;

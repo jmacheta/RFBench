@@ -1996,19 +1996,6 @@ export function writableParameter(schema: SchemaJson | null, tag: string): Schem
 }
 
 /**
- * Whether a device write of a parameter may happen: the schema carries a writable one and this client has control. The
- * value itself comes from the active marker's readout, which the caller reads.
- *
- * @param parameter the writable parameter, or undefined
- * @param hasControl whether this client controls the device
- *
- * @return whether the write may happen; narrows the parameter to a defined one
- */
-export function mayWrite(parameter: SchemaParameter | undefined, hasControl: boolean): parameter is SchemaParameter {
-  return parameter !== undefined && hasControl;
-}
-
-/**
  * The centre of the current window in the frame's x unit: the parameter tagged `spectrum.center`, else the midpoint of
  * `spectrum.start` and `spectrum.stop`, else 0. The Noise marker is placed here.
  *

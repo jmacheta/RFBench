@@ -158,7 +158,7 @@ protected:
     }
     manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS}, std::vector<std::string>{});
     client = manager->connect();
-    manager->request(client, request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
+    manager->request(client, request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
     ASSERT_TRUE(wait_answer(*manager, client, 1).has_value());
     manager->request(client, request(2, "devices.discover"));
     auto const found = wait_answer(*manager, client, 2);
@@ -187,8 +187,6 @@ protected:
       // The bench rule: every output off at the end of the test, also on failure. A mode switch sends SetIdle: the
       // device stops every acquisition and switches every output off; the generator.output write covers a mode that
       // carries it (the VNA mode's schema does not).
-      manager->request(client, request(90, "device.take_control", {{"device", device}}));
-      wait_answer(*manager, client, 90);
       manager->request(client,
                        request(91, "device.write",
                                {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"generator.output", false})})}}));
@@ -212,8 +210,6 @@ protected:
 TEST_F(HwMeasure, ALibreVnaThruDividedByItsStoredMemoryReadsZero) {
   // The network analyzer settings of the bench's thru test (hw_librevna.cpp): 400–500 MHz, 101 points, 10 kHz IFBW, the
   // stimulus at −30 dBm (bench rule 3).
-  manager->request(client, request(4, "device.take_control", {{"device", device}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 4).has_value());
   manager->request(
       client,
       request(5, "device.write",
@@ -282,7 +278,7 @@ protected:
     }
     manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS}, std::vector<std::string>{});
     client = manager->connect();
-    call("hello", {{"client", "test"}, {"protocol", 1}});
+    call("hello", {{"client", "test"}, {"protocol", 2}});
     for(auto const &entry : call("devices.discover").value("devices", nlohmann::json::array())) {
       auto const address = entry.value("address", std::string{});
       if(address.starts_with("librevna:")) {
@@ -299,7 +295,6 @@ protected:
     for(auto *device : {&vna, &ecal}) {
       *device = call("device.open", {{"address", *device}}).value("device", std::string{});
       ASSERT_FALSE(device->empty());
-      call("device.take_control", {{"device", *device}});
     }
     call("device.watch", {{"device", vna}});
   }
@@ -372,7 +367,7 @@ protected:
 
   // A factory coefficient table as the module's plugin delivers it: the rows of frequency and re/im pairs.
   nlohmann::json coefficients(std::string const &name) {
-    return call("device.read", {{"device", ecal}, {"ids", {"coefficients." + name}}})["values"]["coefficients." + name]["rows"];
+    return call("device.read", {{"device", ecal}, {"ids", {"coefficients." + name}}, {"refresh", true}})["values"]["coefficients." + name]["rows"];
   }
 
   // S-parameter `slot` (0: the first after the frequency) of a table at a frequency, interpolated linearly.
@@ -522,7 +517,7 @@ protected:
     manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS},
                                               std::vector<std::string>{"fsh:" + std::string{host}});
     client = manager->connect();
-    manager->request(client, request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
+    manager->request(client, request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
     ASSERT_TRUE(wait_answer(*manager, client, 1).has_value());
     manager->request(client, request(2, "device.open", {{"address", "fsh:" + std::string{host}}}));
     auto const opened = wait_answer(*manager, client, 2);
@@ -530,8 +525,6 @@ protected:
     ASSERT_TRUE(opened->contains("result")) << opened->dump();
     device = (*opened)["result"].value("device", std::string{});
     ASSERT_FALSE(device.empty()) << opened->dump();
-    manager->request(client, request(3, "device.take_control", {{"device", device}}));
-    ASSERT_TRUE(wait_answer(*manager, client, 3).has_value());
   }
 
   void TearDown() override {

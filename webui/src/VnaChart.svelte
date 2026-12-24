@@ -7,7 +7,7 @@
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
-  import { cornerRows, mayWrite, measureOfFrame, placeMarker, sameAxis, writableParameter } from "./lib/measure";
+  import { cornerRows, measureOfFrame, placeMarker, sameAxis, writableParameter } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { commaNumber, commaQuantity } from "./lib/format";
@@ -440,7 +440,7 @@
   /** Writes the active marker's x to the centre parameter, when the schema has a writable one and this client controls. */
   async function writeToCenter(x: number): Promise<void> {
     const parameter = writableParameter(schema, "spectrum.center");
-    if (!mayWrite(parameter, session.hasControl)) {
+    if (parameter === undefined) {
       return;
     }
     try {

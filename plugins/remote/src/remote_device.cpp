@@ -46,14 +46,14 @@ public:
   RemoteDevice(RemoteDevice &&) = delete;
   RemoteDevice &operator=(RemoteDevice &&) = delete;
 
-  // A device this connection opened is closed again, one that was open before keeps running and only loses the control.
-  // Both are asked for, so that it is done when this returns and not when the server notices the closed connection.
+  // A device this connection opened is closed again, one that was open before keeps running. The close is asked for, so
+  // that it is done when this returns and not when the server notices the closed connection.
   ~RemoteDevice() override {
-    if(!session->mirror.device.empty() && !session->lost().has_value()) {
+    if(opened_here && !session->mirror.device.empty() && !session->lost().has_value()) {
       try {
         Unwatched progress;
         session->busy_floor = {}; // a close does not wait out a sweep
-        std::ignore = session->request(opened_here ? "device.close" : "device.release_control", target(), progress, close_patience);
+        std::ignore = session->request("device.close", target(), progress, close_patience);
       } catch(...) { // NOLINT(bugprone-empty-catch): the close of a device must not throw
       }
     }
@@ -78,8 +78,6 @@ public:
       opened_here =
           std::ranges::none_of(*devices, [&](json const &entry) { return entry.is_object() && entry.contains("device") && entry["device"] == *id; });
     }
-    // control is free for the taking or it is not; a write tries again
-    std::ignore = take_control(progress);
     if(auto const watched = watch(json::object(), progress); !watched.has_value()) {
       return std::unexpected(watched.error());
     }
@@ -117,9 +115,6 @@ public:
   }
 
   device::Result<device::WriteReport> write(device::Values const &changes, device::Progress &progress) override {
-    if(auto const control = take_control(progress); !control.has_value()) {
-      return std::unexpected(control.error());
-    }
     bool const was_watching = watching;
     if(!was_watching) {
       if(auto const watched = watch(modes(false), progress); !watched.has_value()) {
@@ -154,9 +149,6 @@ public:
   }
 
   device::Result<device::Values> run(device::Id const &action, device::Values const &arguments, device::Progress &progress) override {
-    if(auto const control = take_control(progress); !control.has_value()) {
-      return std::unexpected(control.error());
-    }
     bool const was_watching = watching;
     if(!was_watching) {
       if(auto const watched = watch(modes(false), progress); !watched.has_value()) {
@@ -271,16 +263,6 @@ private:
     }
     if(!answer.has_value()) {
       return std::unexpected(answer.error());
-    }
-    return {};
-  }
-
-  // Asked before every write and action, as the holder may ask again: control is lost unnoticed when the remote device
-  // was closed and opened again, and another client that holds it is named by the refusal.
-  device::Result<void> take_control(device::Progress &progress) {
-    auto const taken = session->request("device.take_control", target(), progress, answer_patience);
-    if(!taken.has_value()) {
-      return std::unexpected(taken.error());
     }
     return {};
   }

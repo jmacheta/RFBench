@@ -672,7 +672,7 @@
       document.querySelector<HTMLElement>(`[data-tile-id="${focused.id}"] [data-drag]`)?.click();
       return;
     }
-    if ((key === "r" || key === "s") && focusSession !== null && focusSession.hasControl) {
+    if ((key === "r" || key === "s") && focusSession !== null) {
       if (key === "r") {
         void focusSession.setContinuous(focusSession.continuous !== true);
       } else {

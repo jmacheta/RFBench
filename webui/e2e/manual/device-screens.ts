@@ -92,7 +92,7 @@ try {
   // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 10_000 });
 
-  // The tinySA: open (a scan of a previous session can still be in its output, so the open is retried), take control,
+  // The tinySA: open (a scan of a previous session can still be in its output, so the open is retried),
   // sweep the FM band where the antenna picks up stations, then the screenshot with the fixed level axis.
   const tinysaRow = page.getByRole("row").filter({ hasText: "tinysa:" });
   const openDeadline = Date.now() + 90000;
@@ -109,14 +109,12 @@ try {
   if (!opened) {
     throw new Error("the tinySA did not open within 90 s");
   }
-  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button and the fields live in the
+  // The rail is hidden by default; the one ☰ brings it as an overlay, and the fields live in the
   // device card.
   const rail = page.getByRole("button", { name: "Show the device rail" });
   if (await rail.isVisible()) {
     await rail.click();
   }
-  await page.getByRole("button", { name: "Take control" }).click();
-  await page.getByRole("button", { name: "Release control" }).waitFor();
   const frequency = page.getByRole("button", { name: "Frequency", exact: true });
   if ((await frequency.getAttribute("aria-expanded")) !== "true") {
     await frequency.click();
@@ -133,7 +131,6 @@ try {
   if (await rail.isVisible()) {
     await rail.click();
   }
-  await page.getByRole("button", { name: "Release control" }).click();
 
   // The FSH: open and watch; the continuous watch streams frames on its own, no write is needed.
   await page.goto(base);

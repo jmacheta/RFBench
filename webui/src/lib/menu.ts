@@ -26,7 +26,6 @@ export interface MenuContext {
   center?: SchemaParameter;  // the writable window parameters the schema has
   start?: SchemaParameter;
   stop?: SchemaParameter;
-  hasControl: boolean;
   setMarkers: (markers: MarkerSetting[]) => void;
   write: (parameter: SchemaParameter, value: number) => void;
   autoscale?: { on: boolean; toggle: () => void };
@@ -79,10 +78,9 @@ export function plotMenu(context: MenuContext): MenuItem[] {
       items.push({ label: "Remove all markers", run: () => setMarkers([]) });
     }
   }
-  const reason = context.hasControl ? undefined : "take control of the device first";
   const write = (label: string, parameter: SchemaParameter | undefined, value: number | null): void => {
     if (parameter !== undefined && value !== null && xUnit === "Hz") {
-      items.push({ label, reason, run: () => context.write(parameter, value) });
+      items.push({ label, run: () => context.write(parameter, value) });
     }
   };
   write("Centre here", context.center, x);

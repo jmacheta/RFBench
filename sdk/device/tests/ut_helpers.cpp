@@ -104,7 +104,7 @@ TEST(Helpers, CodeAndOutcomeNamesAreTheProtocolSpelling) {
                          Code::disconnected, Code::io_error}) {
     EXPECT_EQ(code_from_name(enum_name(code)), code);
   }
-  EXPECT_FALSE(code_from_name("not_controller").has_value());
+  EXPECT_FALSE(code_from_name("no_such_device").has_value());
   EXPECT_FALSE(code_from_name("").has_value());
   EXPECT_EQ(outcome_name(Outcome::applied), "applied");
   EXPECT_EQ(outcome_name(Outcome::coerced), "coerced");

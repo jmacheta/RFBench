@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
+import { card, writeSettings, openGroup, OwnServer, showRail } from "./helpers";
 
 // The Traces chip: the device's own trace sections from the schema's trace parameters, "+ Add trace" for the
 // server-computed traces up to T6 in total, a server trace's math `Ta − MEM1` over a stored memory, the memory sections
@@ -140,21 +140,19 @@ test("storing and hiding a memory: the section, the show switch and the drawn li
 test("the device's second trace joins as a device section, its enable switch writes, and the split layout stacks the traces", async ({ page }) => {
   const device = await openTraces(page);
   // The sim's trace[2] carries an enable switch: enabling it adds the channel to the stream and a device section with it.
-  await controlWrite(server, device, [["trace[2].enabled", true]]);
+  await writeSettings(server, device, [["trace[2].enabled", true]]);
   await expect(sect(page, 2)).toHaveAttribute("data-kind", "dev");
   await expect(sect(page, 2).locator(".badge")).toHaveText("dev");
   await sect(page, 2).locator(".shexpand").click();
-  // The device's enable switch, needing control: taken, it writes the channel off and the section with it.
-  await card(page, address).getByRole("button", { name: "Take control" }).click();
+  // The device's enable switch writes the channel off and the section with it.
   const enable = page.getByLabel("Trace 2", { exact: true });
   await expect(enable).toBeEnabled();
   await expect(enable).toBeChecked();
   await enable.click();
   await expect(sect(page, 2)).toHaveCount(0);
-  await card(page, address).getByRole("button", { name: "Release control" }).click();
   // A server trace on trace[2] with Max hold: the overlay draws the held line beside the plain ones, and the split
   // layout stacks the shown traces with the same x window. The device holds T1 and T2, so the server trace is T3.
-  await controlWrite(server, device, [["trace[2].enabled", true]]);
+  await writeSettings(server, device, [["trace[2].enabled", true]]);
   await traces(page).getByRole("button", { name: "Add trace" }).click();
   await sect(page, 3).locator(".shexpand").click();
   await page.getByLabel("Source of trace 3").selectOption("trace[2]");

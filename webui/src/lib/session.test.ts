@@ -29,7 +29,7 @@ function fakeClient(open: string[] = []) {
 describe("SessionPool", () => {
   it("shares one session and one watch between the panels of a device", () => {
     const { client, requests } = fakeClient();
-    const pool = new SessionPool(client, "me");
+    const pool = new SessionPool(client);
     const first = pool.acquire("d1");
     const second = pool.acquire("d1");
     expect(second).toBe(first);
@@ -38,13 +38,13 @@ describe("SessionPool", () => {
   });
   it("keeps a session for another device apart", () => {
     const { client } = fakeClient();
-    const pool = new SessionPool(client, "me");
+    const pool = new SessionPool(client);
     expect(pool.acquire("d1")).not.toBe(pool.acquire("d2"));
     expect(pool.size).toBe(2);
   });
   it("asks for frames only while a tile draws the device", () => {
     const { client, requests, emit } = fakeClient();
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     emit("device.schema", { device: "d1", schema: { parameters: [], streams: [{ id: "s" }] } });
     const streams = () => (requests.filter((request) => request.method === "device.watch").at(-1)?.params as { streams: unknown }).streams;
     expect(streams()).toEqual({ s: "none" });
@@ -55,7 +55,7 @@ describe("SessionPool", () => {
   });
   it("holds the schema and the values of the device and hands frames to the listeners of their stream only", () => {
     const { client, emit } = fakeClient();
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     emit("device.schema", { device: "d1", schema: { parameters: [{ id: "p", unit: "Hz" }], streams: [{ id: "s" }] } });
     emit("device.values", { device: "d1", values: { p: 5 } });
     emit("device.values", { device: "other", values: { p: 9 } });
@@ -68,20 +68,11 @@ describe("SessionPool", () => {
     emit("frame", { header: { device: "other", stream: "s" } });
     expect(seen).toEqual(["s"]);
   });
-  it("knows whether this client holds the control", () => {
-    const { client, emit } = fakeClient();
-    const session = new SessionPool(client, "me").acquire("d1");
-    expect(session.hasControl).toBe(false);
-    emit("device.control", { device: "d1", controller: "me" });
-    expect(session.hasControl).toBe(true);
-    emit("device.control", { device: "d1", controller: "you" });
-    expect(session.hasControl).toBe(false);
-  });
   it("shows the busy countdown, the event's note while until is null, and plain busy without a note", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-14T12:00:00Z"));
     const { client, emit } = fakeClient();
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     expect(session.busyText).toBe("");
     // an end in sight: the countdown to it
     emit("device.busy", { device: "d1", busy: true, until: "2026-12-14T12:00:40Z", note: "sweep" });
@@ -95,25 +86,9 @@ describe("SessionPool", () => {
     expect(session.busyText).toBe("");
     vi.useRealTimers();
   });
-  it("keeps the control of each device in its own session, shared by every holder of that session", () => {
-    const { client, requests, emit } = fakeClient();
-    const pool = new SessionPool(client, "me");
-    const first = pool.acquire("d1");
-    const second = pool.acquire("d2");
-    expect(pool.acquire("d1")).toBe(first);
-    emit("device.control", { device: "d2", controller: "me" });
-    expect(second.hasControl).toBe(true);
-    expect(first.hasControl).toBe(false);
-    void first.takeControl();
-    expect(requests.filter((request) => request.method === "device.take_control")).toEqual([{ method: "device.take_control", params: { device: "d1" } }]);
-    emit("device.control", { device: "d1", controller: "me" });
-    emit("device.control", { device: "d2", controller: null });
-    expect(first.hasControl).toBe(true);
-    expect(second.hasControl).toBe(false);
-  });
   it("offers Run/Stop and Single only for the tags, writes the continuous parameter and runs the action", async () => {
     const { client, requests, emit } = fakeClient();
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     emit("device.schema", { device: "d1", schema: { parameters: [{ id: "p" }], actions: [] } });
     expect(session.runParameter).toBeNull();
     expect(session.singleAction).toBeNull();
@@ -139,15 +114,15 @@ describe("SessionPool", () => {
   it("reports a write the plugin rejected, on Run/Stop and on every other write through the session", async () => {
     const { client, emit } = fakeClient();
     client.request = (() => Promise.resolve({ results: [{ id: "run", outcome: "rejected", message: "no sweep in this mode" }] })) as typeof client.request;
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     await expect(session.write("center", 1)).rejects.toThrow("no sweep in this mode");
     emit("device.schema", { device: "d1", schema: { parameters: [{ id: "run", type: "boolean", access: "read_write", tag: "spectrum.continuous" }] } });
     await session.setContinuous(false);
-    expect(session.takeError).toBe("no sweep in this mode");
+    expect(session.commandError).toBe("no sweep in this mode");
   });
   it("tells a refused write of a closed field in the status strip", () => {
     const { client } = fakeClient();
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     session.trackWrite("Stop")();
     expect(session.operationStatus).toBeNull();
     session.trackWrite("Stop")("held by the manual calibration");
@@ -155,20 +130,20 @@ describe("SessionPool", () => {
   });
   it("does not offer Run/Stop for a continuous parameter that is read-only", () => {
     const { client, emit } = fakeClient();
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     emit("device.schema", { device: "d1", schema: { parameters: [{ id: "run", type: "boolean", access: "read", tag: "spectrum.continuous" }] } });
     expect(session.runParameter).toBeNull();
   });
   it("does not re-watch a device that closed when its schema event arrives late", () => {
     const { client, requests, emit } = fakeClient();
-    new SessionPool(client, "me").acquire("d1");
+    new SessionPool(client).acquire("d1");
     emit("device.closed", { device: "d1", reason: null });
     emit("device.schema", { device: "d1", schema: { parameters: [{ id: "p", unit: "Hz" }], streams: [{ id: "s" }] } });
     expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(1); // only the start's watch
   });
   it("watches again a device that closed and opened again under the same id", async () => {
     const { client, requests, emit } = fakeClient(["sim_1"]); // the list already shows the id: another client reopened it at once
-    const session = new SessionPool(client, "me").acquire("sim_1");
+    const session = new SessionPool(client).acquire("sim_1");
     emit("device.closed", { device: "sim_1", reason: null });
     await vi.waitFor(() => expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(2));
     expect(session.isClosed).toBe(false);
@@ -177,7 +152,7 @@ describe("SessionPool", () => {
   });
   it("watches again a closed session when a panel mounts for the id after the device opened", () => {
     const { client, requests, emit } = fakeClient();
-    const pool = new SessionPool(client, "me");
+    const pool = new SessionPool(client);
     const session = pool.acquire("sim_1");
     emit("device.closed", { device: "sim_1", reason: null });
     expect(session.isClosed).toBe(true);
@@ -187,7 +162,7 @@ describe("SessionPool", () => {
   });
   it("keeps several keys of the card open, a second press closes one and Escape the last opened", () => {
     const { client } = fakeClient();
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     session.toggleKey("frequency");
     session.toggleKey("measure");
     session.toggleKey("sweep");
@@ -203,7 +178,7 @@ describe("SessionPool", () => {
   });
   it("keeps the calibration it started with its outcome, and ignores the operations of others", async () => {
     const { client, requests, emit } = fakeClient();
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     emit("operation.done", { operation: "o7", result: {} });
     expect(session.operationStatus).toBeNull();
     await session.startCalibration("e1", { set: "FACTORY" });
@@ -225,7 +200,7 @@ describe("SessionPool", () => {
 describe("an action's result", () => {
   it("is named by the action's labels and units", async () => {
     const { client, emit } = fakeClient();
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     const action = actionModel({ id: "count", label: "Counter", results: [{ id: "frequency", label: "Frequency", unit: "Hz" }] });
     await session.runAction(action);
     emit("operation.done", { operation: "o1", result: { frequency: 100e6 } });
@@ -234,7 +209,7 @@ describe("an action's result", () => {
 
   it("saves a bytes entry as a file named by its id", async () => {
     const { client, emit } = fakeClient();
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     const action = actionModel({ id: "screen.capture", label: "Screenshot", results: [{ id: "screen.png", label: "Screen", type: "bytes" }] });
     await session.runAction(action);
     emit("operation.done", { operation: "o1", result: { "screen.png": { base64: "iVBO" } } });
@@ -247,7 +222,7 @@ describe("an action's result", () => {
 
   it("keeps the device's last log lines", () => {
     const { client, emit } = fakeClient();
-    const session = new SessionPool(client, "me").acquire("d1");
+    const session = new SessionPool(client).acquire("d1");
     for (let line = 0; line < 25; ++line) {
       emit("device.log", { device: "d1", level: "info", message: `line ${line}` });
     }

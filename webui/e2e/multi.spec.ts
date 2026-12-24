@@ -2,7 +2,7 @@ import { expect, test as base, type Locator, type Page } from "@playwright/test"
 import { applyPreset, card, openGroup, pickTileDevice, ring, showRail, OwnServer } from "./helpers";
 
 // Several simulated devices at once: the rail's one card per device of the tab, presets on each, mixed tabs, the ring
-// that follows the focus, control per card, Run/Stop, stale layouts after a server restart, the order of the lists and
+// that follows the focus, one card per device, Run/Stop, stale layouts after a server restart, the order of the lists and
 // the "All devices" button. The rail is hidden by default and a tile press hides it again, so the specs show it (☰)
 // before they touch a card. The specs run their own server so that the device ids are known: sim:analyzer takes its
 // serial (sim_sim-1), the other addresses the sim plugin's counter ids (sim_1, sim_2 in the order they are opened).
@@ -102,7 +102,6 @@ test("every open device has a card, also one no tile shows, and each folds on it
   }
   // The focused tile's device is the ringed one; the card of a device without a tile controls it all the same.
   await expect(page.locator(".card.rung")).toHaveAttribute("data-device", ids[0]);
-  await card(page, addresses[2]).getByRole("button", { name: "Take control" }).click();
   await openGroup(page, "Frequency", card(page, addresses[2]));
   await openGroup(page, "Frequency", card(page, addresses[1]));
   await expect(card(page, addresses[1]).getByLabel("Center", { exact: true })).toBeVisible();
@@ -136,7 +135,6 @@ test("a write in card B reaches only device B", async ({ page }) => {
   await pointTile(page, 2, addresses[1]);
   const before = await valueOf(ids[0], "center");
   await showRail(page); // the tile press hid the rail; the card lives in it
-  await card(page, addresses[1]).getByRole("button", { name: "Take control" }).click();
   await openGroup(page, "Frequency", card(page, addresses[1]));
   const center = card(page, addresses[1]).getByLabel("Center", { exact: true });
   await center.fill("77M");
@@ -144,25 +142,6 @@ test("a write in card B reaches only device B", async ({ page }) => {
   await expect(center).toHaveValue("77");
   await expect.poll(() => valueOf(ids[1], "center")).toBe(77e6);
   expect(await valueOf(ids[0], "center")).toBe(before);
-  await expect(alerts(page)).toHaveCount(0);
-});
-
-test("control per card: the taken card writes, the other stays read-only", async ({ page }) => {
-  const ids = await openThree(page);
-  await preset(page, "2 side by side");
-  await pointTile(page, 2, addresses[1]);
-  const free = card(page, addresses[0]);
-  const held = card(page, addresses[1]);
-  await openGroup(page, "Frequency", free);
-  await openGroup(page, "Frequency", held);
-  await expect(free.getByLabel("Center", { exact: true })).toBeDisabled();
-  await expect(held.getByLabel("Center", { exact: true })).toBeDisabled();
-  await held.getByRole("button", { name: "Take control" }).click();
-  await expect(held.getByRole("button", { name: "Release control" })).toBeVisible();
-  await expect(held.getByLabel("Center", { exact: true })).toBeEnabled();
-  await expect(free.getByLabel("Center", { exact: true })).toBeDisabled();
-  await held.getByRole("button", { name: "Release control" }).click();
-  await expect(free.getByRole("button", { name: "Take control" })).toBeVisible();
   await expect(alerts(page)).toHaveCount(0);
 });
 
@@ -184,7 +163,7 @@ test("the ring follows the focused tile", async ({ page }) => {
   await expect(tiles(page).nth(0)).toHaveAttribute("data-focused", "true");
 });
 
-test("a mixed tab: focus by click and Alt+1..4, control per device, writes only to the focused device", async ({ page }) => {
+test("a mixed tab: focus by click and Alt+1..4, writes only to the focused device", async ({ page }) => {
   const ids = await openThree(page);
   await preset(page, "2×2");
   await pointTile(page, 2, addresses[1]);
@@ -203,12 +182,6 @@ test("a mixed tab: focus by click and Alt+1..4, control per device, writes only 
     await expect(tiles(page).nth(at)).toHaveAttribute("data-focused", "true");
     await expect(ring(page)).toHaveAttribute("data-address", addresses[at % 3]);
   }
-  // Control of the second and third device; the first stays free.
-  for (const at of [1, 2]) {
-    await card(page, addresses[at]).getByRole("button", { name: "Take control" }).click();
-    await expect(card(page, addresses[at]).getByRole("button", { name: "Release control" })).toBeVisible();
-  }
-  await expect(page.locator("section.tile .in-control")).toHaveCount(2);
   const centers = async () => Promise.all(ids.map((id) => valueOf(id, "center")));
   const before = await centers();
   // A write from the card of tile 3 reaches the third device only.
@@ -218,12 +191,6 @@ test("a mixed tab: focus by click and Alt+1..4, control per device, writes only 
   await center.press("Enter");
   await expect(center).toHaveValue("123");
   await expect.poll(() => centers()).toEqual([before[0], before[1], 123e6]);
-  // The first device's card is free: nobody controls it and its fields stay disabled.
-  await openGroup(page, "Frequency", card(page, addresses[0]));
-  await expect(card(page, addresses[0]).getByLabel("Center", { exact: true })).toBeDisabled();
-  expect(await centers()).toEqual([before[0], before[1], 123e6]);
-  await card(page, addresses[2]).getByRole("button", { name: "Release control" }).click();
-  await expect(page.locator("section.tile .in-control")).toHaveCount(1);
   await expect(alerts(page)).toHaveCount(0);
 });
 
@@ -239,11 +206,6 @@ test("Run/Stop and Single act per card and keep the last frame drawn", async ({ 
   const stop = held.getByRole("button", { name: "Stop", exact: true });
   const run = held.getByRole("button", { name: "Run", exact: true });
   const single = held.getByRole("button", { name: "Single" });
-  // Without control the buttons are disabled and say why.
-  await expect(stop).toBeDisabled();
-  await expect(single).toBeDisabled();
-  await expect(held.locator("span[title*='Take control']")).toHaveCount(2);
-  await held.getByRole("button", { name: "Take control" }).click();
   await expect(stop).toBeEnabled();
   await expect.poll(() => rowsOf(page, 0)).toBeGreaterThan(3);
   await stop.click();
@@ -272,11 +234,9 @@ test("Run/Stop and Single act per card and keep the last frame drawn", async ({ 
   await expect.poll(() => valueOf(ids[1], "continuous")).toBe(true);
   const resumed = await rowsOf(page, 0);
   await expect.poll(() => rowsOf(page, 0)).toBeGreaterThan(resumed + 2);
-  // The Alt+R shortcut stops it once more, and Release control disables the buttons again.
+  // The Alt+R shortcut stops it once more.
   await page.keyboard.press("Alt+r");
   await expect(run).toBeVisible();
-  await held.getByRole("button", { name: "Release control" }).click();
-  await expect(run).toBeDisabled();
   await expect(alerts(page)).toHaveCount(0);
 });
 
@@ -284,7 +244,6 @@ test("a device without the continuous parameter shows no Run/Stop and no Single"
   const [id] = await server.open(addresses[0]);
   await page.goto(`/#/device/${id}`);
   await showRail(page);
-  await card(page, addresses[0]).getByRole("button", { name: "Take control" }).click();
   await expect(card(page, addresses[0]).getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   await openGroup(page, "Setup");
   await page.getByLabel("Mode", { exact: true }).selectOption("iq");
@@ -331,9 +290,10 @@ test("closing a device turns its tiles into not-open tiles; Open brings it back"
   await server.rpc("device.close", { device: ids[1] });
   await expect(tiles(page).nth(1)).toHaveAttribute("data-device-open", "false");
   await expect(tiles(page).nth(1)).toContainText("is not open");
+  await expect(tiles(page).nth(1)).toContainText("closed by another client");
   // The card of the closed device keeps its place with only its name and an Open button, and the ring follows it.
   await expect(card(page, addresses[1]).getByRole("button", { name: "Open" })).toBeVisible();
-  await expect(card(page, addresses[1]).getByRole("button", { name: "Take control" })).toHaveCount(0);
+  await expect(card(page, addresses[1]).locator(".run-stop")).toHaveCount(0);
   await expect(ring(page)).toHaveAttribute("data-address", addresses[1]);
   await expect(page.getByRole("button", { name: "All devices" })).toBeVisible();
   await expect(page.locator('[data-stream="spectrum"]').first()).toHaveAttribute("data-x-min", /./);
@@ -515,14 +475,10 @@ test("the whole switching scenario three times in a row stays stable", async ({ 
       await page.keyboard.press("Escape"); // the rail stands aside: its overlay covers the left tiles
       await tiles(page).nth(at).click({ position: { x: 40, y: 120 } });
       await showRail(page); // the tile press hid the rail
-      await held.getByRole("button", { name: "Take control" }).click();
-      await expect(held.getByRole("button", { name: "Release control" })).toBeVisible();
       await held.getByRole("button", { name: "Stop", exact: true }).click();
       await expect(held.getByRole("button", { name: "Run", exact: true })).toBeVisible();
       await held.getByRole("button", { name: "Run", exact: true }).click();
       await expect(held.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
-      await held.getByRole("button", { name: "Release control" }).click();
-      await expect(held.getByRole("button", { name: "Take control" })).toBeVisible();
     }
     await page.getByRole("button", { name: "Maximize tile 2" }).click();
     await expect(tiles(page)).toHaveCount(1);

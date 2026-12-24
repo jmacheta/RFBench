@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { controllerName, deviceColor, displayName, keepColors } from "./name";
+import { deviceColor, displayName, keepColors } from "./name";
 
 describe("displayName", () => {
   it("names a device by its label and the last six characters of its serial", () => {
@@ -58,15 +58,6 @@ describe("deviceColor", () => {
     } finally {
       vi.unstubAllGlobals();
     }
-  });
-});
-
-describe("controllerName", () => {
-  it("says this window, another client or nobody, and never a client id", () => {
-    expect(controllerName("c1", "c1")).toBe("this window");
-    expect(controllerName("c2", "c1")).toBe("another client");
-    expect(controllerName(null, "c1")).toBe("—");
-    expect(controllerName(undefined, "c1")).toBe("—");
   });
 });
 

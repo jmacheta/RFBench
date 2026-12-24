@@ -37,7 +37,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   `device.opening`); shows who controls each as "this window" or "another client", never a client id.
   - The error of a refused open or close stays until the next open or close. A device discovery finds twice (same label
     and serial, over the network and over USB) says so on both rows.
-  - Each discovery round also reads `devices.list`, so what other clients open or control shows.
+  - Each discovery round also reads `devices.list`, so what other clients open shows.
   - Discovery runs on its own while this screen is shown and stops when it is left: one `devices.discover` at a time, the
     next one `discover_interval_ms` (2 s, `webui/src/lib/discovery.ts`) after the previous one ended. The measured time of
     one `devices.discover` on the bench (2026-12-11, `rfb devices --log-level debug`, one plugin per run and every plugin
@@ -65,7 +65,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
   carry no device chrome.
   - The card of a device, from top to bottom: a button that folds the card to its header, its display name — the `label` and short `serial` of its `devices.list`
     entry, the schema's `device_label` until that entry arrives, the session id as a tooltip — under its colour dot
-    and colour edge, "Refresh" and its control button ("Take control", or an "In control" mark and "Release control");
+    and colour edge and "Refresh";
     the state chips — the correction or calibration state (`vna.calibration`, for a VNA the key of the calibration
     dialog below, or the transducer states), the run
     state (continuous or armed, streaming for a device with only iq streams) and the position chip when the schema
@@ -77,7 +77,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     There is no Details key and no values list: every parameter of the schema sits in a chip;
   - Run/Stop writes the parameter tagged `spectrum.continuous` (the button reads Stop while it is true, Run while it is
     false) and Single runs the action tagged `spectrum.single_sweep`; each exists only for a schema that has the
-    parameter (writable boolean) or the action, and is disabled without control, its tooltip saying to take control. That
+    parameter (writable boolean) or the action. That
     action has no second key in the Sweep chip.
     Alt+R toggles Run/Stop and Alt+S starts a single sweep for the focused tile's device when this client controls it.
     While the write is under way (it can wait for the sweep to end) the button reads Stopping… or Starting….
@@ -158,7 +158,6 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     (`device.busy` with `until` null, the device model §4.5 trigger wait) it shows the event's note — `waiting for
     trigger`; writes made meanwhile are shown as pending beside their field.
   - A write refused after its field has gone (the chip was closed) is told in the status strip as an operation's error.
-  - Without the control token the panel is read-only and offers "Take control".
   - "Refresh" reads all values (`device.read` with empty `ids` and `refresh: true`) and shows them.
 - **Plots**: one trace tile per `trace` stream, one line per channel (S-parameter streams have the views of
   [VNA views](#vna-views), other complex channels show as magnitude in dB; `iq` streams are not plotted themselves but through what the server computes from them ([IQ views](#iq-views)), and a stream
@@ -266,7 +265,7 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 - **Lost connection**: when the connection ends under a page, on either screen, a banner (`role="alert"`) says
   "Connection to the server lost. The screen shows the last received data." with a **Reconnect** button that reloads
   the page; there is no automatic reconnect. The screen keeps the last data, greyed and `inert`: no control, chip,
-  tab or plot takes input, no window holds control, nothing shows as busy or running, open dialogs close and the
+  tab or plot takes input, nothing shows as busy or running, open dialogs close and the
   discovery stops. The tiles' CSV, Touchstone and PNG exports keep working. A network that goes silent (a pulled
   cable) closes nothing: after 5 s without a message the page asks `devices.list`, and 15 s without any message later
   the connection counts as lost.
@@ -349,7 +348,7 @@ Nothing is device-specific: it works on every trace stream.
   so a device with its own trace stream shows that by default. A section's header shows the trace's colour dot, its number (`T1`), a badge `dev` or `srv` and a summary of
   readable labels — `T1 · Clear/write · Auto peak`, never a raw id — with a master switch (which traces the tile draws,
   browser-side per session; every non-blank trace is shown by default) and, on a server trace only, a trash that removes
-  it. The device's sections carry the device's TRACE menu parameters as device controls (writes, needing control): its
+  it. The device's sections carry the device's TRACE menu parameters as device controls (writes): its
   trace mode (`trace[n].mode`), detector (`spectrum.detector` per channel — the stream's `detector` for `trace[1]`),
   sweep count (`trace[n].average_count`) and enable switch (`spectrum.trace_enabled`, the channels but `trace[1]`,
   which is always delivered); a read-only one — a setting shared with another trace — is shown disabled. Where the
@@ -395,8 +394,7 @@ Nothing is device-specific: it works on every trace stream.
   all**, the **Excursion** field (dB, default 6: the peak excursion of the server's peak searches, `excursion` of
   `measure.set`), and — when the schema carries a writable `spectrum.center` and the shown frame's x axis is in Hz — **→
   Center**, and **→ Ref level** for a marker on a real channel; the two writes act on the active marker (ordinary
-  parameter writes of the parameters tagged `spectrum.center` and `spectrum.ref_level`, needing control) and are
-  disabled without it. Center writes the marker's x, so it shows only when the x axis is in Hz: in a zero span the x is
+  parameter writes of the parameters tagged `spectrum.center` and `spectrum.ref_level`). Center writes the marker's x, so it shows only when the x axis is in Hz: in a zero span the x is
   seconds and the centre a frequency, not the marker's x. Reference level writes the marker's level, so it shows only
   for a marker on a real channel (a complex channel's `y` is re/im, not a level). Each marker is a collapsible section —
   its name (`M2`), a summary of readable labels (`Next peak · T1 · Δ M1`, with `off` when switched off), an on/off
@@ -411,8 +409,8 @@ Nothing is device-specific: it works on every trace stream.
   placement to the server's peak chain (doc/measurement.md#markers): the first marker on a trace stays a peak, each
   further one becomes the next peak below it, so two tracking peak markers never sit on the same peak. The active marker
   is the one whose section was opened, or the newest one. Markers are named `M1`, `M2`, … in the order they were added;
-  a delete keeps the others' names, drops the markers placed relative to it and clears the deltas to it. Layer 2 needs
-  no control: a watcher sets its own, except the → Center and → Ref level writes, which need it.
+  a delete keeps the others' names, drops the markers placed relative to it and clears the deltas to it. Layer 2
+  settings are the client's own; only → Center and → Ref level write the device.
 - **Measure chip** of the card (`src/MeasureControls.svelte`): only the measurements layer 2 computes — a select of
   them (`lib/measure.ts`, `measurements`), listing those of the stream's data kind: the spectrum measurements (channel power, ACLR, OBW, CNR, harmonics,
   TOI and the peak table), the zero-span measurements (burst, gate and AM depth) or, for S-parameters, the cable loss
@@ -488,16 +486,14 @@ Nothing is device-specific: it works on every trace stream.
   window; the arrows, `Home` and `End` move, `Escape`, `Tab` or a press outside closes it, and the focus returns to the
   plot. Entries: Add marker here, Add peak marker, Delta marker here from the active one, Next peak left/right of it,
   Remove the marker under the pointer, Remove all markers; Centre here, Set start here, Set stop here and Centre on
-  the active marker (only with a writable window parameter and an x axis in Hz; disabled with the reason without
-  control); Autoscale on/off (trace view), Reset zoom, Export CSV and Save PNG. The waterfall and the time domain view
+  the active marker (only with a writable window parameter and an x axis in Hz); Autoscale on/off (trace view), Reset zoom, Export CSV and Save PNG. The waterfall and the time domain view
   draw no markers and offer no marker entries.
 - **Keyboard** on a focused plot (`lib/keys.ts`, listed in the plot's tooltip): `←`/`→` move the active marker by one
   point and `Shift+←`/`Shift+→` by a tenth of the window, fixing it at the new x like a click; `↑`/`↓` add a marker at
   the next peak to the right / left of the active marker (Peak right / Peak left), which becomes active; `p` adds a peak
   marker, `n` adds a new `x` marker at the window's centre, `Delete` removes the active
   marker, `c` writes it to the centre, as the Markers chip's → Center (shown when the schema has a writable
-  `spectrum.center` and the x axis is in Hz, disabled without control). A move, a peak placement or a delete sends the new settings with `measure.set`; layer 2 needs no control, so
-  any client moves its own markers, and only the → Center and → Ref level writes need control. The items that
+  `spectrum.center` and the x axis is in Hz). A move, a peak placement or a delete sends the new settings with `measure.set`; a client's markers are its own. The items that
   need an active marker — the → writes, `c`, `↑`/`↓`, a move, a delete — are disabled when the stream has none.
 - **Trace view**: every marker found is drawn on the plot as a triangle at its x and level with its name, an N dB down
   marker as a bar between its two crossings, a noise marker at its level with its density; complex channels are drawn at
@@ -563,7 +559,7 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   actions stay on the previous open device until that device closes.
 
 - **Session store** (`lib/session.svelte.ts`): one `DeviceSession` per open device (created in an `$effect.root`, so no
-  effect's teardown freezes its derived state) holds its schema, values, control,
+  effect's teardown freezes its derived state) holds its schema, values,
   busy state, operations and frames; every tile and the device's card share it through a `SessionPool`, so
   the device is watched once (`device.watch` on the first panel). A session stays for the life of the page and the
   page never unwatches, so the server keeps the client's Layer 2 settings and memory slots while the user is elsewhere.
@@ -655,10 +651,9 @@ without a serial, with `_2` for a second device of the same id ([protocol](proto
   provenance line, the waterfall's frequency-axis end labels and colour-bar range, the badges (the plot's and the
   `uncalibrated` one), the readout corner's lines — the markers, the measurement headline, the Limits line and the
   warnings — in the current theme's colours.
-- **Control per device**: control belongs to the device's session, so every tile of a device shares it. Each card
-  carries its own control button, Run/Stop and Single and acts on its own device whatever the focus is; a write from a
-  card goes to that card's device. Tiles of a device this client controls show an "in control" badge and the card an
-  "In control" mark; no other chrome names the active device.
+- **One card per device**: each card carries its own Run/Stop and Single and acts on its own device whatever the focus
+  is; a write from a card goes to that card's device. No chrome names the active device. Every window controls every open
+  device: what another client writes shows as the values arrive, and a device another client closed is named as such.
 - **Dividers** (`src/Divider.svelte`): between two neighbouring tiles, between the plots of a split trace view and between
   the waterfalls of a tile with several channels, a `separator` is dragged with the pointer or a finger or, focused, moved
   with the arrow keys (2 % a step, 10 % with Shift); a double click or Enter makes the parts beside each other equal. A
@@ -742,7 +737,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   schema is a calibration module's; with none it lists the discovered, unopened modules, each with one button that opens
   it and picks it, or says how to open one), coefficient set, one selector per VNA port
   (`Unused`, `Auto`, `Port n`), stimulus level (empty: the server's), the module's temperature with an override while it
-  is not stable, the VNA's sweep (shown only), the control of both devices, Start, **Detect ports**
+  is not stable, the VNA's sweep (shown only), Start, **Detect ports**
   (`calibration.detect`) or Abort with the progress, the detected ports with their deviations, an alert when the server could not put the devices back (after a success, a failure or an abort; the
   status strip says it too), Save (downloads the file), Load file, Load saved copy (a file of another VNA loads only after
   "Load anyway") and Clear. A port assigned twice and nothing assigned are refused in the dialog; every other refusal
@@ -752,14 +747,14 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
 - Manual kit (`src/ManualCalibration.svelte`): the VNA ports (check boxes), a kit per port (`Ideal kit` or one of the user's) and
   **Start manual calibration**; then one row per step with what to connect where, **Measure** or, once done, **Repeat**,
   the done mark, the progress with **Abort**, **Solve** (enabled when every step is done) and **Cancel calibration**.
-  It needs control of the VNA only, no module. The session is the server's (`calibration.manual` events), so it is shown
+  It needs no module. The session is the server's (`calibration.manual` events), so it is shown
   again after the dialog or the page was closed, with why it ended when the server ended it.
 - Kit editor (`src/KitEditor.svelte`, pure parts in `lib/kit.ts`), opened by **Edit kits…**: per standard the model's
   fields with their printed units (empty: ideal) or a Touchstone file; **Save kit**, **Delete kit**, **Export** and
   **Import…** of a kit as one JSON file.
 - Tests: `lib/calibration.test.ts`, `lib/kit.test.ts`; `e2e/calibration.spec.ts` on its own server (port 18600) with `sim:vna` and
   `sim:ecal`: detect and run, the chip, save, clear and both loads, the forced load, abort and reopening, the refusals,
-  the unstable override, no module and another client's control, and a manual calibration with an own kit, a reload, a
+  the unstable override, no module, and a manual calibration with an own kit, a reload, a
   repeated step, a held setting and Cancel. `lib/vna.test.ts` (the stream test from the tag, the default channels, dB and phase, unwrap across ±180°
   either way, the group delay of a linear phase, VSWR, return loss, Γ to Z and back, every point of constant R or X on its circle,
   the nearest point, the axis ranges, the time domain view's x grid from the server's time or distance grid and its
@@ -794,7 +789,7 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   the fix value with the satellite count, the label alone without a satellite count, no chip while no fix is
   valid or for a schema without the tag), `session.test.ts` the
   pool (one watch for several panels, unwatch after the last and none for a closed device, frames per stream,
-  control, the Run/Stop parameter and Single action from the tags, the busy text: the countdown while `until` has an
+  the Run/Stop parameter and Single action from the tags, the busy text: the countdown while `until` has an
   end, the event's note — `waiting for trigger` — while `until` is null and the note is not empty, and plain `busy`
   when a null `until` carries no note), `devices.test.ts` the address-to-id lookup and the
   order of the list, and
@@ -854,8 +849,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   beside the field and sends nothing; an RBW outside the ladder snaps to its nearest step and the auto switch makes the
   box read-only; a span write with RBW auto on
   shows the recomputed RBW in the field; `self_test` runs with its
-  progress and is cancelled; a mode change rebuilds the panel and back; a second context sees the first's changes, is
-  read-only and cannot take control; the control survives leaving and re-entering the device screen. `plot.spec.ts` —
+  progress and is cancelled; a mode change rebuilds the panel and back; a second context sees the first's changes and
+  writes too. `plot.spec.ts` —
   a span write moves the x axis to the new window and the plot ends fresh; an 8 s sweep shows a busy countdown that
   decreases; the plot's y range (`data-y-min`/`data-y-max`, as `data-x-*`) equals `ref_level − display_range … ref_level`,
   follows a write of `ref_level`, and the Autoscale checkbox changes it; a write of `unit.power` `dBµV` in the Amplitude
@@ -868,14 +863,13 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   on, naming the true level of a pixel clamped outside the scale and keeping the same level over a stopped row when the
   palette changes, and the screenshots `test-results/waterfall-channels-light.png` and `-dark.png`;
   `multi.spec.ts` — on its own server with three sims (`sim:analyzer`, `?seed=2`, `?seed=3`): every preset on each device;
-  every open device has a card, also one no tile shows, and each folds on its own, a write and control per card and a write
+  every open device has a card, also one no tile shows, and each folds on its own, a write per card and a write
   that reaches only that card's device, the ring that follows the focused tile; Run/Stop, Single and Alt+R per card with
-  the last frame kept (waterfall rows stop growing while the other device's go on), the disabled buttons without control
-  and their absence in the sim's iq mode; the rail hidden over a reload with the ☰ bringing it back; maximize, close and reload; closing a device
+  the last frame kept (waterfall rows stop growing while the other device's go on), and their absence in the sim's iq mode; the rail hidden over a reload with the ☰ bringing it back; maximize, close and reload; closing a device
   under its tiles and Open; a server restart that swaps the ids of the stored layout's devices, a restart with no device
   open and a version 1 layout in storage; the order of the discovery and open lists over reloads and discovery rounds;
   the device popup that closes on Escape with the focus back on its button; the "All devices" button; and the whole
-  focus, control and Run/Stop scenario three times in a row. Every test fails
+  focus and Run/Stop scenario three times in a row. Every test fails
   on a console error, a page error or an error banner. `workspace.spec.ts` — every preset builds its tile count; 2×2 draws in every tile; dragging a divider changes the sizes
   and stops at the minimum; a focused divider moves with the arrow keys; maximize and restore; close (the last tile stays);
   split; a reload keeps tabs, layouts and sizes; a tab mixing the sim with a second sim device (`sim:analyzer?seed=2`, opened by
@@ -926,8 +920,8 @@ parameter (`s11,s21`, …); nothing else about the device is looked at.
   live trace (the provenance line names it and the plot container carries `data-memory` with the shown slots), a memory
   saved and loaded back keeps its place, a load of a file that is not a frame shows the refusal, and a trace math whose
   memory does not match the frame shows its reason under the Math select;
-  `control.spec.ts` — two tiles of one device: take control from the card, write RBW there, both tiles follow; a mixed
-  tab: the ring follows the focused tile and control stays on its card; `obw-edges.spec.ts`, on its own server (port
+  `control.spec.ts` — two tiles of one device: write RBW on the card, both tiles follow; a mixed
+  tab: the ring follows the focused tile and a write stays on its card; `obw-edges.spec.ts`, on its own server (port
   18559) — the OBW's edges reach the canvas as vertical lines;
   `kinds.spec.ts`, on its own server (port 19200, `sim:ecal` configured) — the choices an S-parameter stream and a zero
   span offer, the calibration module opened from the dialog, the control panel of a device with nothing to plot and the

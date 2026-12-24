@@ -71,7 +71,7 @@
     <KitEditor {session} {kits} start={picked[chosen[0]] ?? ""} {saved} />
   {/if}
   <div class="row">
-    <button class="primary" disabled={!session.hasControl || session.calibrating || chosen.length === 0} onclick={() => void attempt(() => request("calibration.manual.start", { ports: chosen, kits: chosen.map((port) => picked[port] ?? "") }))}>Start manual calibration</button>
+    <button class="primary" disabled={session.calibrating || chosen.length === 0} onclick={() => void attempt(() => request("calibration.manual.start", { ports: chosen, kits: chosen.map((port) => picked[port] ?? "") }))}>Start manual calibration</button>
   </div>
 {:else}
   <p>{manual.ports.map((port, index) => `Port ${port}: ${manual.kits[index] || "ideal kit"}`).join(", ")}. Connect each standard, then measure it.</p>
@@ -80,7 +80,7 @@
       <li>
         <span class="what"><strong>{stepTitle(step)}</strong><span class="how">{stepInstruction(step)}</span></span>
         <span class="mark" class:done={step.done}>{step.done ? "✓ done" : ""}</span>
-        <button aria-label="{step.done ? 'Repeat' : 'Measure'} {stepTitle(step)}" disabled={!session.hasControl || session.calibrating} onclick={() => void attempt(() => session.measureStep(step.step, stepTitle(step)))}>{step.done ? "Repeat" : "Measure"}</button>
+        <button aria-label="{step.done ? 'Repeat' : 'Measure'} {stepTitle(step)}" disabled={session.calibrating} onclick={() => void attempt(() => session.measureStep(step.step, stepTitle(step)))}>{step.done ? "Repeat" : "Measure"}</button>
       </li>
     {/each}
   </ol>
@@ -97,8 +97,8 @@
     <p role="alert">The VNA was not put back: {restore}</p>
   {/if}
   <div class="row">
-    <button class="primary" disabled={!session.hasControl || session.calibrating || manual.steps.some((step) => !step.done)} onclick={() => void attempt(() => request("calibration.manual.solve"))}>Solve</button>
-    <button disabled={!session.hasControl} onclick={() => void attempt(() => request("calibration.manual.abandon"))}>Cancel calibration</button>
+    <button class="primary" disabled={session.calibrating || manual.steps.some((step) => !step.done)} onclick={() => void attempt(() => request("calibration.manual.solve"))}>Solve</button>
+    <button onclick={() => void attempt(() => request("calibration.manual.abandon"))}>Cancel calibration</button>
   </div>
 {/if}
 {#if error !== null}

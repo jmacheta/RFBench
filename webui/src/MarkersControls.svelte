@@ -5,7 +5,6 @@
     marker_kinds,
     markerPlace,
     markerSummary,
-    mayWrite,
     measureOfFrame,
     memory_slots,
     nextMarkerId,
@@ -75,7 +74,7 @@
 
   /** Writes the active marker's x to the centre, or its level to the reference level; a refusal is shown. */
   async function writeTo(parameter: SchemaParameter | undefined, value: number | undefined): Promise<void> {
-    if (value === undefined || !mayWrite(parameter, session.hasControl)) {
+    if (value === undefined || parameter === undefined) {
       return;
     }
     writeError = "";
@@ -188,7 +187,7 @@
       <button
         aria-label="Write the marker to the centre"
         title="Write the active marker's frequency to the centre"
-        disabled={!session.hasControl || activeReadout?.x === undefined}
+        disabled={activeReadout?.x === undefined}
         onclick={() => void writeTo(centerParameter, activeReadout?.x)}
       >
         → Center
@@ -198,7 +197,6 @@
       <button
         aria-label="Write the marker to the reference level"
         title="Write the active marker's level to the reference level"
-        disabled={!session.hasControl}
         onclick={() => void writeTo(refLevelParameter, typeof activeReadout?.y === "number" ? activeReadout.y : undefined)}
       >
         → Ref level
@@ -384,7 +382,6 @@
                 <button
                   aria-label={action.label ?? action.id}
                   title={action.description ?? ""}
-                  disabled={!session.hasControl}
                   onclick={() => void runMarkerAction(action, marker)}
                 >
                   {action.label ?? action.id}

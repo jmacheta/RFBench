@@ -106,14 +106,13 @@ try {
   // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 15_000 });
 
-  // The LimeSDR: open it, take control, put the FM antenna on LNAW and write the 88–108 MHz window at RBW 10 kHz. The
+  // The LimeSDR: open it, put the FM antenna on LNAW and write the 88–108 MHz window at RBW 10 kHz. The
   // center goes first: a single edge written onto whatever window the device happens to hold would collapse it. The
   // level axis is fixed by the schema's ref_level 0 dBFS and display.range 100 dB: −100…0.
   const lime = page.getByRole("row").filter({ hasText: "driver=lime" }).first();
   await lime.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20_000 });
-  await openGroup(page, "Setup"); // shows the rail: the control button lives in the device card
-  await page.getByRole("button", { name: "Take control" }).click();
+  await openGroup(page, "Setup"); // shows the rail
   await page.getByLabel("Antenna", { exact: true }).selectOption({ label: "LNAW" });
   await openGroup(page, "Frequency");
   await write(page, "Center", "98M");

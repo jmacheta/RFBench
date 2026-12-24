@@ -266,9 +266,6 @@ Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::share
   if(!ecal.has_value()) {
     return refused("unsupported", module->id + " is not a calibration module");
   }
-  if(module->controller != client) {
-    return refused("not_controller", "the caller does not control " + module->id);
-  }
   if(module->calibrating != nullptr) {
     return refused("busy", module->id + " is in use by a calibration");
   }
@@ -327,9 +324,6 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
           }
           if(method == "calibration.save") {
             return calibration_save(*entry);
-          }
-          if(entry->controller != client) {
-            return refused("not_controller", "the caller does not control " + device_id);
           }
           if(method.starts_with("calibration.manual.")) {
             return calibration_manual(client, entry, *vna, method, params);

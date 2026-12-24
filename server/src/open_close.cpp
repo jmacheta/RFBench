@@ -1,5 +1,5 @@
 // Open, close and control: device.open creates the entry and runs Driver::open on the worker pool under one mutex per
-// driver, device.close takes the entry out and closes the runner on the pool, control is taken and released, and a
+// driver, device.close takes the entry out and closes the runner on the pool, and a
 // device that closed itself is removed and answered.
 
 #include <functional>
@@ -277,13 +277,16 @@ void DeviceManager::Impl::do_close(std::weak_ptr<Client> const &who, nlohmann::j
   {
     std::scoped_lock const lock{mutex};
     answered = [&]() -> QueuedAnswer {
-      auto const found = find_entry(device_id, who, Need::use_no_other);
+      auto const found = find_entry(device_id, Need::use);
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
       }
       entry = *found;
       closed = "closed " + entry->id + " " + entry->address + " " + entry->label;
       entry->closing = true;
+      if(auto const client = who.lock()) {
+        entry->closer = client->id;
+      }
       closes = true;
       if(entry->recording) {
         entry->recorder->stop("the device was closed");
@@ -327,64 +330,19 @@ void DeviceManager::Impl::finish_close(std::shared_ptr<DeviceEntry> const &entry
   }
 }
 
-void DeviceManager::Impl::do_take_control(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                          std::string const &device_id, RequestLog const &log) {
-  QueuedAnswer answered;
-  std::string note;
-  {
-    std::scoped_lock const lock{mutex};
-    answered = [&]() -> QueuedAnswer {
-      auto const found = find_entry(device_id);
-      if(!found.has_value()) {
-        return refuse(who, id, found.error(), log);
-      }
-      DeviceEntry &entry = **found;
-      if(!clients.contains(client)) {
-        return {};
-      }
-      if(entry.controller.has_value() && *entry.controller != client) {
-        return refuse(who, id, "busy", "the device is controlled by " + *entry.controller, log);
-      }
-      entry.controller = client;
-      auto const queued = queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
-      push_to_watchers(entry, event("device.control", {{"device", device_id}, {"controller", client}}));
-      note = "control of " + entry.id + " taken by " + client;
-      return queued;
-    }();
+// A device.closed to every watcher. A close on request carries no error for the client that asked, and every other
+// watcher is told that another client closed it; the mutex must be held.
+void DeviceManager::Impl::push_closed(DeviceEntry const &entry, std::optional<device::Error> const &reason) {
+  nlohmann::json const asked = reason.has_value() ? device::to_json(*reason) : nlohmann::json(nullptr);
+  nlohmann::json const other =
+      !reason.has_value() && entry.closer.has_value()
+          ? device::to_json(device::Error{.code = device::Code::cancelled, .message = "closed by another client", .id = std::string{}})
+          : asked;
+  for(ClientId const &watcher : entry.watchers) {
+    if(auto const found = clients.find(watcher); found != clients.end()) {
+      found->second->queue->push_text(event("device.closed", {{"device", entry.id}, {"reason", watcher == entry.closer ? asked : other}}));
+    }
   }
-  if(!note.empty()) {
-    logging::server_log(device::Level::info, note);
-  }
-  write_answer(answered);
-}
-
-void DeviceManager::Impl::do_release_control(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                             std::string const &device_id, RequestLog const &log) {
-  QueuedAnswer answered;
-  std::string note;
-  {
-    std::scoped_lock const lock{mutex};
-    answered = [&]() -> QueuedAnswer {
-      auto const found = find_entry(device_id, who, Need::use_no_other);
-      if(!found.has_value()) {
-        return refuse(who, id, found.error(), log);
-      }
-      DeviceEntry &entry = **found;
-      entry.controller.reset();
-      if(entry.manual != nullptr) {
-        entry.manual.reset();
-        publish_manual(entry, "control was released");
-      }
-      auto const queued = queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
-      push_to_watchers(entry, event("device.control", {{"device", device_id}, {"controller", nullptr}}));
-      note = "control of " + entry.id + " released";
-      return queued;
-    }();
-  }
-  if(!note.empty()) {
-    logging::server_log(device::Level::info, note);
-  }
-  write_answer(answered);
 }
 
 // The device closed itself: the watchers hear it, everyone who asked to open is answered with the error, and a worker
@@ -408,9 +366,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
       entry.calibrating->lose(entry.id);
     }
     closing = entry.closing;
-    // A close on request carries no error: the protocol sends `"reason": null` there, so the null is spelled out.
-    push_to_watchers(
-        entry, event("device.closed", {{"device", entry.id}, {"reason", reason.has_value() ? device::to_json(*reason) : nlohmann::json(nullptr)}}));
+    push_closed(entry, reason);
     if(reason.has_value()) {
       closed = "closed " + entry.id + " " + entry.address + " " + entry.label + ": " + std::string{device::enum_name(reason->code)} + ": " +
                reason->message;

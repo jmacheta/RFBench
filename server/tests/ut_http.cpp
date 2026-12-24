@@ -66,12 +66,12 @@ protected:
 TEST_F(Http, AWebSocketClientCompletesHello) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
-  client.send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
+  client.send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
   auto const answer = client.wait_answer(1);
   ASSERT_TRUE(answer.has_value());
   ASSERT_TRUE(answer->contains("result")) << answer->dump();
   EXPECT_FALSE((*answer)["result"]["client"].get<std::string>().empty());
-  EXPECT_EQ((*answer)["result"]["protocol"], 1);
+  EXPECT_EQ((*answer)["result"]["protocol"], 2);
   EXPECT_EQ((*answer)["result"]["server"].get<std::string>().rfind("rfbench ", 0), 0U);
   // The server answers with the plugins it loaded; the sim one is among them.
   bool has_sim = false;
@@ -95,7 +95,7 @@ TEST_F(Http, ANonJsonMessageIsAnsweredWithBadRequest) {
 TEST_F(Http, AMessageInTwoFramesIsOneRequest) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
-  client.send_in_two(R"({"id":1,"method":"hello","params":{"client":"spec","protocol":1}})");
+  client.send_in_two(R"({"id":1,"method":"hello","params":{"client":"spec","protocol":2}})");
   auto const answer = client.wait_answer(1);
   ASSERT_TRUE(answer.has_value());
   EXPECT_TRUE((*answer)["result"].contains("server")) << answer->dump();
@@ -110,7 +110,7 @@ TEST_F(Http, AServerOnAPortInUseFailsToStart) {
 TEST_F(Http, StoppingTheServerWithAClientConnectedReturns) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
-  client.send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
+  client.send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
   ASSERT_TRUE(client.wait_answer(1).has_value());
   auto const begin = std::chrono::steady_clock::now();
   server.reset();
@@ -128,34 +128,20 @@ TEST_F(Http, AClientThatAnswersNoPingLosesItsControl) {
   silent.answers_pings = false;
   for(WsClient *const client : {&silent, &alive}) {
     ASSERT_TRUE(client->connect(server->port(), std::chrono::steady_clock::now() + limit));
-    client->send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
+    client->send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
     ASSERT_TRUE(client->wait_answer(1).has_value());
   }
   silent.send(request(2, "device.open", {{"address", "sim:analyzer"}}));
   auto const opened = silent.wait_answer(2);
   ASSERT_TRUE(opened.has_value() && opened->contains("result"));
   auto const device = (*opened)["result"]["device"];
-  silent.send(request(3, "device.take_control", {{"device", device}}));
-  auto const taken = silent.wait_answer(3);
-  ASSERT_TRUE(taken.has_value() && taken->contains("result"));
-
   EXPECT_TRUE(silent.wait_closed(limit));
   EXPECT_FALSE(alive.wait_closed(std::chrono::milliseconds(700))); // twice what the silent one was given
-  // The server releases the control as it drops the client, a moment after the client sees the end.
-  auto const end = std::chrono::steady_clock::now() + limit;
-  bool free = false;
-  for(int id = 2; !free && std::chrono::steady_clock::now() < end; ++id) {
-    alive.send(request(id, "device.take_control", {{"device", device}}));
-    auto const answer = alive.wait_answer(id);
-    ASSERT_TRUE(answer.has_value());
-    free = answer->contains("result");
-  }
-  EXPECT_TRUE(free);
 }
 
-// The same during a stream: the sender blocks on the full socket, and the pings wait behind it. The control is free
+// The same during a stream: the sender blocks on the full socket, and the pings wait behind it. The connection ends
 // after the send limit and six pings.
-TEST_F(Http, AClientThatStopsReadingAStreamLosesItsControl) {
+TEST_F(Http, AClientThatStopsReadingAStreamIsDisconnected) {
   server.reset();
   auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui, std::chrono::milliseconds(500), std::chrono::seconds(1));
   ASSERT_TRUE(started.has_value()) << started.error().message;
@@ -164,15 +150,13 @@ TEST_F(Http, AClientThatStopsReadingAStreamLosesItsControl) {
   WsClient alive;
   for(WsClient *const client : {&silent, &alive}) {
     ASSERT_TRUE(client->connect(server->port(), std::chrono::steady_clock::now() + limit));
-    client->send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
+    client->send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
     ASSERT_TRUE(client->wait_answer(1).has_value());
   }
   silent.send(request(2, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
   auto const opened = silent.wait_answer(2);
   ASSERT_TRUE(opened.has_value() && opened->contains("result"));
   auto const device = (*opened)["result"]["device"];
-  silent.send(request(3, "device.take_control", {{"device", device}}));
-  ASSERT_TRUE(silent.wait_answer(3).has_value());
   // Long sweeps: their frames fill the socket within seconds, so the sender blocks.
   silent.send(request(9, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"sweep.points", 10001})})}}));
   ASSERT_TRUE(silent.wait_answer(9).has_value());
@@ -182,39 +166,26 @@ TEST_F(Http, AClientThatStopsReadingAStreamLosesItsControl) {
 
   silent.reads = false;
   silent.answers_pings = false;
-  auto const stopped = std::chrono::steady_clock::now();
-  auto const end = stopped + std::chrono::seconds(8); // about 3 s; a send without its limit waits 30 s
-  bool free = false;
-  for(int id = 2; !free && std::chrono::steady_clock::now() < end; ++id) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    alive.send(request(id, "device.take_control", {{"device", device}}));
-    auto const answer = alive.wait_answer(id);
-    ASSERT_TRUE(answer.has_value());
-    free = answer->contains("result");
-  }
-  auto const taken = std::chrono::duration<double>(std::chrono::steady_clock::now() - stopped).count();
-  RecordProperty("released_after_s", std::to_string(taken));
-  std::cout << "control free after " << taken << " s\n";
+  std::this_thread::sleep_for(std::chrono::seconds(5)); // about 3 s to drop it; a send without its limit waits 30 s
   silent.reads = true;
-  EXPECT_TRUE(free);
+  silent.answers_pings = true; // only an end the server already made closes it now
+  EXPECT_TRUE(silent.wait_closed(std::chrono::seconds(2)));
 }
 
 // A send waits its limit for a client to take something: a shorter stall costs it nothing.
-TEST_F(Http, AClientThatReadsAgainAfterAShortStallKeepsItsConnectionAndControl) {
+TEST_F(Http, AClientThatReadsAgainAfterAShortStallKeepsItsConnection) {
   server.reset();
   auto started = HttpServer::start(*manager, "127.0.0.1", 0, webui, std::chrono::seconds(5), std::chrono::seconds(4));
   ASSERT_TRUE(started.has_value()) << started.error().message;
   server = std::make_unique<HttpServer>(std::move(*started));
   WsClient slow;
   ASSERT_TRUE(slow.connect(server->port(), std::chrono::steady_clock::now() + limit));
-  slow.send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
+  slow.send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
   ASSERT_TRUE(slow.wait_answer(1).has_value());
   slow.send(request(2, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
   auto const opened = slow.wait_answer(2);
   ASSERT_TRUE(opened.has_value() && opened->contains("result"));
   auto const device = (*opened)["result"]["device"];
-  slow.send(request(3, "device.take_control", {{"device", device}}));
-  ASSERT_TRUE(slow.wait_answer(3).has_value());
   // Long sweeps: their frames fill the socket within seconds, so the sender blocks.
   slow.send(request(9, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"sweep.points", 10001})})}}));
   ASSERT_TRUE(slow.wait_answer(9).has_value());
@@ -226,10 +197,10 @@ TEST_F(Http, AClientThatReadsAgainAfterAShortStallKeepsItsConnectionAndControl) 
   std::this_thread::sleep_for(std::chrono::seconds(4)); // the socket fills first, then the send waits
   slow.reads = true;
   EXPECT_FALSE(slow.wait_closed(std::chrono::seconds(2)));
-  slow.send(request(5, "device.release_control", {{"device", device}}));
-  auto const released = slow.wait_answer(5);
-  ASSERT_TRUE(released.has_value());
-  EXPECT_TRUE(released->contains("result")) << released->dump();
+  slow.send(request(5, "device.unwatch", {{"device", device}}));
+  auto const answered = slow.wait_answer(5);
+  ASSERT_TRUE(answered.has_value());
+  EXPECT_TRUE(answered->contains("result")) << answered->dump();
 }
 
 TEST_F(Http, EveryMethodAnswersOverWebSocket) {
@@ -250,7 +221,7 @@ TEST_F(Http, EveryMethodAnswersOverWebSocket) {
     return (*answer)["result"];
   };
 
-  auto const hello = has_result(ask("hello", {{"client", "test"}, {"protocol", 1}}), "hello");
+  auto const hello = has_result(ask("hello", {{"client", "test"}, {"protocol", 2}}), "hello");
   ASSERT_FALSE(hello.is_null());
 
   // Other modules in the directory may find real devices; only the sim entry is checked.
@@ -269,9 +240,6 @@ TEST_F(Http, EveryMethodAnswersOverWebSocket) {
   ASSERT_FALSE(opened.is_null());
   std::string const device = opened.value("device", std::string{});
   ASSERT_FALSE(device.empty());
-
-  auto const taken = has_result(ask("device.take_control", {{"device", device}}), "device.take_control");
-  ASSERT_FALSE(taken.is_null());
 
   auto const watched = has_result(ask("device.watch", {{"device", device}}), "device.watch");
   ASSERT_FALSE(watched.is_null());
@@ -295,9 +263,6 @@ TEST_F(Http, EveryMethodAnswersOverWebSocket) {
   auto const unwatched = has_result(ask("device.unwatch", {{"device", device}}), "device.unwatch");
   ASSERT_FALSE(unwatched.is_null());
 
-  auto const released = has_result(ask("device.release_control", {{"device", device}}), "device.release_control");
-  ASSERT_FALSE(released.is_null());
-
   auto const closed = has_result(ask("device.close", {{"device", device}}), "device.close");
   ASSERT_FALSE(closed.is_null());
 }
@@ -305,7 +270,7 @@ TEST_F(Http, EveryMethodAnswersOverWebSocket) {
 TEST_F(Http, AFrameArrivesAsOneBinaryMessage) {
   WsClient client;
   ASSERT_TRUE(client.connect(server->port(), std::chrono::steady_clock::now() + limit));
-  client.send(request(1, "hello", {{"client", "test"}, {"protocol", 1}}));
+  client.send(request(1, "hello", {{"client", "test"}, {"protocol", 2}}));
   ASSERT_TRUE(client.wait_answer(1).has_value());
   client.send(request(2, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
   auto const opened = client.wait_answer(2);

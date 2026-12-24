@@ -1,5 +1,5 @@
 import { expect, test as base } from "@playwright/test";
-import { card, controlWrite, openGroup, OwnServer } from "./helpers";
+import { card, writeSettings, openGroup, OwnServer } from "./helpers";
 
 // The spectrum the server computes from an IQ stream: a device in IQ mode shows it in its tile, and the Traces chip
 // changes how it is taken. The spec runs its own server; every test fails on a console error or a page error.
@@ -37,7 +37,7 @@ test.afterEach(async ({ page }) => {
 
 test("an IQ stream has a spectrum and a waterfall whose RBW and window the Traces chip sets", async ({ page }) => {
   const [device] = await server.open(address);
-  await controlWrite(server, device, [["mode", "iq"], ["tone.frequency", 100.1e6]]);
+  await writeSettings(server, device, [["mode", "iq"], ["tone.frequency", 100.1e6]]);
   await page.goto(`/#/device/${device}`);
   const tile = page.locator("section.tile").first();
   await expect(tile.locator(".plot-canvas")).toBeVisible();

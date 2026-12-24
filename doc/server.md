@@ -59,7 +59,7 @@ model's `Level` maps 1:1 (`warning` is spdlog's `warn`), and `Host::log_level()`
 
 | Level | Shows |
 | --- | --- |
-| `info` | start (the bind address and port, the web UI directory, the plugins loaded); a client connecting and leaving (client id, peer address); a device opened and closed (id, address, label, and the reason when an error closed it); control taken and released; unresponsive and responsive; every error response with its method and code; the frame statistics |
+| `info` | start (the bind address and port, the web UI directory, the plugins loaded); a client connecting and leaving (client id, peer address); a device opened and closed (id, address, label, and the reason when an error closed it); unresponsive and responsive; every error response with its method and code; the frame statistics |
 | `debug` | every request (client, method, id) and its outcome with the time it took; each write's changes and the outcome of every entry |
 | `trace` | the traffic to and from a device, one line per exchange |
 
@@ -211,7 +211,7 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
   (doc/protocol.md#delivery).
 - **Discovery.** `devices.discover` runs one task per driver on the pool with one shared 5 s deadline; the answer is sorted by plugin (the address up to `:`), then label, then address, not in the order the tasks finished, and `devices.list` is sorted the same way.
 - **Device manager.** Clients are held by `std::shared_ptr`; a `done` callback captures a `std::weak_ptr` and drops the
-  response when the client is gone. One mutex guards the table of open devices, the control holders, the watcher sets and the per-device
+  response when the client is gone. One mutex guards the table of open devices, the watcher sets and the per-device
   cache (last schema, merged values, last settings sequence, the last `busy` and `unresponsive` state). The enqueue methods of `DeviceRunner` (`read`, `write`, `run`, `cancel`, `watch`, `unwatch`) are called while holding it,
   after the entry was found in the table; `close()` and plugin calls never are.
 - **Events.** `RunnerEvents` callbacks update the cache, encode the event once and add it to the send queue of every watcher.
@@ -221,7 +221,7 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
   cached schema and values.
 - **Calibration.** `calibration.detect` and `calibration.run` start a thread that calls the two runners and waits for
   each result, so that the sequence reads top to bottom; a cancel or a lost device ends every wait. Both entries point to
-  the run, which makes writes, actions, release and close answer `busy`, and the VNA is watched for its duration. The
+  the run, which makes writes, actions and close answer `busy`, and the VNA is watched for its duration. The
   `frame` event hands the raw frame to a running calibration and replaces it with the corrected one when the VNA has an
   active calibration, ahead of layer 2; a sweep counts for a standard when it started after the module confirmed the
   switch and the VNA answered a read: its arrival minus its own length (`time` - `time_start`, one machine's clock) is not
@@ -292,8 +292,8 @@ call of the model in that process while the `DeviceRunner`, its watchdog and lay
   `DeviceRunner::watch` again. `device.watch` adds the client to the watcher set and queues, under the same lock, the cached `device.schema`
   a `device.values` with all cached values, and `device.busy` and `device.unresponsive` when the device is busy or
   unresponsive.
-- **Disconnect.** The client is removed from all watcher sets (calling `unwatch` for each), its control is released
-  (`device.control` event to watchers), its sender thread is stopped and joined.
+- **Disconnect.** The client is removed from all watcher sets (calling `unwatch` for each), its running calibration is
+  cancelled, its sender thread is stopped and joined.
 - **Shutdown** (SIGINT, SIGTERM): stop accepting, stop civetweb; `~DeviceManager` stops the worker pool first, then closes
   and drops every runner. Once shutdown starts, the `Progress` given to a running `Driver::open` returns `close`.
 

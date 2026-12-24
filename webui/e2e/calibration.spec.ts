@@ -2,7 +2,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
+import { card, openGroup, OwnServer, showRail, writeSettings } from "./helpers";
 
 // The calibration dialog on the simulated network analyzer and calibration module, on a server of its own (18600) whose
 // saved calibrations go to a directory of the test. Every test fails on a console error or a page error.
@@ -47,7 +47,7 @@ const dialog = (page: Page) => page.getByRole("dialog", { name: /^Calibration of
 async function openDialog(page: Page, vna = "sim:vna?ecal=12&speed=20", module: string | null = "sim:ecal") {
   const [id] = await server.open(vna, ...(module === null ? [] : [module]));
   // Both transmitting ports: a two-port calibration does not apply to a forward-only sweep.
-  await controlWrite(server, id, [["s_parameters.select", "full"]]);
+  await writeSettings(server, id, [["s_parameters.select", "full"]]);
   await page.goto(`/#/device/${id}`);
   await showRail(page);
   const vnaCard = card(page, vna);
@@ -57,18 +57,12 @@ async function openDialog(page: Page, vna = "sim:vna?ecal=12&speed=20", module: 
   return { vnaCard, chip };
 }
 
-async function takeControlAndStart(page: Page): Promise<void> {
-  await dialog(page).getByRole("button", { name: "Take control" }).click();
-  await dialog(page).getByRole("button", { name: "Start" }).click();
-}
-
 test("a run detects the ports, calibrates, and the chip says so until the sweep leaves the span", async ({ page }) => {
   const { vnaCard, chip } = await openDialog(page);
   await expect(chip).toHaveText("no calibration");
   await expect(dialog(page).getByTestId("cal-temperature")).toHaveText("Stable");
   await expect(dialog(page).getByTestId("cal-sweep")).toContainText("1,5 GHz – 3,5 GHz, 501 points");
-  await expect(dialog(page).getByRole("button", { name: "Start" })).toBeDisabled(); // no control yet
-  await takeControlAndStart(page);
+  await dialog(page).getByRole("button", { name: "Start" }).click();
   await expect(dialog(page).getByText("Calibration done.")).toBeVisible();
   await expect(dialog(page).getByRole("listitem")).toHaveText(["VNA port 1: module port 1", "VNA port 2: module port 2"]);
   await expect(dialog(page).locator(".current")).toHaveText("SOLT 1,2 · 1,5 GHz–3,5 GHz");
@@ -86,7 +80,7 @@ test("a run detects the ports, calibrates, and the chip says so until the sweep 
 
 test("save downloads the file, clear drops the calibration, and both loads bring it back", async ({ page }) => {
   const { chip } = await openDialog(page);
-  await takeControlAndStart(page);
+  await dialog(page).getByRole("button", { name: "Start" }).click();
   await expect(dialog(page).getByText("Calibration done.")).toBeVisible();
   const [download] = await Promise.all([page.waitForEvent("download"), dialog(page).getByRole("button", { name: "Save", exact: true }).click()]);
   expect(download.suggestedFilename()).toBe("calibration-sim-vna-1.json");
@@ -117,7 +111,7 @@ test("save downloads the file, clear drops the calibration, and both loads bring
 
 test("closing keeps the run going, reopening shows it, and Abort ends it", async ({ page }) => {
   const { vnaCard, chip } = await openDialog(page, "sim:vna?ecal=12&speed=0.2");
-  await takeControlAndStart(page);
+  await dialog(page).getByRole("button", { name: "Start" }).click();
   await expect(dialog(page).getByText(/measuring|reading/)).toBeVisible();
   await dialog(page).getByRole("button", { name: "Close" }).click();
   await expect(chip).toHaveText("calibrating…");
@@ -134,7 +128,6 @@ test("closing keeps the run going, reopening shows it, and Abort ends it", async
 
 test("a port assigned twice, nothing assigned and a server problem show in the dialog", async ({ page }) => {
   await openDialog(page, "sim:vna?speed=20"); // nothing cabled to the module
-  await dialog(page).getByRole("button", { name: "Take control" }).click();
   const start = dialog(page).getByRole("button", { name: "Start" });
   const first = dialog(page).getByLabel("VNA port 1");
   const second = dialog(page).getByLabel("VNA port 2");
@@ -156,7 +149,7 @@ test("an abort that cannot put the module back says so beside the abort", async 
   // The module's writes: the coefficient set, six of the detection, the open standard, then the ninth puts the ports back.
   await openDialog(page, "sim:vna?ecal=12&speed=0.2", "sim:ecal?fail_write=9");
   await dialog(page).getByLabel("Coefficient set").selectOption("FACTORY"); // the run then always writes the set
-  await takeControlAndStart(page);
+  await dialog(page).getByRole("button", { name: "Start" }).click();
   await expect(dialog(page).getByText(/measuring open/)).toBeVisible();
   await dialog(page).getByRole("button", { name: "Abort" }).click();
   await expect(dialog(page).getByRole("alert")).toHaveText(["Aborted. The previous calibration stays.", /^The devices were not put back: .*did not answer/]);
@@ -165,14 +158,13 @@ test("an abort that cannot put the module back says so beside the abort", async 
 test("a module that does not take its ports back is an alert beside the result", async ({ page }) => {
   // The module's twelfth write is the one after the last standard.
   await openDialog(page, "sim:vna?ecal=12&speed=20", "sim:ecal?fail_write=12");
-  await takeControlAndStart(page);
+  await dialog(page).getByRole("button", { name: "Start" }).click();
   await expect(dialog(page).getByRole("alert")).toContainText("The calibration is done, but the devices were not put back");
   await expect(dialog(page).locator(".current")).toHaveText("SOLT 1,2 · 1,5 GHz–3,5 GHz");
 });
 
 test("an unstable module needs the override", async ({ page }) => {
   await openDialog(page, "sim:vna?ecal=12&speed=20", "sim:ecal?unstable=1");
-  await dialog(page).getByRole("button", { name: "Take control" }).click();
   await expect(dialog(page).getByTestId("cal-temperature")).toHaveText("Not stable (heating up)");
   const start = dialog(page).getByRole("button", { name: "Start" });
   await expect(start).toBeDisabled();
@@ -181,37 +173,21 @@ test("an unstable module needs the override", async ({ page }) => {
   await expect(dialog(page).getByText("Calibration done.")).toBeVisible();
 });
 
-test("without an open module the dialog says so; a device another client holds is named", async ({ page }) => {
+test("without an open module the dialog says so", async ({ page }) => {
   const [vna] = await server.open("sim:vna?speed=20");
-  // A second client that keeps its control while its socket stays open.
-  const holder = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
-  await new Promise<void>((resolve) => {
-    holder.onopen = () => holder.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
-    holder.onmessage = (event) => {
-      const message = JSON.parse(String(event.data));
-      if (message.id === 1) {
-        holder.send(JSON.stringify({ id: 2, method: "device.take_control", params: { device: vna } }));
-      } else if (message.id === 2) {
-        resolve();
-      }
-    };
-  });
   await page.goto(`/#/device/${vna}`);
   await showRail(page);
   await card(page, "sim:vna?speed=20").getByRole("button", { name: /^Calibration:/ }).click();
   await expect(dialog(page)).toContainText("No calibration module is open");
-  await expect(dialog(page)).toContainText("Simulated network analyzer");
-  await expect(dialog(page)).toContainText("is controlled by another client.");
   await expect(dialog(page).getByRole("button", { name: "Start" })).toBeDisabled();
   await expect(dialog(page).getByRole("button", { name: "Clear" })).toBeDisabled();
-  holder.close();
 });
 
 /** Switches the simulated module's ports as the user's hand would with a mechanical kit. */
 async function connectStandard(module: string, step: string): Promise<void> {
   const [standard, port] = step.split(" on port ");
   const changes: [string, unknown][] = port === undefined ? [["port[1].standard", "through2"]] : [[`port[${port}].standard`, standard.toLowerCase()]];
-  await controlWrite(server, module, changes);
+  await server.rpc("device.write", { device: module, changes });
 }
 
 test("a manual calibration with an own kit: every step, a reload in the middle, a repeat and Solve", async ({ page }) => {
@@ -237,7 +213,6 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
   await editor.getByLabel("Kit file").setInputFiles({ name: "k.json", mimeType: "application/json", buffer: Buffer.from(exported) });
   await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("bench");
 
-  await dialog(page).getByRole("button", { name: "Take control" }).click();
   await dialog(page).getByLabel("Kit on port 2", { exact: true }).selectOption("Ideal kit");
   await dialog(page).getByRole("button", { name: "Start manual calibration" }).click();
   await expect(dialog(page)).toContainText("Port 1: bench, Port 2: ideal kit.");
@@ -261,7 +236,6 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
   await showRail(page);
   await chip.click();
   await expect(steps.filter({ hasText: "done" })).toHaveCount(3);
-  await dialog(page).getByRole("button", { name: "Take control" }).click();
   for (const title of ["Short on port 1", "Load on port 1", "Open on port 2", "Short on port 2"]) {
     await measure(title);
   }
@@ -274,7 +248,6 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
 test("a held setting that changes ends a manual calibration and the dialog says why; Cancel ends one too", async ({ page }) => {
   await openDialog(page, "sim:vna?ecal=12&speed=20", null); // no module: the manual way alone
   await dialog(page).getByRole("radio", { name: "Manual kit" }).check();
-  await dialog(page).getByRole("button", { name: "Take control" }).click();
   await dialog(page).getByRole("checkbox", { name: "Port 2" }).uncheck();
   const begin = dialog(page).getByRole("button", { name: "Start manual calibration" });
   await begin.click();

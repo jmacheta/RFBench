@@ -39,15 +39,11 @@ test("a server that stops under a sweep: the banner, nothing looks live or takes
   await expect(plot).toHaveAttribute("data-series", "1");
   await showRail(page);
   const scope = card(page, "sim:analyzer");
-  await scope.getByRole("button", { name: "Take control" }).click();
-  await expect(page.locator("section.tile .in-control")).toBeVisible();
   await expect(scope.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
   await expect(page.getByRole("alert")).toHaveCount(0);
 
   await stop();
   await expect(page.getByRole("alert")).toContainText(lost);
-  await expect(page.locator(".in-control")).toHaveCount(0);
-  await expect(scope.locator(".run-stop")).toBeDisabled();
   for (const selector of [".rail", ".plot-canvas", ".tabs", '[aria-label="Close tile 1"]', "section.tile select"]) {
     expect(await frozen(page, selector), selector).toBe(true);
   }

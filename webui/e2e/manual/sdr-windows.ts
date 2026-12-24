@@ -136,14 +136,13 @@ try {
   // Discovery runs on its own while the list is shown, so the script waits for the table.
   await page.getByRole("table").filter({ hasText: "Discovered devices" }).waitFor({ timeout: 15_000 });
 
-  // The LimeSDR: open it, take control, put the FM antenna on LNAW and write the 96–104 MHz window at the default RBW
+  // The LimeSDR: open it, put the FM antenna on LNAW and write the 96–104 MHz window at the default RBW
   // 10 kHz. The center goes first: a single edge written onto whatever window the device happens to hold would clamp or
   // collapse. The level axis is fixed by the schema's ref_level 0 dBFS and display.range 100 dB: −100…0.
   const lime = page.getByRole("row").filter({ hasText: "driver=lime" }).first();
   await lime.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20_000 });
-  await showRail(page); // the control button lives in the device card
-  await page.getByRole("button", { name: "Take control" }).click();
+  await showRail(page); // the fields live in the device card
   await openGroup(page, "Setup");
   await page.getByLabel("Antenna", { exact: true }).selectOption({ label: "LNAW" });
   await openGroup(page, "Frequency");
@@ -166,7 +165,7 @@ try {
     .catch(() => "");
   console.log(`LimeSDR 96–104 MHz window: screenshot in ${shots}lime-fm-band.png (axis ${limeAxis})`);
 
-  // The LibreSDR (USB): open it, take control and move the center to 100 MHz — the default 2 MHz span then is the
+  // The LibreSDR (USB): open it and move the center to 100 MHz — the default 2 MHz span then is the
   // 99–101 MHz window; RX1A carries no antenna, so the screenshot shows the axis and the noise floor on the fixed
   // level axis.
   await page.goto(base);
@@ -174,8 +173,7 @@ try {
   const pluto = page.getByRole("row").filter({ hasText: "plutosdr" }).first();
   await pluto.getByRole("button", { name: /Open soapy:/ }).click();
   await page.waitForURL(/#\/device\//, { timeout: 20_000 });
-  await showRail(page); // the control button lives in the device card
-  await page.getByRole("button", { name: "Take control" }).click();
+  await showRail(page); // the fields live in the device card
   await openGroup(page, "Frequency");
   await write(page, "Center", "100M");
   await page.waitForTimeout(1500);

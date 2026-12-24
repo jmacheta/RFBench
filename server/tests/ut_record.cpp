@@ -327,7 +327,7 @@ protected:
 
   ClientId connect() {
     ClientId const id = manager->connect();
-    static_cast<void>(ask(id, "hello", {{"protocol", 1}}));
+    static_cast<void>(ask(id, "hello", {{"protocol", 2}}));
     return id;
   }
 
@@ -385,10 +385,9 @@ protected:
     return ask(client, "device.write", {{"device", device}, {"changes", changes}}).value("results", nlohmann::json::array({nullptr}))[0];
   }
 
-  // The sim in iq mode, controlled.
+  // The sim in iq mode.
   std::string open_sim_iq() {
     auto const sim = ask(client, "device.open", {{"address", "sim:analyzer"}}).value("device", "");
-    static_cast<void>(ask(client, "device.take_control", {{"device", sim}}));
     EXPECT_EQ(write(sim, "mode", "iq").value("outcome", ""), "applied");
     EXPECT_EQ(write(sim, "tone.frequency", 100.1e6).value("outcome", ""), "applied");
     return sim;
@@ -497,10 +496,9 @@ TEST_F(RecordServer, WhatTheSimSendsIsRecordedAndPlayedBackSampleForSampleWithIt
   EXPECT_FALSE(std::filesystem::exists(files / (name + ".sigmf-meta")));
 }
 
-TEST_F(RecordServer, OnlyTheControllerRecordsAndStopEndsIt) {
+TEST_F(RecordServer, AnyClientStopsARecordingAndItOutlivesItsStarter) {
   auto const sim = open_sim_iq();
   ClientId const other = connect();
-  EXPECT_EQ(ask(other, "record.start", {{"device", sim}}).at("code"), "not_controller");
   EXPECT_EQ(ask(client, "record.start", {{"device", sim}, {"seconds", 1}, {"bytes", 800}}).at("code"), "bad_request");
   EXPECT_EQ(ask(client, "record.start", {{"device", sim}, {"seconds", -1}}).at("code"), "bad_request");
   EXPECT_EQ(ask(client, "record.start", {{"device", sim}, {"bytes", 1e15}}).at("code"), "io_error");
@@ -513,8 +511,7 @@ TEST_F(RecordServer, OnlyTheControllerRecordsAndStopEndsIt) {
   EXPECT_EQ(recordings.back().at("limit_seconds"), 10);
   EXPECT_EQ(ask(client, "recordings.list", nlohmann::json::object()).at("recordings")[0]["recording"], true);
   EXPECT_EQ(ask(client, "recordings.delete", {{"name", started["name"]}}).at("code"), "busy");
-  EXPECT_EQ(ask(other, "record.stop", {{"device", sim}}).at("code"), "not_controller");
-  EXPECT_EQ(ask(client, "record.stop", {{"device", sim}}), nlohmann::json::object());
+  EXPECT_EQ(ask(other, "record.stop", {{"device", sim}}), nlohmann::json::object());
   ASSERT_TRUE(until([&] { return recording_ended(); }));
   EXPECT_EQ(recordings.back().at("reason"), "stopped");
   EXPECT_EQ(ask(client, "recordings.delete", {{"name", "../x"}}).at("code"), "bad_request");

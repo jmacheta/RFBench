@@ -264,7 +264,7 @@ device::Result<HttpServer> HttpServer::start(DeviceManager &manager, std::string
   std::string const send_limit_ms = std::to_string(send_limit.count());
   // tcp_nodelay: without it a small request or answer waits up to the peer's delayed ACK (~40 ms measured), which
   // would put every command behind frames on the wire.
-  // The pings find a client whose network went silent; without them it would hold control for hours. The request
+  // The pings find a client whose network went silent; without them its watches and calibration would last for hours. The request
   // timeout ends a send that makes no progress, behind which the pings of a client that stopped reading would wait.
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays): mg_start takes a null-terminated C array
   char const *options[] = {"listening_ports",

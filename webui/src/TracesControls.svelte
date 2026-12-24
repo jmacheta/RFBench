@@ -71,7 +71,7 @@
 
   /** Writes one device parameter; a refusal is shown in the chip. */
   async function write(parameter: SchemaParameter | undefined, value: unknown): Promise<void> {
-    if (parameter === undefined || !session.hasControl) {
+    if (parameter === undefined) {
       return;
     }
     writeError = "";
@@ -809,8 +809,7 @@
                   id={`${session.deviceId}-trace-${trace.id}-mode`}
                   aria-label={mode.label || mode.id}
                   value={(session.values[mode.id] as string) ?? ""}
-                  disabled={!session.hasControl || mode.access === "read"}
-                  title={session.hasControl ? undefined : "Take control to write the device"}
+                  disabled={mode.access === "read"}
                   onchange={(event) => void write(mode, event.currentTarget.value)}
                 >
                   {#each mode.choices ?? [] as choice (choice.id)}
@@ -826,8 +825,7 @@
                   id={`${session.deviceId}-trace-${trace.id}-det`}
                   aria-label={`Detector of trace ${trace.id}`}
                   value={(session.values[detector.id] as string) ?? ""}
-                  disabled={!session.hasControl || detector.access === "read"}
-                  title={session.hasControl ? undefined : "Take control to write the device"}
+                  disabled={detector.access === "read"}
                   onchange={(event) => void write(detector, event.currentTarget.value)}
                 >
                   {#each detector.choices ?? [] as choice (choice.id)}
@@ -845,8 +843,7 @@
                   id={`${session.deviceId}-trace-${trace.id}-count`}
                   aria-label={`Sweep count of trace ${trace.id}`}
                   value={String((session.values[count.id] as number) ?? 10)}
-                  disabled={!session.hasControl || count.access === "read"}
-                  title={session.hasControl ? undefined : "Take control to write the device"}
+                  disabled={count.access === "read"}
                   onchange={(event) => commitNumber(event.currentTarget, "Sweep count", (value) => void write(count, value))}
                 />
                 <span class="unitcol"></span>
@@ -860,8 +857,6 @@
                   id={`${session.deviceId}-trace-${trace.id}-enable`}
                   aria-label={enable.label || enable.id}
                   checked={session.values[enable.id] === true}
-                  disabled={!session.hasControl}
-                  title={session.hasControl ? undefined : "Take control to write the device"}
                   onchange={(event) => void write(enable, event.currentTarget.checked)}
                 />
                 <span class="unitcol"></span>
@@ -973,8 +968,6 @@
           id={`${session.deviceId}-off-${enable.id}`}
           aria-label={enable.label || enable.id}
           checked={session.values[enable.id] === true}
-          disabled={!session.hasControl}
-          title={session.hasControl ? undefined : "Take control to write the device"}
           onchange={(event) => void write(enable, event.currentTarget.checked)}
         />
         <span class="unitcol"></span>

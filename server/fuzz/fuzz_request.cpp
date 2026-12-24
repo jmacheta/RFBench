@@ -27,7 +27,7 @@ constexpr int inputs_per_manager = 2000;
 std::unique_ptr<DeviceManager> make_manager() {
   auto manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_FUZZ_PLUGINS}, std::vector<std::string>{});
   ClientId const client = manager->connect();
-  manager->request(client, nlohmann::json{{"id", 1}, {"method", "hello"}, {"params", {{"client", "fuzz"}, {"protocol", 1}}}});
+  manager->request(client, nlohmann::json{{"id", 1}, {"method", "hello"}, {"params", {{"client", "fuzz"}, {"protocol", 2}}}});
   manager->request(client, nlohmann::json{{"id", 2}, {"method", "device.open"}, {"params", {{"address", "sim:analyzer"}}}});
   return manager;
 }
@@ -35,7 +35,7 @@ std::unique_ptr<DeviceManager> make_manager() {
 // Sends one request from a new client that said hello first.
 void send(DeviceManager &manager, nlohmann::json const &request) {
   ClientId const client = manager.connect();
-  manager.request(client, nlohmann::json{{"id", 0}, {"method", "hello"}, {"params", {{"client", "fuzz"}, {"protocol", 1}}}});
+  manager.request(client, nlohmann::json{{"id", 0}, {"method", "hello"}, {"params", {{"client", "fuzz"}, {"protocol", 2}}}});
   manager.request(client, request);
   manager.disconnect(client);
 }

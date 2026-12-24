@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test as base } from "@playwright/test";
-import { card, controlWrite, OwnServer, showRail } from "./helpers";
+import { card, writeSettings, OwnServer, showRail } from "./helpers";
 
 // Port extension and fixtures on the sim VNA: the Measure chip's De-embedding section, an imported two-port file, the
 // reason while the frame lacks channels, and the extension and fixture named in the Touchstone export. The spec runs its
@@ -50,7 +50,7 @@ test("a fixture and a port extension are applied to the VNA's data and named in 
   });
   // The sim delivers the forward channels only until all four are selected.
   await expect(page.getByTestId("deembed-warning")).toHaveText("fixtures not applied: they need all four S-parameters, or s11 or s22 alone");
-  await controlWrite(server, device, [["s_parameters.select", "full"]]);
+  await writeSettings(server, device, [["s_parameters.select", "full"]]);
   await expect(page.getByTestId("deembed-warning")).toHaveCount(0);
   const delay = page.getByLabel("Port 1 delay");
   await delay.fill("100 ps");

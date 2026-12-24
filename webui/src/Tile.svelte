@@ -329,9 +329,6 @@
     {#if uncalibrated}
       <span class="uncal" title="The shown frame was measured without error correction">uncalibrated</span>
     {/if}
-    {#if session.hasControl}
-      <span class="in-control" title="You control {session.deviceName}">in control</span>
-    {/if}
     <span class="spacer"></span>
     {#if csvTile}
       <!-- The title sits on the wrapper — a disabled button shows no tooltip of its own — and the label carries the reason, so assistive technology reads it. -->
@@ -472,15 +469,7 @@
     width: 0.7em;
     height: 0.7em;
     border-radius: 50%;
-  }
-  .in-control {
-    font-size: 0.75em;
-    padding: 0 0.4em;
-    border-radius: var(--radius);
-    background: var(--accent);
-    color: var(--surface);
-  }
-  .uncal {
+  }  .uncal {
     font-size: 0.75em;
     padding: 0 0.4em;
     border-radius: var(--radius);

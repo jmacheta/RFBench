@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { applyPreset, openAndTakeControl, showRail } from "./helpers";
+import { applyPreset, openSim, showRail } from "./helpers";
 
 // The pinned device panel beside the plots, its width and the dividers' double click.
 
@@ -9,7 +9,7 @@ test.setTimeout(30_000);
 const widthOf = async (page: Page, selector: string, at = 0): Promise<number> => (await page.locator(selector).nth(at).boundingBox())!.width;
 
 test("a pinned panel lies beside the plots, keeps open and keeps its width over a reload", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await showRail(page);
   await page.getByRole("button", { name: "Pin", exact: true }).click();
   const rail = await widthOf(page, ".rail");
@@ -46,7 +46,7 @@ test("a pinned panel lies beside the plots, keeps open and keeps its width over 
 });
 
 test("a double click on a divider makes the parts equal, nested and between split traces too", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await applyPreset(page, "1+2");
   await page.getByRole("button", { name: "Hide the device rail" }).click();
   const tiles = page.locator("section.tile");

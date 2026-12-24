@@ -12,7 +12,6 @@
     parameter,
     value,
     autoValue,
-    writable,
     onSettingsSequence,
     onWrite,
   }: {
@@ -21,7 +20,6 @@
     parameter: ParameterModel;
     value: JsonValue | undefined;
     autoValue: JsonValue | undefined;
-    writable: boolean;
     onSettingsSequence?: (sequence: number) => void;
     onWrite?: (label: string) => (refused?: string) => void; // told of each write; the returned function ends it
   } = $props();
@@ -65,9 +63,9 @@
   // A device that cannot tell a value: no invented slider position and no empty box that reads as a fault.
   const unknown = $derived(shownValue === undefined || shownValue === null);
   const hint = $derived([parameter.description, parameter.range === "" ? "" : `Range: ${parameter.range}`].filter((part) => part !== "").join("\n"));
-  // The main control is disabled without control or for `read` access; the number box of an auto switch that is on
+  // The main control is disabled for `read` access; the number box of an auto switch that is on
   // stays focusable and copyable, read-only instead.
-  const mainWritable = $derived(writable && !parameter.readOnly && !(auto !== null && autoOn));
+  const mainWritable = $derived(!parameter.readOnly && !(auto !== null && autoOn));
   // An SI field (Hz, s) shows its value in the unit with the shortest exact representation; the others keep the display
   // prefix rule. Either way the mantissa sits in the box and the unit in its column.
   const si = $derived(siUnit(parameter.unit));
@@ -256,7 +254,7 @@
           class="switch"
           aria-label={auto.label}
           checked={mirror(auto.id) === true}
-          disabled={!writable || pending[auto.id] === true}
+          disabled={pending[auto.id] === true}
           onchange={(event) => onControl(auto.id, event.currentTarget.checked)}
         />
         {#if pending[auto.id] === true}
@@ -297,7 +295,6 @@
                         type="text"
                         aria-label={`${parameter.label} row ${row + 1} ${table.columns[column]}`}
                         value={String(cell ?? "")}
-                        disabled={!writable}
                         onchange={(event) => writeCell(table, row, column, event.currentTarget.value)}
                       />
                     {/if}
@@ -379,7 +376,7 @@
       readonly={auto !== null && autoOn}
       aria-invalid={invalid[parameter.id] === true ? "true" : undefined}
       class:invalid={invalid[parameter.id] === true}
-      disabled={!writable || parameter.readOnly}
+      disabled={parameter.readOnly}
       oninput={(event) => onInput(parameter.id, event.currentTarget.value)}
       onkeydown={(event) => {
         if (event.key === "Enter") {

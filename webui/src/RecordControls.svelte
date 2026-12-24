@@ -19,7 +19,7 @@
   let refusal = $state("");
 
   const title = $derived(
-    !session.hasControl ? `Take control of ${session.deviceName} to record` : !oneChannel ? "Recording takes one IQ channel: switch the device to one channel" : "Record the IQ stream on the server",
+    !oneChannel ? "Recording takes one IQ channel: switch the device to one channel" : "Record the IQ stream on the server",
   );
 
   const bytes = (value: number): string => commaQuantity(value, "B", 4);
@@ -45,7 +45,7 @@
         <span class="dot"></span>
         Recording {bytes(status.bytes)}, {seconds(status.seconds)} of {status.limit_bytes !== undefined ? bytes(status.limit_bytes) : seconds(status.limit_seconds ?? 0)}{status.gaps > 0 ? `, ${status.gaps} gaps` : ""}
       </span>
-      <button disabled={!session.hasControl} onclick={stop}>Stop recording</button>
+      <button onclick={stop}>Stop recording</button>
     {:else}
       <label>
         Limit
@@ -56,7 +56,7 @@
         <option value="MB">MB</option>
       </select>
       <span {title}>
-        <button disabled={!session.hasControl || !oneChannel || !(limit > 0)} onclick={start}>Record</button>
+        <button disabled={!oneChannel || !(limit > 0)} onclick={start}>Record</button>
       </span>
       {#if status !== null}
         <span class="ended" role="status">{status.name}: {status.reason}, {bytes(status.bytes)}{status.gaps > 0 ? `, ${status.gaps} gaps` : ""}</span>

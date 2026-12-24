@@ -1,5 +1,5 @@
 /**
- * The device session store: everything the screen knows about one open device (schema, values, control, busy state,
+ * The device session store: everything the screen knows about one open device (schema, values, busy state,
  * operations, frames) in one object that every panel of the device shares, so the device is watched once however many
  * tiles show it. `SessionPool` counts the panels that hold a session.
  */
@@ -31,12 +31,6 @@ interface BusyEvent {
   note?: string;
 }
 
-/** The params of the `device.control` event. */
-interface ControlEvent {
-  device: string;
-  controller: string | null;
-}
-
 /** The params of the `device.recording` event: how far the device's IQ recording has come. */
 export interface RecordingState {
   device: string;
@@ -55,7 +49,6 @@ interface ListEntry {
   address: string;
   label?: string;
   serial?: string;
-  controller: string | null;
 }
 
 /** The params of the `operation.progress` event. */
@@ -139,7 +132,6 @@ const pending_after_ms = 300;
 export class DeviceSession {
   readonly client: ProtocolClient;
   readonly deviceId: string;
-  readonly clientId: string;
 
   values = $state<Record<string, JsonValue>>({});
   schema = $state<SchemaJson | null>(null);
@@ -152,9 +144,8 @@ export class DeviceSession {
   lastWriteSequence = $state(0);
   busy = $state<{ until: string | null; note: string } | null>(null);
   now = $state(Date.now());
-  // The control holder; undefined: no `device.control` event heard yet, which reads as "no control".
-  controller = $state<string | null | undefined>(undefined);
-  takeError = $state<string | null>(null);
+  // Why the last Run/Stop or menu write was refused.
+  commandError = $state<string | null>(null);
   // The open keys of the device's card in the order they were opened, none by default: chip ids, measure, traces, markers.
   openKeys = $state<string[]>([]);
   readonly openGroups = $derived(this.openKeys.filter((key) => !layer_chips.includes(key)));
@@ -187,7 +178,6 @@ export class DeviceSession {
   private starting = 0;
 
   // Assigned in the constructor, after the ids they read.
-  readonly hasControl: boolean;
   readonly deviceName: string;
   // The writable boolean parameter tagged `spectrum.continuous` and the action tagged `spectrum.single_sweep`; the
   // Run/Stop and Single buttons exist only for a schema that has them.
@@ -220,7 +210,6 @@ export class DeviceSession {
   // The device closed (`device.closed`): there is nothing left to unwatch.
   private closed = false;
   private readonly reviveListeners: (() => void)[] = [];
-  private sawControlEvent = false;
   // The server queues an operation's `done` event before its `device.run` answer, so a fast operation can finish before
   // its answer arrives; the ids seen done must not register afterwards.
   private readonly shownComputed = new Map<string, number>(); // computed stream id → tiles showing it
@@ -233,13 +222,10 @@ export class DeviceSession {
   /**
    * @param client the protocol client
    * @param deviceId the device id
-   * @param clientId the id of this client, to tell whether it holds the control
    */
-  constructor(client: ProtocolClient, deviceId: string, clientId: string) {
+  constructor(client: ProtocolClient, deviceId: string) {
     this.client = client;
     this.deviceId = deviceId;
-    this.clientId = clientId;
-    this.hasControl = $derived(this.controller !== undefined && this.controller === this.clientId);
     this.deviceName = $derived(
       this.listed !== null ? displayName(this.listed.label, this.listed.serial, this.listed.address) : (this.schema?.device_label ?? this.deviceId),
     );
@@ -408,13 +394,6 @@ export class DeviceSession {
         this.setBusy(event.busy ? { until: event.until ?? null, note: event.note ?? "" } : null);
       }
     });
-    client.on("device.control", (params) => {
-      const event = params as ControlEvent;
-      if (event.device === deviceId) {
-        this.sawControlEvent = true;
-        this.controller = event.controller ?? null;
-      }
-    });
     client.on("operation.progress", (params) => {
       const event = params as ProgressEvent;
       const held = this.running[event.operation];
@@ -458,9 +437,8 @@ export class DeviceSession {
         }
       }
     });
-    // Without a connection nothing is held, busy or running; the values and frames stay as last received.
+    // Without a connection nothing is busy or running; the values and frames stay as last received.
     client.on("connection.lost", () => {
-      this.controller = null;
       this.setBusy(null);
       this.progress = null;
       this.unresponsive = null;
@@ -484,7 +462,7 @@ export class DeviceSession {
   }
 
   /**
-   * Watches the device and reads who controls it and what it is called.
+   * Watches the device and reads what it is called.
    *
    * @param revived true when the device had closed; a refused watch then leaves the session closed instead of an error
    */
@@ -498,8 +476,7 @@ export class DeviceSession {
         this.error = errorMessage(reason);
       }
     });
-    // The server does not replay the control holder on watch, so the session asks devices.list once; a device.control
-    // event that already arrived wins over the answer. The answer also gives the label and serial that name the device.
+    // The label and serial that name the device come from devices.list.
     client
       .request<{ devices: (ListEntry & { device: string })[] }>("devices.list")
       .then((result) => {
@@ -508,12 +485,9 @@ export class DeviceSession {
           return;
         }
         this.listed = entry;
-        if (!this.sawControlEvent) {
-          this.controller = entry.controller ?? null;
-        }
       })
       .catch(() => {
-        // The bootstrap is best-effort; the device.control events keep the session correct.
+        // Best effort: without it the device is named by its schema or id.
       });
   }
 
@@ -531,8 +505,6 @@ export class DeviceSession {
       return;
     }
     this.closed = false;
-    this.sawControlEvent = false;
-    this.controller = undefined;
     // The device opened anew: its settings sequence starts over, and the server holds nothing of the old one.
     this.lastWriteSequence = 0;
     this.progress = null;
@@ -694,12 +666,12 @@ export class DeviceSession {
     if (parameter === null) {
       return;
     }
-    this.takeError = null;
+    this.commandError = null;
     this.runPending = run;
     try {
       await this.write(parameter.id, run);
     } catch (reason) {
-      this.takeError = errorMessage(reason);
+      this.commandError = errorMessage(reason);
     }
     this.runPending = null;
   }
@@ -728,26 +700,6 @@ export class DeviceSession {
     }
   }
 
-  /** Takes control of the device; a `busy` error names the holder and is shown. */
-  async takeControl(): Promise<void> {
-    this.takeError = null;
-    try {
-      await this.client.request("device.take_control", { device: this.deviceId });
-    } catch (reason) {
-      this.takeError = errorMessage(reason);
-    }
-  }
-
-  /** Releases control; the `device.control` events of the watchers show the change. */
-  async releaseControl(): Promise<void> {
-    this.takeError = null;
-    try {
-      await this.client.request("device.release_control", { device: this.deviceId });
-    } catch (reason) {
-      this.takeError = errorMessage(reason);
-    }
-  }
-
   /** Reads every value from the device. */
   async refresh(): Promise<void> {
     this.refreshing = true;
@@ -769,15 +721,12 @@ export class DeviceSession {
 export class SessionPool {
   private readonly entries = new Map<string, DeviceSession>();
   private readonly client: ProtocolClient;
-  private readonly clientId: string;
 
   /**
    * @param client the protocol client
-   * @param clientId the id `hello` gave this client
    */
-  constructor(client: ProtocolClient, clientId: string) {
+  constructor(client: ProtocolClient) {
     this.client = client;
-    this.clientId = clientId;
   }
 
   /**
@@ -791,13 +740,13 @@ export class SessionPool {
     let session = this.entries.get(deviceId);
     if (session === undefined) {
       // The session's deriveds must not belong to whichever effect or component asks first: that owner's teardown would
-      // freeze them (a stale `hasControl`), so they get a root of their own.
+      // freeze them, so they get a root of their own.
       let made: DeviceSession | undefined;
       $effect.root(() => {
-        made = new DeviceSession(this.client, deviceId, this.clientId);
+        made = new DeviceSession(this.client, deviceId);
       });
       // Vitest compiles for the server, where `$effect.root` runs nothing and deriveds are plain getters.
-      session = made ?? new DeviceSession(this.client, deviceId, this.clientId);
+      session = made ?? new DeviceSession(this.client, deviceId);
       this.entries.set(deviceId, session);
       session.start();
     }

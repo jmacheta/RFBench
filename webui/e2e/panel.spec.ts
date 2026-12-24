@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { boxOf, openAndTakeControl, openGroup, showRail } from "./helpers";
+import { boxOf, openSim, openGroup, showRail } from "./helpers";
 
 // The webServer's rfb loads every plugin next to it, so discovery may list real devices too; only the sim rows are
 // asserted (as the server tests do). Every wait stays within 10 s (playwright.config.ts).
 
 test("snaps an RBW outside the ladder to the nearest step and the auto switch makes the box read-only", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   // A chip opens only its fields; RBW lives in Bandwidth.
   await openGroup(page, "Bandwidth");
   const auto = page.getByLabel("RBW auto");
@@ -31,7 +31,7 @@ test("snaps an RBW outside the ladder to the nearest step and the auto switch ma
 });
 
 test("a span write with RBW auto on shows the recomputed RBW in the field", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   // RBW auto makes the sim recompute the RBW from the span; an earlier spec may have left it off.
   await openGroup(page, "Bandwidth");
   const rbwAuto = page.getByLabel("RBW auto");
@@ -58,7 +58,7 @@ test("a span write with RBW auto on shows the recomputed RBW in the field", asyn
 });
 
 test("a lowercase g prefix reads as giga and the Stop field shows the read-back", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   // Stop lives in the Frequency chip.
   await openGroup(page, "Frequency");
   const stop = page.getByLabel("Stop", { exact: true });
@@ -74,7 +74,7 @@ test("a lowercase g prefix reads as giga and the Stop field shows the read-back"
 });
 
 test("an SI entry with a decimal comma reads back in the shortest exact unit", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await openGroup(page, "Frequency");
   const center = page.getByLabel("Center", { exact: true });
   // `1,1g` is 1.1 GHz (decimal comma and prefix); the read-back prefers the larger unit on a tie.
@@ -100,7 +100,7 @@ test("text that is no number shows a message beside the field and sends nothing"
       return originalSend.call(this, data);
     };
   });
-  await openAndTakeControl(page);
+  await openSim(page);
   await openGroup(page, "Frequency");
   const center = page.getByLabel("Center", { exact: true });
   await center.fill("abc");
@@ -131,7 +131,7 @@ test("a number field takes an SI prefix and sends the number it stands for", asy
       return originalSend.call(this, data);
     };
   });
-  await openAndTakeControl(page);
+  await openSim(page);
   // Center lives in the Frequency chip.
   await openGroup(page, "Frequency");
   const center = page.getByLabel("Center", { exact: true });
@@ -155,7 +155,7 @@ test("a number field takes an SI prefix and sends the number it stands for", asy
 });
 
 test("runs self_test, shows its progress and ends it as cancelled", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   // Self test carries no tag, so the Setup chip holds it.
   await openGroup(page, "Setup");
   await page.getByRole("button", { name: "Self test" }).click();
@@ -166,7 +166,7 @@ test("runs self_test, shows its progress and ends it as cancelled", async ({ pag
 });
 
 test("rebuilds the panel on a mode change and back", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   // Mode carries the `device.mode` tag, which no chip names, so the Setup chip holds it.
   await openGroup(page, "Setup");
   const mode = page.getByLabel("Mode", { exact: true });
@@ -181,10 +181,10 @@ test("rebuilds the panel on a mode change and back", async ({ page }) => {
   await expect(page.getByLabel("Sample rate", { exact: true })).toHaveCount(0);
 });
 
-test("a second context sees the first's changes, is read-only and cannot take control", async ({ browser }) => {
+test("a second context sees the first's changes and writes too", async ({ browser }) => {
   const contextA = await browser.newContext();
   const pageA = await contextA.newPage();
-  await openAndTakeControl(pageA);
+  await openSim(pageA);
 
   const contextB = await browser.newContext();
   const pageB = await contextB.newPage();
@@ -196,14 +196,6 @@ test("a second context sees the first's changes, is read-only and cannot take co
   // The tone frequency exists in every mode, so this test does not depend on the mode another test left behind.
   const toneB = pageB.getByLabel("Tone frequency", { exact: true });
   await expect(toneB).toBeVisible();
-  // Without control the fields are read-only and the card offers "Take control".
-  await expect(toneB).toBeDisabled();
-  await showRail(pageB);
-  await expect(pageB.getByRole("button", { name: "Take control" })).toBeVisible();
-  await pageB.getByRole("button", { name: "Take control" }).click();
-  // The busy error names the holder while the first context holds control.
-  await expect(pageB.getByRole("alert")).toContainText(/controlled by another client/);
-
   // A change made by the first context reaches the second within 5 s.
   await openGroup(pageA, "Setup");
   const toneA = pageA.getByLabel("Tone frequency", { exact: true });
@@ -211,28 +203,18 @@ test("a second context sees the first's changes, is read-only and cannot take co
   await toneA.press("Enter");
   await expect(toneA).toHaveValue("101", { timeout: 5000 });
   expect((await boxOf(pageA, "Tone frequency")).unit).toBe("MHz");
+  await expect(toneB).toHaveValue("101", { timeout: 5000 });
+  // The second context writes too, and the first hears it.
+  await toneB.fill("102000000 Hz");
+  await toneB.press("Enter");
+  await expect(toneA).toHaveValue("102", { timeout: 5000 });
 
   await contextA.close();
   await contextB.close();
 });
 
-test("control survives leaving and re-entering the device screen", async ({ page }) => {
-  await openAndTakeControl(page);
-  // Leaving unwatches but does not release control; the server sends no device.control when watching again.
-  await showRail(page);
-  await page.getByRole("button", { name: "All devices" }).click();
-  await expect(page.getByRole("table").filter({ hasText: "Open devices" })).toBeVisible();
-  // The list names a device by its display name, not by its session id.
-  await page.getByRole("link", { name: "Simulated analyzer · sim-1" }).click();
-  await expect(page).toHaveURL(/#\/device\//);
-  // The panel bootstraps the holder from devices.list, so this client is still the controller and stays writable.
-  await expect(page.getByRole("button", { name: "Release control" })).toHaveCount(0); // the rail is closed again
-  await showRail(page);
-  await expect(page.getByRole("button", { name: "Release control" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Take control" })).toHaveCount(0);
-});
 test("two open chips each get a heading, and the Sweep chip has no second Single", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await openGroup(page, "Sweep");
   const rail = page.locator(".card.rung");
   await expect(rail.getByRole("button", { name: "Single", exact: true })).toBeVisible();
@@ -255,7 +237,7 @@ test("a write that takes a while is named pending on the card with its chip clos
       }
     });
   });
-  await openAndTakeControl(page);
+  await openSim(page);
   await openGroup(page, "Bandwidth");
   await page.getByLabel("RBW auto").click();
   await page.getByRole("button", { name: "Bandwidth", exact: true }).click(); // closes the chip

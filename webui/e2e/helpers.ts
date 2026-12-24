@@ -21,22 +21,6 @@ export async function openSim(page: Page): Promise<void> {
 }
 
 /**
- * Opens the sim analyzer and takes control of it. The control button lives in the device card, so the rail shows for
- * the press; afterwards Escape puts it aside again, and the page stands at its default: the rail hidden.
- *
- * @param page the page to drive
- */
-export async function openAndTakeControl(page: Page): Promise<void> {
-  await openSim(page);
-  await showRail(page);
-  // Every open device has a card: the one of the focused tile is ringed.
-  await ring(page).getByRole("button", { name: "Take control" }).click();
-  await expect(ring(page).getByRole("button", { name: "Release control" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".rail")).toHaveCount(0);
-}
-
-/**
  * Shows the device rail when it is hidden: the one ☰ at the top left brings it as an overlay over the plots. The wait
  * covers the moment the device screen is still reading the open devices and shows no ☰ yet.
  *
@@ -142,7 +126,7 @@ export async function rpc(page: Page, method: string, params: Record<string, unk
       new Promise<any>((resolve, reject) => {
         const socket = new WebSocket(`ws://${location.host}/ws`);
         socket.onerror = () => reject(new Error("socket"));
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
+        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data));
           if (message.id === 1) {
@@ -230,7 +214,7 @@ export class OwnServer {
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`);
       socket.onerror = () => reject(new Error("socket"));
-      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
+      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 2 } }));
       socket.onmessage = (event) => {
         const message = JSON.parse(String(event.data));
         if (message.id === 1) {
@@ -260,27 +244,12 @@ export class OwnServer {
 }
 
 /**
- * Writes settings as a controller of its own: take control, write, and leave (which releases the control).
+ * Writes settings as a client of its own.
  *
  * @param server the spec's own server
  * @param device the device id
  * @param changes the changes
  */
-export async function controlWrite(server: OwnServer, device: string, changes: [string, unknown][]): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
-    socket.onerror = () => reject(new Error("socket"));
-    socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "spec", protocol: 1 } }));
-    socket.onmessage = (event) => {
-      const message = JSON.parse(String(event.data));
-      if (message.id === 1) {
-        socket.send(JSON.stringify({ id: 2, method: "device.take_control", params: { device } }));
-      } else if (message.id === 2) {
-        socket.send(JSON.stringify({ id: 3, method: "device.write", params: { device, changes } }));
-      } else if (message.id === 3) {
-        socket.close();
-        resolve();
-      }
-    };
-  });
+export async function writeSettings(server: OwnServer, device: string, changes: [string, unknown][]): Promise<void> {
+  await server.rpc("device.write", { device, changes });
 }

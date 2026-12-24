@@ -276,12 +276,12 @@ TEST_F(Rfb, RfbServeAnswersHelloAndServesTheWebUi) {
   WsClient client;
   ASSERT_TRUE(client.connect(port, std::chrono::steady_clock::now() + connect_limit));
 
-  client.send({{"id", 1}, {"method", "hello"}, {"params", {{"client", "test"}, {"protocol", 1}}}});
+  client.send({{"id", 1}, {"method", "hello"}, {"params", {{"client", "test"}, {"protocol", 2}}}});
   auto const answer = client.wait_answer(1);
   ASSERT_TRUE(answer.has_value());
   ASSERT_TRUE(answer->contains("result")) << answer->dump();
   EXPECT_FALSE((*answer)["result"].value("client", std::string{}).empty());
-  EXPECT_EQ((*answer)["result"].value("protocol", 0), 1);
+  EXPECT_EQ((*answer)["result"].value("protocol", 0), 2);
 
   std::string body;
   EXPECT_EQ(http_get(port, "/", body), 200);
@@ -369,7 +369,7 @@ TEST_F(Rfb, RfbDebugLevelLogsARequest) {
   ASSERT_NE(port, 0);
   WsClient client;
   ASSERT_TRUE(client.connect(port, std::chrono::steady_clock::now() + connect_limit));
-  client.send({{"id", 1}, {"method", "hello"}, {"params", {{"client", "test"}, {"protocol", 1}}}});
+  client.send({{"id", 1}, {"method", "hello"}, {"params", {{"client", "test"}, {"protocol", 2}}}});
   ASSERT_TRUE(client.wait_answer(1).has_value());
 
   ASSERT_TRUE(child.interrupt());

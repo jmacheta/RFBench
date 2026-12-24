@@ -107,7 +107,7 @@ struct Server {
 class Observer {
 public:
   explicit Observer(Server &server) : manager(server.manager), client(manager.connect()), queue(manager.queue(client)) {
-    EXPECT_TRUE(call("hello", {{"protocol", 1}}).contains("result"));
+    EXPECT_TRUE(call("hello", {{"protocol", 2}}).contains("result"));
   }
   ~Observer() { manager.disconnect(client); }
   Observer(Observer const &) = delete;
@@ -172,7 +172,7 @@ public:
   std::function<bool(mg_connection *, std::string const &method, json const &id)> instead;
   std::atomic_bool silent{false};
   std::atomic_int pongs{0};
-  int protocol = 1;
+  int protocol = 2;
   char const *kind = "trace";
   std::string name;
   std::vector<std::string> methods; // guarded by mutex
@@ -309,7 +309,7 @@ TEST_F(Remote, OpenReportsWhatIsWrong) {
   EXPECT_EQ(code(server.address("nothing:here")), Code::invalid_argument) << "the server's own error";
   EXPECT_EQ(code("remote:127.0.0.1:1?inner=sim:vna"), Code::disconnected);
   Script script;
-  script.protocol = 2;
+  script.protocol = 3;
   EXPECT_EQ(code(script.address()), Code::unsupported);
 }
 
@@ -329,24 +329,28 @@ TEST_F(Remote, WritesAreReadBackCoercedAndRefused) {
   EXPECT_EQ(std::get<std::int64_t>(value_of(*read, "sweep.points")), 201);
 }
 
-TEST_F(Remote, AWriteWhileAnotherClientHoldsControlNamesItAndControlIsNeverTaken) {
+TEST_F(Remote, AnotherClientWritesBesideTheRelayAndADeviceOpenBeforeItStaysOpen) {
   Server server;
   Observer other{server};
   std::string const id = other.open("sim:analyzer");
-  ASSERT_TRUE(other.call("device.take_control", {{"device", id}}).contains("result"));
   auto device = opened(server.address("sim:analyzer"));
   ASSERT_NE(device, nullptr);
-  auto const report = device->write({{"sweep.points", Value{std::int64_t{201}}}}, progress);
-  ASSERT_FALSE(report.has_value());
-  EXPECT_EQ(report.error().code, Code::busy);
-  EXPECT_NE(report.error().message.find(other.client), std::string::npos) << report.error().message;
-  // released, the next write takes it, and the close gives it back
-  ASSERT_TRUE(other.call("device.release_control", {{"device", id}}).contains("result"));
+  ASSERT_TRUE(other.call("device.write", {{"device", id}, {"changes", json::array({json::array({"sweep.points", 101})})}}).contains("result"));
   EXPECT_TRUE(device->write({{"sweep.points", Value{std::int64_t{201}}}}, progress).has_value());
-  EXPECT_TRUE(other.call("device.take_control", {{"device", id}}).contains("error"));
   device.reset();
-  EXPECT_TRUE(other.call("device.take_control", {{"device", id}}).contains("result"));
   EXPECT_EQ(other.devices().size(), 1U) << "a device open before the relay stays open";
+}
+
+TEST_F(Remote, AWriteReachesADeviceClosedAndOpenedAgainWhileTheRelayDidNotWatch) {
+  Server server;
+  Observer other{server};
+  std::string const id = other.open("sim:analyzer");
+  auto device = opened(server.address("sim:analyzer"));
+  ASSERT_NE(device, nullptr);
+  ASSERT_TRUE(other.call("device.close", {{"device", id}}).contains("result"));
+  ASSERT_EQ(other.open("sim:analyzer"), id);
+  auto const report = device->write({{"sweep.points", Value{std::int64_t{201}}}}, progress);
+  EXPECT_TRUE(report.has_value()) << report.error().message;
 }
 
 TEST_F(Remote, ADeviceTheRelayOpenedIsClosedWithIt) {
@@ -442,7 +446,6 @@ TEST_F(Remote, ASchemaChangeAtTheRemoteIsReported) {
   Server server;
   Observer other{server};
   std::string const id = other.open("sim:analyzer?speed=1000");
-  ASSERT_TRUE(other.call("device.take_control", {{"device", id}}).contains("result"));
   auto device = opened(server.address("sim:analyzer%3Fspeed%3D1000"));
   ASSERT_NE(device, nullptr);
   device->schema();
@@ -460,7 +463,6 @@ TEST_F(Remote, ADeviceClosedAtTheRemoteIsDisconnected) {
   Server server;
   Observer other{server};
   std::string const id = other.open("sim:analyzer?speed=1000");
-  ASSERT_TRUE(other.call("device.take_control", {{"device", id}}).contains("result"));
   auto device = opened(server.address("sim:analyzer%3Fspeed%3D1000"));
   ASSERT_NE(device, nullptr);
   ASSERT_TRUE(progress.acquire(*device, [this] { return !progress.frames.empty(); }).has_value());
@@ -468,6 +470,7 @@ TEST_F(Remote, ADeviceClosedAtTheRemoteIsDisconnected) {
   auto const lost = progress.acquire(*device, [] { return false; });
   ASSERT_FALSE(lost.has_value());
   EXPECT_EQ(lost.error().code, Code::disconnected) << lost.error().message;
+  EXPECT_EQ(lost.error().message, "the device was closed at the server");
   EXPECT_FALSE(device->read({}, progress).has_value());
 }
 
@@ -673,24 +676,6 @@ TEST_F(Remote, CloseDoesNotWaitOutABusyPeer) {
   EXPECT_LT(Clock::now() - closing, 2s);
 }
 
-// A device closed and opened again while nobody watched it has no controller, which the relay cannot know.
-TEST_F(Remote, ControlIsAskedForAtOpenAndBeforeEveryWrite) {
-  Script script;
-  auto device = opened(script.address());
-  ASSERT_NE(device, nullptr);
-  script.instead = [](mg_connection *conn, std::string const &method, json const &id) {
-    if(method != "device.write") {
-      return false;
-    }
-    Script::text(conn, json{{"id", id}, {"result", {{"results", json::array()}, {"settings_sequence", 2}, {"changed", json::object()}}}}.dump());
-    return true;
-  };
-  auto const report = device->write({}, progress);
-  ASSERT_TRUE(report.has_value()) << report.error().message;
-  std::scoped_lock const lock{script.mutex};
-  EXPECT_EQ(std::ranges::count(script.methods, std::string{"device.take_control"}), 2);
-}
-
 TEST_F(Remote, AnIpv6ServerIsReachedByItsAddressInBrackets) {
   rfbench::server::DeviceManager manager({RFBENCH_UT_REMOTE_SERVER_PLUGINS}, {});
   auto http = rfbench::server::HttpServer::start(manager, "[::1]", 0, ".");
@@ -707,9 +692,6 @@ TEST_F(Remote, ARelayedVnaIsCalibratedWithALocalModule) {
   Observer client{local};
   std::string const vna = client.open(origin.address("sim:vna%3Fspeed%3D100%26ecal%3D12"));
   std::string const ecal = client.open("sim:ecal");
-  for(auto const &id : {vna, ecal}) {
-    ASSERT_TRUE(client.call("device.take_control", {{"device", id}}).contains("result"));
-  }
   json const started = client.call("calibration.run", {{"device", vna}, {"ecal", ecal}, {"stimulus_dbm", -20}});
   ASSERT_TRUE(started.contains("result")) << started.dump();
   json done;
@@ -728,7 +710,6 @@ TEST_F(Remote, TheSpectrumOfARelayedIqStreamIsComputedHere) {
   Server local;
   Observer client{local};
   std::string const device = client.open(origin.address("sim:analyzer%3Fspeed%3D100"));
-  ASSERT_TRUE(client.call("device.take_control", {{"device", device}}).contains("result"));
   json const changes = json::array({json::array({"mode", "iq"}), json::array({"tone.frequency", 100.1e6})});
   ASSERT_TRUE(client.call("device.write", {{"device", device}, {"changes", changes}}).contains("result"));
   ASSERT_TRUE(client.call("device.watch", {{"device", device}, {"streams", {{"rx.spectrum", "latest"}}}}).contains("result"));

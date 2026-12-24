@@ -27,14 +27,14 @@ for (let attempt = 0; attempt < 100; ++attempt) {
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
 
-/** Writes the device's parameters over the protocol's WebSocket, as a controller of its own. */
+/** One request over the protocol's WebSocket, on a connection of its own. */
 async function rpc(method, params) {
   return page.evaluate(
     ([name, args]) =>
       new Promise((resolve, reject) => {
         const socket = new WebSocket(`ws://${location.host}/ws`);
         socket.onerror = () => reject(new Error("socket"));
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "shots", protocol: 1 } }));
+        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "shots", protocol: 2 } }));
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data));
           if (message.id === 1) {
@@ -49,30 +49,9 @@ async function rpc(method, params) {
   );
 }
 
-/** Writes the device's parameters as a controller of its own: take control, write, release — on one socket. */
+/** Writes the device's parameters as a client of its own. */
 async function control(device, changes) {
-  return page.evaluate(
-    ([device, changes]) =>
-      new Promise((resolve, reject) => {
-        const socket = new WebSocket(`ws://${location.host}/ws`);
-        socket.onerror = () => reject(new Error("socket"));
-        socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "hello", params: { client: "shots", protocol: 1 } }));
-        socket.onmessage = (event) => {
-          const message = JSON.parse(String(event.data));
-          if (message.id === 1) {
-            socket.send(JSON.stringify({ id: 2, method: "device.take_control", params: { device } }));
-          } else if (message.id === 2) {
-            socket.send(JSON.stringify({ id: 3, method: "device.write", params: { device, changes } }));
-          } else if (message.id === 3) {
-            socket.send(JSON.stringify({ id: 4, method: "device.release_control", params: { device } }));
-          } else if (message.id === 4) {
-            socket.close();
-            resolve(message.result ?? message.error);
-          }
-        };
-      }),
-    [device, changes],
-  );
+  return rpc("device.write", { device, changes });
 }
 
 /** Opens the sim analyzer and lands on its device screen with the rail shown. */

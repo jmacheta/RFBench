@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { card, openAndTakeControl, openGroup, showRail } from "./helpers";
+import { card, openSim, openGroup, showRail } from "./helpers";
 
 // The device rail and the chips: the rail is hidden by default and the one ☰ brings it as an overlay over the plots; a
 // chips' fields open inside their card, and the card scrolls instead of the page. The viewport is the
@@ -8,7 +8,7 @@ import { card, openAndTakeControl, openGroup, showRail } from "./helpers";
 test.use({ viewport: { width: 1280, height: 800 } });
 
 test("the rail is hidden by default and the ☰ brings it as an overlay", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   // Hidden by default: the workspace uses the full width and only the ☰ shows.
   await expect(page.locator(".rail")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Show the device rail" })).toBeVisible();
@@ -22,7 +22,7 @@ test("the rail is hidden by default and the ☰ brings it as an overlay", async 
 });
 
 test("an outside click and Escape hide the rail again", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await showRail(page);
   await page.keyboard.press("Escape");
   await expect(page.locator(".rail")).toHaveCount(0);
@@ -32,7 +32,7 @@ test("an outside click and Escape hide the rail again", async ({ page }) => {
 });
 
 test("several chips of a card stay open side by side", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await openGroup(page, "Frequency");
   await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
   // The fields of the closed chips are not rendered.
@@ -44,7 +44,7 @@ test("several chips of a card stay open side by side", async ({ page }) => {
 });
 
 test("the same chip again and Escape close the open fields", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await openGroup(page, "Frequency");
   await expect(page.getByLabel("Center", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Frequency", exact: true }).click();
@@ -62,7 +62,7 @@ test("the same chip again and Escape close the open fields", async ({ page }) =>
 });
 
 test("schema chips, Measure and Traces open together and close one by one", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   const key = (name: string) => card(page, "sim:analyzer").getByRole("button", { name, exact: true });
   await openGroup(page, "Frequency");
   await key("Measure").click();
@@ -78,13 +78,13 @@ test("schema chips, Measure and Traces open together and close one by one", asyn
 });
 
 test("the Details chip is gone", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   await showRail(page);
   await expect(page.getByRole("button", { name: "Details" })).toHaveCount(0);
 });
 
 test("the device view has no vertical scroll at 1280x800", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   // The layout is final once uPlot has built the canvas: the plot fills the space the view leaves it.
   await page.waitForFunction(() => {
     const canvas = document.querySelector('[data-stream="spectrum"] canvas') as HTMLCanvasElement | null;
@@ -107,7 +107,7 @@ test("the device view has no vertical scroll at 1280x800", async ({ page }) => {
 });
 
 test("the status strip shows a running operation with every chip closed", async ({ page }) => {
-  await openAndTakeControl(page);
+  await openSim(page);
   // Self test carries no tag, so the Setup chip holds it.
   await openGroup(page, "Setup");
   await page.getByRole("button", { name: "Self test" }).click();
@@ -124,7 +124,7 @@ test("the status strip shows a running operation with every chip closed", async 
 test("a chip with more fields than fit scrolls in the rail, not on the page", async ({ page }) => {
   // A viewport too short for the open chip's fields: the rail's card column is the scroller.
   await page.setViewportSize({ width: 1280, height: 300 });
-  await openAndTakeControl(page);
+  await openSim(page);
   await openGroup(page, "Setup");
   const rail = page.locator(".rail-cards");
   expect(await rail.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);

@@ -11,7 +11,6 @@ export interface ListedDevice {
   address: string;
   label?: string;
   serial?: string;
-  controller?: string | null;
 }
 
 /** An open device: its session id of this server run, its address and its display name. */

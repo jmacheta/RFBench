@@ -143,9 +143,6 @@ void DeviceManager::Impl::do_record_start(ClientId const &client, std::weak_ptr<
         return refuse(who, id, found.error(), log);
       }
       DeviceEntry &entry = **found;
-      if(!entry.controller.has_value() || *entry.controller != client) {
-        return refuse(who, id, "not_controller", "recording needs control of the device", log);
-      }
       if(entry.recording) {
         return refuse(who, id, "busy", device_id + " is recording", log);
       }
@@ -204,10 +201,7 @@ void DeviceManager::Impl::do_record_stop(ClientId const &client, std::weak_ptr<C
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
       }
-      DeviceEntry &entry = **found;
-      if(!entry.controller.has_value() || *entry.controller != client) {
-        return refuse(who, id, "not_controller", "recording needs control of the device", log);
-      }
+      DeviceEntry const &entry = **found;
       if(entry.recording) {
         entry.recorder->stop("stopped"); // the writer ends; its last device.recording says so
       }

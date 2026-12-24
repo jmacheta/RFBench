@@ -12,7 +12,6 @@
     deviceId,
     values,
     schema,
-    hasControl,
     openGroup,
     onSettingsSequence,
     onRun,
@@ -22,7 +21,6 @@
     deviceId: string;
     values: Record<string, JsonValue>;
     schema: SchemaJson | null;
-    hasControl: boolean;
     openGroup: string | null;
     onSettingsSequence?: (sequence: number) => void;
     onRun: (action: ActionModel) => void;
@@ -98,7 +96,6 @@
     {parameter}
     value={values[parameter.id]}
     autoValue={parameter.auto === null ? undefined : values[parameter.auto.id]}
-    writable={hasControl}
     onSettingsSequence={onSettingsSequence}
     onWrite={onWrite}
   />
@@ -132,7 +129,7 @@
     {#each open.actionIds as id (id)}
       {@const action = models.actions.get(id)}
       {#if action !== undefined}
-        <button class="action-key" title={action.description} disabled={!hasControl} onclick={() => startAction(action)}>
+        <button class="action-key" title={action.description} onclick={() => startAction(action)}>
           {action.label}
         </button>
       {/if}

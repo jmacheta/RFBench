@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { card, controlWrite, openGroup, OwnServer } from "./helpers";
+import { card, writeSettings, openGroup, OwnServer } from "./helpers";
 
 // The views of an IQ stream over time and its constellation, on the sim's modulated tone. The spec runs its own server;
 // every test fails on a console error or a page error.
@@ -37,8 +37,8 @@ test.afterEach(async ({ page }) => {
 /** Opens the sim in IQ mode, its tone 100 kHz above the centre with a modulation. */
 async function open(page: Page, modulation: string): Promise<void> {
   const [device] = await server.open(address);
-  await controlWrite(server, device, [["mode", "iq"]]);
-  await controlWrite(server, device, [["tone.frequency", 100.1e6], ["tone.modulation", modulation]]); // IQ mode has these
+  await writeSettings(server, device, [["mode", "iq"]]);
+  await writeSettings(server, device, [["tone.frequency", 100.1e6], ["tone.modulation", modulation]]); // IQ mode has these
   await page.goto(`/#/device/${device}`);
 }
 

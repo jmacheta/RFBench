@@ -827,6 +827,6 @@ Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view tex
 - **Transmit.** `Stream::direction` (`out` default, `in`); inside `acquire` the plugin pulls queued input frames with
   `std::shared_ptr<Frame const> Sink::take(Id const &stream)` (nullptr when none); `DeviceRunner::send(stream, frame)`
   returns `false` when its bounded queue is full; the runner keeps `acquire` running while input is queued. The protocol gets
-  a binary frame from the controller to the server and a credit event.
+  a binary frame from a client to the server and a credit event.
 - **Recording of any device.** A `Device` decorator that records calls and `Sink` output with the codec of §11, and a replay
   `Device`, for plugins without a byte stream (SoapySDR, RSA).

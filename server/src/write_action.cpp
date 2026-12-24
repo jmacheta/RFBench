@@ -1,6 +1,6 @@
-// The requests that reach the device: device.read, device.write, device.run and operation.cancel. The controller's
-// reads, writes, actions and cancels are enqueued on the runner under the manager mutex; their done callbacks build the
-// answer and put it in the client's queue.
+// The requests that reach the device: device.read, device.write, device.run and operation.cancel. Refreshing reads,
+// writes, actions and cancels are enqueued on the runner under the manager mutex; their done callbacks build the answer
+// and put it in the client's queue.
 
 #include <algorithm>
 #include <cstddef>
@@ -134,7 +134,7 @@ std::expected<device::Values, device::Error> parse_arguments(device::Schema cons
 
 } // namespace
 
-// device.read: the controller's reads and every refresh read the device; the others are answered from the cache.
+// device.read: a refresh reads the device; every other read is answered from the cache.
 void DeviceManager::Impl::do_read(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                                   nlohmann::json const &params, RequestLog const &log) {
   QueuedAnswer answered;
@@ -151,8 +151,7 @@ void DeviceManager::Impl::do_read(std::weak_ptr<Client> const &who, nlohmann::js
         return refuse(who, id, ids.error(), log);
       }
       bool const refresh = params.contains("refresh") && params["refresh"].is_boolean() && params["refresh"].get<bool>();
-      auto const caller = who.lock();
-      if(!refresh && (caller == nullptr || entry->controller != caller->id)) {
+      if(!refresh) {
         device::Values cached;
         for(auto const &[vid, value] : entry->cache.values) {
           if(ids->empty() || std::ranges::find(*ids, vid) != ids->end()) {
@@ -206,7 +205,7 @@ void DeviceManager::Impl::do_write(std::weak_ptr<Client> const &who, nlohmann::j
   {
     std::scoped_lock const lock{mutex};
     answered = [&]() -> QueuedAnswer {
-      auto const found = find_entry(device_id, who, Need::use);
+      auto const found = find_entry(device_id, Need::use);
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
       }
@@ -262,7 +261,7 @@ void DeviceManager::Impl::do_run(ClientId const &client, std::weak_ptr<Client> c
   {
     std::scoped_lock const lock{mutex};
     answered = [&]() -> QueuedAnswer {
-      auto const found = find_entry(device_id, who, Need::use);
+      auto const found = find_entry(device_id, Need::use);
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
       }
@@ -323,23 +322,16 @@ void DeviceManager::Impl::do_cancel(std::weak_ptr<Client> const &who, nlohmann::
         return refuse(who, id, "bad_request", "there is no operation " + wanted, log);
       }
       auto const operation = listed->second;
-      if(operation->calibration != nullptr) { // the server's own: only the client that started it
-        auto const caller = who.lock();
-        if(caller == nullptr || operation->client != caller->id) {
-          return refuse(who, id, "not_controller", "the calibration was started by " + operation->client, log);
-        }
+      if(operation->calibration != nullptr) { // the server's own
         operation->calibration->cancel();
         return answer(who, id, nlohmann::json::object(), log);
       }
       // Another entry of the same id is a reopened device, which does not run the operation.
-      if(auto const open = find_entry(operation->device); !open.has_value() || *open != operation->entry.lock()) {
+      auto const open = find_entry(operation->device);
+      if(!open.has_value() || *open != operation->entry.lock()) {
         return refuse(who, id, "no_such_device", "there is no device " + operation->device, log);
       }
-      auto const found = find_entry(operation->device, who, Need::controller);
-      if(!found.has_value()) {
-        return refuse(who, id, found.error(), log);
-      }
-      (*found)->runner->cancel(operation->runner_op);
+      (*open)->runner->cancel(operation->runner_op);
       return answer(who, id, nlohmann::json::object(), log);
     }();
   }

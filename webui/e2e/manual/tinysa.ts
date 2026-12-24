@@ -80,14 +80,12 @@ try {
   if (!opened) {
     throw new Error("the tinySA did not open within 90 s");
   }
-  // The rail is hidden by default; the one ☰ brings it as an overlay, and the control button and the fields live in the
+  // The rail is hidden by default; the one ☰ brings it as an overlay, and the fields live in the
   // device card.
   const rail = page.getByRole("button", { name: "Show the device rail" });
   if (await rail.isVisible()) {
     await rail.click();
   }
-  await page.getByRole("button", { name: "Take control" }).click();
-  await page.getByRole("button", { name: "Release control" }).waitFor();
   /** Opens the Frequency chip, which holds the Center and Span fields; the rail shows first. */
   const openFrequency = async (): Promise<void> => {
     if (await rail.isVisible()) {
@@ -138,7 +136,6 @@ try {
   if (await rail.isVisible()) {
     await rail.click();
   }
-  await page.getByRole("button", { name: "Release control" }).click();
   await browser.close();
   console.log(`screenshots in ${shots}`);
 } catch (error) {

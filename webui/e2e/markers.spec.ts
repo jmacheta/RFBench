@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { card, controlWrite, openGroup, OwnServer, showRail } from "./helpers";
+import { card, writeSettings, openGroup, OwnServer, showRail } from "./helpers";
 
 // The Markers chip and the plot's markers: "+ Add marker" with the server's chain rule — three markers landing on three
 // different peaks —, a marker's section with its kind, trace, delta reference, track and peak functions, "Clear all",
@@ -109,7 +109,7 @@ test("the Markers key opens the chip: three added markers chain onto three diffe
   const device = await openMarkers(page);
   // The sample detector's noise (σ 5.6 dB) gives the chain its peaks: with the default rms detector nothing stands out
   // by the 6 dB excursion.
-  await controlWrite(server, device, [["detector", "sample"]]);
+  await writeSettings(server, device, [["detector", "sample"]]);
   await expect(line(page)).toContainText("Sim");
   // Three added markers: the first a tracking peak, each further one the next peak below — the server's chain rule.
   await markers(page).getByRole("button", { name: "Add marker" }).click();
@@ -194,7 +194,7 @@ test("a click places the active marker and a drag moves it, fixed and out of win
   await expect(plot(page)).toHaveAttribute("data-x-max", beforeMax);
 
   // A window that ends below the marker leaves it out of window, and the corner's line says so.
-  await controlWrite(server, device, [["sweep.stop", placed - 1e6]]);
+  await writeSettings(server, device, [["sweep.stop", placed - 1e6]]);
   await expect(row(page, "M1").locator(".nf")).toContainText("not found — out of window");
 });
 
@@ -234,8 +234,6 @@ test("the corner lists every marker, one aligned line each, and shows nothing wi
 
 test("the Marker → Center write moves the sim's centre to the marker", async ({ page }) => {
   const device = await openMarkers(page);
-  await card(page, address).getByRole("button", { name: "Take control" }).click();
-  await expect(card(page, address).getByRole("button", { name: "Release control" })).toBeVisible();
   await clickPlot(page, plot(page), 0.25);
   await expect(row(page, "M1").locator(".u").first()).toContainText("MHz");
   const placed = await numberIn(page, "M1", ".x");
@@ -267,7 +265,7 @@ test("the keyboard moves the marker one point, a tenth of the window with Shift,
 
 test("the noise marker reads the sim's noise density", async ({ page }) => {
   const device = await openMarkers(page);
-  await controlWrite(server, device, [["detector", "sample"]]);
+  await writeSettings(server, device, [["detector", "sample"]]);
   // A server trace averaging the device's channel: the layer-2 average narrows the noise, and averaging in power needs
   // no averaging domain in the provenance, which the device's own average lacks.
   await openGroup(page, "Traces", card(page, address));

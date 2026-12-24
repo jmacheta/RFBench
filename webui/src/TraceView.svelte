@@ -4,7 +4,7 @@
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
   import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, overlaySelection, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { mayWrite, measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
+  import { measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
   import PlotMenu from "./PlotMenu.svelte";
@@ -345,7 +345,7 @@
   /** Writes the active marker's x to the centre parameter, when the schema has a writable one and this client controls. */
   async function writeToCenter(x: number): Promise<void> {
     const parameter = writableParameter(schema, "spectrum.center");
-    if (frame?.header.x.unit !== "Hz" || !mayWrite(parameter, session.hasControl)) {
+    if (frame?.header.x.unit !== "Hz" || parameter === undefined) {
       return;
     }
     try {
