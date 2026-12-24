@@ -19,7 +19,11 @@ add_library(
   src/http_server.cpp
   src/iq_streams.cpp
   src/logging.cpp
+  src/measure_files.cpp
+  src/measure_header.cpp
+  src/measure_memory.cpp
   src/measure_requests.cpp
+  src/measure_settings.cpp
   src/open_close.cpp
   src/record.cpp
   src/recorder.cpp

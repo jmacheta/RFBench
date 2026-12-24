@@ -328,6 +328,28 @@ void DeviceManager::Impl::dispatch(ClientId const &client, std::weak_ptr<Client>
   entry->handle(*this, MethodCall{.client = client, .who = who, .id = id, .method = method, .device = device_id, .params = params, .log = log});
 }
 
+std::expected<std::shared_ptr<DeviceManager::Impl::DeviceEntry>, Refusal>
+DeviceManager::Impl::find_entry(std::string const &device_id, std::weak_ptr<Client> const &caller, Need need) const {
+  auto const found = devices.find(device_id);
+  if(found == devices.end() || !found->second->ready()) {
+    return refused("no_such_device", "there is no device " + device_id);
+  }
+  auto const &entry = found->second;
+  if(need == Need::device) {
+    return entry;
+  }
+  auto const client = caller.lock();
+  auto const &controller = entry->controller;
+  bool const controls = client != nullptr && controller.has_value() && *controller == client->id;
+  if(!controls && (need != Need::use_no_other || controller.has_value())) {
+    return refused("not_controller", "the device is controlled by " + controller.value_or("nobody"));
+  }
+  if(need != Need::controller && entry->calibrating != nullptr) {
+    return refused("busy", device_id + " is in use by a calibration");
+  }
+  return entry;
+}
+
 // hello: the first request of a connection; it answers with the client id, the protocol and the loaded plugins.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id and params are different protocol fields; a wrapper type adds noise
 void DeviceManager::Impl::do_hello(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params,

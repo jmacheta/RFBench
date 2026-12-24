@@ -257,11 +257,11 @@ Answer DeviceManager::Impl::calibration_start(ClientId const &client, std::share
   if(named == params.end() || !named->is_string()) {
     return refused("bad_request", "there is no ecal");
   }
-  auto const other = devices.find(named->get<std::string>());
-  if(other == devices.end() || !other->second->ready()) {
-    return refused("no_such_device", "there is no device " + named->get<std::string>());
+  auto const other = find_entry(named->get<std::string>());
+  if(!other.has_value()) {
+    return std::unexpected(other.error());
   }
-  auto const module = other->second;
+  auto const &module = *other;
   auto const ecal = Ecal::of(module->cache.schema);
   if(!ecal.has_value()) {
     return refused("unsupported", module->id + " is not a calibration module");
@@ -313,41 +313,42 @@ void DeviceManager::Impl::do_calibration(ClientId const &client, std::weak_ptr<C
   {
     std::scoped_lock const lock{mutex};
     std::erase_if(calibrations, [](auto const &held) { return held.first->finished.load(); });
-    Answer const answer = [&]() -> Answer {
-      auto const found = devices.find(device_id);
-      if(found == devices.end() || !found->second->ready()) {
-        return refused("no_such_device", "there is no device " + device_id);
-      }
-      auto const entry = found->second;
-      auto const vna = Vna::of(entry->cache.schema);
-      if(!vna.has_value()) {
-        return refused("unsupported", device_id + " is not a network analyzer in its current mode");
-      }
-      if(method == "calibration.save") {
-        return calibration_save(*entry);
-      }
-      if(entry->controller != client) {
-        return refused("not_controller", "the caller does not control " + device_id);
-      }
-      if(method.starts_with("calibration.manual.")) {
-        return calibration_manual(client, entry, *vna, method, params);
-      }
-      if(entry->calibrating != nullptr) {
-        return refused("busy", device_id + " is being calibrated");
-      }
-      if(method == "calibration.clear") {
-        return calibration_clear(*entry);
-      }
-      if(method == "calibration.load") {
-        return calibration_load(*entry, params);
-      }
-      if(entry->manual != nullptr) {
-        return refused("busy", "a manual calibration of " + device_id + " is under way; finish or cancel it");
-      }
-      return calibration_start(client, entry, *vna, method, params);
-    }();
-    answered = answer.has_value() ? queue_answer(queue_of(who), client, id, *answer, log)
-                                  : refuse(who, id, answer.error().code, answer.error().message, log);
+    answered = answer(
+        who, id,
+        [&]() -> Answer {
+          auto const found = find_entry(device_id);
+          if(!found.has_value()) {
+            return std::unexpected(found.error());
+          }
+          auto const &entry = *found;
+          auto const vna = Vna::of(entry->cache.schema);
+          if(!vna.has_value()) {
+            return refused("unsupported", device_id + " is not a network analyzer in its current mode");
+          }
+          if(method == "calibration.save") {
+            return calibration_save(*entry);
+          }
+          if(entry->controller != client) {
+            return refused("not_controller", "the caller does not control " + device_id);
+          }
+          if(method.starts_with("calibration.manual.")) {
+            return calibration_manual(client, entry, *vna, method, params);
+          }
+          if(entry->calibrating != nullptr) {
+            return refused("busy", device_id + " is being calibrated");
+          }
+          if(method == "calibration.clear") {
+            return calibration_clear(*entry);
+          }
+          if(method == "calibration.load") {
+            return calibration_load(*entry, params);
+          }
+          if(entry->manual != nullptr) {
+            return refused("busy", "a manual calibration of " + device_id + " is under way; finish or cancel it");
+          }
+          return calibration_start(client, entry, *vna, method, params);
+        }(),
+        log);
   }
   write_answer(answered);
 }

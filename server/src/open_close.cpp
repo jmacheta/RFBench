@@ -276,24 +276,20 @@ void DeviceManager::Impl::do_close(std::weak_ptr<Client> const &who, nlohmann::j
   QueuedAnswer answered;
   {
     std::scoped_lock const lock{mutex};
-    auto const found = devices.find(device_id);
-    entry = found == devices.end() || !found->second->ready() ? nullptr : found->second;
-    auto const caller = who.lock();
-    if(entry == nullptr) {
-      answered = refuse(who, id, "no_such_device", "there is no device " + device_id, log);
-    } else if(entry->controller.has_value() && (caller == nullptr || *entry->controller != caller->id)) {
-      answered = refuse(who, id, "not_controller", "the device is controlled by " + *entry->controller, log);
-    } else if(entry->calibrating != nullptr) {
-      answered = refuse(who, id, "busy", device_id + " is in use by a calibration", log);
-    } else {
+    answered = [&]() -> QueuedAnswer {
+      auto const found = find_entry(device_id, who, Need::use_no_other);
+      if(!found.has_value()) {
+        return refuse(who, id, found.error(), log);
+      }
+      entry = *found;
       closed = "closed " + entry->id + " " + entry->address + " " + entry->label;
-      answered = caller != nullptr ? queue_answer(caller->queue, caller->id, id, nlohmann::json::object(), log) : QueuedAnswer{};
       entry->closing = true;
       closes = true;
       if(entry->recording) {
         entry->recorder->stop("the device was closed");
       }
-    }
+      return answer(who, id, nlohmann::json::object(), log);
+    }();
   }
   if(!closed.empty()) {
     logging::server_log(device::Level::info, closed);
@@ -337,22 +333,24 @@ void DeviceManager::Impl::do_take_control(ClientId const &client, std::weak_ptr<
   std::string note;
   {
     std::scoped_lock const lock{mutex};
-    auto const found = devices.find(device_id);
-    if(found == devices.end() || !found->second->ready()) {
-      answered = refuse(who, id, "no_such_device", "there is no device " + device_id, log);
-    } else {
-      DeviceEntry &entry = *found->second;
-      if(clients.contains(client)) {
-        if(entry.controller.has_value() && *entry.controller != client) {
-          answered = refuse(who, id, "busy", "the device is controlled by " + *entry.controller, log);
-        } else {
-          entry.controller = client;
-          answered = queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
-          push_to_watchers(entry, event("device.control", {{"device", device_id}, {"controller", client}}));
-          note = "control of " + entry.id + " taken by " + client;
-        }
+    answered = [&]() -> QueuedAnswer {
+      auto const found = find_entry(device_id);
+      if(!found.has_value()) {
+        return refuse(who, id, found.error(), log);
       }
-    }
+      DeviceEntry &entry = **found;
+      if(!clients.contains(client)) {
+        return {};
+      }
+      if(entry.controller.has_value() && *entry.controller != client) {
+        return refuse(who, id, "busy", "the device is controlled by " + *entry.controller, log);
+      }
+      entry.controller = client;
+      auto const queued = queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
+      push_to_watchers(entry, event("device.control", {{"device", device_id}, {"controller", client}}));
+      note = "control of " + entry.id + " taken by " + client;
+      return queued;
+    }();
   }
   if(!note.empty()) {
     logging::server_log(device::Level::info, note);
@@ -366,26 +364,22 @@ void DeviceManager::Impl::do_release_control(ClientId const &client, std::weak_p
   std::string note;
   {
     std::scoped_lock const lock{mutex};
-    auto const found = devices.find(device_id);
-    if(found == devices.end() || !found->second->ready()) {
-      answered = refuse(who, id, "no_such_device", "there is no device " + device_id, log);
-    } else {
-      DeviceEntry &entry = *found->second;
-      if(entry.controller.has_value() && *entry.controller != client) {
-        answered = refuse(who, id, "not_controller", "the device is controlled by " + *entry.controller, log);
-      } else if(entry.calibrating != nullptr) {
-        answered = refuse(who, id, "busy", device_id + " is in use by a calibration", log);
-      } else {
-        entry.controller.reset();
-        if(entry.manual != nullptr) {
-          entry.manual.reset();
-          publish_manual(entry, "control was released");
-        }
-        answered = queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
-        push_to_watchers(entry, event("device.control", {{"device", device_id}, {"controller", nullptr}}));
-        note = "control of " + entry.id + " released";
+    answered = [&]() -> QueuedAnswer {
+      auto const found = find_entry(device_id, who, Need::use_no_other);
+      if(!found.has_value()) {
+        return refuse(who, id, found.error(), log);
       }
-    }
+      DeviceEntry &entry = **found;
+      entry.controller.reset();
+      if(entry.manual != nullptr) {
+        entry.manual.reset();
+        publish_manual(entry, "control was released");
+      }
+      auto const queued = queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
+      push_to_watchers(entry, event("device.control", {{"device", device_id}, {"controller", nullptr}}));
+      note = "control of " + entry.id + " released";
+      return queued;
+    }();
   }
   if(!note.empty()) {
     logging::server_log(device::Level::info, note);

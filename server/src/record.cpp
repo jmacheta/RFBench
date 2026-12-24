@@ -137,53 +137,56 @@ void DeviceManager::Impl::do_record_start(ClientId const &client, std::weak_ptr<
   std::string note;
   {
     std::scoped_lock const lock{mutex};
-    auto const found = devices.find(device_id);
-    if(found == devices.end() || !found->second->ready()) {
-      answered = refuse(who, id, "no_such_device", "there is no device " + device_id, log);
-    } else {
-      DeviceEntry &entry = *found->second;
+    answered = [&]() -> QueuedAnswer {
+      auto const found = find_entry(device_id);
+      if(!found.has_value()) {
+        return refuse(who, id, found.error(), log);
+      }
+      DeviceEntry &entry = **found;
+      if(!entry.controller.has_value() || *entry.controller != client) {
+        return refuse(who, id, "not_controller", "recording needs control of the device", log);
+      }
+      if(entry.recording) {
+        return refuse(who, id, "busy", device_id + " is recording", log);
+      }
+      RecordLimit limit;
+      if(auto const why = limit_of(params, limit); why.has_value()) {
+        return refuse(who, id, "bad_request", *why, log);
+      }
       auto const &streams = entry.cache.schema.streams;
       auto const asked = params.find("stream");
       auto const stream = std::ranges::find_if(
           streams, [&](device::Stream const &one) { return one.kind == device::StreamKind::iq && (asked == params.end() || *asked == one.id); });
-      RecordLimit limit;
-      auto const why = limit_of(params, limit);
-      if(!entry.controller.has_value() || *entry.controller != client) {
-        answered = refuse(who, id, "not_controller", "recording needs control of the device", log);
-      } else if(entry.recording) {
-        answered = refuse(who, id, "busy", device_id + " is recording", log);
-      } else if(why.has_value()) {
-        answered = refuse(who, id, "bad_request", *why, log);
-      } else if(stream == streams.end()) {
-        answered = refuse(who, id, "unsupported", "the device delivers no IQ stream in its current mode", log);
-      } else if(stream->channels.size() != 1) {
-        answered = refuse(who, id, "unsupported", "recording takes one IQ channel; switch the device to one channel", log);
-      } else {
-        auto const directory = recordings_directory();
-        auto const *const rate_parameter = device::find_tagged(entry.cache.schema.parameters, "iq.sample_rate");
-        auto const *const rate = rate_parameter == nullptr ? nullptr : device::find_value(entry.cache.values, rate_parameter->id);
-        Recorder::Setup setup{.directory = directory,
-                              .name = recording_name(directory, entry.serial.empty() ? entry.id : entry.serial),
-                              .stream = stream->id,
-                              .hardware = entry.label,
-                              .software = std::string{"rfbench "} + RFBENCH_VERSION,
-                              .rate = rate == nullptr ? 0 : device::as_number(*rate).value_or(0),
-                              .limit = limit};
-        std::string const name = setup.name;
-        auto started =
-            Recorder::start(std::move(setup), RecorderOptions{}, [this, &entry](RecordStatus const &status) { on_recording(entry, status); });
-        if(!started.has_value()) {
-          answered = refuse(who, id, std::string{device::enum_name(started.error().code)}, started.error().message, log);
-        } else {
-          finished = std::exchange(entry.recorder, std::move(*started));
-          entry.recording = true;
-          entry.runner->watch(); // a recording keeps the device acquiring, watched or not
-          answered = queue_answer(queue_of(who), client, id, nlohmann::json{{"name", name}}, log);
-          push_to_watchers(entry, recording_event(entry, entry.recorder->status()));
-          note = "recording " + name + " of " + entry.id + " started";
-        }
+      if(stream == streams.end()) {
+        return refuse(who, id, "unsupported", "the device delivers no IQ stream in its current mode", log);
       }
-    }
+      if(stream->channels.size() != 1) {
+        return refuse(who, id, "unsupported", "recording takes one IQ channel; switch the device to one channel", log);
+      }
+      auto const directory = recordings_directory();
+      auto const *const rate_parameter = device::find_tagged(entry.cache.schema.parameters, "iq.sample_rate");
+      auto const *const rate = rate_parameter == nullptr ? nullptr : device::find_value(entry.cache.values, rate_parameter->id);
+      Recorder::Setup setup{.directory = directory,
+                            .name = recording_name(directory, entry.serial.empty() ? entry.id : entry.serial),
+                            .stream = stream->id,
+                            .hardware = entry.label,
+                            .software = std::string{"rfbench "} + RFBENCH_VERSION,
+                            .rate = rate == nullptr ? 0 : device::as_number(*rate).value_or(0),
+                            .limit = limit};
+      std::string const name = setup.name;
+      auto started =
+          Recorder::start(std::move(setup), RecorderOptions{}, [this, &entry](RecordStatus const &status) { on_recording(entry, status); });
+      if(!started.has_value()) {
+        return refuse(who, id, std::string{device::enum_name(started.error().code)}, started.error().message, log);
+      }
+      finished = std::exchange(entry.recorder, std::move(*started));
+      entry.recording = true;
+      entry.runner->watch(); // a recording keeps the device acquiring, watched or not
+      auto const queued = queue_answer(queue_of(who), client, id, nlohmann::json{{"name", name}}, log);
+      push_to_watchers(entry, recording_event(entry, entry.recorder->status()));
+      note = "recording " + name + " of " + entry.id + " started";
+      return queued;
+    }();
   }
   if(!note.empty()) {
     logging::server_log(device::Level::info, note);
@@ -196,20 +199,20 @@ void DeviceManager::Impl::do_record_stop(ClientId const &client, std::weak_ptr<C
   QueuedAnswer answered;
   {
     std::scoped_lock const lock{mutex};
-    auto const found = devices.find(device_id);
-    if(found == devices.end() || !found->second->ready()) {
-      answered = refuse(who, id, "no_such_device", "there is no device " + device_id, log);
-    } else {
-      DeviceEntry &entry = *found->second;
-      if(!entry.controller.has_value() || *entry.controller != client) {
-        answered = refuse(who, id, "not_controller", "recording needs control of the device", log);
-      } else {
-        if(entry.recording) {
-          entry.recorder->stop("stopped"); // the writer ends; its last device.recording says so
-        }
-        answered = queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
+    answered = [&]() -> QueuedAnswer {
+      auto const found = find_entry(device_id);
+      if(!found.has_value()) {
+        return refuse(who, id, found.error(), log);
       }
-    }
+      DeviceEntry &entry = **found;
+      if(!entry.controller.has_value() || *entry.controller != client) {
+        return refuse(who, id, "not_controller", "recording needs control of the device", log);
+      }
+      if(entry.recording) {
+        entry.recorder->stop("stopped"); // the writer ends; its last device.recording says so
+      }
+      return queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
+    }();
   }
   write_answer(answered);
 }

@@ -103,7 +103,7 @@ civetweb v1.16 needs
 ## Layout
 
 `server/` builds the static library `rfbench_server` — public headers under `server/src/include/rfbench/server/`
-(`device_manager.hpp` for the core API, `http_server.hpp` for the HTTP and WebSocket layer, `logging.hpp` for the log), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp`, the IQ recordings in `server/src/record.cpp` (requests and events) and `server/src/recorder.cpp` (the writer), the layer-2 requests and the processed frames in `server/src/measure_requests.cpp` over the library `rfbench_measure` (`measure/`, doc/measurement.md) — and the executable `rfb` (`server/src/main.cpp`). `HttpServer`:
+(`device_manager.hpp` for the core API, `http_server.hpp` for the HTTP and WebSocket layer, `logging.hpp` for the log), the sources split by concern under `server/src/` with the shared internals in `server/src/include_private/server_internal.hpp`, the IQ recordings in `server/src/record.cpp` (requests and events) and `server/src/recorder.cpp` (the writer), the layer-2 requests and the processed frames in `server/src/measure_requests.cpp` (their settings, files, frame header and memory slots in the other `measure_*.cpp`) over the library `rfbench_measure` (`measure/`, doc/measurement.md) — and the executable `rfb` (`server/src/main.cpp`). `HttpServer`:
 
 ```cpp
 class HttpServer {        // civetweb in-process: /ws on the DeviceManager, static files from webui

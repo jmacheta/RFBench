@@ -27,9 +27,9 @@ std::optional<double> number_in(Values const &values, std::string_view id) {
 // The `vna.parameters` choice that measures every S_ji of the given ports, or null.
 device::Choice const *choice_with(device::Parameter const &select, std::vector<unsigned> const &ports) {
   auto const found = std::ranges::find_if(select.choices, [&](device::Choice const &choice) {
-    std::string const listed = "," + choice.tag_value + ",";
+    auto const listed = tag_values(choice.tag_value);
     return std::ranges::all_of(ports, [&](unsigned receiving) {
-      return std::ranges::all_of(ports, [&](unsigned driven) { return listed.contains(std::format(",s{}{},", receiving, driven)); });
+      return std::ranges::all_of(ports, [&](unsigned driven) { return std::ranges::contains(listed, std::format("s{}{}", receiving, driven)); });
     });
   });
   return found == select.choices.end() ? nullptr : &*found;

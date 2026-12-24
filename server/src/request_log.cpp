@@ -109,6 +109,18 @@ QueuedAnswer DeviceManager::Impl::refuse(std::weak_ptr<Client> const &who, nlohm
   return queue_error(client->queue, client->id, id, code, std::move(message), std::move(target), log);
 }
 
+QueuedAnswer DeviceManager::Impl::refuse(std::weak_ptr<Client> const &who, nlohmann::json const &id, Refusal const &refusal, RequestLog const &log) {
+  return refuse(who, id, refusal.code, refusal.message, log);
+}
+
+QueuedAnswer DeviceManager::Impl::answer(std::weak_ptr<Client> const &who, nlohmann::json const &id, Answer result, RequestLog const &log) {
+  if(!result.has_value()) {
+    return refuse(who, id, result.error(), log);
+  }
+  auto const client = who.lock();
+  return client == nullptr ? QueuedAnswer{} : queue_answer(client->queue, client->id, id, std::move(*result), log);
+}
+
 // Writes the line of an answer that was queued under the manager mutex.
 void DeviceManager::Impl::write_answer(QueuedAnswer const &queued) {
   if(!queued.line.empty()) {

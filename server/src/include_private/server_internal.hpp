@@ -43,7 +43,8 @@
 // file shares, and the constants; everything else stays file-local. The sources are split by concern:
 // device_manager.cpp (the clients and the request dispatch), discovery.cpp, open_close.cpp, watch.cpp,
 // write_action.cpp, calibration.cpp, calibration_file.cpp, calibration_sequence.cpp, calibration_manual.cpp, calibration_kits.cpp,
-// measure_requests.cpp, record.cpp, request_log.cpp and send_queue.cpp.
+// measure_requests.cpp with measure_settings.cpp, measure_files.cpp, measure_header.cpp and measure_memory.cpp,
+// iq_streams.cpp, record.cpp, request_log.cpp and send_queue.cpp.
 
 namespace rfbench::server {
 
@@ -146,6 +147,18 @@ using Answer = std::expected<nlohmann::json, Refusal>;
 
 inline std::unexpected<Refusal> refused(std::string code, std::string message) {
   return std::unexpected(Refusal{.code = std::move(code), .message = std::move(message)});
+}
+
+// The entries of a choice's comma-separated `tag_value`, without blanks around them.
+inline std::vector<std::string> tag_values(std::string_view list) {
+  std::vector<std::string> out;
+  for(auto const part : std::views::split(list, ',')) {
+    std::string_view const token{part};
+    if(auto const first = token.find_first_not_of(" \t"); first != std::string_view::npos) {
+      out.emplace_back(token.substr(first, token.find_last_not_of(" \t") - first + 1));
+    }
+  }
+  return out;
 }
 
 struct Vna; // a network analyzer by its parameters' tags (calibration_internal.hpp)
@@ -317,12 +330,6 @@ public:
     std::shared_ptr<DeviceEntry> entry;
   };
 
-  // One requested change: either a result the manager answers itself or the place of the device's result.
-  struct WriteSlot {
-    std::string id;
-    std::optional<nlohmann::json> rejected;
-  };
-
   // The runners' clock; declared first so that it outlives every runner and its thread.
   device::SteadyClock clock;
   // The pairing the steady times of the plugins are converted with when they are encoded.
@@ -416,6 +423,16 @@ public:
                                                 std::string const &code, std::string message, std::string target, RequestLog const &log);
   [[nodiscard]] static QueuedAnswer refuse(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &code, std::string message,
                                            RequestLog const &log, std::string target = "");
+  [[nodiscard]] static QueuedAnswer refuse(std::weak_ptr<Client> const &who, nlohmann::json const &id, Refusal const &refusal, RequestLog const &log);
+  // Queues the result of a request, or its refusal.
+  [[nodiscard]] static QueuedAnswer answer(std::weak_ptr<Client> const &who, nlohmann::json const &id, Answer result, RequestLog const &log);
+
+  // What a request needs of its device beside its being there: nothing, to control it, or to use it, which a
+  // calibration forbids. `no_other` lets a request through that nobody controls the device for.
+  enum class Need : std::uint8_t { device, controller, use, use_no_other };
+  // The open device of this id as `caller` may address it, or why not; the mutex must be held.
+  [[nodiscard]] std::expected<std::shared_ptr<DeviceEntry>, Refusal>
+  find_entry(std::string const &device_id, std::weak_ptr<Client> const &caller = {}, Need need = Need::device) const;
   static void write_answer(QueuedAnswer const &queued);
   void push_to_watchers(DeviceEntry const &entry, nlohmann::json const &message);
   void stats_loop();
@@ -489,7 +506,8 @@ public:
   [[nodiscard]] bool being_recorded(std::string const &name) const;
   void drop_recorder(DeviceEntry &entry);
 
-  // Layer 2: measure.set, measure.reset and the memory methods, and the processed frames (measure_requests.cpp).
+  // Layer 2: the measure.* requests and the processed frames (measure_requests.cpp, measure_memory.cpp).
+  struct MeasureRequest; // measure_requests_internal.hpp
   void do_measure(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
                   std::string const &device_id, nlohmann::json const &params, RequestLog const &log);
   static void drop_measures(DeviceEntry &entry, ClientId const &client);
@@ -501,6 +519,8 @@ public:
   // The reads, writes, actions and cancels that reach the device (write_action.cpp).
   void do_read(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id, nlohmann::json const &params,
                RequestLog const &log);
+  void answer_read(DeviceEntry &entry, std::weak_ptr<Client> const &who, nlohmann::json const &id, device::Result<device::Values> result,
+                   RequestLog const &log);
   void do_write(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id, nlohmann::json const &params,
                 RequestLog const &log);
   void do_run(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
