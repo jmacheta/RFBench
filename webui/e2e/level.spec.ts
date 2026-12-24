@@ -60,7 +60,7 @@ test("a run with a generator measures, saves and calibrates the levels; the stor
   const box = dialog(page);
   await expect(box.getByText("None yet.")).toBeVisible();
 
-  await box.getByRole("radio").first().check();
+  await box.getByRole("radio", { name: /sim/i }).check();
   await box.getByRole("button", { name: "Next" }).click();
   await expect(box.getByRole("heading", { name: "Step 2 of 4: Connection" })).toBeFocused();
   await expect(box.getByRole("button", { name: "Start", exact: true })).toBeDisabled();
