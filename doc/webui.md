@@ -47,6 +47,10 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
     asks for a discovery the server is still answering.
   - The discovered and the open devices come in the server's order, sorted by plugin name, then label, then address
     (doc/protocol.md); the page never reorders them; discovered rows are keyed by address, open rows by session id.
+  - A Recordings table lists the server's IQ recordings (`recordings.list`, read as often as discovery runs): name,
+    device, date, centre, sample rate, length, size and gaps. Open opens it as a device, Data and Meta download its two
+    files, Delete asks with `window.confirm` first. A recording being written has Open and Delete disabled, one with
+    unreadable metadata shows why.
   - An Address field opens a device discovery does not list (`device.open` with the typed address).
   - A device the server closed is named with the reason, here and on its "not open" tiles.
   - A small line under the heading shows the time of the last finished discovery, a "Discovering…" mark while one runs

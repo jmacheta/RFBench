@@ -85,6 +85,8 @@ copy of them.
 | `same_value` | whether a value is unchanged (NaN equals NaN), for `changed` |
 | `is_window_id` | `sweep.start`, `.stop`, `.center`, `.span` |
 | `param`, `read_only`, `described` | build a `Parameter` |
+| `user_data_directory` | `$XDG_DATA_HOME/rfbench/<name>` (Windows: `%LOCALAPPDATA%`), where the server keeps files a plugin reads |
+| `list_recordings`, `read_recording` (`sigmf.hpp`) | the SigMF recordings of a directory and the metadata of one |
 | `check_change` | why a written entry is rejected against the current schema ([device model §4.2](device_model.md#42-read-and-write)); the plugin keeps only the checks of its own device |
 
 `code_from_name` and `outcome_name` in `rfbench/device/json.hpp` belong to the protocol codec, which a plugin does not include.

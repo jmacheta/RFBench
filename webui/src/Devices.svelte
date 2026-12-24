@@ -4,6 +4,7 @@
   import { errorMessage } from "./lib/format";
   import { controllerName, displayName } from "./lib/name";
   import type { ProtocolClient } from "./lib/protocol";
+  import Recordings from "./Recordings.svelte";
 
   let { client, clientId }: { client: ProtocolClient; clientId: string } = $props();
 
@@ -253,6 +254,9 @@
     </tbody>
   </table>
 {/if}
+
+<h3>Recordings</h3>
+<Recordings {client} onOpen={open} {opening} />
 </div>
 
 <style>

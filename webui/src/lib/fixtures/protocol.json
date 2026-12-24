@@ -5,6 +5,7 @@
     "device.control",
     "device.log",
     "device.opening",
+    "device.recording",
     "device.progress",
     "device.schema",
     "device.unresponsive",
@@ -388,7 +389,11 @@
     "measure.store",
     "measure.transducer.export",
     "measure.transducer.import",
-    "operation.cancel"
+    "operation.cancel",
+    "record.start",
+    "record.stop",
+    "recordings.delete",
+    "recordings.list"
   ],
   "trace_modes": [
     "clear_write",

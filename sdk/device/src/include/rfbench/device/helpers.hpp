@@ -1,6 +1,7 @@
 #ifndef RFBENCH_DEVICE_HELPERS_HPP
 #define RFBENCH_DEVICE_HELPERS_HPP
 
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -116,6 +117,16 @@ namespace rfbench::device {
  * @return why the entry is rejected ("unknown parameter", "read-only", ...), or nothing when it passes
  */
 [[nodiscard]] std::optional<std::string> check_change(std::span<Parameter const> parameters, std::string_view id, Value const &value);
+
+/**
+ * The writable per-user directory $XDG_DATA_HOME/rfbench/<name> (~/.local/share/rfbench/<name>, on Windows
+ * %LOCALAPPDATA%\rfbench\<name>), created when missing.
+ *
+ * @param name the subdirectory
+ *
+ * @return the directory
+ */
+[[nodiscard]] std::filesystem::path user_data_directory(std::string_view name);
 
 } // namespace rfbench::device
 

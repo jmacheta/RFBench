@@ -1,0 +1,201 @@
+{
+  "actions": [
+    {
+      "arguments": [],
+      "cancellable": false,
+      "description": "Plays the next tenth of a second.",
+      "group": "playback",
+      "id": "single_sweep",
+      "label": "Single sweep",
+      "long_running": false,
+      "prompt": "",
+      "results": [],
+      "tag": "spectrum.single_sweep"
+    }
+  ],
+  "device_label": "Recording conformance",
+  "groups": [
+    {
+      "id": "playback",
+      "label": "Playback",
+      "parent": ""
+    },
+    {
+      "id": "recording",
+      "label": "Recording",
+      "parent": ""
+    }
+  ],
+  "parameters": [
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Center frequency the samples were received at.",
+      "group": "recording",
+      "id": "iq.center",
+      "label": "Center",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "iq.center",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Samples per second of the recording.",
+      "group": "recording",
+      "id": "iq.sample_rate",
+      "label": "Sample rate",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": true,
+      "tag": "iq.sample_rate",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Where playback stands, from the start of the file.",
+      "group": "playback",
+      "id": "position",
+      "label": "Position",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 0.1,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "s"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Starts over at the end instead of stopping.",
+      "group": "playback",
+      "id": "loop",
+      "label": "Loop",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Plays the recording; when off it plays only when armed.",
+      "group": "playback",
+      "id": "continuous",
+      "label": "Continuous",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "spectrum.continuous",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "Duration of the samples in the file.",
+      "group": "recording",
+      "id": "recording.length",
+      "label": "Length",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "s"
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The device the recording names.",
+      "group": "recording",
+      "id": "recording.device",
+      "label": "Recorded from",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "When the recording began, UTC.",
+      "group": "recording",
+      "id": "recording.date",
+      "label": "Recorded at",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The SigMF datatype of the data file.",
+      "group": "recording",
+      "id": "recording.datatype",
+      "label": "Sample format",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "text",
+      "unit": ""
+    }
+  ],
+  "streams": [
+    {
+      "channels": [
+        "rx[1]"
+      ],
+      "group": "",
+      "id": "rx",
+      "kind": "iq",
+      "label": "Recording"
+    }
+  ]
+}

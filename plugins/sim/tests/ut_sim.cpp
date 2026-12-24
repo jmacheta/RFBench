@@ -13,6 +13,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <numbers>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -1527,6 +1528,112 @@ TEST_F(SimVna, ASimVnaStoppedSweepsOnlyWhenArmed) {
   auto single = post_run(*runner, Id{"single_sweep"}, {});
   ASSERT_TRUE(post_ok(single.finish(), "single sweep"));
   EXPECT_TRUE(advance_until([&] { return recorder.count("frame") >= 1; }, 5000ms));
+}
+
+// The first block of the sim's IQ stream with the tone at +100 kHz and the given writes.
+std::vector<std::complex<float>> iq_block(Values changes) {
+  class OneFrame final : public Sink {
+  public:
+    void report(double /*fraction*/, std::string_view /*note*/) override {}
+    void busy_until(SteadyTime /*end*/, std::string_view /*note*/) override {}
+    void not_busy() override {}
+    [[nodiscard]] StopReason stop_requested() const override { return samples.empty() ? StopReason::none : StopReason::pause; }
+    void frame(Frame frame) override { samples = std::get<std::vector<std::complex<float>>>(frame.channels.at(0).data); }
+    void changed(Values /*values*/, std::uint64_t /*sequence*/) override {}
+    void schema_changed() override {}
+    std::vector<std::complex<float>> samples;
+  } sink;
+  SteadyClock const clock;
+  auto const device = make_sim_analyzer(clock, SimOptions{});
+  EXPECT_TRUE(device->write({{Id{"mode"}, Value{std::string{"iq"}}}}, sink).has_value());
+  changes.insert(changes.begin(), {Id{"tone.frequency"}, Value{100.1e6}});
+  auto const report = device->write(changes, sink);
+  EXPECT_TRUE(report.has_value() && std::ranges::all_of(report->results, [](auto const &result) { return result.outcome == Outcome::applied; }));
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  return sink.samples;
+}
+
+// The frequency of each sample after the first, from the phase step, at the default 1 MS/s.
+std::vector<double> frequencies(std::vector<std::complex<float>> const &samples) {
+  std::vector<double> values;
+  values.reserve(samples.size());
+  for(std::size_t index = 1; index < samples.size(); ++index) {
+    values.push_back(std::arg(samples[index] * std::conj(samples[index - 1])) * 1e6 / (2 * std::numbers::pi));
+  }
+  return values;
+}
+
+std::pair<double, double> range_of(std::vector<double> const &values) {
+  auto const [low, high] = std::ranges::minmax_element(values);
+  return {*low, *high};
+}
+
+std::vector<double> magnitudes(std::vector<std::complex<float>> const &samples) {
+  std::vector<double> values;
+  values.reserve(samples.size());
+  for(auto const &sample : samples) {
+    values.push_back(std::abs(sample));
+  }
+  return values;
+}
+
+TEST(SimModulation, TheUnmodulatedToneHasOneFrequencyAndFullScale) {
+  auto const samples = iq_block({});
+  auto const [low, high] = range_of(frequencies(samples));
+  EXPECT_NEAR(low, 1e5, 1e3);
+  EXPECT_NEAR(high, 1e5, 1e3);
+  EXPECT_NEAR(range_of(magnitudes(samples)).first, 1, 0.01);
+}
+
+TEST(SimModulation, AmHasTheDepthAndTheRate) {
+  auto const samples =
+      iq_block({{Id{"tone.modulation"}, Value{std::string{"am"}}}, {Id{"tone.am.depth"}, Value{25.0}}, {Id{"tone.am.rate"}, Value{2000.0}}});
+  auto const [low, high] = range_of(magnitudes(samples));
+  EXPECT_NEAR((high - low) / (high + low), 0.25, 0.01);
+  EXPECT_NEAR(high, 1, 0.01);
+  // a sine from 0: the peak a quarter period in, the trough at three quarters
+  EXPECT_NEAR(std::abs(samples[125]), 1, 0.01);
+  EXPECT_NEAR(std::abs(samples[375]), 0.6, 0.01);
+}
+
+TEST(SimModulation, FmSwingsTheFrequencyByTheDeviation) {
+  auto const samples =
+      iq_block({{Id{"tone.modulation"}, Value{std::string{"fm"}}}, {Id{"tone.fm.deviation"}, Value{30e3}}, {Id{"tone.fm.rate"}, Value{2000.0}}});
+  auto const swing = frequencies(samples);
+  EXPECT_NEAR(range_of(swing).first, 1e5 - 30e3, 1.5e3);
+  EXPECT_NEAR(range_of(swing).second, 1e5 + 30e3, 1.5e3);
+  EXPECT_NEAR(swing[250], 1e5 - 30e3, 1.5e3); // half a period after the upper end
+}
+
+TEST(SimModulation, PmSwingsThePhaseByTheDeviation) {
+  auto const samples =
+      iq_block({{Id{"tone.modulation"}, Value{std::string{"pm"}}}, {Id{"tone.pm.deviation"}, Value{1.5}}, {Id{"tone.pm.rate"}, Value{2000.0}}});
+  std::vector<double> phase;
+  phase.reserve(samples.size());
+  for(std::size_t index = 0; index < samples.size(); ++index) {
+    auto const carrier = std::polar(1.0F, static_cast<float>(2 * std::numbers::pi * 0.1 * static_cast<double>(index)));
+    phase.push_back(std::arg(samples[index] * std::conj(carrier)));
+  }
+  EXPECT_NEAR(range_of(phase).first, -1.5, 0.02);
+  EXPECT_NEAR(range_of(phase).second, 1.5, 0.02);
+}
+
+TEST(SimModulation, PskHoldsOneOfFourPhasesForASymbol) {
+  auto const samples = iq_block({{Id{"tone.modulation"}, Value{std::string{"psk"}}}, {Id{"tone.psk.symbol_rate"}, Value{10000.0}}});
+  std::array<int, 4> seen{};
+  for(std::size_t symbol = 0; symbol < 40; ++symbol) {
+    std::optional<std::complex<float>> first;
+    for(std::size_t index = (symbol * 100) + 1; index < (symbol * 100) + 99; ++index) {
+      auto const carrier = std::polar(1.0F, static_cast<float>(2 * std::numbers::pi * 0.1 * static_cast<double>(index)));
+      auto const state = samples[index] * std::conj(carrier);
+      first = first.value_or(state);
+      ASSERT_LT(std::abs(state - *first), 0.02) << symbol;
+    }
+    int const quadrant = (first->real() > 0 ? 0 : 1) + (first->imag() > 0 ? 0 : 2);
+    EXPECT_NEAR(std::abs(first->real()), std::sqrt(0.5), 0.02);
+    ++seen.at(static_cast<std::size_t>(quadrant));
+  }
+  EXPECT_TRUE(std::ranges::all_of(seen, [](int count) { return count > 0; }));
 }
 
 } // namespace

@@ -60,6 +60,11 @@ false; bool calibrated = false; };` holds the options above; `make_sim_vna` with
 | `iq.center` | real, Hz | 0–6 GHz | rw | yes | `iq.center` |
 | `iq.sample_rate` | real, Hz | allowed 1e6, 2e6, 4e6 | rw | yes | `iq.sample_rate` |
 | `iq.overflow_every` | integer | 0–1000 blocks, 0 = never | rw | no | |
+| `tone.modulation` | choice | `none`, `am`, `fm`, `pm`, `psk`; default `none`; iq mode | rw | no | |
+| `tone.am.depth`, `tone.am.rate` | real % and Hz | 0–100 %, default 50; 1 Hz–1 MHz, default 1 kHz; with `am` | rw | no | |
+| `tone.fm.deviation`, `tone.fm.rate` | real, Hz | 0–2 MHz, default 5 kHz; 1 Hz–1 MHz, default 1 kHz; with `fm` | rw | no | |
+| `tone.pm.deviation`, `tone.pm.rate` | real rad and Hz | 0–100 rad, default 1; 1 Hz–1 MHz, default 1 kHz; with `pm` | rw | no | |
+| `tone.psk.symbol_rate` | real, Hz | 1 Hz–2 MHz, default 10 kHz; with `psk` | rw | no | |
 | stream `rx` | iq, channel `rx[1]`, 4096 samples per block | iq mode only | | | |
 | `sweep.center`, `sweep.span` in dpx mode | real, Hz | the DPX window | rw | yes | `spectrum.center`, `.span` |
 | streams `spectrum`, `persistence`, `spectrogram` in dpx mode | trace; `trace[1]` in dBm; two-dimensional `persistence` (101 columns x 51 rows, 0 to -100 dBm) and `spectrogram` (101 columns, up to 20 lines, y in s) | dpx mode only | | | |
@@ -76,7 +81,7 @@ Behavior:
 - Auto sweep time = 2 × span / RBW² (span and RBW in Hz, result in s), clamped to 0.01–600 s; 1 GHz span at RBW 1 kHz gives
   600 s. `sweep_time` written by the user turns `sweep_time.auto` off.
 - Parameters per mode: analyzer: `sweep.*`, `rbw`, `rbw.auto`, `detector`, `trace[1].mode`, `sweep_time`, `sweep_time.auto`,
-  `unit.power`, `ref_level`, `display.range`, `max_input_level`, `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`; dpx: `sweep.center`, `sweep.span`, `noise_floor`, `enbw_ratio`; generator: `generator.*`; every mode: `mode`, `tone.*`,
+  `unit.power`, `ref_level`, `display.range`, `max_input_level`, `trace[2].enabled`, `continuous`, `single_sweep`; iq: `iq.*`, `tone.modulation` and its settings; dpx: `sweep.center`, `sweep.span`, `noise_floor`, `enbw_ratio`; generator: `generator.*`; every mode: `mode`, `tone.frequency`, `tone.level`,
   `noise_floor`, `enbw_ratio`, `self_test`.
 - `unit.power` follows the Units rule of device model §5: the `unit` of `ref_level` is the selected symbol, frames carry the
   selected unit (the trace is converted from the dBm it is generated in: 0 dBm is 223.6 mV at 50 Ω, so dBµV = dBm + 106.99,
@@ -127,6 +132,8 @@ Behavior:
 - In iq mode `acquire` delivers blocks of 4096 samples at the sample rate: the tone at `tone.frequency − iq.center` (when
   within ± rate / 2) plus noise at −60 dBFS; `x` continues across blocks (§6.3 of the device model). Every
   `iq.overflow_every`-th block skips one block of time and sets `gap`.
+  `tone.modulation` modulates the tone: AM (scaled so that its peak stays at the tone's level), FM and PM by a sine, or
+  QPSK with a symbol sequence that is the same in every run.
 - `continuous` false: `acquire` delivers the armed sweep, otherwise returns at once.
 - `self_test` takes 5 s / `speed`, reports progress every tenth of that, and returns `result` (type `text`) `pass` (declared in `Action::results`);
   `single_sweep` arms one sweep.

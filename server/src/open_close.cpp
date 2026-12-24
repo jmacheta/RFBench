@@ -290,6 +290,9 @@ void DeviceManager::Impl::do_close(std::weak_ptr<Client> const &who, nlohmann::j
       answered = caller != nullptr ? queue_answer(caller->queue, caller->id, id, nlohmann::json::object(), log) : QueuedAnswer{};
       entry->closing = true;
       closes = true;
+      if(entry->recording) {
+        entry->recorder->stop("the device was closed");
+      }
     }
   }
   if(!closed.empty()) {
@@ -303,6 +306,7 @@ void DeviceManager::Impl::do_close(std::weak_ptr<Client> const &who, nlohmann::j
       if(entry->runner != nullptr) {
         entry->runner->close(); // sends device.closed to the watchers
         entry->spectra.clear(); // no frame comes any more; joined without the mutex
+        drop_recorder(*entry);
       }
       finish_close(entry);
     });
@@ -399,6 +403,9 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
       held = found->second;
     }
     entry.dead = true;
+    if(entry.recording) {
+      entry.recorder->stop("the device closed");
+    }
     if(entry.calibrating != nullptr) {
       entry.calibrating->lose(entry.id);
     }
@@ -436,6 +443,7 @@ void DeviceManager::Impl::on_closed(DeviceEntry &entry, std::optional<device::Er
       if(held->runner != nullptr) {
         held->runner->close();
         held->spectra.clear();
+        drop_recorder(*held);
       }
     });
   }

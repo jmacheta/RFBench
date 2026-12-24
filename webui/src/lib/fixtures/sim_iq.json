@@ -154,6 +154,252 @@
       "access": "read_write",
       "allowed": [],
       "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "None",
+          "tag_value": "none"
+        },
+        {
+          "id": "am",
+          "label": "AM",
+          "tag_value": "am"
+        },
+        {
+          "id": "fm",
+          "label": "FM",
+          "tag_value": "fm"
+        },
+        {
+          "id": "pm",
+          "label": "PM",
+          "tag_value": "pm"
+        },
+        {
+          "id": "psk",
+          "label": "PSK",
+          "tag_value": "psk"
+        }
+      ],
+      "columns": [],
+      "description": "How the tone is modulated.",
+      "group": "tone",
+      "id": "tone.modulation",
+      "label": "Modulation",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "am"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.am.depth",
+      "label": "AM depth",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "%"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "am"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.am.rate",
+      "label": "AM rate",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 1000000.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "fm"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.fm.deviation",
+      "label": "FM deviation",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 2000000.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "fm"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.fm.rate",
+      "label": "FM rate",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 1000000.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "pm"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.pm.deviation",
+      "label": "PM deviation",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 100.0,
+          "min": 0.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "rad"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "pm"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.pm.rate",
+      "label": "PM rate",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 1000000.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "applies_when": {
+        "id": "tone.modulation",
+        "values": [
+          "psk"
+        ]
+      },
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "A setting of the tone's modulation.",
+      "group": "tone",
+      "id": "tone.psk.symbol_rate",
+      "label": "Symbol rate",
+      "log_scale": false,
+      "ranges": [
+        {
+          "max": 2000000.0,
+          "min": 1.0,
+          "step": 0.0
+        }
+      ],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "Hz"
+    },
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
       "choices": [],
       "columns": [],
       "description": "Frequency of the simulated tone.",

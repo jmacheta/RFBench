@@ -112,6 +112,20 @@ std::map<device::Id, std::string> DeviceManager::Impl::watch_modes(DeviceEntry c
   return modes;
 }
 
+// What a client that starts watching hears beside the schema and the values; the mutex must be held.
+void DeviceManager::Impl::push_state(DeviceEntry const &entry, SendQueue &queue) const {
+  if(entry.cache.busy_until.has_value()) {
+    queue.push_text(
+        event("device.busy", {{"device", entry.id}, {"busy", true}, {"until", until_json(entry.cache.busy_until)}, {"note", entry.cache.busy_note}}));
+  }
+  if(entry.cache.unresponsive_since.has_value()) {
+    queue.push_text(event("device.unresponsive", {{"device", entry.id}, {"since", until_json(entry.cache.unresponsive_since)}}));
+  }
+  if(entry.recording) {
+    queue.push_text(recording_event(entry, entry.recorder->status()));
+  }
+}
+
 void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
                                    nlohmann::json const &params, RequestLog const &log) {
   QueuedAnswer answered;
@@ -139,14 +153,7 @@ void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client>
               queue->push_text(event("device.schema", {{"device", device_id}, {"schema", device::to_json(entry.cache.schema)}}));
               queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
             }
-            if(entry.cache.busy_until.has_value()) {
-              queue->push_text(
-                  event("device.busy",
-                        {{"device", device_id}, {"busy", true}, {"until", until_json(entry.cache.busy_until)}, {"note", entry.cache.busy_note}}));
-            }
-            if(entry.cache.unresponsive_since.has_value()) {
-              queue->push_text(event("device.unresponsive", {{"device", device_id}, {"since", until_json(entry.cache.unresponsive_since)}}));
-            }
+            push_state(entry, *queue);
             entry.runner->watch(); // the runner reads every value and starts the acquire loop
           }
         }
@@ -202,6 +209,11 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
       opened = "opened " + entry.id + " " + entry.address + " " + entry.label;
     }
     waiters.swap(entry.opening);
+    if(entry.recording && std::ranges::none_of(entry.cache.schema.streams, [&](device::Stream const &stream) {
+         return stream.kind == device::StreamKind::iq && stream.id == entry.recorder->stream();
+       })) {
+      entry.recorder->stop("the device left the IQ mode");
+    }
     std::string why;
     auto const defaults = watch_modes(entry, nlohmann::json::object(), why);
     for(auto const &client : entry.watchers) { // a schema with new streams: the watchers get their kind defaults
@@ -241,6 +253,9 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
   std::vector<std::shared_ptr<SpectrumJob>> retired; // destroyed, and so joined, after the lock is released
   std::scoped_lock const lock{mutex};
   auto const frame = calibrate_frame(entry, raw);
+  if(entry.recording && frame->stream == entry.recorder->stream()) {
+    entry.recorder->push(frame, entry.cache.schema_of_iq); // the recording takes the stream whatever the clients watch
+  }
   if(entry.watchers.empty()) {
     return;
   }

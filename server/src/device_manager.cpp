@@ -1,6 +1,6 @@
 // The server core: the plugin loader, the client table, the request dispatch and the worker pool that runs discovery,
 // Driver::open and DeviceRunner::close. The other concerns live in their own files: discovery.cpp, open_close.cpp,
-// watch.cpp, write_action.cpp, measure_requests.cpp, request_log.cpp and send_queue.cpp.
+// watch.cpp, write_action.cpp, measure_requests.cpp, record.cpp, request_log.cpp and send_queue.cpp.
 
 #include <algorithm>
 #include <filesystem>
@@ -93,6 +93,7 @@ DeviceManager::Impl::~Impl() {
       entry->runner->close(); // the destructor took the entry out of the table, so it closes the runner
     }
     entry->spectra.clear();
+    drop_recorder(*entry);
   }
   std::scoped_lock const lock{mutex};
   for(auto &[id, client] : clients) {
@@ -260,6 +261,19 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
       Method{.name = "operation.cancel",
              .names_device = false,
              .handle = +[](Impl &impl, MethodCall const &call) { impl.do_cancel(call.who, call.id, call.params, call.log); }},
+      Method{.name = "record.start",
+             .names_device = true,
+             .handle = +[](Impl &impl,
+                           MethodCall const &call) { impl.do_record_start(call.client, call.who, call.id, call.device, call.params, call.log); }},
+      Method{.name = "record.stop",
+             .names_device = true,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_record_stop(call.client, call.who, call.id, call.device, call.log); }},
+      Method{.name = "recordings.list",
+             .names_device = false,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_recordings_list(call.who, call.id, call.log); }},
+      Method{.name = "recordings.delete",
+             .names_device = false,
+             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_recordings_delete(call.who, call.id, call.params, call.log); }},
       Method{.name = "measure.set", .names_device = true, .handle = measure},
       Method{.name = "measure.reset", .names_device = true, .handle = measure},
       Method{.name = "measure.store", .names_device = true, .handle = measure},

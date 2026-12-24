@@ -19,6 +19,7 @@ It has two layers:
                                 ├── plugin librecal ── USB serial ── LibreCAL
                                 ├── plugin soapy   ── SoapySDR   ── SDRs
                                 ├── plugin remote  ── WebSocket  ── another RFBench server
+                                ├── plugin file    ── IQ recordings (SigMF) on disk
                                 └── plugin sim     (simulated devices, tests)
 ```
 
