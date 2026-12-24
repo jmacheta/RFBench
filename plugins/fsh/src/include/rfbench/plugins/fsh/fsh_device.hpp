@@ -124,6 +124,9 @@ struct FshTransducerFile {
 // Tuning of the waits of an open device; the defaults are the product's, tests shorten them.
 struct FshOptions {
   std::chrono::milliseconds status_interval{10000}, sweep_limit_floor{60000}, mode_switch_limit{18000};
+  std::chrono::milliseconds reply_limit{5000};     // a reply or a trace not complete after this is given up
+  std::chrono::milliseconds poll_interval{20};     // the pause between two *ESR? polls, and before a trace is asked again
+  std::chrono::milliseconds mode_reply_wait{1000}; // the wait for one INST? reply while the instrument switches modes
 };
 
 /**

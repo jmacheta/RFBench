@@ -220,9 +220,9 @@ Result<void> FshDevice::settle(Progress &progress) {
     if(got.has_value()) {
       reply = *got;
     } else if(got.error().status == transport::Status::timeout) {
-      if(std::chrono::steady_clock::now() - await_since >= reply_limit) {
+      if(std::chrono::steady_clock::now() - await_since >= options.reply_limit) {
         abandon_reply();
-        return std::unexpected(Error{.code = Code::timeout, .message = "fsh: no reply within 5 s", .id = ""});
+        return std::unexpected(late("reply"));
       }
     } else {
       return std::unexpected(lift(got.error()));
