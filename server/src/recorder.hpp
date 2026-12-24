@@ -2,6 +2,7 @@
 #define RFBENCH_SERVER_RECORDER_HPP
 
 #include <chrono>
+#include <complex>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -14,12 +15,14 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "rfbench/device/device.hpp"
 
-// The recorder of one IQ stream: a byte-bounded queue of frames and a thread that writes them as a SigMF recording. A
+// The recorder of one IQ stream: a byte-bounded queue of frames and a thread that writes them as a SigMF recording,
+// the samples of several channels interleaved. A
 // frame that finds the queue full is dropped and recorded as a gap, so the device never waits for the disk.
 
 namespace rfbench::server {
@@ -44,7 +47,7 @@ struct RecordStatus {
   std::string name;
   bool active = true;
   std::uint64_t bytes = 0; // of the data file
-  double seconds = 0;      // of the samples written
+  double seconds = 0;      // of the samples written, per channel
   std::uint64_t gaps = 0;
   RecordLimit limit;
   std::string reason; // why it ended, "" while it runs
@@ -61,6 +64,8 @@ public:
     std::string software; // the server's name and version
     double rate = 0;      // the stream's sample rate at the start, 0 when unknown
     RecordLimit limit;
+    std::size_t channels = 1;                     // of the stream; every frame carries them all
+    std::vector<std::string> channel_labels = {}; // by channel, or empty
   };
   using Report = std::function<void(RecordStatus const &)>;
 
@@ -135,8 +140,9 @@ private:
   double first_rate = 0;
   double rate = 0;
   double center = 0;
-  std::uint64_t samples = 0;
-  std::uint64_t lost = 0; // samples the stream had and the file has not
+  std::uint64_t samples = 0;                    // per channel
+  std::vector<std::complex<float>> interleaved; // one frame's channels as the file holds them
+  std::uint64_t lost = 0;                       // samples the stream had and the file has not
   double seconds = 0;
   std::uint64_t gaps = 0;
   std::uint64_t last_sequence = 0;

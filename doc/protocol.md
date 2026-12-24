@@ -131,7 +131,7 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 | `measure.ripple.import`, `measure.ripple.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and table refusals ([Ripple files](#ripple-files)); the export also refuses `id is not a string`, `the stream has no ripple table <id>` and `format is not json or csv` |
 | `measure.transducer.import`, `measure.transducer.export` | `bad_request` when `stream` names no trace stream of the device; `transducers do not apply to an S-parameter stream`; the file, size and factor refusals ([Transducer files](#transducer-files)); the export also refuses `the stream has no transducer <name>` and `format is not json or csv` |
 | `measure.fixture.import`, `measure.extension.auto` | `bad_request` when `stream` names no trace stream of the device; `port extension and fixtures apply only to an S-parameter stream`; `port is not 1 or 2`; the import also refuses `name is not a non-empty string`, `the file is too large`, a parser's `line <n>: …` and a list that breaks a rule; the auto extension `no frame yet` and the fit's reason |
-| `record.start` | `busy` while the device records; `bad_request` when both `seconds` and `bytes` are given or one is no positive number (`bytes` at least 8); `unsupported` when the device delivers no IQ stream or one of more than one channel; `io_error` when the files cannot be created or the free disk space is less than the limit and the reserve |
+| `record.start` | `busy` while the device records; `bad_request` when both `seconds` and `bytes` are given or one is no positive number (`bytes` at least 8); `unsupported` when the device delivers no IQ stream; `io_error` when the files cannot be created or the free disk space is less than the limit and the reserve |
 | `recordings.delete` | `bad_request` when there is no recording of the name; `busy` while it is recorded or open as a device; `io_error` when a file cannot be removed |
 
 ### Events
@@ -154,13 +154,16 @@ that is missing or no string is `bad_request`. A device that is not open — or 
 ## IQ recordings
 
 The server records the IQ stream of a device as the plugin delivers it, whatever its clients watch, into two
-[SigMF](https://sigmf.org) files in its data directory: `<name>.sigmf-data` (`cf32_le`, one channel) and
-`<name>.sigmf-meta`. The server chooses the name, `<serial or device id>_<yyyymmdd-hhmmss>` in UTC. A device records one
+[SigMF](https://sigmf.org) files in its data directory: `<name>.sigmf-data` (`cf32_le`) and `<name>.sigmf-meta`. A
+stream of several channels is recorded whole, time-aligned: `core:num_channels` and the samples interleaved (channel 1,
+channel 2, ... of one instant, then the next); `rfbench:channels` is `[{"label"}]` by channel, and each channel's antenna
+and gains are in the captures' `rfbench:settings`. Sample indices, the limits and the gaps count instants; `bytes`
+counts all channels. The server chooses the name, `<serial or device id>_<yyyymmdd-hhmmss>` in UTC. A device records one
 stream at a time, `stream` or its first IQ stream.
 
 A recording has a limit: `seconds` or `bytes` of data, 10 s without either. It ends at the limit, on `record.stop`, when
 the device closes or its mode has no IQ stream any more, when the free disk space reaches the reserve of 1 GiB, and when
-the stream no longer carries one channel, and after 20 000 gaps and settings changes. A client that disconnects does not end it, and any client may stop it. Writing never holds up the
+the stream's number of channels changes, and after 20 000 gaps and settings changes. A client that disconnects does not end it, and any client may stop it. Writing never holds up the
 device: frames that the disk does not take in time, like frames the device lost, are a gap.
 
 The metadata is written when the recording starts, renewed while it runs and completed at its end
@@ -170,7 +173,7 @@ settings (`core:frequency`, `rfbench:settings` with the frame's provenance, and 
 differs from the global `core:sample_rate`, which other SigMF readers use for the whole file).
 
 An entry of `recordings.list` is `{"name", "address", "device", "datetime", "center", "sample_rate", "datatype",
-"samples", "seconds", "bytes", "gaps", "recording": bool}`, or `{"name", "address", "error", "recording"}` for files that
+"channels", "samples" (per channel), "seconds", "bytes", "gaps", "recording": bool}`, or `{"name", "address", "error", "recording"}` for files that
 cannot be read. `address` opens the recording as a device of the [file plugin](plugins/file.md).
 
 ## Calibration

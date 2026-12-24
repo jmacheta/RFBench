@@ -67,16 +67,16 @@ async function storeFrom(page: Page, trace: number): Promise<void> {
 
 test("the Traces key opens the chip: the device's trace section, the add button, and the server traces with their trash", async ({ page }) => {
   await openTraces(page);
-  // The sim's schema gives trace[1] a trace mode and a detector: one device trace section, badge dev, a readable summary.
+  // The sim's schema gives trace[1] a trace mode and a detector: one device trace section, badge "device", a readable summary.
   await expect(sect(page, 1)).toHaveAttribute("data-kind", "dev");
-  await expect(sect(page, 1).locator(".badge")).toHaveText("dev");
+  await expect(sect(page, 1).locator(".badge")).toHaveText("device");
   await expect(sect(page, 1).locator(".st")).toContainText("Clear/write");
   await expect(traces(page).getByRole("button", { name: "Add trace" })).toBeVisible();
-  // Two server traces: T2 and T3, badge srv, a trash on them and none on the device's trace.
+  // Two server traces: T2 and T3, badge "server", a trash on them and none on the device's trace.
   await traces(page).getByRole("button", { name: "Add trace" }).click();
   await traces(page).getByRole("button", { name: "Add trace" }).click();
   await expect(traces(page).locator(".sect[data-kind='srv']")).toHaveCount(2);
-  await expect(sect(page, 2).locator(".badge")).toHaveText("srv");
+  await expect(sect(page, 2).locator(".badge")).toHaveText("server");
   await expect(sect(page, 1).locator(".trash")).toHaveCount(0);
   await expect(sect(page, 3).locator(".trash")).toHaveCount(1);
   // The server trace's section carries its settings: mode, source and math.
@@ -143,7 +143,7 @@ test("the device's second trace joins as a device section, its enable switch wri
   // The sim's trace[2] carries an enable switch: enabling it adds the channel to the stream and a device section with it.
   await writeSettings(server, device, [["trace[2].enabled", true]]);
   await expect(sect(page, 2)).toHaveAttribute("data-kind", "dev");
-  await expect(sect(page, 2).locator(".badge")).toHaveText("dev");
+  await expect(sect(page, 2).locator(".badge")).toHaveText("device");
   await sect(page, 2).locator(".shexpand").click();
   // The device's enable switch writes the channel off and the section with it.
   const enable = page.getByLabel("Trace 2", { exact: true });

@@ -31,6 +31,7 @@ struct SimOptions {
   double clock_offset_s = 0;    // sim:vna only: the frame times are this far off, as another machine's clock
   bool unstable = false;        // sim:ecal only: the temperature is not stable
   std::uint64_t fail_write = 0; // sim:ecal only: this write (from 1) returns Error{Code::io_error}; 0 never
+  bool two_receivers = false;   // sim:analyzer only: the IQ stream carries two channels, the second 6 dB weaker
 };
 
 /**

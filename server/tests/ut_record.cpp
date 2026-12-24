@@ -108,7 +108,7 @@ struct Recording {
   std::unique_ptr<Recorder> recorder;
   Directory directory;
 
-  device::Result<bool> start(RecorderOptions options, double seconds, std::uint64_t bytes = 0) {
+  device::Result<bool> start(RecorderOptions options, double seconds, std::uint64_t bytes = 0, std::vector<std::string> const &labels = {}) {
     options.period = 5ms;
     Recorder::Setup setup{.directory = directory.path,
                           .name = "r",
@@ -116,7 +116,9 @@ struct Recording {
                           .hardware = "a radio",
                           .software = "test",
                           .rate = 1e6,
-                          .limit = {.seconds = seconds, .bytes = bytes}};
+                          .limit = {.seconds = seconds, .bytes = bytes},
+                          .channels = labels.empty() ? 1 : labels.size(),
+                          .channel_labels = labels};
     auto started = Recorder::start(std::move(setup), std::move(options), [this](RecordStatus const &status) {
       std::scoped_lock const lock{mutex};
       reports.push_back(status);
@@ -306,8 +308,52 @@ TEST(Recorder, AStreamOfTwoChannelsEndsIt) {
   run.recorder->push(std::make_shared<device::Frame const>(std::move(two)), iq_schema());
   auto const last = run.ended();
   ASSERT_TRUE(last.has_value());
-  EXPECT_NE(last->reason.find("one IQ channel"), std::string::npos);
+  EXPECT_EQ(last->reason, "the stream's channels changed");
   EXPECT_EQ(last->bytes, 0U);
+}
+
+// Block `index` with a second channel that says the negated block in the imaginary part.
+std::shared_ptr<device::Frame const> two_block(std::uint64_t index) {
+  auto two = *block(index);
+  two.channels.push_back({.id = "rx[2]", .unit = "", .data = Samples(1000, std::complex<float>{0, -static_cast<float>(index)})});
+  return std::make_shared<device::Frame const>(std::move(two));
+}
+
+TEST(Recorder, TwoChannelsAreInterleavedAndCountedPerInstant) {
+  Recording run;
+  std::vector<std::string> const labels{"RX1 antenna", "RX2 antenna"};
+  ASSERT_TRUE(run.start({}, 0, std::uint64_t{1500} * 16, labels).has_value());
+  run.recorder->push(two_block(1), iq_schema());
+  run.recorder->push(two_block(3), iq_schema()); // block 2 never came: 1000 instants lost in both channels
+  auto const last = run.ended();
+  ASSERT_TRUE(last.has_value());
+  EXPECT_EQ(last->reason, "the limit was reached");
+  EXPECT_EQ(last->bytes, 1500U * 16);
+  EXPECT_EQ(last->gaps, 1U);
+  EXPECT_NEAR(last->seconds, 1.5e-3, 1e-12);
+  auto const written = samples_of(run.data());
+  ASSERT_EQ(written.size(), 3000U);
+  EXPECT_EQ(written[0], (std::complex<float>{1, 0}));
+  EXPECT_EQ(written[1], (std::complex<float>{0, -1}));
+  EXPECT_EQ(written[2998], (std::complex<float>{3, 0}));
+  EXPECT_EQ(written[2999], (std::complex<float>{0, -3}));
+  auto const meta = json_of(run.meta());
+  EXPECT_EQ(meta["global"]["core:num_channels"], 2);
+  EXPECT_EQ(meta["global"]["rfbench:channels"][1]["label"], "RX2 antenna");
+  EXPECT_EQ(meta["captures"][1]["core:sample_start"], 1000);
+  EXPECT_EQ(meta["captures"][1]["core:global_index"], 2000);
+}
+
+TEST(Recorder, TheDiskNeededCountsEveryChannel) {
+  Recording run;
+  RecorderOptions options;
+  options.disk_reserve = 0;
+  options.free_space = [](std::filesystem::path const & /*directory*/) { return std::uint64_t{12000000}; };
+  // 1 s at 1 MS/s: 8 MB of one channel, 16 MB of two
+  auto const refused = run.start(options, 1, 0, {"a", "b"});
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code, device::Code::io_error);
+  EXPECT_TRUE(run.start(options, 1).has_value());
 }
 
 // --- Through the manager ---
@@ -494,6 +540,53 @@ TEST_F(RecordServer, WhatTheSimSendsIsRecordedAndPlayedBackSampleForSampleWithIt
   EXPECT_EQ(deleted, nlohmann::json::object());
   EXPECT_FALSE(std::filesystem::exists(files / (name + ".sigmf-data")));
   EXPECT_FALSE(std::filesystem::exists(files / (name + ".sigmf-meta")));
+}
+
+TEST_F(RecordServer, BothReceiversAreRecordedAlignedAndPlayedBackWithTheReceiverChoice) {
+  auto const sim = ask(client, "device.open", {{"address", "sim:analyzer?rx_channels=2"}}).value("device", "");
+  ASSERT_EQ(write(sim, "mode", "iq").value("outcome", ""), "applied");
+  ASSERT_EQ(write(sim, "tone.frequency", 100.1e6).value("outcome", ""), "applied");
+  static_cast<void>(ask(client, "device.watch", {{"device", sim}, {"streams", nlohmann::json::object()}}));
+  std::size_t const wanted = 64 * block_samples; // long enough for a spectrum update
+  auto const started = ask(client, "record.start", {{"device", sim}, {"bytes", wanted * 16}});
+  ASSERT_TRUE(started.contains("name")) << started;
+  std::string const name = started["name"];
+  ASSERT_TRUE(until([&] { return recording_ended(); }));
+  auto const files = directory.path / "rfbench" / "recordings";
+  Samples const written = samples_of(files / (name + ".sigmf-data"));
+  ASSERT_EQ(written.size(), 2 * wanted);
+  Samples first;
+  Samples second;
+  for(std::size_t index = 0; index < wanted; ++index) {
+    first.push_back(written[2 * index]);
+    second.push_back(written[(2 * index) + 1]);
+    ASSERT_EQ(second.back(), first.back() * 0.5F) << index; // the sim's second channel, aligned
+  }
+  auto const listed = ask(client, "recordings.list", nlohmann::json::object()).at("recordings").at(0);
+  EXPECT_EQ(listed["channels"], 2);
+  EXPECT_EQ(listed["samples"], wanted);
+  EXPECT_NEAR(listed["seconds"].get<double>(), wanted / 1e6, 1e-9);
+
+  static_cast<void>(ask(client, "device.close", {{"device", sim}}));
+  auto const player = ask(client, "device.open", {{"address", listed["address"]}}).value("device", "");
+  only = player;
+  frames.clear();
+  static_cast<void>(ask(client, "device.watch", {{"device", player}, {"streams", {{"rx", "all"}, {"rx.spectrum", "latest"}}}}));
+  auto const spectrum_of = [&](std::size_t channels) {
+    return std::ranges::any_of(frames, [&](auto const &frame) { return frame.stream == "rx.spectrum" && frame.channels.size() == channels; });
+  };
+  auto const iq_of = [&](std::size_t channels) {
+    return std::ranges::find_if(frames, [&](auto const &frame) { return frame.stream == "rx" && frame.channels.size() == channels; });
+  };
+  ASSERT_TRUE(until([&] { return iq_of(2) != frames.end() && spectrum_of(2); }));
+  auto const &both = *iq_of(2);
+  EXPECT_EQ(std::get<Samples>(both.channels[1].data).front(), samples_in(both).front() * 0.5F);
+
+  ASSERT_EQ(write(player, "receiver", "rx2").value("outcome", ""), "applied");
+  frames.clear();
+  ASSERT_TRUE(until([&] { return iq_of(1) != frames.end() && spectrum_of(1); }));
+  Samples const &one = samples_in(*iq_of(1));
+  EXPECT_FALSE(std::ranges::search(second, one).empty()); // a run of the second channel's samples
 }
 
 TEST_F(RecordServer, AnyClientStopsARecordingAndItOutlivesItsStarter) {

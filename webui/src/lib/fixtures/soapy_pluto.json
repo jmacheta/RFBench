@@ -1059,7 +1059,7 @@
       "log_scale": false,
       "ranges": [],
       "shapes_data": false,
-      "tag": "",
+      "tag": "device.fault",
       "type": "text",
       "unit": ""
     },

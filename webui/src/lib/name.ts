@@ -31,3 +31,18 @@ export function displayName(label: string | undefined, serial: string | undefine
   }
   return fallback;
 }
+
+// The last part of a display name that must stay whole: the short serial after " · ", or a serial the label itself ends in.
+const serial_part = /^(.*\S) (· .+|(?=[0-9A-Za-z-]*\d)[0-9A-Za-z-]{8,})$/;
+
+/**
+ * Splits a display name so that a heading can keep the serial on one line.
+ *
+ * @param name the display name
+ *
+ * @return the model and the serial part; the serial is empty when the name has none
+ */
+export function nameParts(name: string): [string, string] {
+  const found = serial_part.exec(name);
+  return found === null ? [name, ""] : [found[1], found[2]];
+}

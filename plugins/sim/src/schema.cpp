@@ -232,6 +232,10 @@ Schema SimDevice::schema_for(Mode mode) const {
     rx_stream.kind = StreamKind::iq;
     rx_stream.group = "iq";
     rx_stream.channels = {Id{"rx[1]"}};
+    if(options.two_receivers) {
+      rx_stream.channels.emplace_back("rx[2]");
+      rx_stream.channel_labels = {"RX1", "RX2"};
+    }
     schema.streams.push_back(rx_stream);
   }
   {

@@ -36,7 +36,7 @@ with a dot (available, open, in use). **Open** opens a device and goes to it, **
 closes it. A device found twice (network and USB) says so. An address field opens what discovery cannot list, with a
 line that says how. A refused open stays shown until the next one; a device the server closed is named with the reason.
 Discovery runs only while the page is shown, one `devices.discover` at a time, `discover_interval_ms` after the last
-ended (`lib/discovery.ts`); the order is the server's. A **Recordings** table lists the server's IQ recordings with
+ended (`lib/discovery.ts`); the order is the server's. A **Recordings** table lists the server's IQ recordings, their channels among the facts, with
 Open, the data and metadata downloads and Delete (confirmed first).
 
 ### Device card
@@ -67,14 +67,17 @@ that the controls are in the panel.
   `auto_of` switch goes with its target; the rest is Setup. Actions are buttons in their section; a `prompt` is confirmed
   first.
 - A header says the values alone, the most important first ("88 – 108 MHz", "RX1, LNAP", "ref −20 dBm, att 10 dB");
-  a value that does not fit is left out whole (`lib/summary.ts`).
+  a value that does not fit is left out whole (`lib/summary.ts`). Read-only values do not fill a header, except the IQ
+  centre and rate of a playback.
+- A group of read-only values with a `device.fault` flag among them is one line, "Status ok" or the faults, that opens.
+  An active fault is also a red chip at the top of the card.
 - A sub-heading (a schema group, Transducers for `correction.transducer`) shows only where a section has at least two.
   More than two read-only tables of a group are one table with a selector.
 - **More (n)**: the parameters the schema marks `advanced` ([device model](device_model.md#3-schema)), closed until
   opened and then remembered per section. Closed or open, its line names those that differ from their `default_value`.
 - A parameter out of force (`applies_when`) is hidden.
-- **Record**, for an `iq` stream unless both `iq.center` and `iq.sample_rate` are read-only (a playback): off with a
-  limit in seconds or MB, or the progress and Stop; its header says `off` or the time and size so far.
+- **Record**, for an `iq` stream unless both `iq.center` and `iq.sample_rate` are read-only (a playback): what would
+  be recorded ("2 channels, 2 x 10 MS/s, 160 MB/s"), off with a limit in seconds or MB, or the progress and Stop; its header says `off` or the time and size so far.
 
 #### Fields
 
@@ -83,7 +86,7 @@ decimal comma and the minus U+2212 everywhere.
 
 - `boolean` switch; `integer` and `real` text field, with a slider where the unit is `dB`, `dBm` or `dBFS` and the
   parameter is writable (not the display range); `choice` select; `text` field; `table` cells (a write sends
-  the whole table; **Read** while it has none); read-only values as text.
+  the whole table; **Read** while it has none; a read-only `frequency` column reads with its unit); read-only values as text.
 - Input takes an SI prefix, a decimal comma or point and the parameter's unit: `100M`, `1,1g`, `433.92 M`, `1e6`. `M`
   is mega; `m` is mega in a `Hz` field and milli elsewhere; `dB` units take no prefix. A bare number is in the unit
   shown. Text that is no quantity says why and sends nothing. `Hz` and `s` show the shortest exact representation

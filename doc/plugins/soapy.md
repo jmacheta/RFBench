@@ -90,7 +90,8 @@ One RX stream is delivered as two:
 **Two receivers** (LimeSDR `receiver` = `both`): the stream carries `rx[1]`/`rx[2]` and `trace[1]`/`trace[2]` on one
 grid, sharing LO, rate, bandwidth and `detector`/`trace` settings (`trace[2].*` read-only). Gain, gain elements, antenna,
 AGC, DC offset and IQ balance are per channel (`rx[2].` ids, labels `RX1`/`RX2`); values written are remembered per
-channel and rewritten when the stream returns to it. Channels are labelled by receiver and antenna (`RX2 · LNAL`).
+channel and rewritten when the stream returns to it. Channels are labelled by receiver and antenna (`RX2 · LNAL`). A
+recording takes both channels and the file plugin offers the same choice on playback.
 
 **Overload.** |I| or |Q| ≥ 0.99 of full scale (CS16 divided by 2048 first) marks the frames `overload`. The trace is in
 dBFS, not calibrated to the input, so the layer-2 input warning does not apply; `max_input_level` is information.

@@ -8,6 +8,7 @@
   import TracesControls from "./TracesControls.svelte";
   import { vnaPorts } from "./lib/calibration";
   import { commaQuantity } from "./lib/format";
+  import { nameParts } from "./lib/name";
   import { chip_order, chips, type Chip } from "./lib/groups";
   import { measureOf } from "./lib/measure.svelte";
   import { chipSummary, markerSummary, measureSummary, traceSummary } from "./lib/summary";
@@ -162,7 +163,9 @@
     {#if onCollapse !== undefined}
       <button class="quiet disclose" aria-expanded={!collapsed} aria-label="{collapsed ? "Expand" : "Collapse"} {session.deviceName}" onclick={onCollapse}>{collapsed ? "▸" : "▾"}</button>
     {/if}
-    <h2 title="{session.deviceName} ({session.deviceId})">{session.deviceName}</h2>
+    {#each [nameParts(session.deviceName)] as [model, serial]}
+      <h2 title="{session.deviceName} ({session.deviceId})">{model}{#if serial !== ""}{" "}<small>{serial}</small>{/if}</h2>
+    {/each}
     {#if collapsed}
       {#if output !== undefined}
         <span class="chip warn" title={output.title}>{output.label}</span>
@@ -240,7 +243,7 @@
       {#if calibratable}
         <h3 class="section-head">
           <button aria-haspopup="dialog" aria-label="Calibration: {session.calibrating ? "in progress" : (correction?.label ?? "none")}" title={correction?.title ?? "Calibrate with a calibration module"} onclick={() => calibrationDialog?.open()}>
-            <span class="sign" aria-hidden="true">›</span>
+            <span class="sign" aria-hidden="true">▸</span>
             <span class="name">Calibration</span>
             <span class="summary" class:cal={correction?.cal}>{session.calibrating ? "calibrating…" : (correction?.label ?? "")}</span>
           </button>
@@ -304,7 +307,17 @@
     margin: 0;
     min-width: 0;
     font-size: var(--t-m);
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+  }
+  .cardhead small {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+    font-weight: normal;
+    color: var(--text-dim);
   }
   .disclose,
   .refresh {

@@ -91,9 +91,12 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
          read_only(param("sweeping", "Sweeping", Type::boolean), "The acquisition of the mode runs; the stimulus is on while a sweep runs."));
   add_in("status", read_only(param("firmware", "Firmware", Type::text), "The firmware version of the LibreVNA."));
   add_in("status", read_only(param("hardware", "Hardware", Type::text), "The hardware revision of the LibreVNA."));
-  add_in("status", read_only(param("status.pll_unlocked", "PLL unlocked", Type::boolean), "A PLL of the LibreVNA is not locked."));
-  add_in("status", read_only(param("status.level_error", "Output level error", Type::boolean), "The LibreVNA cannot reach the output level."));
-  add_in("status", read_only(param("status.adc_overload", "ADC overload", Type::boolean), "An input of the LibreVNA is overloaded."));
+  add_in("status",
+         read_only(param("status.pll_unlocked", "PLL unlocked", Type::boolean, "", "device.fault"), "A PLL of the LibreVNA is not locked."));
+  add_in("status", read_only(param("status.level_error", "Output level error", Type::boolean, "", "device.fault"),
+                             "The LibreVNA cannot reach the output level."));
+  add_in("status",
+         read_only(param("status.adc_overload", "ADC overload", Type::boolean, "", "device.fault"), "An input of the LibreVNA is overloaded."));
   add_in("amplitude", read_only(param("max_input_level", "Max input level", Type::real, "dBm", "device.max_input_level"),
                                 "The maximum safe input level of every port, the user manual's limit; the ports have no input protection."));
 

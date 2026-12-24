@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <ranges>
 #include <thread>
 #include <utility>
 
@@ -15,6 +16,7 @@
 namespace rfbench::plugins::file {
 
 using namespace rfbench::device;
+using std::views::enumerate;
 
 namespace {
 
@@ -110,21 +112,55 @@ Schema FileDevice::schema() {
   samples.label = "Recording";
   samples.kind = StreamKind::iq;
   samples.channels = {Id{"rx[1]"}};
+  if(recording.info.channels > 1) {
+    Parameter choice = playback(param("receiver", "Receiver", Type::choice), "The recorded channel that is played, or all of them.");
+    choice.shapes_data = true;
+    std::string all;
+    for(std::size_t channel = 0; channel < recording.info.channels; ++channel) {
+      std::string const number = std::to_string(channel + 1);
+      choice.choices.push_back(Choice{.id = "rx" + number, .label = "RX" + number, .tag_value = ""});
+      all += (channel == 0 ? "RX" : " + RX") + number;
+    }
+    choice.choices.push_back(Choice{.id = "both", .label = all, .tag_value = ""});
+    schema.parameters.insert(schema.parameters.begin() + 2, std::move(choice));
+
+    Stream &stream = samples;
+    stream.channels.clear();
+    for(auto const &[slot, channel] : enumerate(played())) {
+      stream.channels.emplace_back("rx[" + std::to_string(slot + 1) + "]");
+      std::string const &named = recording.info.labels[channel];
+      stream.channel_labels.push_back(named.empty() ? "RX" + std::to_string(channel + 1) : named);
+    }
+  }
   schema.streams = {samples};
   return schema;
 }
 
+std::vector<std::size_t> FileDevice::played() const {
+  std::vector<std::size_t> channels;
+  for(std::size_t channel = 0; channel < recording.info.channels; ++channel) {
+    if(receiver == "both" || receiver == "rx" + std::to_string(channel + 1)) {
+      channels.push_back(channel);
+    }
+  }
+  return channels;
+}
+
 Values FileDevice::all_values() const {
   auto const &first = recording.info.captures.front();
-  return {{"iq.center", Value{center}},
-          {"iq.sample_rate", Value{rate}},
-          {"position", Value{time_of(position)}},
-          {"loop", Value{loop}},
-          {"continuous", Value{continuous}},
-          {"recording.length", Value{time_of(recording.samples)}},
-          {"recording.device", Value{recording.info.hardware}},
-          {"recording.date", Value{first.datetime}},
-          {"recording.datatype", Value{recording.info.datatype}}};
+  Values values{{"iq.center", Value{center}},
+                {"iq.sample_rate", Value{rate}},
+                {"position", Value{time_of(position)}},
+                {"loop", Value{loop}},
+                {"continuous", Value{continuous}},
+                {"recording.length", Value{time_of(recording.samples)}},
+                {"recording.device", Value{recording.info.hardware}},
+                {"recording.date", Value{first.datetime}},
+                {"recording.datatype", Value{recording.info.datatype}}};
+  if(recording.info.channels > 1) {
+    values.emplace_back("receiver", Value{receiver});
+  }
+  return values;
 }
 
 std::size_t FileDevice::segment_of(std::uint64_t sample) const {
@@ -197,6 +233,13 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
       single_left = 0;
       result.outcome = wanted < 0 || wanted > length ? Outcome::coerced : Outcome::applied;
       result.value = Value{time_of(position)};
+    } else if(id == "receiver") {
+      auto const &wanted = std::get<std::string>(value);
+      if(wanted != receiver) {
+        receiver = wanted;
+        ++settings_sequence;
+        report.schema_changed = true; // other channels
+      }
     } else if(id == "loop") {
       loop = std::get<bool>(value);
     } else {
@@ -230,31 +273,47 @@ Result<Values> FileDevice::run(Id const &action, [[maybe_unused]] Values const &
 
 std::optional<std::vector<std::complex<float>>> FileDevice::read_samples(std::size_t count) {
   std::string const &type = recording.info.datatype;
-  std::size_t const bytes = sigmf_sample_bytes(type);
+  std::size_t const bytes = sigmf_sample_bytes(type) * recording.info.channels;
   std::vector<char> raw(count * bytes);
   data.clear();
   data.seekg(static_cast<std::streamoff>(position * bytes));
   if(!data.read(raw.data(), static_cast<std::streamsize>(raw.size()))) {
     return std::nullopt;
   }
-  std::vector<std::complex<float>> samples(count);
+  std::vector<std::complex<float>> samples(count * recording.info.channels);
   auto *const out = reinterpret_cast<float *>(samples.data()); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): complex is two floats
   if(type == "cf32_le") {
     std::memcpy(out, raw.data(), raw.size());
   } else if(type == "ci16_le") {
-    for(std::size_t index = 0; index < 2 * count; ++index) {
+    for(std::size_t index = 0; index < 2 * samples.size(); ++index) {
       std::int16_t value = 0;
       std::memcpy(&value, &raw[2 * index], sizeof(value));
       out[index] = static_cast<float>(value) / int16_full_scale;
     }
   } else {
     bool const offset = type == "cu8"; // unsigned around 128
-    for(std::size_t index = 0; index < 2 * count; ++index) {
+    for(std::size_t index = 0; index < 2 * samples.size(); ++index) {
       int const value = offset ? static_cast<std::uint8_t>(raw[index]) - 128 : static_cast<std::int8_t>(raw[index]);
       out[index] = static_cast<float>(value) / int8_full_scale;
     }
   }
   return samples;
+}
+
+void FileDevice::add_channels(Frame &frame, std::vector<std::complex<float>> samples) const {
+  std::size_t const channels = recording.info.channels;
+  if(channels == 1) {
+    frame.channels.push_back(Channel{.id = "rx[1]", .unit = "", .data = std::move(samples)});
+    return;
+  }
+  frame.provenance.emplace_back("receiver", Value{receiver});
+  for(auto const &[slot, channel] : enumerate(played())) {
+    std::vector<std::complex<float>> one(samples.size() / channels);
+    for(std::size_t index = 0; index < one.size(); ++index) {
+      one[index] = samples[(index * channels) + channel];
+    }
+    frame.channels.push_back(Channel{.id = "rx[" + std::to_string(slot + 1) + "]", .unit = "", .data = std::move(one)});
+  }
 }
 
 StopReason FileDevice::wait_until_due(Sink &sink) const {
@@ -313,7 +372,7 @@ Result<void> FileDevice::acquire(Sink &sink) {
     frame.time = frame.time_start + std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::duration<double>(seconds));
     frame.gap = capture.gap && position == capture.sample_start;
     frame.provenance = {{"iq.center", Value{center}}, {"iq.sample_rate", Value{rate}}};
-    frame.channels.push_back(Channel{.id = "rx[1]", .unit = "", .data = std::move(*samples)});
+    add_channels(frame, std::move(*samples));
 
     auto const now = std::chrono::steady_clock::now();
     if(due < now - max_lag) {

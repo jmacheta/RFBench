@@ -3,6 +3,7 @@
  * coverage test sees what they do. Pure functions, no Svelte.
  */
 
+import { commaQuantity } from "./format";
 import { iqKind } from "./views";
 import { chips } from "./groups";
 import { devTraces, detectorParameter, offTraceSwitches } from "./measure";
@@ -139,4 +140,20 @@ export function recordable(schema: SchemaJson | null, active: boolean): boolean 
   const iq = (schema?.streams ?? []).some((stream) => stream.kind === "iq");
   const fixed = ["iq.center", "iq.sample_rate"].every((tag) => (schema?.parameters ?? []).some((parameter) => parameter.tag === tag && parameter.access === "read"));
   return active || (iq && !fixed);
+}
+
+// The bytes of one recorded sample of one channel.
+const recorded_sample_bytes = 8;
+
+/** What a recording of the IQ stream would hold now: the channels, the sample rate of each and the bytes of a second. */
+export function recordedText(schema: SchemaJson | null, values: Record<string, JsonValue>): string {
+  const channels = (schema?.streams ?? []).find((stream) => stream.kind === "iq")?.channels?.length ?? 0;
+  const count = channels === 1 ? "1 channel" : `${channels} channels`;
+  const parameter = (schema?.parameters ?? []).find((candidate) => candidate.tag === "iq.sample_rate");
+  const rate = parameter === undefined ? undefined : values[parameter.id];
+  if (typeof rate !== "number") {
+    return count;
+  }
+  const each = commaQuantity(rate, "S/s", 4);
+  return `${count}, ${channels > 1 ? `${channels} x ` : ""}${each}, ${commaQuantity(rate * channels * recorded_sample_bytes, "B/s", 4)}`;
 }

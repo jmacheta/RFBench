@@ -19,6 +19,8 @@ constexpr std::string_view sigmf_data_extension = ".sigmf-data";
 constexpr std::string_view sigmf_meta_extension = ".sigmf-meta";
 // A larger metadata file is refused.
 constexpr std::size_t sigmf_max_meta_bytes = std::size_t{16} << 20U;
+// A recording of more interleaved channels is refused.
+constexpr std::size_t sigmf_max_channels = 32;
 
 // One capture segment: samples from sample_start on were taken under these settings.
 struct SigmfSegment {
@@ -35,6 +37,9 @@ struct SigmfMeta {
   std::string datatype;
   std::string hardware;
   std::vector<SigmfSegment> captures;
+  std::size_t channels = 1;             // interleaved in the data file
+  std::vector<std::string> labels = {}; // by channel, "" where the file names none
+  bool complete = true;                 // false: the recorder did not get to the end
 };
 
 // A recording on disk.
@@ -42,7 +47,7 @@ struct SigmfRecording {
   std::filesystem::path data;
   std::filesystem::path meta;
   SigmfMeta info;
-  std::uint64_t samples = 0; // whole samples in the data file
+  std::uint64_t samples = 0; // whole samples per channel in the data file
   std::uint64_t bytes = 0;   // of both files
 };
 
@@ -86,7 +91,8 @@ struct SigmfRecording {
 [[nodiscard]] std::string recording_address(std::string_view name);
 
 /**
- * Parses a metadata file. One channel of complex samples in the data file itself is accepted.
+ * Parses a metadata file. Complex samples of 1 to sigmf_max_channels interleaved channels in the data file itself are
+ * accepted.
  *
  * @param text the file's content
  *
@@ -95,7 +101,8 @@ struct SigmfRecording {
 [[nodiscard]] Result<SigmfMeta> parse_sigmf_meta(std::string_view text);
 
 /**
- * Reads the recording of a name in a directory.
+ * Reads the recording of a name in a directory. The data of several channels has to hold whole samples of every channel,
+ * unless the recording says it is not complete.
  *
  * @param directory the directory
  * @param name the file name without extension

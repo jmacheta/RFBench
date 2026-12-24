@@ -39,14 +39,19 @@ private:
   [[nodiscard]] std::uint64_t sample_at(double seconds) const;
   // Takes over the centre and rate of the segment the position is in; returns the values that changed with it.
   [[nodiscard]] device::Values follow_segment();
-  // Reads `count` samples at the position as complex floats; full scale is 1.
+  // Reads `count` samples of every channel at the position as complex floats, interleaved as in the file; full scale is 1.
   [[nodiscard]] std::optional<std::vector<std::complex<float>>> read_samples(std::size_t count);
+  // Puts the played channels of the interleaved samples into the frame.
+  void add_channels(device::Frame &frame, std::vector<std::complex<float>> samples) const;
+  // The recording's channels that are played, by index.
+  [[nodiscard]] std::vector<std::size_t> played() const;
 
   device::SigmfRecording recording;
   std::vector<double> starts; // the time of each capture segment's first sample
   std::string label;
   std::ifstream data;
-  std::uint64_t position = 0; // the next sample to deliver
+  std::uint64_t position = 0;    // the next sample to deliver
+  std::string receiver = "both"; // the channel played ("rx1", ...) or all of them; only of a recording of several
   double center = 0;
   double rate = 0;
   bool loop = true;

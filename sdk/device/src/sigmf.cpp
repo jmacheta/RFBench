@@ -67,8 +67,9 @@ std::optional<std::string> unsupported(nlohmann::json const &global) {
   if(sigmf_sample_bytes(datatype) == 0) {
     return "datatype " + (datatype.empty() ? std::string{"missing"} : datatype) + " is not supported (cf32_le, ci16_le, ci8, cu8)";
   }
-  if(number_of(global, "core:num_channels", 1) != 1) {
-    return "only recordings of one channel are supported";
+  auto const channels = index_of(global, "core:num_channels", 1);
+  if(!channels.has_value() || *channels < 1 || *channels > sigmf_max_channels) {
+    return "core:num_channels is not a number of channels from 1 to " + std::to_string(sigmf_max_channels);
   }
   for(char const *key : {"core:dataset", "core:trailing_bytes", "core:metadata_only"}) {
     auto const *const value = member(global, key);
@@ -77,6 +78,19 @@ std::optional<std::string> unsupported(nlohmann::json const &global) {
     }
   }
   return std::nullopt;
+}
+
+// What rfbench:channels calls each channel.
+std::vector<std::string> labels_of(nlohmann::json const &global, std::size_t channels) {
+  std::vector<std::string> labels(channels);
+  if(auto const *const list = member(global, "rfbench:channels"); list != nullptr && list->is_array()) {
+    for(std::size_t index = 0; index < std::min(channels, list->size()); ++index) {
+      if((*list)[index].is_object()) {
+        labels[index] = text_of((*list)[index], "label");
+      }
+    }
+  }
+  return labels;
 }
 
 bool usable_rate(double rate) { return rate >= min_rate && rate <= max_rate; }
@@ -173,6 +187,11 @@ Result<SigmfMeta> parse_sigmf_meta(std::string_view text) {
     return refused(*why);
   }
   SigmfMeta meta{.datatype = text_of(*global, "core:datatype"), .hardware = text_of(*global, "core:hw"), .captures = {}};
+  meta.channels = static_cast<std::size_t>(index_of(*global, "core:num_channels", 1).value_or(1)); // unsupported() checked it
+  meta.labels = labels_of(*global, meta.channels);
+  if(auto const *const complete = member(*global, "rfbench:complete"); complete != nullptr && *complete == false) {
+    meta.complete = false;
+  }
   double const rate = number_of(*global, "core:sample_rate", 0);
   auto const *const captures = member(json, "captures");
   nlohmann::json const none = nlohmann::json::array();
@@ -230,7 +249,13 @@ Result<SigmfRecording> read_recording(std::filesystem::path const &directory, st
     return std::unexpected(parsed.error());
   }
   recording.info = std::move(*parsed);
-  recording.samples = data_bytes / std::max<std::size_t>(sigmf_sample_bytes(recording.info.datatype), 1); // parsed, so never 0
+  // Parsed, so never 0.
+  auto const instant = std::max<std::size_t>(sigmf_sample_bytes(recording.info.datatype) * recording.info.channels, 1);
+  // A recorder that died may have left a part of the last sample; anything else of the wrong length is damaged.
+  if(recording.info.channels > 1 && recording.info.complete && data_bytes % instant != 0) {
+    return refused("the data file does not hold whole samples of " + std::to_string(recording.info.channels) + " channels");
+  }
+  recording.samples = data_bytes / instant;
   recording.bytes = data_bytes + text.size();
   return recording;
 }

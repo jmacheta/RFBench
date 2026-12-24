@@ -376,9 +376,9 @@ void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
     list.push_back(
         make_parameter("status.battery_charging", "Battery charging", "the battery is charging.", Type::boolean, Access::read, "", false, ""));
     list.push_back(make_parameter("status.battery_over_temperature", "Battery over temperature", "the battery is too hot.", Type::boolean,
-                                  Access::read, "", false, ""));
+                                  Access::read, "", false, "device.fault"));
     list.push_back(make_parameter("status.battery_error", "Battery error", "the battery or its charger reports a hardware error.", Type::boolean,
-                                  Access::read, "", false, ""));
+                                  Access::read, "", false, "device.fault"));
   }
   for(auto const &[id, label, description] : std::array<std::array<char const *, 3>, 7>{
           {{"status.adc_overrange", "ADC overrange", "the last frame's ADC overranged."},
@@ -388,7 +388,9 @@ void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
            {"status.event_overrange", "Overrange event", "the device's overrange event after the last frame."},
            {"status.event_trigger", "Trigger event", "the device's trigger event after the last frame."},
            {"status.event_1pps", "1PPS event", "the device's 1PPS event after the last frame."}}}) {
-    list.push_back(make_parameter(id, label, description, Type::boolean, Access::read, "", false, ""));
+    // The events report what happened; the rest of these say something is wrong.
+    std::string const tag = std::string_view{id}.starts_with("status.event_") ? "" : "device.fault";
+    list.push_back(make_parameter(id, label, description, Type::boolean, Access::read, "", false, tag));
   }
 }
 
@@ -573,7 +575,7 @@ Schema RsaDevice::build_schema() const {
     list.push_back(make(id, label, std::string{"the "} + label + " the analyzer reports at open.", Type::text, Access::read, "", false, ""));
   }
   list.push_back(make("status.over_temperature", "Over temperature", "the analyzer reports it is too hot; the library gives no degrees.",
-                      Type::boolean, Access::read, "", false, ""));
+                      Type::boolean, Access::read, "", false, "device.fault"));
   list.push_back(
       make("status.warmed_up", "Warmed up", "the analyzer has reached its operating temperature.", Type::boolean, Access::read, "", false, ""));
   list.push_back(make("status.alignment_needed", "Alignment needed", "the library asks for an alignment (always true after the preset).",

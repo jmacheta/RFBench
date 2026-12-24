@@ -23,6 +23,32 @@ constexpr std::size_t sample_bytes = sizeof(std::complex<float>);
 constexpr auto rename_retry = std::chrono::milliseconds{50};
 constexpr double max_lost_samples = 1e15; // a larger jump of x is no loss
 
+using Samples = std::vector<std::complex<float>>;
+
+// Whether the frame carries `channels` IQ channels of one length.
+bool carries(device::Frame const &frame, std::size_t channels) {
+  if(channels == 0 || frame.channels.size() != channels) {
+    return false;
+  }
+  auto const *const first = std::get_if<Samples>(&frame.channels.front().data);
+  return first != nullptr && std::ranges::all_of(frame.channels, [first](device::Channel const &channel) {
+           auto const *const samples = std::get_if<Samples>(&channel.data);
+           return samples != nullptr && samples->size() == first->size();
+         });
+}
+
+// The first `count` instants of all channels: channel 1, channel 2, ... then the next instant.
+void interleave(device::Frame const &frame, std::size_t count, Samples &out) {
+  std::size_t const channels = frame.channels.size();
+  out.resize(count * channels);
+  for(std::size_t channel = 0; channel < channels; ++channel) {
+    auto const &samples = std::get<Samples>(frame.channels[channel].data);
+    for(std::size_t index = 0; index < count; ++index) {
+      out[(index * channels) + channel] = samples[index];
+    }
+  }
+}
+
 std::filesystem::path file_of(Recorder::Setup const &setup, std::string_view extension) {
   return setup.directory / (setup.name + std::string{extension});
 }
@@ -52,8 +78,8 @@ device::Result<std::unique_ptr<Recorder>> Recorder::start(Setup setup, RecorderO
       return failed ? 0 : space.available;
     };
   }
-  double const needed =
-      setup.limit.bytes > 0 ? static_cast<double>(setup.limit.bytes) : setup.limit.seconds * setup.rate * static_cast<double>(sample_bytes);
+  double const needed = setup.limit.bytes > 0 ? static_cast<double>(setup.limit.bytes)
+                                              : setup.limit.seconds * setup.rate * static_cast<double>(sample_bytes * setup.channels);
   std::uint64_t const available = options.free_space(setup.directory);
   if(needed + static_cast<double>(options.disk_reserve) > static_cast<double>(available)) {
     return std::unexpected(device::Error{.code = device::Code::io_error,
@@ -165,10 +191,11 @@ void Recorder::run() {
 
 std::string Recorder::write(Block const &block) {
   device::Frame const &frame = *block.frame;
-  auto const *const samples_in = frame.channels.size() == 1 ? std::get_if<std::vector<std::complex<float>>>(&frame.channels.front().data) : nullptr;
-  if(samples_in == nullptr) {
-    return "the stream no longer carries one IQ channel";
+  if(!carries(frame, setup.channels)) {
+    return "the stream's channels changed";
   }
+  auto const &samples_in = std::get<Samples>(frame.channels.front().data);
+  std::size_t const instant_bytes = sample_bytes * setup.channels;
   auto const frame_rate = tagged_number(frame, *block.schema, "iq.sample_rate");
   if(!frame_rate.has_value() || !(*frame_rate > 0)) {
     return "the frames say no sample rate";
@@ -192,9 +219,9 @@ std::string Recorder::write(Block const &block) {
   lost += missing;
 
   // What the limit leaves of this frame.
-  std::uint64_t const limit_samples = setup.limit.bytes / sample_bytes; // 0 when the limit is in seconds
+  std::uint64_t const limit_samples = setup.limit.bytes / instant_bytes; // 0 when the limit is in seconds
   double const left = setup.limit.bytes > 0 ? static_cast<double>(limit_samples - samples) : std::round((setup.limit.seconds - seconds) * rate);
-  auto const count = static_cast<std::size_t>(std::clamp(left, 0.0, static_cast<double>(samples_in->size())));
+  auto const count = static_cast<std::size_t>(std::clamp(left, 0.0, static_cast<double>(samples_in.size())));
   if(count == 0) {
     return "the limit was reached";
   }
@@ -204,8 +231,13 @@ std::string Recorder::write(Block const &block) {
     }
     add_capture(frame, gap);
   }
-  data.write(reinterpret_cast<char const *>(samples_in->data()), // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): the file holds the bytes
-             static_cast<std::streamsize>(count * sample_bytes));
+  Samples const *out = &samples_in;
+  if(setup.channels > 1) {
+    interleave(frame, count, interleaved);
+    out = &interleaved;
+  }
+  data.write(reinterpret_cast<char const *>(out->data()), // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): the file holds the bytes
+             static_cast<std::streamsize>(count * instant_bytes));
   if(!data.good()) {
     return "writing the data failed";
   }
@@ -213,7 +245,7 @@ std::string Recorder::write(Block const &block) {
   seconds += static_cast<double>(count) / rate;
   {
     std::scoped_lock const lock{mutex};
-    state.bytes = samples * sample_bytes;
+    state.bytes = samples * instant_bytes;
     state.seconds = seconds;
     state.gaps = gaps;
   }
@@ -244,11 +276,17 @@ void Recorder::add_capture(device::Frame const &frame, bool gap) {
 bool Recorder::write_meta(bool complete) {
   nlohmann::json global{{"core:datatype", "cf32_le"},
                         {"core:version", "1.2.6"},
-                        {"core:num_channels", 1},
+                        {"core:num_channels", setup.channels},
                         {"core:hw", setup.hardware},
                         {"core:recorder", setup.software},
                         {"core:extensions", nlohmann::json::array({{{"name", "rfbench"}, {"version", "1.0.0"}, {"optional", true}}})},
                         {"rfbench:complete", complete}};
+  if(setup.channels > 1 && setup.channel_labels.size() == setup.channels) {
+    auto &channels = global["rfbench:channels"];
+    for(auto const &label : setup.channel_labels) {
+      channels.push_back({{"label", label}});
+    }
+  }
   if(first_rate > 0) {
     global["core:sample_rate"] = first_rate;
   }

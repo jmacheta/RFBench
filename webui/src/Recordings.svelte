@@ -17,6 +17,7 @@
     datetime?: string;
     center?: number;
     sample_rate?: number;
+    channels?: number;
     seconds?: number;
     bytes?: number;
     gaps?: number;
@@ -85,6 +86,7 @@
         <tr>
           <th>Recording</th>
           <th>Center</th>
+          <th>Channels</th>
           <th>Sample rate</th>
           <th>Length</th>
           <th>Size</th>
@@ -104,6 +106,7 @@
               {/if}
             </td>
             <td>{quantity(entry.center, "Hz")}</td>
+            <td>{entry.channels}</td>
             <td>{quantity(entry.sample_rate, "S/s")}</td>
             <td>{quantity(entry.seconds, "s")}</td>
             <td>{quantity(entry.bytes, "B")}</td>
