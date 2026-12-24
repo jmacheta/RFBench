@@ -136,7 +136,7 @@ TEST(Sigmf, ANameStaysInItsDirectory) {
 
 TEST(Sigmf, TheListTakesUtf8NamesAndPassesOverOthers) {
   RecordingDir const dir;
-  std::string const name = "pomiar_\xC5\xBC\xC3\xB3\xC5\x82ty";
+  std::string const name = "\xC5\xBC\xC3\xB3\xC5\x82_1";
   for(auto const extension : {sigmf_meta_extension, sigmf_data_extension}) {
     std::ofstream{recording_path(dir.path, name, extension), std::ios::binary} << R"({"global":{"core:datatype":"cu8","core:sample_rate":1000}})";
   }
