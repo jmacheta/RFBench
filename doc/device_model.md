@@ -74,6 +74,8 @@ struct Parameter {
   std::string auto_of;               // for a boolean "auto" switch: the id of the value it automates (rbw.auto -> rbw)
   bool log_scale = false;            // UI hint for sliders and axes
   std::optional<AppliesWhen> applies_when; // in force only while another parameter holds one of these values
+  bool advanced = false;             // an expert setting: a UI shows it apart, under "More"
+  std::optional<Value> default_value;  // advanced only: what it holds while nothing is set up, when known
 };
 
 struct AppliesWhen {
@@ -131,6 +133,10 @@ Rules:
 - A parameter the current mode has, but which has an effect only with some value of another one (FM deviation with the
   FM waveform), stays in the schema and names that value in `applies_when`. A UI hides it otherwise, and hides it too
   when the parameter it names is out of force. It can still be read and written.
+- A plugin marks what a user rarely needs as `advanced`: DC offset and IQ balance, FFT window, corrections and offsets,
+  the gain of one element where an overall gain exists. Where it knows the value such a setting holds while nothing is set
+  up, it names it in `default_value`, so that a UI can say which expert settings were changed. No section of a device is
+  made of advanced settings only.
 
 ## 4. Device and driver interfaces
 

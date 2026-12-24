@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { applyPreset, openSim } from "./helpers";
+import { applyPreset, openSim, tileEntry } from "./helpers";
 
 // Tiles dragged by their title bar, tab groups, and the same by keyboard, on the sim.
 
@@ -103,14 +103,14 @@ test("Escape and a drop outside leave the layout, and controls of the bar do not
   await hold(page, handle(page, 1), tiles(page).first()); // onto itself
   await expect(zone(page)).toHaveCount(0);
   await page.mouse.up();
-  await hold(page, page.getByRole("button", { name: "Save PNG of tile 2" }), tiles(page).first());
+  await hold(page, page.getByRole("button", { name: "More for tile 2", exact: true }), tiles(page).first());
   await expect(zone(page)).toHaveCount(0);
   await page.mouse.up();
   await expect(page.getByRole("menu")).toHaveCount(0);
   expect(await viewsOf(page)).toEqual(before);
   expect(await tiles(page).evaluateAll((all) => all.map((tile) => tile.getBoundingClientRect().width))).toEqual(widths);
   // A maximised tile does not drag.
-  await page.getByRole("button", { name: "Maximize tile 1" }).click();
+  await (await tileEntry(page, 1, "Maximize tile 1")).click();
   await hold(page, handle(page, 1), page.locator(".grid"), 0.95, 0.5);
   await expect(zone(page)).toHaveCount(0);
   await page.mouse.up();

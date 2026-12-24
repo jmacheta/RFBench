@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { TileExports } from "./tile_ops";
   import { getContext, onMount } from "svelte";
   import AxisControl from "./AxisControl.svelte";
   import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
@@ -1019,11 +1020,18 @@
     });
     return [commaQuantity(xValues[index], xUnit, 6), ...parts].join("  ");
   }
+
+  const tile = getContext<TileExports | undefined>("exports");
+  onMount(() =>
+    tile?.tools({
+      controls: viewControls,
+      menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
+    }),
+  );
 </script>
 
-<figure class="plot">
-  <figcaption>
-    <select aria-label="Channel" value={allowAll && settings.channel === all_channels ? all_channels : (shown[0] ?? "")} onchange={(event) => onSettings({ channel: event.currentTarget.value })}>
+{#snippet viewControls()}
+  <select aria-label="Channel" value={allowAll && settings.channel === all_channels ? all_channels : (shown[0] ?? "")} onchange={(event) => onSettings({ channel: event.currentTarget.value })}>
       {#each channels as id (id)}
         <option value={id}>{id.toUpperCase()}</option>
       {/each}
@@ -1049,10 +1057,9 @@
         </label>
       {/if}
     {/if}
-    <button class="provenance-toggle" aria-pressed={showProvenance} title="Show the full provenance of the shown frame" onclick={() => (showProvenance = !showProvenance)}>
-      Provenance
-    </button>
-  </figcaption>
+{/snippet}
+
+<figure class="plot">
   <div class="canvas-wrap">
     <!-- The plot is the widget the arrows and the click go to, the WAI-ARIA application region of the view. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -1103,15 +1110,6 @@
     flex: 1;
     min-height: 0;
   }
-  figcaption {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.85em;
-  }
-  figcaption select {
-    padding: 0 0.2rem;
-  }
   .option {
     font-weight: normal;
   }
@@ -1139,16 +1137,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .provenance-toggle {
-    padding: 0.05rem 0.4rem;
-    font-size: 0.9em;
-  }
-  .provenance-toggle[aria-pressed="true"] {
-    background: var(--key-active-bg);
-    color: var(--key-active-text);
-  }
   .message {
-    color: #d13c1e;
+    color: var(--danger);
     margin: 0;
   }
   .provenance {

@@ -116,9 +116,9 @@ test("the Markers key opens the chip: three added markers chain onto three diffe
   await markers(page).getByRole("button", { name: "Add marker" }).click();
   await markers(page).getByRole("button", { name: "Add marker" }).click();
   await expect(markers(page).locator(".sect")).toHaveCount(3);
-  await expect(sect(page, "M1").locator(".st")).toHaveText("Peak · T1");
-  await expect(sect(page, "M2").locator(".st")).toHaveText("Next peak · T1");
-  await expect(sect(page, "M3").locator(".st")).toHaveText("Next peak · T1");
+  await expect(sect(page, "M1").locator(".st")).toHaveText("Peak");
+  await expect(sect(page, "M2").locator(".st")).toHaveText("Next peak");
+  await expect(sect(page, "M3").locator(".st")).toHaveText("Next peak");
   // The corner lists the three, each on its own peak: the tone at 100 MHz, then two noise peaks of the sample trace.
   const corner = page.getByTestId("readout-corner").first();
   await expect(corner.locator("[data-marker]")).toHaveCount(3);
@@ -149,7 +149,7 @@ test("a marker section carries its kind, trace, delta reference, track and peak 
   await expect(page.getByLabel("Track M2")).toBeChecked();
   await page.getByRole("button", { name: "Set M2 to minimum" }).click();
   await expect(page.getByLabel("Kind of M2")).toHaveValue("min");
-  await expect(sect(page, "M2").locator(".st")).toHaveText("Min · T1 · Δ M1");
+  await expect(sect(page, "M2").locator(".st")).toHaveText("Min · Δ M1");
   // In a narrow tile the corner's lines wrap: the readout stays inside its plot.
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: 300, height: size.height });
@@ -175,7 +175,7 @@ test("a click places the active marker and a drag moves it, fixed and out of win
   expect(placed).toBeGreaterThan(90e6);
   expect(placed).toBeLessThan(100e6);
   await showRail(page); // the plot click hid the rail; the marker sections live in the Markers chip
-  await expect(sect(page, "M1").locator(".st")).toHaveText("Fixed · T1"); // the placed marker is fixed, not a peak
+  await expect(sect(page, "M1").locator(".st")).toHaveText("Fixed"); // the placed marker is fixed, not a peak
 
   // A drag from the marker's own drawn point moves it right, still fixed, and leaves the x window: the zoom belongs to
   // a drag that starts away from a marker.
@@ -211,7 +211,7 @@ test("a drag grabs a tracking marker at any height and turns its tracking off", 
   await page.mouse.move(point.x + 60, point.y + 60, { steps: 5 });
   await page.mouse.up();
   await showRail(page);
-  await expect(sect(page, "M1").locator(".st")).toHaveText("Fixed · T1"); // the dragged tracking marker turned fixed
+  await expect(sect(page, "M1").locator(".st")).toHaveText("Fixed"); // the dragged tracking marker turned fixed
   await expect.poll(() => numberIn(page, "M1", ".x")).toBeGreaterThan(markerX + 0.5e6);
 });
 

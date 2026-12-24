@@ -3,37 +3,37 @@
    (src/lib/theme.ts), which the scheme switch and the system preference set. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --font-ui: system-ui, "Segoe UI", sans-serif;
   --font-readout: ui-monospace, "Cascadia Mono", "Menlo", monospace;
 
-  --bg: #ffffff;
+  --bg: #eef0f3;
   --surface: #ffffff;
-  --surface-2: #f0f1f3;
-  --text: #111318;
-  --text-dim: #565c64;
-  --border: #d4d7dc;
-  --accent: #0f62fe;
-  --key-bg: #f0f1f3;
-  --key-text: #111318;
-  --key-border: #d4d7dc;
-  --key-active-bg: #0f62fe;
-  --key-active-text: #ffffff;
-  --readout-bg: #f0f1f3;
-  --readout-text: #111318;
+  --surface-2: #f5f6f8;
+  --text: #14171c;
+  --text-dim: #545b66;
+  --border: #dde0e5;
+  --border-control: #c3c8d0;
+  --accent: #0b5cd6;
+  --on-accent: #ffffff;
+  --danger: #b3261e;
+  --warn: #8a5a00;
+  --ok: #1d7a34;
+  --key-active-bg: var(--accent);
+  --key-active-text: var(--on-accent);
 
-  --radius: 3px;
-  --radius-key: 3px;
+  --radius: 6px;
   --border-w: 1px;
-  --key-border-w: 1px;
-  --gap: 0.25rem;
-  --pad: 0.4rem;
-  --shadow: none;
-  --key-shadow: none;
-  --font-scale: 0.85;
+  --gap: 4px;
+  --pad: 8px;
+  --shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+  /* The three text sizes. */
+  --t-s: 12px;
+  --t-m: 13px;
+  --t-l: 15px;
 
   --uplot-grid: #e3e5e8;
-  --uplot-axis: #565c64;
+  --uplot-axis: #545b66;
   --uplot-trace-1: #0f62fe;
   --uplot-trace-2: #da1e28;
   --uplot-trace-3: #24a148;
@@ -43,22 +43,22 @@
 }
 
 :root[data-scheme="dark"] {
-  --bg: #161616;
-  --surface: #262626;
-  --surface-2: #393939;
-  --text: #f4f4f4;
-  --text-dim: #a8a8a8;
-  --border: #393939;
-  --accent: #78a9ff;
-  --key-bg: #262626;
-  --key-text: #f4f4f4;
-  --key-border: #393939;
-  --key-active-bg: #78a9ff;
-  --key-active-text: #161616;
-  --readout-bg: #393939;
-  --readout-text: #f4f4f4;
-  --uplot-grid: #333333;
-  --uplot-axis: #a8a8a8;
+  color-scheme: dark;
+  --bg: #0e1013;
+  --surface: #17191d;
+  --surface-2: #202328;
+  --text: #e8eaed;
+  --text-dim: #a4abb5;
+  --border: #2c3037;
+  --border-control: #454b54;
+  --accent: #7cb0ff;
+  --on-accent: #0b1220;
+  --danger: #ff8a80;
+  --warn: #e8b84b;
+  --ok: #6fd08c;
+  --shadow: 0 4px 16px rgb(0 0 0 / 0.6);
+  --uplot-grid: #2a2e35;
+  --uplot-axis: #a4abb5;
   --uplot-trace-1: #78a9ff;
   --uplot-trace-2: #fa4d56;
   --uplot-trace-3: #42be65;
@@ -74,7 +74,7 @@
 }
 
 html {
-  font-size: calc(16px * var(--font-scale, 1));
+  font-size: var(--t-m);
 }
 
 body {
@@ -82,7 +82,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
-  line-height: 1.45;
+  line-height: 1.4;
 }
 
 /* The app fills the viewport: the device view fits one screen with no page scroll. */
@@ -90,23 +90,18 @@ body {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding: var(--pad);
   overflow: hidden;
 }
 
-h1 {
-  font-size: 1.3rem;
-  margin: 0 0 var(--gap);
-}
-
-h2 {
-  font-size: 1.1rem;
-  margin: 0 0 var(--gap);
+h1,
+h2,
+h3 {
+  font-size: var(--t-l);
+  margin: 0 0 var(--pad);
 }
 
 h3 {
-  font-size: 0.95rem;
-  margin: var(--gap) 0;
+  font-size: var(--t-m);
 }
 
 a {
@@ -120,18 +115,22 @@ select {
   color: inherit;
 }
 
+button,
+input,
+select {
+  background: var(--surface);
+  border: var(--border-w) solid var(--border-control);
+  border-radius: var(--radius);
+  padding: 4px 8px;
+}
+
 button {
-  background: var(--key-bg);
-  color: var(--key-text);
-  border: var(--key-border-w) solid var(--key-border);
-  border-radius: var(--radius-key);
-  box-shadow: var(--key-shadow);
-  padding: 0.3rem 0.8rem;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 button:hover:not(:disabled) {
-  border-color: var(--accent);
+  background: var(--surface-2);
 }
 
 button:disabled {
@@ -139,40 +138,71 @@ button:disabled {
   cursor: default;
 }
 
-input,
-select {
-  background: var(--surface);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--radius);
-  padding: 0.25rem 0.4rem;
+/* The one primary action of a device. */
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 85%, var(--text));
+}
+
+/* A tool of a bar: no border until the pointer or the keyboard is on it. */
+button.quiet {
+  background: none;
+  border-color: transparent;
+}
+
+button[aria-pressed="true"] {
+  background: var(--key-active-bg);
+  border-color: var(--key-active-bg);
+  color: var(--key-active-text);
+}
+
+button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--key-active-bg);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"] {
+  accent-color: var(--accent);
+  padding: 0;
 }
 
 table {
   border-collapse: collapse;
   width: 100%;
   background: var(--surface);
-  border: var(--border-w) solid var(--border);
 }
 
 th,
 td {
   text-align: left;
-  padding: 0.3rem 0.6rem;
+  padding: var(--pad) 12px;
   border-bottom: var(--border-w) solid var(--border);
 }
 
 th {
   color: var(--text-dim);
   font-weight: 600;
-  font-size: 0.85em;
+  font-size: var(--t-s);
 }
 
 caption {
   caption-side: top;
   text-align: left;
   color: var(--text-dim);
-  font-size: 0.85em;
-  padding-bottom: 0.25rem;
+  font-size: var(--t-s);
+  padding-bottom: var(--gap);
 }
 
 /* Read by assistive technology only: a name that a visible heading already says. */
@@ -183,6 +213,128 @@ caption {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* The rows of every section of a device card, parameters, traces, markers and measurements alike: the grid
+   `label | value box | unit column`, one width for the boxes and one for the unit column, so that a `%`, a `dBm` or a
+   changed SI unit never shifts a box. */
+.card .pgrid {
+  display: grid;
+  grid-template-columns: minmax(5rem, 1fr) 9rem 2.6rem;
+  column-gap: 0.4rem;
+  row-gap: 0.15rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.card .lab {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--text-dim);
+}
+
+.card .lab label {
+  overflow-wrap: anywhere;
+}
+
+.card .box {
+  width: 100%;
+  min-width: 0;
+  font-family: var(--font-readout);
+  font-size: var(--t-s);
+  padding: 3px 6px;
+  text-align: right;
+}
+
+/* A choice is never truncated: its box spans the box and the unit columns. */
+.card .box.wide {
+  grid-column: 2 / 4;
+  text-align: left;
+  font-family: inherit;
+}
+
+.card .unitcol {
+  font-size: var(--t-s);
+  color: var(--text-dim);
+  font-family: var(--font-readout);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.card .switch {
+  justify-self: start;
+  margin: 0;
+}
+
+/* The blocks inside a section: no box inside a box, a line between them. */
+.card .sect {
+  display: flex;
+  flex-direction: column;
+  border-top: var(--border-w) solid var(--border);
+}
+
+.card .shead {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 26px;
+}
+
+.card .shexpand {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 2px 0;
+}
+
+.card .nm {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.card .st {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card .sp {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex: none;
+}
+
+.card .trash {
+  padding: 0 4px;
+}
+
+.card .sbody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding-bottom: var(--gap);
+}
+
+/* A row of actions: keys of one width. */
+.card .bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap);
+}
+
+.card .bar > button {
+  flex: 1;
 }
 
 /* uPlot draws on canvas: its axes and selection take their colours from the same properties; the trace and grid

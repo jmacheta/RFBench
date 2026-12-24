@@ -142,7 +142,7 @@ describe("formatQuantity", () => {
   });
 
   it("formats a read-only value: a number in the SI form, anything else as JSON", () => {
-    expect(formatReadonly(9863.28125, "Hz")).toBe("9.863 kHz");
+    expect(formatReadonly(9863.28125, "Hz")).toBe("9,863 kHz");
     expect(formatReadonly("LNAW", "")).toBe("LNAW");
     expect(formatReadonly(null, "Hz")).toBe("—");
   });

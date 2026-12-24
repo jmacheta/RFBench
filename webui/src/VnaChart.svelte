@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import type { TileExports } from "./tile_ops";
+  import { onMount, getContext } from "svelte";
   import AxisControl from "./AxisControl.svelte";
   import { axisSetting, outside, withAxis, type Range } from "./lib/axis";
   import { axisValues, isStale, plotProvenance } from "./lib/plot";
@@ -499,15 +500,26 @@
     }
     return `${frequency}  |${channel.toUpperCase()}| ${commaNumber(Math.hypot(re, im).toFixed(4))} ∠ ${commaNumber(((Math.atan2(im, re) * 180) / Math.PI).toFixed(1))}°`;
   }
+
+  const tile = getContext<TileExports | undefined>("exports");
+  onMount(() =>
+    tile?.tools({
+      controls: viewControls,
+      extra: smithControls,
+      menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
+    }),
+  );
 </script>
 
-<figure class="chart">
-  <figcaption>
-    <select aria-label="Channel" value={channel} onchange={(event) => onSettings({ channel: event.currentTarget.value })}>
+{#snippet viewControls()}
+  <select aria-label="Channel" value={channel} onchange={(event) => onSettings({ channel: event.currentTarget.value })}>
       {#each channels as id (id)}
         <option value={id}>{id.toUpperCase()}</option>
       {/each}
     </select>
+{/snippet}
+
+{#snippet smithControls()}
     {#if smith}
       <span class="note">Z0 50 Ω</span>
       <select aria-label="Marker readout" title="What a marker reads on this chart" value={smithReadout} onchange={(event) => onSettings({ readout: event.currentTarget.value })}>
@@ -516,10 +528,9 @@
         {/each}
       </select>
     {/if}
-    <button class="provenance-toggle" aria-pressed={showProvenance} title="Show the full provenance of the shown frame" onclick={() => (showProvenance = !showProvenance)}>
-      Provenance
-    </button>
-  </figcaption>
+{/snippet}
+
+<figure class="chart">
   <div bind:this={box} class="chart-box" data-stale={stale ? "true" : "false"}>
     <!-- The chart is an interactive widget: the click places a marker, the label says so. -->
     <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
@@ -567,15 +578,6 @@
     flex: 1;
     min-height: 0;
   }
-  figcaption {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.85em;
-  }
-  figcaption select {
-    padding: 0 0.2rem;
-  }
   .note {
     white-space: nowrap;
     color: var(--text-dim);
@@ -601,14 +603,6 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .provenance-toggle {
-    padding: 0.05rem 0.4rem;
-    font-size: 0.9em;
-  }
-  .provenance-toggle[aria-pressed="true"] {
-    background: var(--key-active-bg);
-    color: var(--key-active-text);
   }
   .provenance {
     font-size: 0.85em;

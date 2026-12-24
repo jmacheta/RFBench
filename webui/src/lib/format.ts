@@ -154,7 +154,7 @@ export function formatQuantity(value: number, unit: string, digits = 9): string 
  * @return the text
  */
 export function formatReadonly(value: unknown, unit: string): string {
-  return typeof value === "number" ? formatQuantity(value, unit, display_digits) : formatValue(value);
+  return typeof value === "number" ? commaQuantity(value, unit, display_digits) : formatValue(value);
 }
 
 /** A text from the server, such as a calibration's label, with decimal commas in its numbers. */

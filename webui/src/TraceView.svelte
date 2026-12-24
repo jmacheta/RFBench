@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { TileExports } from "./tile_ops";
   import { getContext, onMount } from "svelte";
   import uPlot from "uplot";
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
@@ -389,28 +390,27 @@
       }
     }
   }
+
+  const tile = getContext<TileExports | undefined>("exports");
+  onMount(() =>
+    tile?.tools({
+      controls: viewControls,
+      menu: () => [
+        { label: layout === "split" ? "Overlay the traces" : "One plot per trace", run: () => onSettings({ trace_layout: layout === "split" ? "overlay" : "split" }) },
+        { label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) },
+      ],
+    }),
+  );
 </script>
 
-<figure class="plot">
-  <figcaption>
-    {streamLabel}
-    <span class="controls">
-      <label>
-        Layout
-        <select aria-label="Trace layout" value={layout} onchange={(event) => onSettings({ trace_layout: event.currentTarget.value })}>
-          <option value="overlay">Overlay</option>
-          <option value="split">Split</option>
-        </select>
-      </label>
+{#snippet viewControls()}
       <label class="autoscale">
         <input type="checkbox" checked={autoscale} onchange={(event) => onSettings({ autoscale: event.currentTarget.checked, ranges: {} })} />
         Autoscale
       </label>
-      <button class="provenance-toggle" aria-pressed={showProvenance} title="Show the full provenance of the shown frame" onclick={() => (showProvenance = !showProvenance)}>
-        Provenance
-      </button>
-    </span>
-  </figcaption>
+{/snippet}
+
+<figure class="plot">
   <div class="plots">
     {#each units as unit, index (unit.key)}
       {#if index > 0}
@@ -491,28 +491,9 @@
     font-size: 0.85em;
     overflow-wrap: anywhere;
   }
-  .controls {
-    float: right;
-    max-width: 100%;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    align-items: center;
-    font-weight: normal;
-    font-size: 0.85em;
-  }
   .autoscale {
     display: flex;
     gap: 0.2rem;
     align-items: center;
-  }
-  .provenance-toggle {
-    padding: 0.05rem 0.4rem;
-    font-size: 0.9em;
-  }
-  .provenance-toggle[aria-pressed="true"] {
-    background: var(--key-active-bg);
-    color: var(--key-active-text);
   }
 </style>

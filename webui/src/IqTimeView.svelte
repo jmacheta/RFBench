@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { TileExports } from "./tile_ops";
   import { getContext, onMount } from "svelte";
   import TracePlot from "./TracePlot.svelte";
   import PlotMenu from "./PlotMenu.svelte";
@@ -94,13 +95,18 @@
   const fit = (): void => setRange(unit === null ? null : stableLevelAxis(unit.data));
   const toggleAutoscale = (): void => onSettings({ autoscale: !autoscale, ranges: {} });
   const place = (x: number): void => void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, measure.active(streamId), x, channels[0]) });
+
+  const tile = getContext<TileExports | undefined>("exports");
+  onMount(() =>
+    tile?.tools({
+      controls: viewControls,
+      menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
+    }),
+  );
 </script>
 
-<figure class="plot">
-  <figcaption>
-    {label}
-    <span class="controls">
-      {#if view === "iq_amplitude"}
+{#snippet viewControls()}
+  {#if view === "iq_amplitude"}
         <label>
           Scale
           <select aria-label="Amplitude scale" value={settings.amplitude_db === true ? "db" : "linear"} onchange={(event) => onSettings({ amplitude_db: event.currentTarget.value === "db" })}>
@@ -113,9 +119,9 @@
         <input type="checkbox" checked={autoscale} onchange={toggleAutoscale} />
         Autoscale
       </label>
-      <button aria-pressed={showProvenance} title="Show the full provenance of the shown frame" onclick={() => (showProvenance = !showProvenance)}>Provenance</button>
-    </span>
-  </figcaption>
+{/snippet}
+
+<figure class="plot">
   <div class="part">
     {#if off}
       <p class="message">Demodulation is off: choose AM, FM or PM under IQ views in the Traces chip.</p>
@@ -190,25 +196,10 @@
     min-width: 0;
     position: relative;
   }
-  .controls {
-    float: right;
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    font-size: 0.85em;
-  }
   .autoscale {
     display: flex;
     gap: 0.2rem;
     align-items: center;
-  }
-  button {
-    padding: 0.05rem 0.4rem;
-    font-size: 0.9em;
-  }
-  button[aria-pressed="true"] {
-    background: var(--key-active-bg);
-    color: var(--key-active-text);
   }
   .provenance {
     font-size: 0.85em;

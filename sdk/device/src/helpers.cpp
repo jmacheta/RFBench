@@ -131,6 +131,15 @@ Parameter described(Parameter parameter, std::string description) {
   return parameter;
 }
 
+void mark_advanced(std::span<Parameter> parameters, std::span<Advanced const> settings) {
+  for(Parameter &parameter : parameters) {
+    if(auto const found = std::ranges::find(settings, std::string_view{parameter.id}, &Advanced::id); found != settings.end()) {
+      parameter.advanced = true;
+      parameter.default_value = found->default_value;
+    }
+  }
+}
+
 std::optional<std::string> check_change(std::span<Parameter const> parameters, std::string_view id, Value const &value) {
   Parameter const *const parameter = find_parameter(parameters, id);
   if(parameter == nullptr) {

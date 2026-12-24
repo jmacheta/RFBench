@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { card, writeSettings, openGroup, OwnServer, showRail } from "./helpers";
+import { card, writeSettings, openGroup, OwnServer, showRail, tileEntry, openMemories } from "./helpers";
 
 // The Traces chip: the device's own trace sections from the schema's trace parameters, "+ Add trace" for the
 // server-computed traces up to T6 in total, a server trace's math `Ta − MEM1` over a stored memory, the memory sections
@@ -119,7 +119,8 @@ test("a server trace with Ta − MEM1 over a stored memory, and the reason when 
   await expect(sect(page, 2).locator(".message")).toHaveCount(0);
   // Clearing the memory leaves the math without its target: the server answers with the reason, shown in the section.
   await mem(page, "MEM1").getByRole("button", { name: "Clear MEM1" }).click();
-  await expect(mem(page, "MEM1").locator(".st")).toHaveText("MEM1 · empty");
+  await openMemories(page);
+  await expect(mem(page, "MEM1").locator(".st")).toHaveText("MEM1 · empty", { useInnerText: false });
   await expect(sect(page, 2)).toContainText("memory MEM1 holds no trace");
 });
 
@@ -158,7 +159,7 @@ test("the device's second trace joins as a device section, its enable switch wri
   await page.getByLabel("Source of trace 3").selectOption("trace[2]");
   await page.getByLabel("Mode of trace 3").selectOption("max_hold");
   await expect(plot(page)).toHaveAttribute("data-series", "3");
-  await page.getByLabel("Trace layout").selectOption("split");
+  await (await tileEntry(page, 1, "One plot per trace")).click();
   await expect(plot(page)).toHaveCount(3);
   await expect(plot(page).first()).toHaveAttribute("data-series", "1");
   // A drag selection on the first plot zooms it, and the others follow: the same x window.

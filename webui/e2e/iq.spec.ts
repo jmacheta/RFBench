@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { card, writeSettings, openGroup, OwnServer } from "./helpers";
+import { card, writeSettings, openGroup, OwnServer, tileEntry } from "./helpers";
 
 // The views of an IQ stream over time and its constellation, on the sim's modulated tone. The spec runs its own server;
 // every test fails on a console error or a page error.
@@ -80,7 +80,7 @@ test("an AM tone has I and Q, its envelope against time and a still axis; the ch
   await expect.poll(async () => Number(await plot(page).getAttribute("data-x-max"))).toBeLessThan(2.01);
 
   const csv = page.waitForEvent("download");
-  await tile(page).getByRole("button", { name: "Export CSV of tile 1" }).click();
+  await (await tileEntry(page, 1, "Export CSV of tile 1")).click();
   const text = await (await (await csv).createReadStream()).toArray();
   expect(Buffer.concat(text).toString()).toContain("time_s,level_dBFS");
 });
@@ -91,7 +91,7 @@ test("an FM tone swings around the filter's offset on an axis of half the rate, 
   await expect(plot(page)).toHaveAttribute("data-y-unit", "Hz");
   await expect.poll(() => range(page)).toEqual([-500_000, 500_000]);
   await offset(page, "100 kHz");
-  await tile(page).getByRole("button", { name: "Provenance" }).click();
+  await (await tileEntry(page, 1, "Show provenance")).click();
   await expect(tile(page).locator("p.provenance")).toContainText("iqv.offset 100000");
   await plot(page).click({ position: { x: 300, y: 100 } });
   await expect(plot(page)).toHaveAttribute("data-marker-pos", /M1:/);

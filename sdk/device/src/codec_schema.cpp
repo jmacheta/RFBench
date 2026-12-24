@@ -214,6 +214,22 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
     }
     parameter.applies_when = AppliesWhen{.id = *other, .values = std::move(*values)};
   }
+  auto const advanced = field_bool(json, "advanced");
+  if(!advanced.has_value()) {
+    return std::unexpected(advanced.error());
+  }
+  parameter.advanced = *advanced;
+  auto const default_value = field(json, "default_value");
+  if(!default_value.has_value()) {
+    return std::unexpected(default_value.error());
+  }
+  if(*default_value != nullptr) {
+    auto value = value_from_json(**default_value, *type);
+    if(!value.has_value()) {
+      return std::unexpected(value.error());
+    }
+    parameter.default_value = std::move(*value);
+  }
   parameter.id = *id;
   parameter.label = *label;
   parameter.description = *description;
@@ -383,6 +399,12 @@ nlohmann::json parameter_to_json(Parameter const &parameter) {
   };
   if(parameter.applies_when.has_value()) {
     out["applies_when"] = nlohmann::json{{"id", parameter.applies_when->id}, {"values", parameter.applies_when->values}};
+  }
+  if(parameter.advanced) {
+    out["advanced"] = true;
+  }
+  if(parameter.default_value.has_value()) {
+    out["default_value"] = to_json(*parameter.default_value);
   }
   return out;
 }

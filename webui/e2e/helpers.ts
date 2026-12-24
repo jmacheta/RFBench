@@ -11,28 +11,25 @@ import { spawn, type ChildProcess } from "node:child_process";
  */
 export async function openSim(page: Page): Promise<void> {
   await page.goto("/");
-  // Discovery runs on its own while the list is shown, so the specs never click a button. The discovered devices table
-  // only: an earlier spec may leave the sim open, and its "Open devices" row would otherwise match the same filter and
-  // break the strict mode.
-  const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });
-  const row = discovered.getByRole("row").filter({ hasText: "sim:analyzer" });
-  await row.getByRole("button", { name: "Open sim:analyzer" }).click();
+  // Discovery runs on its own while the list is shown, so the specs never click a button. An earlier spec may leave the
+  // sim open: its row then reads Show.
+  const row = page.getByRole("table", { name: "Devices" }).getByRole("row").filter({ hasText: "sim:analyzer" });
+  await row.getByRole("button", { name: /^(Open|Show) sim:analyzer$/ }).click();
   await expect(page).toHaveURL(/#\/device\//);
 }
 
 /**
- * Shows the device rail when it is hidden: the one ☰ at the top left brings it as an overlay over the plots. The wait
- * covers the moment the device screen is still reading the open devices and shows no ☰ yet.
+ * Shows the device panel when it is collapsed to its strip. The wait covers the moment the device screen is still reading
+ * the open devices and shows neither yet.
  *
  * @param page the page to drive
  */
 export async function showRail(page: Page): Promise<void> {
-  if ((await page.locator(".rail").count()) > 0) {
-    return; // already open
-  }
   const button = page.getByRole("button", { name: "Show the device rail" });
-  await button.waitFor({ state: "visible", timeout: 10_000 });
-  await button.click();
+  await expect(page.locator(".rail").or(button).first()).toBeVisible();
+  if (await button.isVisible()) {
+    await button.click();
+  }
 }
 
 /**
@@ -45,6 +42,14 @@ export async function showRail(page: Page): Promise<void> {
  */
 export async function openGroup(page: Page, name: string, scope?: Locator): Promise<void> {
   await showRail(page);
+  // A card of a device that is not the focused one is folded to its first line.
+  if (scope !== undefined) {
+    const unfold = scope.getByRole("button", { name: /^Expand / });
+    await expect(scope).toBeVisible();
+    if (await unfold.isVisible()) {
+      await unfold.click();
+    }
+  }
   const key = (scope ?? page).getByRole("button", { name, exact: true });
   if ((await key.getAttribute("aria-expanded")) !== "true") {
     await key.click();
@@ -91,14 +96,46 @@ export const card = (page: Page, address: string): Locator => page.locator(`.car
 export const ring = (page: Page): Locator => page.locator(".card.rung");
 
 /**
- * Applies a layout preset from the General card of the rail, which it shows first.
+ * Applies a layout preset from the top bar's Layout menu.
  *
  * @param page the page to drive
  * @param name the preset's label, e.g. "1" or "2 stacked"
  */
 export async function applyPreset(page: Page, name: string): Promise<void> {
-  await showRail(page);
+  await page.getByRole("button", { name: "Layout ▾" }).click();
   await page.getByRole("button", { name: `Preset ${name}`, exact: true }).click();
+}
+
+/**
+ * Opens a tile's "⋯" menu, or its Export menu where the tile has room for one, and returns the entry of that name.
+ *
+ * @param page the page to drive
+ * @param index the tile's 1-based number
+ * @param name the entry's accessible name
+ */
+export async function tileEntry(page: Page, index: number, name: string | RegExp): Promise<Locator> {
+  const tile = page.getByRole("region", { name: `Tile ${index}`, exact: true });
+  const entry = tile.getByRole("button", { name });
+  for (const menu of [`Export tile ${index}`, `More for tile ${index}`]) {
+    const key = tile.getByRole("button", { name: menu, exact: true });
+    if (!(await entry.isVisible()) && (await key.isVisible())) {
+      await key.click();
+    }
+  }
+  return entry;
+}
+
+/**
+ * Opens the rows of the empty memory slots in the Traces section, where the line still hides them.
+ *
+ * @param page the page to drive
+ */
+export async function openMemories(page: Page): Promise<void> {
+  const line = page.locator("[data-memories-empty] .shexpand");
+  await expect(line.or(page.locator("[data-memory]")).first()).toBeVisible();
+  if ((await line.count()) > 0 && (await line.getAttribute("aria-expanded")) !== "true") {
+    await line.click();
+  }
 }
 
 /**

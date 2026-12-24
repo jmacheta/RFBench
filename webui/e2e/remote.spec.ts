@@ -33,7 +33,7 @@ test.afterEach(async ({ page }) => {
 test("a device of another server opens in the UI and its frames arrive", async ({ page }) => {
   const address = `remote:127.0.0.1:${origin.port}?inner=sim:analyzer`;
   await page.goto("/");
-  const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });
+  const discovered = page.getByRole("table").filter({ hasText: "Devices" }).first();
   await discovered.getByRole("button", { name: `Open ${address}`, exact: true }).click();
   await expect(page).toHaveURL(/#\/device\//);
   const plot = page.locator('[data-stream="spectrum"]');

@@ -618,9 +618,17 @@ Schema RsaDevice::build_schema() const {
   }
   schema.streams.push_back(std::move(spectrum));
   if(mode == Mode::iq) {
-    return build_iq_schema(std::move(schema));
+    schema = build_iq_schema(std::move(schema));
+  } else if(mode == Mode::dpx) {
+    schema = build_dpx_schema(std::move(schema));
   }
-  return mode == Mode::dpx ? build_dpx_schema(std::move(schema)) : schema;
+  mark_advanced(schema.parameters, std::array{
+                                       Advanced{.id = "window", .default_value = Value{std::string{"kaiser"}}},
+                                       Advanced{.id = "gnss.freq_correction"},
+                                       Advanced{.id = "gnss.time_align", .default_value = Value{false}},
+                                       Advanced{.id = "dpx.points_per_pixel"},
+                                   });
+  return schema;
 }
 
 } // namespace rfbench::plugins::rsa

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type TableValue } from "./lib/panel";
-  import { display_digits, field_digits, fieldParts, formatReadonly, readAlike, errorMessage, outcomeText } from "./lib/format";
+  import { commaNumber, display_digits, field_digits, fieldParts, formatReadonly, readAlike, errorMessage, outcomeText } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
   // One parameter row of a chip: the grid `label | value box | unit column`, the auto switch under its label, and the
@@ -242,7 +242,7 @@
   const choiceKnown = $derived(parameter.options.some((option) => String(option.value) === choiceValue));
 </script>
 
-<div class="prow">
+<div class="pgrid prow">
   <div class="lab">
     <label for={parameter.kind === "switch" ? undefined : fieldId} title={hint}>{parameter.label}</label>
     {#if auto !== null}
@@ -289,12 +289,12 @@
                 {#each cells as cell, column (column)}
                   <td>
                     {#if parameter.readOnly}
-                      {String(cell ?? "")}
+                      {typeof cell === "number" ? commaNumber(cell) : String(cell ?? "")}
                     {:else}
                       <input
                         type="text"
                         aria-label={`${parameter.label} row ${row + 1} ${table.columns[column]}`}
-                        value={String(cell ?? "")}
+                        value={typeof cell === "number" ? commaNumber(cell) : String(cell ?? "")}
                         onchange={(event) => writeCell(table, row, column, event.currentTarget.value)}
                       />
                     {/if}
@@ -432,26 +432,8 @@
 </div>
 
 <style>
-  /* The chip grid: label | value box | unit column; every box in a chip shares one left edge and width, and the unit
-     column has a fixed width so a `%`, a `dBm` or a changed SI unit never shifts a box. */
   .prow {
-    display: grid;
-    grid-template-columns: minmax(5rem, 1fr) 7rem 3.4rem;
-    column-gap: 0.4rem;
-    row-gap: 0.15rem;
-    align-items: center;
     padding: 0.15rem 0;
-  }
-  .lab {
-    display: flex;
-    flex-direction: column;
-    gap: 0.05rem;
-    min-width: 0;
-    color: var(--text-dim);
-    font-size: 0.9em;
-  }
-  .lab label {
-    overflow-wrap: anywhere;
   }
   .autocap {
     display: flex;
@@ -460,21 +442,6 @@
     margin-left: 0.6rem; /* indented so it visibly belongs to the label above it */
     font-size: 0.8em;
     color: var(--text-dim);
-  }
-  .box {
-    width: 100%;
-    min-width: 0;
-    font-family: var(--font-readout);
-    font-size: 0.85em;
-    padding: 0.1rem 0.3rem;
-    text-align: right;
-  }
-  /* A choice is never truncated: its box spans the box and the unit columns and sizes to its longest label. */
-  .box.wide {
-    grid-column: 2 / 4;
-    width: 100%;
-    text-align: left;
-    font-family: inherit;
   }
   .roval {
     font-family: var(--font-readout);
@@ -514,18 +481,6 @@
     text-align: right;
     font: inherit;
   }
-  .switch {
-    justify-self: start;
-    margin: 0;
-  }
-  .unitcol {
-    font-size: 0.8em;
-    color: var(--text-dim);
-    font-family: var(--font-readout);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: clip;
-  }
   .slider {
     grid-column: 2 / 4;
     width: 100%;
@@ -534,12 +489,12 @@
   .field-message,
   .outcome-rejected {
     grid-column: 2 / 4;
-    color: #d13c1e;
+    color: var(--danger);
     font-size: 0.8em;
   }
   .outcome-coerced {
     grid-column: 2 / 4;
-    color: #9a6700;
+    color: var(--warn);
     font-size: 0.8em;
   }
   .pending {

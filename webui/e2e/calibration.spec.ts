@@ -51,7 +51,7 @@ async function openDialog(page: Page, vna = "sim:vna?ecal=12&speed=20", module: 
   await page.goto(`/#/device/${id}`);
   await showRail(page);
   const vnaCard = card(page, vna);
-  const chip = vnaCard.getByRole("button", { name: /^Calibration:/ });
+  const chip = vnaCard.getByRole("button", { name: /^Calibration:/ }).locator(".summary");
   await chip.click();
   await expect(dialog(page)).toBeVisible();
   return { vnaCard, chip };
@@ -70,7 +70,7 @@ test("a run detects the ports, calibrates, and the chip says so until the sweep 
   await expect(dialog(page)).toBeHidden();
   await expect(page.locator(".rail")).toBeVisible(); // Escape closed the dialog only
   await expect(chip).toHaveText("SOLT 1,2");
-  await expect(chip).toHaveAttribute("title", "SOLT 1,2 · 1,5 GHz–3,5 GHz");
+  await expect(vnaCard.getByRole("button", { name: /^Calibration:/ })).toHaveAttribute("title", "SOLT 1,2 · 1,5 GHz–3,5 GHz");
   await openGroup(page, "Frequency", vnaCard);
   const stop = vnaCard.getByLabel("Stop", { exact: true });
   await stop.fill("5G");

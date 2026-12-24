@@ -138,6 +138,8 @@ struct Parameter {
   std::string auto_of;                          // for a boolean "auto" switch: the id of the value it automates (rbw.auto -> rbw)
   bool log_scale = false;                       // UI hint for sliders and axes
   std::optional<AppliesWhen> applies_when = {}; // unset: always in force; else the UI shows it only while this holds
+  bool advanced = false;                        // an expert setting: the UI shows it under "More"
+  std::optional<Value> default_value = {};      // advanced only: what it holds while nothing is set up, when known
 };
 
 // An operation the device runs; argument and result ids are local to the action.

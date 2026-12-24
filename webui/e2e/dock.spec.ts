@@ -1,24 +1,20 @@
 import { expect, test, type Page } from "@playwright/test";
-import { applyPreset, openSim, showRail } from "./helpers";
+import { applyPreset, openSim, showRail, tileEntry } from "./helpers";
 
-// The pinned device panel beside the plots, its width and the dividers' double click.
+// The docked device panel beside the plots, its width and the dividers' double click.
 
 test.use({ viewport: { width: 1600, height: 900 } });
 test.setTimeout(30_000);
 
 const widthOf = async (page: Page, selector: string, at = 0): Promise<number> => (await page.locator(selector).nth(at).boundingBox())!.width;
 
-test("a pinned panel lies beside the plots, keeps open and keeps its width over a reload", async ({ page }) => {
+test("the panel lies beside the plots and keeps its width over a reload", async ({ page }) => {
   await openSim(page);
   await showRail(page);
-  await page.getByRole("button", { name: "Pin", exact: true }).click();
   const rail = await widthOf(page, ".rail");
   expect(await widthOf(page, ".plot-zone")).toBeLessThanOrEqual(1600 - rail);
   // The plots shrink with their tiles: nothing is cut off.
   await expect.poll(async () => (await widthOf(page, ".uplot")) - (await widthOf(page, "section.tile"))).toBeLessThanOrEqual(0);
-  await page.locator(".plot-canvas").first().click({ position: { x: 300, y: 100 } });
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".rail")).toBeVisible();
 
   const divider = page.getByRole("separator", { name: "Resize the device panel" });
   const box = (await divider.boundingBox())!;
@@ -39,10 +35,7 @@ test("a pinned panel lies beside the plots, keeps open and keeps its width over 
   await expect(page.locator(".rail")).toBeVisible();
   expect(Math.abs((await widthOf(page, ".rail")) - width)).toBeLessThan(3);
   await divider.dblclick();
-  expect(Math.abs((await widthOf(page, ".rail")) - 304)).toBeLessThan(3);
-  await page.getByRole("button", { name: "Pin", exact: true }).click(); // unpinned again, a press on a plot closes it
-  await page.locator(".plot-canvas").first().click({ position: { x: 600, y: 100 } });
-  await expect(page.locator(".rail")).toHaveCount(0);
+  expect(Math.abs((await widthOf(page, ".rail")) - 320)).toBeLessThan(3);
 });
 
 test("a double click on a divider makes the parts equal, nested and between split traces too", async ({ page }) => {
@@ -66,7 +59,7 @@ test("a double click on a divider makes the parts equal, nested and between spli
   await page.getByRole("button", { name: "Traces", exact: true }).click();
   await page.getByRole("button", { name: "Add trace" }).click();
   await page.getByRole("button", { name: "Hide the device rail" }).click();
-  await page.getByLabel("Trace layout").selectOption("split");
+  await (await tileEntry(page, 1, "One plot per trace")).click();
   const plots = tiles.first().locator(".part");
   await expect(plots).toHaveCount(2);
   const between = page.getByRole("separator", { name: "Resize the plots" });

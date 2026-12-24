@@ -520,6 +520,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [
@@ -540,6 +541,7 @@
         }
       ],
       "columns": [],
+      "default_value": "auto",
       "description": "spurious signals are removed off, on or by the device; the device does not report its state.",
       "group": "setup",
       "id": "spur_removal",
@@ -748,10 +750,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0.0,
       "description": "the gain an external preamplifier or attenuator adds; the device applies it to the measured levels.",
       "group": "amplitude",
       "id": "ext_gain",
@@ -771,6 +775,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [
@@ -821,6 +826,7 @@
         }
       ],
       "columns": [],
+      "default_value": "auto",
       "description": "the second low-noise amplifier; the device does not report its state.",
       "group": "amplitude",
       "id": "lna2",
@@ -834,6 +840,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [
@@ -884,6 +891,7 @@
         }
       ],
       "columns": [],
+      "default_value": "auto",
       "description": "the automatic gain control step; the device does not report its state.",
       "group": "amplitude",
       "id": "agc",
@@ -897,6 +905,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [
@@ -917,6 +926,7 @@
         }
       ],
       "columns": [],
+      "default_value": "auto",
       "description": "the device avoids spurious signals, off, on or automatically; the device does not report its state.",
       "group": "setup",
       "id": "avoid",
@@ -930,6 +940,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [
@@ -950,6 +961,7 @@
         }
       ],
       "columns": [],
+      "default_value": "auto",
       "description": "the Ultra's ultra mode, off, on or automatically; the device does not report its state.",
       "group": "setup",
       "id": "ultra",
@@ -963,10 +975,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 1,
       "description": "the samples the device averages for every point; the sweep takes longer. The device does not report it.",
       "group": "sweep",
       "id": "repeat",
@@ -986,10 +1000,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": false,
       "description": "inside the direct band the input bypasses the first mixer; the device does not report its state.",
       "group": "setup",
       "id": "direct",
@@ -1003,6 +1019,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "applies_when": {
         "id": "direct",
@@ -1032,6 +1049,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "applies_when": {
         "id": "direct",

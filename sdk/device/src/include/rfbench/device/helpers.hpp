@@ -106,6 +106,20 @@ namespace rfbench::device {
  */
 [[nodiscard]] Parameter described(Parameter parameter, std::string description);
 
+// One expert setting of a schema and, where the plugin knows it, the value it holds while nothing is set up.
+struct Advanced {
+  std::string_view id;
+  std::optional<Value> default_value = {};
+};
+
+/**
+ * Marks the expert settings of a schema; an id the parameters do not hold is left out.
+ *
+ * @param parameters the parameters to mark
+ * @param settings the expert settings
+ */
+void mark_advanced(std::span<Parameter> parameters, std::span<Advanced const> settings);
+
 /**
  * Checks one entry of a write against the schema: the id, the access, the type, a finite number and a known choice.
  * Ranges are not checked: an out-of-range number is coerced, not refused.

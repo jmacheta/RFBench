@@ -3,6 +3,7 @@
 
 #include "tinysa_internal.hpp"
 
+#include <array>
 #include <span>
 #include <string>
 #include <utility>
@@ -497,6 +498,19 @@ Schema TinySaDevice::build_schema() const {
   spectrum.kind = StreamKind::trace;
   spectrum.channels = {Id{"trace[1]"}};
   schema.streams.push_back(std::move(spectrum));
+
+  mark_advanced(schema.parameters, std::array{
+                                       Advanced{.id = "ext_gain", .default_value = Value{0.0}},
+                                       Advanced{.id = "lna2", .default_value = Value{std::string{"auto"}}},
+                                       Advanced{.id = "agc", .default_value = Value{std::string{"auto"}}},
+                                       Advanced{.id = "avoid", .default_value = Value{std::string{"auto"}}},
+                                       Advanced{.id = "spur_removal", .default_value = Value{std::string{"auto"}}},
+                                       Advanced{.id = "ultra", .default_value = Value{std::string{"auto"}}},
+                                       Advanced{.id = "repeat", .default_value = Value{std::int64_t{1}}},
+                                       Advanced{.id = "direct", .default_value = Value{false}},
+                                       Advanced{.id = "direct.start"},
+                                       Advanced{.id = "direct.stop"},
+                                   });
 
   return schema;
 }

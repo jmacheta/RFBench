@@ -213,15 +213,15 @@ test("a second context sees the first's changes and writes too", async ({ browse
   await contextB.close();
 });
 
-test("two open chips each get a heading, and the Sweep chip has no second Single", async ({ page }) => {
+test("two open sections keep their order, and the Sweep section has no second Single", async ({ page }) => {
   await openSim(page);
   await openGroup(page, "Sweep");
   const rail = page.locator(".card.rung");
   await expect(rail.getByRole("button", { name: "Single", exact: true })).toBeVisible();
   await expect(rail.getByRole("button", { name: "Single sweep" })).toHaveCount(0);
-  await expect(rail.getByRole("heading", { level: 3 })).toHaveCount(0);
   await openGroup(page, "Bandwidth");
-  await expect(rail.getByRole("heading", { level: 3 })).toHaveText(["Sweep", "Bandwidth"]); // in the order they opened
+  // The sections stand in their fixed order, whichever was opened first.
+  await expect(rail.locator('.section-head button[aria-expanded="true"] .name')).toHaveText(["Bandwidth", "Sweep"]);
 });
 
 test("a write that takes a while is named pending on the card with its chip closed", async ({ page }) => {
@@ -247,4 +247,25 @@ test("a write that takes a while is named pending on the card with its chip clos
   await expect(strip).toHaveCount(0);
   await openGroup(page, "Bandwidth");
   await page.getByLabel("RBW auto").click(); // the sim is shared with the other specs
+});
+
+test("More keeps the expert settings aside, remembers that it is open and names what was changed", async ({ page }) => {
+  await openSim(page);
+  await openGroup(page, "Setup");
+  await page.getByLabel("Mode", { exact: true }).selectOption("iq");
+  const more = page.locator(".card.rung").getByRole("button", { name: /More/ });
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByLabel("Overflow every", { exact: true })).toHaveCount(0);
+  await more.press("Enter");
+  await page.getByLabel("Overflow every", { exact: true }).fill("5");
+  await page.getByLabel("Overflow every", { exact: true }).press("Enter");
+  await expect(more).toContainText("Overflow every");
+  await page.reload();
+  await openGroup(page, "Setup");
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await page.getByLabel("Overflow every", { exact: true }).fill("0");
+  await page.getByLabel("Overflow every", { exact: true }).press("Enter");
+  await expect(more).not.toContainText("Overflow every");
+  await more.click();
+  await page.getByLabel("Mode", { exact: true }).selectOption("analyzer");
 });

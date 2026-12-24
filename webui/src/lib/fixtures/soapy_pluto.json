@@ -471,10 +471,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0.0,
       "description": "the real part of the chip's manual DC offset (Lime).",
       "group": "",
       "id": "rf.dc_offset.re",
@@ -488,10 +490,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0.0,
       "description": "the imaginary part of the chip's manual DC offset (Lime).",
       "group": "",
       "id": "rf.dc_offset.im",
@@ -505,6 +509,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -522,6 +527,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -613,6 +619,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -661,6 +668,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "applies_when": {
         "id": "generator.tracking",
@@ -1120,6 +1128,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "applies_when": {
         "id": "generator.tracking",

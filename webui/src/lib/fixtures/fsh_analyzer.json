@@ -295,6 +295,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -318,10 +319,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0.0,
       "description": "the frequency offset an external converter shifts the measurement window by; the window values and the frames' x axis follow the read-back center.",
       "group": "frequency",
       "id": "freq.offset",
@@ -692,6 +695,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -715,6 +719,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [
@@ -786,10 +791,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0.0,
       "description": "a gain or loss in front of the input that the levels include.",
       "group": "amplitude",
       "id": "ref_level.offset",
@@ -883,6 +890,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [
         50.0,
         75.0

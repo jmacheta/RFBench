@@ -16,7 +16,7 @@ export interface DragHandlers {
  * @param handlers what the drag does
  */
 export function followDrag(event: PointerEvent, handlers: DragHandlers): void {
-  const control = event.target instanceof Element ? event.target.closest("button, select, input, [role=listbox]") : null;
+  const control = event.target instanceof Element ? event.target.closest("button, select, input, label, [popover], [role=listbox]") : null;
   if (event.button !== 0 || (control !== null && !control.hasAttribute("data-drag"))) {
     return;
   }

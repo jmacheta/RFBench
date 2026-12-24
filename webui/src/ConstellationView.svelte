@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { TileExports } from "./tile_ops";
   import { getContext, onMount } from "svelte";
   import AxisControl from "./AxisControl.svelte";
   import PlotBadges from "./PlotBadges.svelte";
@@ -146,13 +147,17 @@
     el.dataset.points = String(current === null ? 0 : current.length / 2);
     el.dataset.clipped = String(clipped);
   });
+
+  const tile = getContext<TileExports | undefined>("exports");
+  onMount(() =>
+    tile?.tools({
+      menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
+    }),
+  );
 </script>
 
+
 <figure class="chart">
-  <figcaption>
-    {stream.label || stream.id}
-    <button aria-pressed={showProvenance} title="Show the full provenance of the shown frame" onclick={() => (showProvenance = !showProvenance)}>Provenance</button>
-  </figcaption>
   <div bind:this={box} class="chart-box" data-stale={stale ? "true" : "false"}>
     <canvas
       bind:this={canvas}
@@ -187,12 +192,6 @@
     flex: 1;
     min-height: 0;
   }
-  figcaption {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: 0.85em;
-  }
   .chart-box {
     flex: 1;
     min-height: 0;
@@ -205,14 +204,6 @@
   }
   .chart-box[data-stale="true"] {
     opacity: 0.35;
-  }
-  button {
-    padding: 0.05rem 0.4rem;
-    font-size: 0.9em;
-  }
-  button[aria-pressed="true"] {
-    background: var(--key-active-bg);
-    color: var(--key-active-text);
   }
   .provenance {
     font-size: 0.85em;

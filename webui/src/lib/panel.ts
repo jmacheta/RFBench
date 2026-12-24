@@ -40,6 +40,8 @@ export interface SchemaParameter {
   auto_of?: string;
   log_scale?: boolean;
   applies_when?: { id: string; values: string[] }; // in force only while the parameter `id` holds one of `values`
+  advanced?: boolean; // an expert setting, drawn under "More"
+  default_value?: JsonValue; // advanced only: what it holds while nothing is set up, when the plugin knows
 }
 
 /** An action of a schema; the panel renders one button each and does not edit its arguments. */
@@ -95,7 +97,6 @@ export interface SliderModel {
   min: number;
   max: number;
   step: number | null; // null: the schema's step 0, continuous
-  log: boolean;
   stops: number[] | null; // the allowed values in ascending order; the input holds the index
   integer: boolean; // the value is rounded to a whole number
 }
@@ -105,15 +106,12 @@ export function sliderInput(slider: SliderModel): { min: number; max: number; st
   if (slider.stops !== null) {
     return { min: 0, max: slider.stops.length - 1, step: 1 };
   }
-  if (slider.log && slider.min > 0) {
-    return { min: 0, max: 1, step: 0.001 };
-  }
   return { min: slider.min, max: slider.max, step: slider.step ?? (slider.integer ? 1 : "any") };
 }
 
 /**
- * Maps a slider position to the value it stands for: the stop at that index, the log mapping min * (max / min) ^ pos,
- * or the position itself; an integer parameter's value is rounded.
+ * Maps a slider position to the value it stands for: the stop at that index or the position itself; an integer
+ * parameter's value is rounded.
  *
  * @param slider the slider model
  * @param pos the input's position
@@ -124,15 +122,14 @@ export function sliderValue(slider: SliderModel, pos: number): number {
   let value = pos;
   if (slider.stops !== null) {
     value = slider.stops[Math.min(slider.stops.length - 1, Math.max(0, Math.round(pos)))];
-  } else if (slider.log && slider.min > 0) {
-    value = slider.min * Math.pow(slider.max / slider.min, pos);
+ 
   }
   return slider.integer ? Math.round(value) : value;
 }
 
 /**
  * Maps a value to the slider position that shows it: the index of the nearest stop (on a log scale for positive
- * stops), the log position clamped into 0..1, or the value itself.
+ * stops) or the value itself.
  *
  * @param slider the slider model
  * @param value the parameter value
@@ -150,10 +147,6 @@ export function sliderPosition(slider: SliderModel, value: number): number {
       }
     });
     return best;
-  }
-  if (slider.log && slider.min > 0) {
-    const pos = Math.log(value / slider.min) / Math.log(slider.max / slider.min);
-    return Math.min(1, Math.max(0, pos));
   }
   return value;
 }
@@ -219,6 +212,8 @@ export interface PanelModel {
 
 // The parameter types the panel shows read-only: it has no editor for them.
 const readonly_types = new Set(["real_array", "integer_array", "bytes"]);
+// The units whose writable settings also get a slider.
+const slider_units = new Set(["dB", "dBm", "dBFS"]);
 
 /**
  * The control kind of one schema parameter: a switch for boolean, a select for choice, a number field for integer and
@@ -252,32 +247,6 @@ function controlKind(parameter: SchemaParameter): ControlKind {
 }
 
 /**
- * The 1-3-10 values inside a positive range, with its ends when they fall between them.
- *
- * @param range the single range of a log-scale parameter
- *
- * @return the stops in ascending order; empty for a range that is not positive
- */
-export function decadeStops(range: { min?: number; max?: number }): number[] {
-  const min = range.min ?? 0;
-  const max = range.max ?? 0;
-  if (!(min > 0) || !(max > min)) {
-    return [];
-  }
-  const stops = new Set<number>([min]);
-  for (let decade = Math.pow(10, Math.floor(Math.log10(min))); decade <= max; decade *= 10) {
-    for (const mantissa of [1, 3]) {
-      const stop = Number((mantissa * decade).toPrecision(12));
-      if (stop > min && stop < max) {
-        stops.add(stop);
-      }
-    }
-  }
-  stops.add(max);
-  return [...stops].sort((a, b) => a - b);
-}
-
-/**
  * @return the values a writable number permits, as `100 kHz to 6 GHz` or the list of its `allowed` values; "" else
  */
 export function rangeText(parameter: SchemaParameter): string {
@@ -292,7 +261,7 @@ export function rangeText(parameter: SchemaParameter): string {
 }
 
 /**
- * Builds the model of one schema parameter: its kind, the slider of a single-entry range, the select options from
+ * Builds the model of one schema parameter: its kind, the slider of a level setting, the select options from
  * `choices` or from `allowed`, and the read-only flag of `read` access.
  *
  * @param parameter the schema parameter
@@ -320,18 +289,15 @@ function parameterModel(parameter: SchemaParameter): ParameterModel {
     const ranges = parameter.ranges ?? [];
     const integer = parameter.type === "integer";
     const stops = [...new Set(parameter.allowed ?? [])].sort((a, b) => a - b);
-    if (stops.length >= 2) {
-      model.slider = { min: stops[0], max: stops[stops.length - 1], step: null, log: false, stops, integer };
-    } else if (ranges.length === 1 && (parameter.log_scale ?? false) && (ranges[0].step ?? 0) <= 0 && decadeStops(ranges[0]).length >= 2) {
-      // A continuous log range (an RSA's RBW) steps through 1-3-10 like an analyzer's knob; the field takes any value.
-      const decades = decadeStops(ranges[0]);
-      model.slider = { min: decades[0], max: decades[decades.length - 1], step: null, log: false, stops: decades, integer };
-    } else if (ranges.length === 1) {
+    // A slider only where dragging sets a level by feel: a writable setting in dB. The display range is a view's own.
+    const sliding = !model.readOnly && slider_units.has(model.unit) && parameter.tag !== "spectrum.display_range";
+    if (sliding && stops.length >= 2) {
+      model.slider = { min: stops[0], max: stops[stops.length - 1], step: null, stops, integer };
+    } else if (sliding && ranges.length === 1) {
       model.slider = {
         min: ranges[0].min ?? 0,
         max: ranges[0].max ?? 0,
         step: (ranges[0].step ?? 0) > 0 ? ranges[0].step : null,
-        log: parameter.log_scale ?? false,
         stops: null,
         integer,
       };

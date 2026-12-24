@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { card, OwnServer, showRail } from "./helpers";
+import { card, OwnServer, showRail, tileEntry } from "./helpers";
 import { discover_interval_ms } from "../src/lib/discovery";
 
 // A server that goes away under a page: the banner, the frozen screen that still exports, and Reconnect. The spec stops
@@ -51,10 +51,9 @@ test("a server that stops under a sweep: the banner, nothing looks live or takes
   await page.keyboard.press("Alt+m");
   await expect(plot).toHaveAttribute("data-series", "1");
   expect(await frozen(page, ".plot-canvas")).toBe(true);
-  // The rail closes, and the last data still leaves the page.
-  await page.keyboard.press("Escape");
+  // The last data still leaves the page.
   for (const name of [/Export CSV/, /Save PNG/]) {
-    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name }).click()]);
+    const [download] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, name)).click()]);
     expect(download.suggestedFilename()).toMatch(/_spectrum_/);
   }
 });

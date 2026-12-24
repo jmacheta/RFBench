@@ -133,3 +133,10 @@ export function drawnWhileOff(schema: SchemaJson, id: string): boolean {
   const channel = id.replace(/\.enabled$/, "");
   return traceStreams(schema).some((stream) => offTraceSwitches(schema, (stream.channels ?? []).filter((entry) => entry !== channel)).some((parameter) => parameter.id === id));
 }
+
+/** Whether the device can be recorded now: it delivers IQ whose center or rate can be set (else it is a playback), or records already. */
+export function recordable(schema: SchemaJson | null, active: boolean): boolean {
+  const iq = (schema?.streams ?? []).some((stream) => stream.kind === "iq");
+  const fixed = ["iq.center", "iq.sample_rate"].every((tag) => (schema?.parameters ?? []).some((parameter) => parameter.tag === tag && parameter.access === "read"));
+  return active || (iq && !fixed);
+}

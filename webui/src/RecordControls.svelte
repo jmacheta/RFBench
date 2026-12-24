@@ -1,5 +1,6 @@
 <script lang="ts">
   import { commaQuantity, errorMessage } from "./lib/format";
+  import { recordable } from "./lib/rendered";
   import type { Method } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
 
@@ -9,7 +10,6 @@
   let { session }: { session: DeviceSession } = $props();
 
   const iq = $derived((session.schema?.streams ?? []).find((stream) => stream.kind === "iq"));
-  const fixed = $derived(["iq.center", "iq.sample_rate"].every((tag) => (session.schema?.parameters ?? []).some((parameter) => parameter.tag === tag && parameter.access === "read")));
   const oneChannel = $derived((iq?.channels?.length ?? 0) === 1);
   const status = $derived(session.recording);
   const active = $derived(status?.active === true);
@@ -38,7 +38,7 @@
   const stop = (): Promise<void> => ask("record.stop", { device: session.deviceId });
 </script>
 
-{#if (iq !== undefined && !fixed) || active}
+{#if recordable(session.schema, active)}
   <div class="record" role="group" aria-label="IQ recording">
     {#if active && status !== null}
       <span class="progress" role="status">
@@ -74,7 +74,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.3rem;
-    font-size: 0.85em;
   }
   input {
     width: 5rem;

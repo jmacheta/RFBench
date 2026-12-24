@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { card, writeSettings, openGroup, OwnServer, showRail } from "./helpers";
+import { applyPreset, card, writeSettings, openGroup, OwnServer, showRail } from "./helpers";
 
 // What the screen offers follows the data: the measurement choices per kind of data, a device with nothing to plot, the
 // calibration entry, the state of an empty plot and the plots' context menu. The spec runs its own server.
@@ -87,7 +87,7 @@ test("a change to a zero span drops the spectrum measurement", async ({ page }) 
 test("the Calibration key opens a discovered module from the dialog", async ({ page }) => {
   await open(page, "sim:vna?ecal=12&speed=20");
   await showRail(page);
-  await card(page, "sim:vna?ecal=12&speed=20").getByRole("button", { name: "Calibration", exact: true }).click();
+  await card(page, "sim:vna?ecal=12&speed=20").getByRole("button", { name: /^Calibration:/ }).click();
   const dialog = page.getByRole("dialog", { name: /^Calibration of/ });
   await dialog.getByRole("button", { name: /^Open Simulated calibration module/ }).click();
   await expect(dialog.getByLabel("Module", { exact: true })).toBeVisible();
@@ -98,15 +98,24 @@ test("the Calibration key opens a discovered module from the dialog", async ({ p
 test("a device with nothing to plot shows its controls, and a tile's device list leaves it out", async ({ page }) => {
   const [vna] = await server.open("sim:vna?speed=5");
   await open(page, "sim:ecal");
-  await expect(tile(page).getByText("temperature.stable")).toBeVisible();
+  await expect(tile(page).getByText("No data to plot")).toBeVisible();
+  await showRail(page);
+  const controls = card(page, "sim:ecal");
+  const folded = controls.locator('.section-head button[aria-expanded="false"]');
+  while ((await folded.count()) > 0) {
+    await folded.first().click();
+  }
+  await expect(controls.getByText("temperature.stable")).toBeVisible();
   await expect(page.getByText("No trace streams")).toHaveCount(0);
   await expect(tile(page).getByRole("button", { name: /Save PNG/ })).toHaveCount(0);
   await expect(tile(page).getByLabel("View of tile 1")).toHaveCount(0);
-  await tile(page).getByRole("button", { name: "Read", exact: true }).first().click();
+  await controls.getByRole("button", { name: "Read", exact: true }).first().click();
   // The coefficient tables, as rows and columns.
-  await expect(tile(page).getByRole("table", { name: "coefficients.p1_open" }).getByRole("columnheader")).toHaveText(["frequency", "s11_re", "s11_im"]);
+  await expect(controls.getByRole("table", { name: "coefficients.p1_open" }).getByRole("columnheader")).toHaveText(["frequency", "s11_re", "s11_im"]);
   await showRail(page);
+  await page.getByRole("button", { name: "Layout ▾" }).click();
   await expect(page.getByRole("button", { name: "Preset 2×2" })).toBeDisabled();
+  await page.keyboard.press("Escape");
   await page.goto(`/#/device/${vna}`);
   await expect(tile(page).locator("[data-vna-view]").or(tile(page).locator(".plot-canvas")).first()).toBeVisible();
   await tile(page).getByRole("button", { name: "Device of tile 1" }).click();
@@ -121,7 +130,7 @@ test("a mode switch shows one plot for four, keeps the other device's tile and b
   await expect(tiles).toHaveCount(1);
   // Four plots in this mode, and the second tile given to another device.
   await showRail(page);
-  await page.getByRole("button", { name: "Preset 2×2" }).click();
+  await applyPreset(page, "2×2");
   await expect(tiles).toHaveCount(4);
   const picker = (index: number): Locator => tile(page, index).getByRole("button", { name: `Device of tile ${index}` });
   await picker(2).click();

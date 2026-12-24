@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { applyPreset, card, openGroup, pickTileDevice, ring, showRail, OwnServer } from "./helpers";
+import { applyPreset, card, openGroup, pickTileDevice, ring, showRail, tileEntry, OwnServer } from "./helpers";
 
 // Several simulated devices at once: the rail's one card per device of the tab, presets on each, mixed tabs, the ring
 // that follows the focus, one card per device, Run/Stop, stale layouts after a server restart, the order of the lists and
@@ -206,11 +206,12 @@ test("Run/Stop and Single act per card and keep the last frame drawn", async ({ 
   const stop = held.getByRole("button", { name: "Stop", exact: true });
   const run = held.getByRole("button", { name: "Run", exact: true });
   const single = held.getByRole("button", { name: "Single" });
+  await held.getByRole("button", { name: /^Expand / }).click(); // folded: another device is focused
   await expect(stop).toBeEnabled();
   await expect.poll(() => rowsOf(page, 0)).toBeGreaterThan(3);
   await stop.click();
   await expect(run).toBeVisible();
-  await expect(held.locator(".chip", { hasText: "armed" })).toBeVisible();
+  await expect(held.locator(".state")).toHaveText("armed");
   await expect.poll(() => valueOf(ids[1], "continuous")).toBe(false);
   expect(await valueOf(ids[0], "continuous")).toBe(true);
   // The frames of the stopped device stop; its tiles keep the last one drawn, not greyed; the other device runs on.
@@ -251,7 +252,7 @@ test("a device without the continuous parameter shows no Run/Stop and no Single"
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Single", exact: true })).toHaveCount(0);
-  await expect(page.locator(".chip", { hasText: "streaming" })).toBeVisible();
+  await expect(card(page, addresses[0]).locator(".state")).toHaveText("streaming");
   await page.getByLabel("Mode", { exact: true }).selectOption("analyzer");
   await expect(card(page, addresses[0]).getByRole("button", { name: "Stop", exact: true })).toBeVisible();
 });
@@ -261,13 +262,13 @@ test("maximize, restore and close tiles of a mixed tab, then reload", async ({ p
   await preset(page, "2×2");
   await pointTile(page, 2, addresses[1]);
   await pointTile(page, 3, addresses[2]);
-  await page.getByRole("button", { name: "Maximize tile 3" }).click();
+  await (await tileEntry(page, 3, "Maximize tile 3")).click();
   await expect(tiles(page)).toHaveCount(1);
   await showRail(page);
   await expect(ring(page)).toHaveAttribute("data-device", ids[2]);
   await page.keyboard.press("Alt+m");
   await expect(tiles(page)).toHaveCount(4);
-  await page.getByRole("button", { name: "Close tile 4" }).click();
+  await (await tileEntry(page, 4, "Close tile 4")).click();
   await expect(tiles(page)).toHaveCount(3);
   await page.reload();
   await expect(tiles(page)).toHaveCount(3);
@@ -361,8 +362,8 @@ test("a server restart with no device open: the route says so, the list opens it
   await expect(alerts(page)).toHaveCount(0);
   await page.getByRole("button", { name: "All devices" }).click();
   await expect(page).toHaveURL(/#\/$/);
-  const row = page.getByRole("table").filter({ hasText: "Discovered devices" }).getByRole("row").filter({ hasText: "sim:analyzer" }).first();
-  await row.getByRole("button", { name: "Open sim:analyzer" }).click();
+  const row = page.getByRole("table").filter({ hasText: "Devices" }).first().getByRole("row").filter({ hasText: "sim:analyzer" }).first();
+  await row.getByRole("button", { name: /^(Open|Show) sim:analyzer$/ }).click();
   // The list ran a discovery, so the device's id carries its serial.
   await expect(page).toHaveURL(/#\/device\/sim_sim-1/);
   // The stored tab shows the opened device; the second address is not open and says so, with Open.
@@ -401,17 +402,17 @@ test("the discovery and open lists keep one order over several refreshes", async
   expect(found).toEqual([...found].sort(byKey));
   const listed = ((await server.rpc("devices.list")).devices as { address: string; label: string }[]).map(keyOf);
   expect(listed).toEqual([...listed].sort(byKey));
-  const discoveredRows = () => page.getByRole("table").filter({ hasText: "Discovered devices" }).locator("tbody tr .device-detail").allTextContents();
-  const openRows = () => page.getByRole("table").filter({ hasText: "Open devices" }).locator("tbody tr .device-detail").allTextContents();
+  const discoveredRows = () => page.getByRole("table").filter({ hasText: "Devices" }).first().locator("tbody tr .device-detail").allTextContents();
+  const openRows = () => page.getByRole("table", { name: "Devices" }).locator("tbody tr:has(a) .device-detail").allTextContents();
   await page.goto("/");
-  await expect.poll(async () => (await discoveredRows()).length).toBeGreaterThan(0);
+  // The open devices and the discovery answer separately; nothing has opened the sim VNA, so discovery names it.
+  await expect.poll(discoveredRows).toContain("sim:vna");
+  await expect.poll(openRows).toEqual(addresses);
   const first = [await discoveredRows(), await openRows()];
-  expect(first[1]).toEqual(addresses);
   for (let refresh = 0; refresh < 4; ++refresh) {
     // A reload, then two discovery rounds of the running page (discover_interval_ms is 2 s).
     await page.reload();
-    await expect.poll(async () => (await discoveredRows()).length).toBeGreaterThan(0);
-    expect([await discoveredRows(), await openRows()]).toEqual(first);
+    await expect.poll(async () => [await discoveredRows(), await openRows()]).toEqual(first);
   }
   await page.waitForTimeout(4500);
   expect([await discoveredRows(), await openRows()]).toEqual(first);
@@ -420,7 +421,7 @@ test("the discovery and open lists keep one order over several refreshes", async
 test("the All devices button goes to the list and the device link comes back to the layout", async ({ page }) => {
   const ids = await openThree(page);
   await preset(page, "2 stacked");
-  const button = page.getByRole("button", { name: "All devices" }); // in the rail's General card row, which the preset showed
+  const button = page.getByRole("button", { name: "All devices" }); // in the top bar
   // Same keyboard behaviour as the other buttons: it takes the focus and Enter presses it.
   await button.focus();
   await expect(button).toBeFocused();
@@ -430,14 +431,13 @@ test("the All devices button goes to the list and the device link comes back to 
   await page.getByRole("link", { name: "Simulated analyzer" }).first().click();
   await expect(page).toHaveURL(new RegExp(`#/device/${ids[0]}$`));
   await expect(tiles(page)).toHaveCount(2);
-  await showRail(page); // the rail hides on the way back: it keeps no state
   await page.getByRole("button", { name: "All devices" }).click();
   await page.goBack();
   await expect(tiles(page)).toHaveCount(2);
   await expect(alerts(page)).toHaveCount(0);
 });
 
-test("the rail stays hidden over a reload and the ☰ brings it back as an overlay", async ({ page }) => {
+test("the collapsed panel stays collapsed over a reload, and every card is there when it is shown", async ({ page }) => {
   const ids = await openThree(page);
   await preset(page, "2 side by side");
   await pointTile(page, 2, addresses[1]);
@@ -445,11 +445,11 @@ test("the rail stays hidden over a reload and the ☰ brings it back as an overl
   await expect(cards(page)).toHaveCount(3);
   await expect(cards(page).nth(0)).toHaveAttribute("data-device", ids[0]);
   await expect(cards(page).nth(1)).toHaveAttribute("data-device", ids[1]);
-  // Hidden by default and no state kept: a reload shows the plots at the full width again.
+  await page.getByRole("button", { name: "Hide the device rail" }).click();
   await page.reload();
   await expect(page.locator(".rail")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Show the device rail" })).toBeVisible();
-  await page.keyboard.press("Escape"); // Escape with the rail hidden changes nothing
+  await page.keyboard.press("Escape"); // Escape with the panel collapsed changes nothing
   await expect(page.locator(".rail")).toHaveCount(0);
   await showRail(page);
   await expect(cards(page)).toHaveCount(3);
@@ -480,9 +480,9 @@ test("the whole switching scenario three times in a row stays stable", async ({ 
       await held.getByRole("button", { name: "Run", exact: true }).click();
       await expect(held.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
     }
-    await page.getByRole("button", { name: "Maximize tile 2" }).click();
+    await (await tileEntry(page, 2, "Maximize tile 2")).click();
     await expect(tiles(page)).toHaveCount(1);
-    await page.getByRole("button", { name: "Restore tile 2" }).click();
+    await (await tileEntry(page, 2, "Restore tile 2")).click();
     await expect(tiles(page)).toHaveCount(4);
     await preset(page, "1");
     await expect(tiles(page)).toHaveCount(1);

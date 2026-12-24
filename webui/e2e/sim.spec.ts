@@ -20,18 +20,18 @@ test("discovers the sim analyzer without a click, opens it and sees its values",
   });
   await page.goto("/");
   // Discovery runs on its own while the list is shown: the row appears by itself.
-  const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });
+  const discovered = page.getByRole("table").filter({ hasText: "Devices" }).first();
   const row = discovered.getByRole("row").filter({ hasText: "sim:analyzer" });
   await expect(row).toBeVisible();
   // The device is named by its display name, the address stays as a detail.
   await expect(row.getByRole("cell").first()).toContainText("Simulated analyzer · sim-1");
-  await row.getByRole("button", { name: "Open sim:analyzer" }).click();
+  await row.getByRole("button", { name: /^(Open|Show) sim:analyzer$/ }).click();
   await expect(page).toHaveURL(/#\/device\//);
   // The card names the device by its display name too, the session id only as a tooltip.
   await showRail(page);
   const heading = page.locator('.card[data-address="sim:analyzer"] h2');
   await expect(heading).toHaveText("Simulated analyzer · sim-1");
-  await expect(heading).toHaveAttribute("title", await simId(page));
+  await expect(heading).toHaveAttribute("title", `Simulated analyzer · sim-1 (${await simId(page)})`);
   // Every schema parameter lives in a chip; Refresh reads them all again.
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect
@@ -40,18 +40,14 @@ test("discovers the sim analyzer without a click, opens it and sees its values",
 });
 
 test("Close on the list releases the device", async ({ page }) => {
-  const discovered = page.getByRole("table").filter({ hasText: "Discovered devices" });
+  const discovered = page.getByRole("table").filter({ hasText: "Devices" }).first();
   const row = discovered.getByRole("row").filter({ hasText: "sim:analyzer" });
   await page.goto("/");
-  await row.getByRole("button", { name: "Open sim:analyzer" }).click();
+  await row.getByRole("button", { name: /^(Open|Show) sim:analyzer$/ }).click();
   await expect(page).toHaveURL(/#\/device\//);
   await showRail(page);
   await page.getByRole("button", { name: "All devices" }).click();
-  const open = page.getByRole("table").filter({ hasText: "Open devices" });
-  // The heading says it; the caption only names the table.
-  await expect(page.getByRole("table", { name: "Open devices" })).toBeVisible();
-  expect((await open.locator("caption").boundingBox())!.width).toBeLessThanOrEqual(1);
-  const openRow = open.getByRole("row").filter({ hasText: "Simulated analyzer" });
+  const openRow = page.getByRole("table", { name: "Devices" }).getByRole("row").filter({ hasText: "Simulated analyzer" }).filter({ has: page.locator(".state.open") });
   await expect(openRow).toBeVisible();
   // The row's tooltip is the id the server gave the device.
   await expect(openRow.locator("td").first()).toHaveAttribute("title", await simId(page));

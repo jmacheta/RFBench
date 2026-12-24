@@ -1759,7 +1759,8 @@ export function markerKindLabel(kind: MarkerKind): string {
  * @return the summary text
  */
 export function markerSummary(marker: MarkerSetting): string {
-  const parts = [markerKindLabel(marker.kind), markerPlace(marker)];
+  const place = markerPlace(marker);
+  const parts = [markerKindLabel(marker.kind), ...(place === "T1" ? [] : [place])];
   if (marker.reference !== undefined && marker.reference !== "") {
     parts.push(`Δ ${marker.reference}`);
   }

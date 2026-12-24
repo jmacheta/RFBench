@@ -628,8 +628,8 @@ describe("marker and memory summaries", () => {
     expect(markerKindLabel("noise")).toBe("Noise");
   });
   it("summarises a marker by kind, trace, delta reference and off", () => {
-    expect(markerSummary({ id: "M2", kind: "next_peak", of: "M1", trace_no: 1, reference: "M1" })).toBe("Next peak · T1 · Δ M1");
-    expect(markerSummary({ id: "M3", kind: "peak", enabled: false })).toBe("Peak · T1 · off");
+    expect(markerSummary({ id: "M2", kind: "next_peak", of: "M1", trace_no: 1, reference: "M1" })).toBe("Next peak · Δ M1");
+    expect(markerSummary({ id: "M3", kind: "peak", enabled: false })).toBe("Peak · off");
     expect(markerSummary({ id: "M4", kind: "x", x: 95e6, trace: "MEM1" })).toBe("Fixed · MEM1");
   });
   it("adopts the server's effective marker list, keeping what it sent", () => {
@@ -1501,7 +1501,7 @@ describe("frame texts", () => {
     expect(measureSegments(null)).toEqual([]);
   });
   it("words a marker's and a limit's summary", () => {
-    expect(markerSummary({ id: "M1", kind: "peak", reference: "", enabled: true })).toBe("Peak · T1");
+    expect(markerSummary({ id: "M1", kind: "peak", reference: "", enabled: true })).toBe("Peak");
     expect(markerSummary({ id: "M1", kind: "noise", trace_no: 2, reference: "M2", enabled: false })).toBe("Noise · T2 · Δ M2 · off");
     expect(limitSummary(limit({ relative: true }))).toContain("rel. ");
     expect(limitSummary(limit({ kind: "lower", trace_no: 3, relative: true, reference: "ref_level" }))).toBe("Lower · T3 · dBm · 2 points · rel. ref level");

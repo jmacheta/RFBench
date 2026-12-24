@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    cornerRows,
     deleteMarker,
     markerKindLabel,
     marker_kinds,
@@ -61,6 +62,8 @@
   const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), frameXUnit));
   // The marker actions of the schema's `markers` group, run with the marker's position.
   const markerActions = $derived(applies.marker_actions.includes(kind) ? actionsOf(schema) : []);
+  const rows = $derived(cornerRows(header?.markers ?? [], frameXUnit || "Hz", active));
+  const readOf = $derived(new Map(rows.filter((row) => row.found).map((row) => [row.id, row])));
   const activeReadout = $derived(header?.markers.find((marker) => marker.id === active) ?? null);
   const centerParameter = $derived(writableParameter(schema, "spectrum.center"));
   const refLevelParameter = $derived(writableParameter(schema, "spectrum.ref_level"));
@@ -216,7 +219,12 @@
           }}
         >
           <span class="nm">{marker.id}</span>
-          <span class="st">{markerSummary(marker)}</span>
+          <span class="st" title={markerSummary(marker)}>{markerSummary(marker)}</span>
+          {#if marker.enabled !== false && readOf.get(marker.id) !== undefined}
+            {@const read = readOf.get(marker.id)!}
+            <span class="at">{read.x} {read.xu}</span>
+            <span class="at">{read.y} {read.yu}</span>
+          {/if}
         </button>
         <span class="sp">
           <input
@@ -408,14 +416,12 @@
   .markers {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.85em;
+    gap: var(--gap);
   }
-  .bar {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    flex-wrap: wrap;
+  .at {
+    flex: none;
+    font-family: var(--font-readout);
+    font-size: var(--t-s);
   }
   .exc {
     display: flex;
@@ -424,105 +430,8 @@
     color: var(--text-dim);
   }
   .exc .box {
-    width: 3.4rem;
+    width: 4rem;
     text-align: right;
     font-family: var(--font-readout);
-  }
-  .sect {
-    display: flex;
-    flex-direction: column;
-    border: var(--border-w) solid var(--border);
-    border-radius: var(--radius);
-    overflow: hidden;
-  }
-  .shead {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    width: 100%;
-    background: var(--surface-2);
-    padding: 0.2rem 0.4rem;
-  }
-  .shexpand {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    flex: 1;
-    min-width: 0;
-    text-align: left;
-    background: none;
-    border: none;
-    padding: 0;
-    font: inherit;
-    cursor: pointer;
-  }
-  .nm {
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .st {
-    flex: 1;
-    min-width: 0;
-    color: var(--text-dim);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .sp {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    flex: none;
-  }
-  .trash {
-    padding: 0 0.3rem;
-    font-size: 0.9em;
-  }
-  .sbody {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    padding: 0.3rem 0.4rem;
-  }
-  .pgrid {
-    display: grid;
-    grid-template-columns: minmax(5rem, 1fr) 7rem 3.4rem;
-    column-gap: 0.4rem;
-    row-gap: 0.15rem;
-    align-items: center;
-  }
-  .lab {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    color: var(--text-dim);
-    font-size: 0.9em;
-  }
-  .lab label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .box {
-    width: 100%;
-    min-width: 0;
-    font-family: var(--font-readout);
-    font-size: 0.85em;
-    padding: 0.1rem 0.3rem;
-    text-align: right;
-  }
-  .box.wide {
-    grid-column: 2 / 4;
-    width: 100%;
-    text-align: left;
-    font-family: inherit;
-  }
-  .unitcol {
-    font-size: 0.8em;
-    color: var(--text-dim);
-  }
-  .switch {
-    justify-self: start;
-    margin: 0;
   }
 </style>

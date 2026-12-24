@@ -538,6 +538,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [
         0.0,
         1.0,
@@ -550,6 +551,7 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0,
       "description": "the chip's oversampling ratio; 0 is the auto choice.",
       "group": "bandwidth",
       "id": "rf.oversampling",
@@ -563,6 +565,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -580,10 +583,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": true,
       "description": "automatic DC offset tracking (Lime) or the chip's DC offset tracking (LibreSDR).",
       "group": "",
       "id": "rf.dc_offset_mode",
@@ -597,10 +602,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": true,
       "description": "automatic DC offset tracking (Lime) or the chip's DC offset tracking (LibreSDR).",
       "group": "",
       "id": "rx[2].rf.dc_offset_mode",
@@ -614,10 +621,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0.0,
       "description": "the real part of the chip's manual DC offset (Lime).",
       "group": "",
       "id": "rf.dc_offset.re",
@@ -631,10 +640,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0.0,
       "description": "the real part of the chip's manual DC offset (Lime).",
       "group": "",
       "id": "rx[2].rf.dc_offset.re",
@@ -648,10 +659,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0.0,
       "description": "the imaginary part of the chip's manual DC offset (Lime).",
       "group": "",
       "id": "rf.dc_offset.im",
@@ -665,10 +678,12 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
       "columns": [],
+      "default_value": 0.0,
       "description": "the imaginary part of the chip's manual DC offset (Lime).",
       "group": "",
       "id": "rx[2].rf.dc_offset.im",
@@ -682,6 +697,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -699,6 +715,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -716,6 +733,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -733,6 +751,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -778,6 +797,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -957,6 +977,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -980,6 +1001,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -1003,6 +1025,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -1026,6 +1049,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "auto_of": "",
       "choices": [],
@@ -1074,6 +1098,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "applies_when": {
         "id": "generator.tracking",
@@ -1345,6 +1370,7 @@
     },
     {
       "access": "read_write",
+      "advanced": true,
       "allowed": [],
       "applies_when": {
         "id": "generator.tracking",

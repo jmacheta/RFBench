@@ -2,7 +2,7 @@
   import Menu from "./Menu.svelte";
   import type { TileOps } from "./tile_ops";
 
-  // The number of a tile in its title bar: the bar drags from it too, and it opens the menu that moves the tile without
+  // The grip of a tile in its title bar: the bar drags from it too, and it opens the menu that moves the tile without
   // a pointer (also by a right click on the bar).
   let { ops }: { ops: TileOps } = $props();
 
@@ -22,7 +22,7 @@
   }
 </script>
 
-<button bind:this={handle} class="handle" data-drag aria-label="Move tile {ops.index}" aria-haspopup="menu" title="Drag the bar to move the tile; this menu moves it too (Alt+G)" onclick={open}>{ops.index}</button>
+<button bind:this={handle} class="handle" data-drag aria-label="Move tile {ops.index}" aria-haspopup="menu" title="Drag the bar to move the tile; this menu moves it too (Alt+G)" onclick={open}>⠿</button>
 <Menu bind:this={menu} label="Tile actions" />
 
 <style>

@@ -1,34 +1,33 @@
 import { expect, test } from "@playwright/test";
 import { card, openSim, openGroup, showRail } from "./helpers";
 
-// The device rail and the chips: the rail is hidden by default and the one ☰ brings it as an overlay over the plots; a
-// chips' fields open inside their card, and the card scrolls instead of the page. The viewport is the
+// The device panel and its sections: the panel is docked beside the plots and collapses to a strip; a
+// section's fields open inside their card, and the card scrolls instead of the page. The viewport is the
 // 1280×800 of the requirement; every wait stays within 10 s (playwright.config.ts).
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
-test("the rail is hidden by default and the ☰ brings it as an overlay", async ({ page }) => {
+test("the panel lies beside the plots, and « collapses it to a strip that stays over a reload", async ({ page }) => {
   await openSim(page);
-  // Hidden by default: the workspace uses the full width and only the ☰ shows.
-  await expect(page.locator(".rail")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Show the device rail" })).toBeVisible();
-  const zone = await page.locator(".plot-zone").boundingBox();
-  expect(zone!.width).toBeGreaterThan(1200); // the plots keep the width the rail would have taken
-  await page.getByRole("button", { name: "Show the device rail" }).click();
   await expect(page.locator(".rail")).toBeVisible();
-  // An overlay over the plots: the grid still spans the zone.
-  const grid = await page.locator(".grid-scroll").boundingBox();
-  expect(grid!.width).toBeGreaterThan(1200);
+  const zone = (await page.locator(".plot-zone").boundingBox())!;
+  const rail = (await page.locator(".rail").boundingBox())!;
+  expect(zone.x).toBeGreaterThanOrEqual(rail.x + rail.width); // never over the plots
+  await page.getByRole("button", { name: "Hide the device rail" }).press("Enter");
+  await expect(page.locator(".rail")).toHaveCount(0);
+  expect((await page.locator(".plot-zone").boundingBox())!.width).toBeGreaterThan(1200);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Show the device rail" })).toBeVisible();
+  await page.getByRole("button", { name: "Show the device rail" }).press("Enter");
+  await expect(page.locator(".rail")).toBeVisible();
 });
 
-test("an outside click and Escape hide the rail again", async ({ page }) => {
+test("an outside click and Escape leave the panel standing", async ({ page }) => {
   await openSim(page);
   await showRail(page);
   await page.keyboard.press("Escape");
-  await expect(page.locator(".rail")).toHaveCount(0);
-  await showRail(page);
   await page.locator(".plot-canvas").first().click({ position: { x: 300, y: 100 } });
-  await expect(page.locator(".rail")).toHaveCount(0);
+  await expect(page.locator(".rail")).toBeVisible();
 });
 
 test("several chips of a card stay open side by side", async ({ page }) => {
@@ -130,4 +129,22 @@ test("a chip with more fields than fit scrolls in the rail, not on the page", as
   expect(await rail.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   const overflow = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
   expect(overflow).toBeLessThanOrEqual(0);
+});
+test("sections and menus work from the keyboard", async ({ page }) => {
+  await openSim(page);
+  await showRail(page);
+  const frequency = page.getByRole("button", { name: "Frequency", exact: true });
+  await frequency.press("Enter");
+  await expect(frequency).toHaveAttribute("aria-expanded", "true");
+  await frequency.press("Space");
+  await expect(frequency).toHaveAttribute("aria-expanded", "false");
+  const menu = page.getByRole("button", { name: "More for tile 1", exact: true });
+  await menu.press("Enter");
+  const entry = page.getByRole("button", { name: "Split tile 1 side by side" });
+  await expect(entry).toBeVisible();
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => document.activeElement?.closest("[popover]") !== null)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(entry).toBeHidden();
+  await expect(menu).toBeFocused();
 });
