@@ -209,7 +209,7 @@
       "label": "ENBW ratio",
       "log_scale": false,
       "ranges": [],
-      "shapes_data": false,
+      "shapes_data": true,
       "tag": "spectrum.enbw_ratio",
       "type": "real",
       "unit": ""

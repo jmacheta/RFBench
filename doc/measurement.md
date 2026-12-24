@@ -280,13 +280,13 @@ A marker is evaluated on every used frame, on one [trace](#traces) (`trace_no`, 
 
 ## Noise marker
 
-Reads `y` (the level) and `noise`, the density in the channel's unit per Hz, by the
-[noise density rule](#rules-that-are-fixed). RBW (`spectrum.rbw`), ENBW ratio (`spectrum.enbw_ratio`) and detector
-(`trace[n].detector` for `trace[n]`, else `detector`) come from the provenance; the mode is that of the marker's trace
-or memory. No plugin puts `spectrum.enbw_ratio` in the provenance (only the [IQ spectrum](#spectrum-from-iq) does), so
-densities use 1 and warn (0.27 dB at a ratio of 1.065). No density, with a warning, for: no RBW, another detector or
-averaging domain, a device average, a held trace, a complex channel or a plain unit. The FSH's own noise marker averages
-the pixel and four each side; this one reads a single point, whose spread is several dB with the `sample` detector.
+Reads `y` (the level) and `noise`, the density in the channel's unit per Hz, by the [noise density
+rule](#rules-that-are-fixed). RBW (`spectrum.rbw`), ENBW ratio (`spectrum.enbw_ratio`) and detector (`trace[n].detector`
+for `trace[n]`, else `detector`) come from the provenance; the mode is that of the marker's trace or memory. A plugin
+that knows the ratio sends it with every trace; without it densities use 1 and warn (0.27 dB at a ratio of 1.065). No
+density, with a warning, for: no RBW, another detector or averaging domain, a device average, a held trace, a complex
+channel or a plain unit. The FSH's own noise marker averages the pixel and four each side; this one reads a single
+point, whose spread is several dB with the `sample` detector.
 
 There is no layer-2 frequency counter: the refined peak's x is the same number. A counter is a device result (the FSH's
 `frequency_counter` action, [fsh.md](plugins/fsh.md)).

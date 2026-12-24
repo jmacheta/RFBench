@@ -254,6 +254,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     enbw.description = "Equivalent noise bandwidth divided by RBW.";
     enbw.access = Access::read;
     enbw.tag = "spectrum.enbw_ratio";
+    enbw.shapes_data = true; // the noise density needs it beside the RBW
     add(enbw);
   }
   Action self_test{};
