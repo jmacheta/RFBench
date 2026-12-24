@@ -19,6 +19,11 @@
   <a href="#documentation">Documentation</a>
 </p>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="doc/images/analyzer-dark.png">
+  <img src="doc/images/analyzer-light.png" alt="A spectrum with a marker, an adjacent channel measurement and a waterfall">
+</picture>
+
 ## Why RFBench?
 
 Every instrument comes with its own application. It knows one vendor's hardware, often runs on Windows only, and forgets
@@ -67,11 +72,17 @@ Yours is missing? [A plugin](doc/plugin_guide.md) describes the device; the user
 📈 **See the signal**: up to six traces per plot, max/min hold and averaging, waterfall, persistence, trace math and memories.
 Tile as many plots and instruments side by side as your screen holds.
 
-📍 **Measure it**: peak, delta, noise and N dB markers; channel power, ACLR, occupied bandwidth, C/N, harmonics, TOI, burst power;
-limit lines and ripple limits with a clear pass or fail.
+📍 **Measure it**: peak, delta, noise and N dB markers; channel power, ACLR, occupied bandwidth, C/N, harmonics, TOI, burst power,
+phase noise, spurious search; emission masks, limit lines and ripple limits with a clear pass or fail. An SDR reads in dBm once
+you calibrate it against a generator.
 
 🎯 **Characterize networks**: Smith chart, magnitude, phase, group delay, VSWR, time domain with gating; SOLT and electronic
 calibration, de-embedding, port extension.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="doc/images/vna-dark.png">
+  <img src="doc/images/vna-light.png" alt="A band-pass filter as log magnitude, Smith chart, magnitude and phase, and VSWR">
+</picture>
 
 📻 **Work with IQ**: constellation and IQ over time, AM/FM/PM demodulation with modulation depth, deviation and SINAD; record to
 [SigMF](https://sigmf.org) and play it back as if the radio were there.

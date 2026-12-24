@@ -1262,9 +1262,10 @@
     grid-column: 1 / 4;
     margin-top: 0.15rem;
   }
-  .ptlab {
+  .lab.ptlab {
     flex-direction: row;
     align-items: center;
+    justify-content: space-between;
     gap: 0.3rem;
   }
 </style>
