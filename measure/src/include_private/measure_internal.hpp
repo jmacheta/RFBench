@@ -560,6 +560,7 @@ struct Prepared {
   std::vector<double> power;
   double x_min = 0;
   double x_max = 0;
+  double noise_bandwidth = 1; // RBW · ENBW ratio, the width the power of one point is in
 };
 
 /**

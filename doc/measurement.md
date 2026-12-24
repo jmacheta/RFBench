@@ -25,7 +25,7 @@ fields; this one says what they compute.
   - detector `peak`, `neg_peak`, `normal`, `auto_peak`, `average_voltage` or `vendor:*`, or a held trace: no result.
 
   Layer-2 power averaging keeps the C of its input, except over single samples (detector `sample` without device
-  averaging), where C = 0. Without an ENBW ratio the result uses 1 and warns; without an RBW there is no result.
+  averaging) and the mean over the points of a band, where C = 0. Without an ENBW ratio the result uses 1 and warns; without an RBW there is no result.
 - A measurement is a function from frames and parameters to a result and warnings. It never changes device settings.
 - A value that cannot be computed is reported with a reason, never guessed.
 
@@ -379,7 +379,7 @@ envelope is filtered by the RBW and read by the detector, so edges faster than a
 
 | `id` | Computes |
 | --- | --- |
-| `channel_power` | power summed over `start`…`stop`; `density` = level − 10·log10(stop − start) per Hz |
+| `channel_power` | power over `start`…`stop`: Σp·spacing/(RBW·ENBW), as in every band power here; `density` = level − 10·log10(stop − start) per Hz |
 | `aclr` | main channel `start`…`stop`, up to 4 `adjacent` {`offset` from the main centre, `bandwidth`}; each side's power and ratio in dBc; at least one adjacent channel required |
 | `obw` | `percent` (default 99): edges where the sum from each end holds (100 − percent)/2; `db_down` (default 3): edges that far below the peak, interpolated; returns `value`, `lower`, `upper`, `centre`, `offset` |
 | `cnr` | C = carrier power in `start`…`stop`; noise band at centre + `noise_offset`, `noise_bandwidth` wide, not overlapping; N0 by the noise rule; C/N = C − N0 − 10·log10(stop − start), C/N0 = C − N0 |
@@ -412,8 +412,7 @@ bound), since the analyzer's own noise cannot be told apart. The **RMS jitter** 
 
 **Mask.** Offsets are distances from the middle of the carrier window `start`…`stop`. A level is the point as read (per
 RBW), or with `ibw` above RBW·ENBW the power in `ibw` around it, the window staying inside the segment. Powers are
-integrated as Σp·spacing/(RBW·ENBW). `dbc` is against the channel power of the carrier window (integrated the same way,
-so it differs from the `channel_power` measurement where the point spacing is not the RBW) or, with `reference` `peak`,
+integrated as Σp·spacing/(RBW·ENBW). `dbc` is against the channel power of the carrier window (as `channel_power`) or, with `reference` `peak`,
 against the window's highest level in the segment's bandwidth; with `dbm` too the stricter limit applies. A segment that
 is only partly in the span can fail but not pass. The mask passes when every segment passes. No noise correction applies.
 

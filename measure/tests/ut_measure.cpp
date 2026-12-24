@@ -1474,9 +1474,10 @@ TEST(Measure, AnOffMarkerStillPlacesTheMarkerRelativeToOne) {
   EXPECT_NEAR(*result->markers[0].y, -10.0, 1e-3);
 }
 
-// A frame of one dBm channel whose provenance carries the RBW the measurements need.
+// A frame of one dBm channel whose provenance carries the RBW the measurements need, as wide as the points of the
+// default x are apart: a band's power is the sum of its points.
 std::shared_ptr<Frame const> measured(std::vector<float> values, double start = 0, double stop = 0) {
-  return frame(std::move(values), "dBm", 1, start, stop, {{"rbw", 1000.0}});
+  return frame(std::move(values), "dBm", 1, start, stop, {{"rbw", 1.0}});
 }
 
 // The settings of a stream whose measurement is `spec`.
@@ -1521,7 +1522,7 @@ TEST(Measure, AChannelPowerSumsThePointsInItsWindow) {
   EXPECT_NEAR(*result->measurement->value, -9.5861, 1e-3);
   ASSERT_TRUE(result->measurement->density.has_value());
   EXPECT_NEAR(*result->measurement->density, -9.5861 - (10.0 * std::log10(2.0)), 1e-3);
-  EXPECT_TRUE(result->measurement->warnings.empty());
+  EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
   settings.measurement->start = 1;
   settings.measurement->stop = 1;
   processor.configure(settings);
@@ -1537,7 +1538,7 @@ TEST(Measure, AChannelPowerSumsThePointsInItsWindow) {
   ASSERT_TRUE(empty.has_value());
   ASSERT_TRUE(empty->measurement.has_value());
   EXPECT_FALSE(empty->measurement->value.has_value());
-  EXPECT_EQ(empty->measurement->warnings, std::vector<std::string>{"no points in the window"});
+  EXPECT_EQ(empty->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "no points in the window"}));
 }
 
 TEST(Measure, AChannelPowerOnAComplexChannelCarriesNoValue) {
@@ -1630,7 +1631,7 @@ std::pair<device::Schema, std::shared_ptr<Frame const>> cnr_case(std::vector<flo
   parameter.tag = "spectrum.detector";
   parameter.choices = {{.id = detector, .label = detector, .tag_value = detector}};
   tags.parameters.push_back(std::move(parameter));
-  return {std::move(tags), frame(std::move(values), "dBm", 1, start, stop, {{"rbw", 1000.0}, {"detector", detector}})};
+  return {std::move(tags), frame(std::move(values), "dBm", 1, start, stop, {{"rbw", 1.0}, {"detector", detector}})};
 }
 
 TEST(Measure, AFlatNoiseFloorGivesTheChannelPowerAndItsDensity) {
@@ -1642,7 +1643,7 @@ TEST(Measure, AFlatNoiseFloorGivesTheChannelPowerAndItsDensity) {
   EXPECT_NEAR(*result->measurement->value, -90.0, 1e-9);
   ASSERT_TRUE(result->measurement->density.has_value());
   EXPECT_NEAR(*result->measurement->density, -90.0 - (10.0 * std::log10(9.0)), 1e-9);
-  EXPECT_TRUE(result->measurement->warnings.empty());
+  EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
 }
 
 TEST(Measure, AnAclrReadsTheMainChannelAndBothAdjacentSides) {
@@ -1672,7 +1673,7 @@ TEST(Measure, AnAclrReadsTheMainChannelAndBothAdjacentSides) {
   ASSERT_TRUE(band.upper_power.has_value());
   ASSERT_TRUE(band.upper_ratio.has_value());
   EXPECT_NEAR(*band.upper_ratio, -20.0, 1e-9);
-  EXPECT_TRUE(result->measurement->warnings.empty());
+  EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
 }
 
 TEST(Measure, AnAclrBandWithoutPointsCarriesNoPowerAndAWarning) {
@@ -1686,7 +1687,7 @@ TEST(Measure, AnAclrBandWithoutPointsCarriesNoPowerAndAWarning) {
   ASSERT_EQ(result->measurement->adjacent.size(), 1U);
   EXPECT_FALSE(result->measurement->adjacent[0].lower_power.has_value());
   EXPECT_FALSE(result->measurement->adjacent[0].upper_ratio.has_value());
-  EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"the adjacent channel at offset 20 holds no points"});
+  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "the adjacent channel at offset 20 holds no points"}));
 }
 
 TEST(Measure, AnObwInPercentModeFindsTheRectanglesEdges) {
@@ -1740,7 +1741,7 @@ TEST(Measure, AnObwWhosePeakSitsAtTheTraceEdgeCarriesNoValue) {
 
 TEST(Measure, AFlatFloorGivesTheCnrAndItsNoiseDensity) {
   // A flat −50 dBm floor: the carrier 0…4 sums to 5·10⁻⁵ = −43.01 dBm, the noise band's mean level is −50 dBm and its
-  // density with the 1 kHz RBW and no ENBW ratio −80 dBm/Hz; C/N0 = −43.01 + 80 and C/N drops the 4 Hz carrier
+  // density with the 1 Hz RBW and no ENBW ratio −50 dBm/Hz; C/N0 = −43.01 + 50 and C/N drops the 4 Hz carrier
   // bandwidth.
   auto const [tags, input] = cnr_case(std::vector<float>(15, -50.0F), "rms");
   Processor processor{
@@ -1753,11 +1754,11 @@ TEST(Measure, AFlatFloorGivesTheCnrAndItsNoiseDensity) {
   ASSERT_TRUE(result->measurement->noise.has_value());
   EXPECT_NEAR(*result->measurement->noise, 10.0 * std::log10(5e-5), 1e-3);
   ASSERT_TRUE(result->measurement->density.has_value());
-  EXPECT_NEAR(*result->measurement->density, -80.0, 1e-9);
+  EXPECT_NEAR(*result->measurement->density, -50.0, 1e-9);
   ASSERT_TRUE(result->measurement->cn0.has_value());
-  EXPECT_NEAR(*result->measurement->cn0, (10.0 * std::log10(5e-5)) + 80.0, 1e-3);
+  EXPECT_NEAR(*result->measurement->cn0, (10.0 * std::log10(5e-5)) + 50.0, 1e-3);
   ASSERT_TRUE(result->measurement->value.has_value());
-  EXPECT_NEAR(*result->measurement->value, (10.0 * std::log10(5e-5)) + 80.0 - (10.0 * std::log10(4.0)), 1e-3);
+  EXPECT_NEAR(*result->measurement->value, (10.0 * std::log10(5e-5)) + 50.0 - (10.0 * std::log10(4.0)), 1e-3);
   EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
 }
 
@@ -1774,7 +1775,7 @@ TEST(Measure, ACnrOnAHeldDetectorCarriesThePowersAndNoDensity) {
   EXPECT_FALSE(result->measurement->density.has_value());
   EXPECT_FALSE(result->measurement->cn0.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
-  EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"detector peak has no noise correction"});
+  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "detector peak has no noise correction"}));
 }
 
 TEST(Measure, ACnrWhoseNoiseBandHoldsNoPointsCarriesTheWarning) {
@@ -1789,7 +1790,7 @@ TEST(Measure, ACnrWhoseNoiseBandHoldsNoPointsCarriesTheWarning) {
   EXPECT_FALSE(result->measurement->noise.has_value());
   EXPECT_FALSE(result->measurement->density.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
-  EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"the noise band holds no points"});
+  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "the noise band holds no points"}));
 }
 
 TEST(Measure, TheHarmonicsReadThePeaksAndGiveTheThd) {
@@ -4856,7 +4857,7 @@ TEST(Measure, AChannelPowersDensityIsOverItsWidthWhereverItSits) {
 
 TEST(Measure, ACnrCorrectsTheNoiseByTheDetectorAndTheNoiseBandwidth) {
   // Five carrier points at −30 dBm from 1000 Hz, five noise points at −60 dBm around 1012 Hz, RBW 1 kHz, ENBW ratio
-  // 1.5 and a sample detector (+2.51 dB).
+  // 1.5 and a sample detector, whose mean over points needs no correction.
   std::vector<float> levels(18, -90.0F);
   std::ranges::fill(levels.begin(), levels.begin() + 5, -30.0F);
   std::ranges::fill(levels.begin() + 10, levels.begin() + 15, -60.0F);
@@ -4864,11 +4865,32 @@ TEST(Measure, ACnrCorrectsTheNoiseByTheDetectorAndTheNoiseBandwidth) {
       with_prov(frame(levels, "dBm", 1, 1000, 1017), {.rbw = 1000.0, .enbw_ratio = 1.5, .detector = "sample", .device_trace_mode = ""});
   Processor processor{measured_settings({.id = "cnr", .start = 1000, .stop = 1004, .noise_offset = 10, .noise_bandwidth = 4})};
   auto const out = processor.process(input, tags, 1).value().measurement.value();
-  double const density = -60.0 - (10.0 * std::log10(1500.0)) + 2.51;
-  double const cn0 = (-30.0 + (10.0 * std::log10(5.0))) - density;
+  double const density = -60.0 - (10.0 * std::log10(1500.0));
+  double const cn0 = (-30.0 + (10.0 * std::log10(5.0 / 1500.0))) - density;
   EXPECT_NEAR(out.density.value(), density, 1e-2);
   EXPECT_NEAR(out.cn0.value(), cn0, 1e-2);
   EXPECT_NEAR(out.value.value(), cn0 - (10.0 * std::log10(4.0)), 1e-2);
+}
+
+TEST(Measure, ABandsPowerDoesNotDependOnHowCloseThePointsAre) {
+  // −100 dBm in 1 kHz · 1.5: over 100 kHz that is −100 + 10·log10(100 / 1.5) = −81.76 dBm, whatever the spacing is.
+  for(double const spacing : {1000.0, 500.0, 125.0}) {
+    auto const count = static_cast<std::size_t>(300e3 / spacing) + 1;
+    auto const [tags, input] = with_prov(frame(std::vector<float>(count, -100.0F), "dBm", 1, 0, 300e3),
+                                         {.rbw = 1000.0, .enbw_ratio = 1.5, .detector = "rms", .device_trace_mode = ""});
+    Processor processor{measured_settings({.id = "channel_power", .start = 100e3 + (spacing / 2), .stop = 200e3 + (spacing / 2)})};
+    auto const out = processor.process(input, tags, 1).value().measurement.value();
+    EXPECT_NEAR(out.value.value(), -100.0 + (10.0 * std::log10(100.0 / 1.5)), 1e-4) << spacing;
+    EXPECT_TRUE(out.warnings.empty()) << spacing;
+  }
+}
+
+TEST(Measure, ABandPowerSaysThatPointsWiderThanTheRbwMissSignals) {
+  auto const [tags, input] = with_prov(frame(std::vector<float>(11, -100.0F), "dBm", 1, 0, 100e3),
+                                       {.rbw = 1000.0, .enbw_ratio = 1.0, .detector = "rms", .device_trace_mode = ""});
+  Processor processor{measured_settings({.id = "channel_power", .start = 0, .stop = 50e3})};
+  auto const out = processor.process(input, tags, 1).value().measurement.value();
+  EXPECT_EQ(out.warnings, std::vector<std::string>{"point spacing above RBW: a narrow signal between the points is missed"});
 }
 
 TEST(Measure, ACnrNoiseBandIsPlacedFromTheCarriersCentre) {
