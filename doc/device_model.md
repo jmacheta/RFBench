@@ -1,30 +1,29 @@
 # Device model and plugin interface
 
-This is the contract between a device plugin and the rest of RFBench. A plugin describes its device as a **schema** of
-parameters, actions and streams, answers **read** and **write** of parameter values, runs **actions**, and delivers
-**frames** of measured data. The core knows nothing about what a parameter means; semantic **tags** let layer 2 find the
-parameters it needs ([architecture](architecture.md)).
+The contract between a device plugin and the rest of RFBench. A plugin describes its device as a **schema** of
+parameters, actions and streams, answers **read** and **write**, runs **actions** and delivers **frames**. The core
+knows nothing about what a parameter means; semantic **tags** let layer 2 find what it needs
+([architecture](architecture.md)).
 
-All types live in namespace `rfbench::device`, in the library `rfbench_device` (`sdk/device/`, headers in
-`sdk/device/src/include/rfbench/device/`: `device.hpp` for §1–§7 and §10, `plugin.hpp` for §9, `clock.hpp` and `runner.hpp` for
-§8, `json.hpp` for §11, `helpers.hpp` for the helpers of [the plugin guide](plugin_guide.md#shared-helpers)). `rfbench_device` is a static library built position independent with hidden
-visibility, linked into the server and into every plugin module. It depends on `rfbench_transport` (USB enumeration for
-discovery).
+Namespace `rfbench::device`, static library `rfbench_device` (`sdk/device/`), position independent with hidden
+visibility, linked into the server and every plugin module; depends on `rfbench_transport` (USB enumeration). Headers in
+`sdk/device/src/include/rfbench/device/`: `device.hpp` (§1–§7, §10), `plugin.hpp` (§9), `clock.hpp` and `runner.hpp`
+(§8), `json.hpp` (§11), `helpers.hpp` ([plugin guide](plugin_guide.md#shared-helpers)).
 
 ## 1. Identifiers and addresses
 
-An `Id` is a `std::string`: lowercase ASCII letters, digits, `_`, `.` as the separator of levels and `[n]` for an instance
-index (n ≥ 1). Examples: `sweep.start`, `rbw.auto`, `trace[2].mode`, `marker[1].frequency`, `generator.level`.
+An `Id` is a `std::string`: lowercase ASCII letters, digits, `_`, `.` between levels and `[n]` for an instance index
+(n ≥ 1): `sweep.start`, `rbw.auto`, `trace[2].mode`.
 
 - An id names the same function for the life of a plugin version.
-- Instances are spelled out: a device with 4 traces has `trace[1].mode` … `trace[4].mode`. A count that changes at run time
-  changes the schema (§7).
+- Instances are spelled out (`trace[1].mode` … `trace[4].mode`); a count that changes at run time changes the schema
+  (§7).
 
 An address is `<plugin>:<locator>[?<key>=<value>[&...]]`, e.g. `tinysa:/dev/ttyACM1?record=/tmp/s.jsonl`,
 `sim:analyzer?speed=1000&seed=1`. `Driver::open` receives the whole address. `parse_address(std::string_view)` returns
-`Result<Address>` with `plugin`, `locator` and `options` (`std::map<std::string, std::string>`). The characters `?`, `&`, `=`
-and `%` inside a locator or a value are percent-encoded (`%3F`, `%26`, `%3D`, `%25`) so that an address can carry another
-address (the relay); `parse_address` decodes them.
+`Result<Address>` with `plugin`, `locator` and `options` (`std::map<std::string, std::string>`). The characters `?`,
+`&`, `=` and `%` inside a locator or a value are percent-encoded (`%3F`, `%26`, `%3D`, `%25`), so that an address can
+carry another (the relay); `parse_address` decodes them.
 
 ## 2. Values
 
@@ -43,7 +42,8 @@ using Value = std::variant<std::monostate, bool, std::int64_t, double, std::stri
 using Values = std::vector<std::pair<Id, Value>>;   // ordered; at most one entry per id
 ```
 
-- `std::monostate` means "no value": a value the device does not report now (e.g. a battery level on mains, or a setting the device has no value for until written).
+- `std::monostate` is "no value": the device does not report it now (battery level on mains, a setting with no value
+  until written).
 - A `choice` parameter carries its option id as `std::string`.
 - Numbers are in the parameter's unit (§3). Frequencies are `double` Hz.
 - Construct values explicitly (`Value{std::string{"auto"}}`, `Value{2.0}`), never from `const char*`.
@@ -122,21 +122,18 @@ struct Schema {
 
 Rules:
 
-- The schema describes the device **in its current state**: a parameter the current mode does not have is absent, and
-  ranges and choices that depend on other settings (bandwidths per sample rate, attenuation with the preamp on) are the
-  current ones. A device with modes has a `choice` parameter tagged `device.mode`.
+- The schema describes the device **in its current state**: a parameter the current mode lacks is absent; ranges and
+  choices that depend on other settings are the current ones. A device with modes has a `choice` tagged `device.mode`.
 - Every function of the device belongs in the schema eventually: settings, actions, the device's own markers and
-  measurements, status values. Coverage is tracked in the plugin's document (`doc/plugins/<plugin>.md`).
-- Ranges and allowed values are the device's, read from the device where it reports them. A range with gaps (SDR sample
-  rates 0.225–0.3 MHz and 0.9–3.2 MHz) is several `Range`s.
+  measurements, status values. Coverage is tracked in `doc/plugins/<plugin>.md`.
+- Ranges and allowed values are the device's, read from it where it reports them. A range with gaps is several `Range`s.
 - A complex setting (an SDR's DC offset) is two `real` parameters `<id>.re` and `<id>.im`.
-- A parameter the current mode has, but which has an effect only with some value of another one (FM deviation with the
-  FM waveform), stays in the schema and names that value in `applies_when`. A UI hides it otherwise, and hides it too
-  when the parameter it names is out of force. It can still be read and written.
-- A plugin marks what a user rarely needs as `advanced`: DC offset and IQ balance, FFT window, corrections and offsets,
-  the gain of one element where an overall gain exists. Where it knows the value such a setting holds while nothing is set
-  up, it names it in `default_value`, so that a UI can say which expert settings were changed. No section of a device is
-  made of advanced settings only.
+- A parameter that has an effect only with some value of another (FM deviation with the FM waveform) stays in the schema
+  and names that value in `applies_when`. A UI hides it otherwise, and when the named parameter is itself out of force.
+  It can still be read and written.
+- Mark what a user rarely needs as `advanced` (DC offset, IQ balance, FFT window, corrections, offsets, per-element gain
+  where an overall gain exists). Name in `default_value` what it holds while nothing is set up, where known, so that a
+  UI can show which expert settings were changed. No section of a device is made of advanced settings only.
 
 ## 4. Device and driver interfaces
 
@@ -196,313 +193,228 @@ public:
 };
 ```
 
-`wait_until_released` returns once the sessions the driver closed have ended, or false after `timeout`. A driver overrides
-it when a session still ends after the `Device` is destroyed or after `open` failed (a disconnect on a thread of its own):
-a [plugin host](server.md#process-host) calls it before it answers or ends.
+`wait_until_released` returns once the sessions the driver closed have ended, or false after `timeout`. Override it when
+a session still ends after the `Device` is destroyed or after `open` failed (a disconnect on its own thread): a [plugin
+host](server.md#process-host) calls it before it answers or ends.
 
-**Open reads, close ends the session.** Opening a device reads its current configuration and changes nothing, so that
-someone using the device (its front panel, another program before) is not disturbed. Closing ends the
-session — the connection, the stream, the library handle — and changes nothing either; each plugin's document says what
-close leaves behind. An operation sends what it needs when it runs (a sweep mode for acquisition, a data format for a
-trace read), not open; where an operation changed a state the device cannot report back (an FSH `INIT:CONT`), the end
-of a continuous watch puts the device back to its normal state (fsh.md §2d: a single measurement leaves the instrument
-in the state its measurement needed).
+**Open reads, close ends the session.** Opening reads the current configuration and changes nothing, so that someone
+using the device is not disturbed. Closing ends the session (connection, stream, library handle) and changes nothing
+either; each plugin's document says what close leaves behind. An operation sends what it needs when it runs (a sweep
+mode, a data format), not at open. Where it changed a state the device cannot report back (an FSH `INIT:CONT`), the end
+of a continuous watch puts the device back to its normal state ([fsh](plugins/fsh.md) §2d).
 
 ### 4.1 Threading and exceptions
 
 - `DeviceRunner` (§8) calls every `Device` method from **one thread per open device**. A plugin needs no locks unless it
-  starts threads of its own (an SDR's transmit thread), and then it synchronizes them itself.
-- `Progress` and `Sink` are called only from inside a `Device` method, on that thread. `Host::log` may be called from any
-  thread of the plugin.
-- `DeviceRunner` wraps every call in `try`/`catch (...)` and turns an exception into `Error{Code::device_error}`. Plugins
-  still return errors instead of throwing.
-- In every `Device` call, `stop_requested()` is checked at least every 50 ms, also while waiting for a deaf device: the
-  plugin reads in slices of at most 50 ms (`Stream::read_until` keeps partial input between calls; a `Scpi` session's
-  `is_aborted` reads a `Progress *current` that the plugin sets at the start of every `Device` call and clears at its end:
-  `current` with a stop reason of `close` or `cancel`; a `pause` or `idle` stop waits for the reply in flight, because
-  an aborted query's late reply would answer the next one). On `close` the call returns at once, with
-  `Error{Code::cancelled}` when it had not finished.
+  starts threads of its own (an SDR's transmit thread).
+- `Progress` and `Sink` are called only from inside a `Device` method, on that thread. `Host::log` may be called from
+  any thread of the plugin.
+- Plugins return errors, they do not throw; the runner turns a stray exception into `Error{Code::device_error}`.
+- Every `Device` call checks `stop_requested()` at least every 50 ms, also while waiting for a deaf device: read in
+  slices of at most 50 ms (`Stream::read_until` keeps partial input). A `Scpi` session's `is_aborted` reads a
+  `Progress *current` that the plugin sets at the start of each call and clears at its end, and aborts on `close` or
+  `cancel` only: `pause` and `idle` wait for the reply in flight, because an aborted query's late reply would answer the
+  next one. On `close` the call returns at once, with `Error{Code::cancelled}` when it had not finished.
 - `Driver` methods are called from the server's worker threads. `open` calls of one driver run one at a time; `discover`
   may run while an `open` of the same driver runs.
-- A plugin may run in a process of its own ([server internals](server.md#process-host)); the rules above hold there too.
-  Its code does not know: `stop_requested()` reads what the server pushed to the host, `Host::log` lines written while no
-  call runs arrive with the next call, and after the `Device` is destroyed, or an `open` failed, the process lives until
-  `Driver::wait_until_released` returns, 30 s at most.
-
+- The same rules hold when the plugin runs in a [process of its own](server.md#process-host): `stop_requested()` reads
+  what the server pushed, `Host::log` lines written while no call runs arrive with the next call, and the process lives
+  until `Driver::wait_until_released` returns, 30 s at most.
 
 ### 4.2 read and write
 
-- `read` returns current values. A plugin reads from the device what the device reports and answers from its own copy only
-  for values the device cannot report (it sent them itself).
-- `write` applies `changes` **in order**. The plugin may reorder entries when the order given cannot be applied (moving the
-  window 1–2 GHz to 3–4 GHz by start first) and reports results in request order anyway.
+- `read` returns current values from the device; the plugin answers from its own copy only for values the device cannot
+  report.
+- `write` applies `changes` **in order** and reports results in request order. It may reorder them when the given order
+  cannot be applied (moving a window from 1–2 GHz to 3–4 GHz, start first).
 - A write is not atomic: a rejected entry does not undo the applied ones.
-- An entry the device or plugin refuses is `rejected` with a message and carries the value the device holds
-  (`std::monostate` when it holds none); the call returns `Error` only when it could not be carried out at all (device gone,
-  timeout, I/O error).
-- `check_change` (`helpers.hpp`) rejects, against the current schema: `unknown parameter`, `read-only`, a wrong type
-  (`a boolean is required`, `an integer is required`, …), `a finite number is required` and `not one of the choices`. An
-  `integer` takes an int64 only; a `real` takes an int64 or a finite double.
-- After applying, the plugin reads back what the changes can affect and reports it in `changed` with the device's actual
-  values; an entry the device rounded is `coerced` (RBW 4 kHz → 3 kHz).
-- A write reports in `changed` every value it changed, including the values the device recomputed from the written ones
-  (a window write in auto RBW reports the RBW the device picked from the span and the sweep time it set from both).
-- A write that would leave `sweep.start` above `sweep.stop` (or `sweep.stop` below `sweep.start`) is `coerced`, not
-  `rejected`: the written edge wins, the other edge moves toward it as closely as the smallest span the device accepts in
-  its current sweep mode allows, and the window entries are `coerced` with the window the device holds, whatever a
-  read-back of an entry's own value would say. The plugin computes the window by applying the entries in request order
-  (it may send the device's commands in another order), collapsing at the entry that inverts the window, so a write that
-  moves both edges ends on the edge written last; a later edge entry that lands as written ends the collapse, and the
-  write is then `applied` as usual; a write that inverts the window without a written edge entry (a
-  negative `sweep.span`) is `rejected` — there is no edge to keep. A device that has its own rule
-  for this follows its own rule; its plugin document states it.
-- Whatever can be set is attempted: there are no limits beyond the device's own. The plugin rejects only values the device
-  would silently misinterpret, with the reason.
-- A number outside the parameter's range is `coerced` to the nearest limit, as the analyzers' front panels do, and the
-  result carries the value applied. `rejected` stays for a wrong type, an unknown choice, a non-finite number, a parameter
-  not writable in the current mode, and the rules that already reject by design (a negative span, `set generator.level
-  first`). A device that answers a number outside its range with an error of its own keeps that answer, and its plugin
-  document states it (fsh.md §2c).
-- If a sweep started by an earlier `acquire` is still pending and the write changes a `shapes_data` parameter, `write` aborts
-  that sweep (or, on a device that cannot abort, waits for its end with `busy_until`) before applying.
+- A refused entry is `rejected` with a message and carries the value the device holds (`std::monostate` when none). The
+  call returns `Error` only when it could not be carried out at all (device gone, timeout, I/O error).
+- `check_change` (`helpers.hpp`) rejects against the current schema: `unknown parameter`, `read-only`, a wrong type
+  (`a boolean is required`, `an integer is required`, …), `a finite number is required`, `not one of the choices`. An
+  `integer` takes an int64 only; a `real` an int64 or a finite double.
+- There are no limits beyond the device's own: whatever can be set is attempted. The plugin rejects only values the
+  device would silently misinterpret, with the reason.
+- A number outside the range is `coerced` to the nearest limit, as front panels do, with the value applied. `rejected`
+  is for a wrong type, unknown choice, non-finite number, a parameter not writable in this mode, and rules that reject
+  by design (a negative span, `set generator.level first`). A device that answers an out-of-range number with its own
+  error keeps that answer, stated in its plugin document ([fsh](plugins/fsh.md) §2c).
+- After applying, the plugin reads back what the changes can affect: an entry the device rounded is `coerced` (RBW 4 kHz
+  → 3 kHz), and `changed` holds every value that changed, including recomputed ones (a window write in auto RBW changes
+  RBW and sweep time).
+- A write that would leave `sweep.start` above `sweep.stop` is `coerced`, not `rejected`: the written edge wins and the
+  other moves toward it as far as the smallest span of the current sweep mode allows; the window entries are `coerced`
+  with the window the device holds. The plugin computes the window by applying the entries in request order (it may send
+  the commands in another order), collapsing at the entry that inverts it, so a write of both edges ends on the edge
+  written last; a later edge entry that lands as written ends the collapse and is `applied`. A write that inverts the
+  window without an edge entry (a negative `sweep.span`) is `rejected`. A device with its own rule follows that rule,
+  stated in its plugin document.
+- If a sweep of an earlier `acquire` is still pending and the write changes a `shapes_data` parameter, `write` aborts it
+  (or, on a device that cannot abort, waits for its end with `busy_until`) before applying.
 
 ### 4.3 Changes made outside RFBench
 
-The device's front panel or another program can change settings. The runner calls `read({})` when the first client starts
-watching, and after every `write` the plugin reads back what the write can affect. While watched, `acquire` reports what
-the device changes by itself with `Sink::changed`: values that come with every sweep (device markers, native measurement
-results, a sweep header that differs from the plugin's copy) and status values it polls at a rate it chooses (battery,
-power meter reading, GNSS fix). A change of a `shapes_data` parameter increments the settings sequence; a change of the
-schema (a mode switched on the front panel) calls `schema_changed()`. What the device does not report stays unseen until the
-next read; the web UI offers a "Refresh" button that reads all values.
+The front panel or another program can change settings. The runner calls `read({})` when the first client starts
+watching, and every `write` reads back what it can affect. While watched, `acquire` reports what the device changes by
+itself with `Sink::changed`: values that come with every sweep (device markers, native results, a sweep header that
+differs from the plugin's copy) and status values it polls at a rate it chooses (battery, power meter, GNSS fix). A
+`shapes_data` change increments the settings sequence; a schema change (mode switched on the panel) calls
+`schema_changed()`. What the device does not report stays unseen until the next read ("Refresh" in the web UI).
 
 ### 4.4 run
 
 A short action returns when done. A `long_running` action calls `progress.report`; a `cancellable` one checks
-`progress.stop_requested()` and returns `Error{Code::cancelled}` when it is `cancel` or `close`. Queued commands do not
-interrupt a running action; only `acquire` is paused for them.
+`stop_requested()` and returns `Error{Code::cancelled}` when it is `cancel` or `close`. Queued commands do not interrupt
+a running action; only `acquire` is paused for them.
 
 ### 4.5 acquire
 
-- Called by the runner while at least one client watches the device. It collects what the device measures and delivers
-  frames and changed values until `stop_requested()` is not `none`, then returns. It does not return after every frame.
-- `acquire` collects what the device measures **in its current run state** and never changes it. Run, stop, single sweep
-  and triggers are ordinary parameters and actions (tag `spectrum.continuous`, action `spectrum.single_sweep`): a single sweep
-  action arms the device and returns, and `acquire` delivers the frame. A device that is stopped, or that waits for a trigger while it stays responsive,
-  delivers no frames: its `acquire` polls the status values that are due (reporting changes with `changed`) and returns; the
-  runner calls it again after 1 s.
-- The device measures at its own pace; a sweep of minutes is normal. While the device cannot accept commands (tinySA during
-  `scan`), the plugin calls `busy_until` with the expected end and may call it again to extend it; `not_busy` clears it. A plugin
-  that called `busy_until` calls `not_busy` as soon as the device accepts commands again (the scan output arrived, the mode
-  switch finished), unless it calls `busy_until` for the next deaf period right away. A call may return with busy still set
-  only while the device is still deaf (a pending sweep). A
-  device waiting deaf for a trigger calls `busy_until(time_point::max(), "waiting for trigger")`. A device that stays
-  responsive during a long sweep does not call `busy_until`; it reports sweep progress with `report`.
-- `StopReason::pause` (a command is queued): the plugin returns as soon as the device protocol allows **without aborting**
-  the sweep or stream in progress. It remembers a sweep as pending, and the next `acquire` collects it; a hardware stream (SDR)
-  keeps running, and samples lost meanwhile set `gap` on the next frame. On a deaf device it returns at once, the device
-  stays busy, and the next call waits for the end.
-- `StopReason::idle` (nobody watches any more): the plugin stops what it started for acquisition (hardware streams), lets a
-  deaf sweep finish as on `pause`, and returns.
-- `StopReason::close`: the plugin returns at once, abandoning any read in progress.
-- `acquire` never aborts a sweep; `write` does (§4.2).
-- Data that a vendor library delivers on its own threads is queued by the plugin and delivered from `acquire`.
-- A `schema_changed()` inside `acquire` makes the runner request a pause; after `acquire` returns the runner calls `schema()`
-  and `read({})`.
+The runner calls it while at least one client watches. It delivers frames and changed values until `stop_requested()` is
+not `none`; it does not return after every frame.
+
+- It collects what the device measures **in its current run state** and never changes it, and it never aborts a sweep
+  (`write` does, §4.2). Run, stop, single sweep and triggers are ordinary parameters and actions: `single_sweep` arms
+  the device and returns, `acquire` delivers the frame.
+- A device that is stopped, or waits for a trigger while responsive, delivers no frames: `acquire` polls the status
+  values that are due (`changed`) and returns; the runner calls it again after 1 s.
+- The device measures at its own pace (a sweep of minutes is normal). While it cannot accept commands (tinySA during
+  `scan`), call `busy_until` with the expected end, again to extend it, and `not_busy` as soon as it accepts commands
+  (unless the next deaf period follows at once). A call may return with busy set only while the device is still deaf. A
+  deaf trigger wait is `busy_until(time_point::max(), "waiting for trigger")`. A device that stays responsive during a
+  long sweep does not call `busy_until`; it reports progress with `report`.
+- `StopReason::pause` (a command is queued): return as soon as the protocol allows **without aborting** the sweep or
+  stream. Remember a pending sweep for the next `acquire`; a hardware stream (SDR) keeps running, and lost samples set
+  `gap` on the next frame. On a deaf device return at once; it stays busy and the next call waits for the end.
+- `StopReason::idle` (nobody watches): stop what was started for acquisition (hardware streams), let a deaf sweep finish
+  as on `pause`, return.
+- `StopReason::close`: return at once, abandoning any read in progress.
+- Data a vendor library delivers on its own threads is queued by the plugin and delivered from `acquire`.
+- `schema_changed()` inside `acquire` makes the runner pause it, then call `schema()` and `read({})`.
 
 ### 4.6 Errors and lost devices
 
 - `disconnected`: the device is gone (USB unplugged, TCP closed); the runner closes the device.
 - `timeout`: the device did not answer within the plugin's own I/O timeout.
-- `Error to_device_error(transport::Error const &)` maps transport errors: `timeout` → `timeout`, `disconnected` → `disconnected`, `in_use` → `busy`, `aborted` →
-  `cancelled`, `device` → `device_error`, `failed` → `io_error`.
+- `Error to_device_error(transport::Error const &)` maps transport errors: `timeout` → `timeout`, `disconnected` →
+  `disconnected`, `in_use` → `busy`, `aborted` → `cancelled`, `device` → `device_error`, `failed` → `io_error`.
 
 ## 5. Semantic tags
 
-A tag says what a parameter **is**, in its unit, so that layer 2 can find it on any device. A tag is an annotation only: no
-validation, no coupling. Untagged parameters are fully usable in the device panel.
+A tag says what a parameter **is**, so that layer 2 finds it on any device. It is an annotation only (no validation, no
+coupling); untagged parameters are fully usable. The conformance suite (`sdk/conformance/src/schema_check.cpp`) checks
+tagged ids, units and `shapes_data` against this table.
 
-| Tag | Type | Meaning |
-| --- | --- | --- |
-| `spectrum.start`, `spectrum.stop`, `spectrum.center`, `spectrum.span` | real, Hz | sweep window of any frequency sweep: a spectrum analyzer's and a network analyzer's |
-| `spectrum.points` | integer | points per trace |
-| `spectrum.rbw`, `spectrum.vbw` | real, Hz | resolution and video bandwidth (the resolved number, never "auto") |
-| `spectrum.enbw_ratio` | real | equivalent noise bandwidth ÷ RBW of the RBW filter |
-| `spectrum.detector` | choice | detector of a channel's trace; options carry `tag_value` (below); a device with several detector traces carries one per channel (Device traces below) |
-| `spectrum.trace_mode` | choice | device trace mode: `tag_value` `clear_write`, `max_hold`, `min_hold`, `average`, `view` |
-| `spectrum.average_count` | integer | sweeps averaged by the device |
-| `spectrum.trace_enabled` | boolean | the device's trace n switch: whether channel `trace[n]` is delivered (Device traces below) |
-| `spectrum.sweep_time` | real, s | sweep time |
-| `spectrum.level_unit` | choice | the unit of the level axis; `tag_value`s are the unit symbols the device shows (`dBm`, `dBµV`, …) |
-| `spectrum.ref_level` | real, the level unit | reference level, in the unit of the device's `spectrum.level_unit` parameter (without one, the unit its plugin document states) |
-| `spectrum.display_range` | real, dB | the level span of the display, from the reference level down |
-| `spectrum.attenuation` | real, dB | input attenuation |
-| `spectrum.preamp` | boolean | preamplifier or LNA |
-| `spectrum.continuous` | boolean | the device sweeps continuously; false: it sweeps only when armed |
-| `spectrum.single_sweep` | action | arm one sweep; its frame comes from `acquire` |
-| `spectrum.trigger` | choice, real | the sweep trigger: mode, source, level, slope and position (Trigger below) |
-| `correction.transducer` | boolean, choice, text | transducer factor correction: `correction.transducer[c].state`, `.select` and `.unit` (Transducers below) |
-| `device.position` | real, choice, integer | the position a GPS receiver reports: latitude, longitude, altitude, fix and satellites (Position below) |
-| `device.fault` | boolean, text, read-only | a fault the device reports: the flag is set, or the text says why; the web UI shows it on the device card and sums a status section up as `ok` without one. Ids: `status.` followed by `pll_unlocked`, `level_error`, `adc_overload`, `adc_overrange`, `receiver_fault`, `over_temperature`, `battery_over_temperature`, `battery_error`, `ref_osc_unlock`, `low_supply`, `data_lost` |
-| `device.max_input_level` | real, dBm | the device's maximum safe input level — the damage level of its data sheet, read-only; layer 2 warns when a frame's level nears it ([measurement](measurement.md#input-warning)) |
-| `device.mode` | choice | the device's mode; a change changes the schema. Option ids: `analyzer` (spectrum analyzer), `network_analyzer` (VNA), `generator`, `iq`, `other` |
-| `generator.frequency`, `generator.level`, `generator.output` | real Hz, real dBm, boolean | signal generator; in a network analyzer mode `generator.level` is the stimulus level of the sweep (no `generator.output`: the stimulus is on while the sweep runs) |
-| `iq.center`, `iq.sample_rate` | real, Hz | the center frequency and the sample rate of the `iq` streams; a device with an `iq` stream carries both and every block has their values in its provenance; layer 2 computes the [spectrum](measurement.md#spectrum-from-iq) from them |
-| `vna.if_bandwidth` | real, Hz | IF bandwidth of a network analyzer sweep |
-| `vna.parameters` | choice | the S-parameters a sweep measures, which also decide which ports transmit; `tag_value` the channel ids joined by `,` (`s11,s21`, `s11,s21,s12,s22`) |
-| `vna.calibration` | text | the active error correction of a network analyzer (the type the device or its software names), `None` without |
-| `ecal.port_standard` | choice | the standard an electronic calibration module switches to port `n`: ids `none`, `open`, `short`, `load`, `through<m>` (to its port `m`, which switches too) |
-| `ecal.stable` | boolean | the module's temperature is stable, so its stored coefficients are valid |
-| `ecal.coefficient_set` | choice | the set of stored coefficients the coefficient tables are read from |
-| `ecal.coefficients` | table | the stored S-parameters of one standard of the chosen set: columns `frequency` (Hz) and the real and imaginary parts `s11_re`, `s11_im`, for a through also `s21_…`, `s12_…`, `s22_…` |
-
-Detector `tag_value`s describe **what the trace data contains**, not the vendor's name: `peak`, `neg_peak`, `sample`, `rms`,
-`average_voltage`, `normal` (alternating max/min, Rosenfell), `auto_peak` (positive and negative peak delivered as two
-channels of one frame). The R&S FSH "Auto Peak"
-trace holds positive peaks only, so it maps to `peak`. An option without an equivalent has `tag_value` `vendor:<name>`, as
-has any `spectrum.trace_mode` option outside the list. New tags are added as they are needed. An SDR's gain, antenna and bandwidth carry no tag: no layer-2 function reads them.
-
-**Device traces.** A device that delivers several detector traces — the RSA's `trace[2]`/`trace[3]` (rsa.md §4), the
-sim's `trace[2]` (sim.md) — carries, per channel `trace[n]` (n ≥ 2), the switch `trace[n].enabled` tagged
-`spectrum.trace_enabled` (a change of it changes the channel set and is a schema change, §7) and, where the device has
-a detector per trace, `trace[n].detector` tagged `spectrum.detector`; channel `trace[1]` is always delivered and has
-no switch, and its detector is the parameter `detector` tagged `spectrum.detector`. Layer 2's Traces tab shows these
-beside its own traces as the device's (webui.md#layer-2) — every channel `trace[n]` of a stream, with or without a
-parameter of its own; a setting that several traces share and the device holds once is shown on the others as a
-read-only `trace[n].mode`, `trace[n].detector` or `trace[n].average_count` ([soapy](plugins/soapy.md)). A write of one is an ordinary `device.write` — layer 2's
-measurement never changes device settings (measurement.md).
-
-**The input group.** A parameter of the group `input` says where the signal comes in — the receiver and its antenna
-port — and the web UI gives the group a chip of its own near the front (webui.md). It carries no tag.
-
-**One spelling per function.** The consistency rule: the same function has the same tag, parameter
-id, label, unit and behaviour on every plugin. The table fixes, per tag, the id, the label, the unit and `shapes_data` the
-parameter carries; the id is the one most plugins use and a tie goes to the tinySA's or the FSH's, the other columns follow
-the same rule where the plugins differed. A plugin without the function has no parameter and no row to fill; a tag no
-plugin carries yet keeps its definition above only.
-
-| Tag | id | Label | Unit | shapes_data |
+| Tag | id (label) | Type, unit | `shapes_data` | Meaning |
 | --- | --- | --- | --- | --- |
-| `spectrum.start` | `sweep.start` | Start | Hz | yes |
-| `spectrum.stop` | `sweep.stop` | Stop | Hz | yes |
-| `spectrum.center` | `sweep.center` | Center | Hz | yes |
-| `spectrum.span` | `sweep.span` | Span | Hz | yes |
-| `spectrum.points` | `sweep.points` | Points | — | yes |
-| `spectrum.rbw` | `rbw` | RBW | Hz | yes |
-| `spectrum.vbw` | `vbw` | VBW | Hz | yes |
-| `spectrum.enbw_ratio` | `enbw_ratio` | ENBW ratio | — | yes |
-| `spectrum.detector` | `detector` (channel `trace[1]`), `trace[n].detector` (channel `trace[n]`, n ≥ 2 — Device traces above) | Detector, Trace n detector | — | yes |
-| `spectrum.trace_mode` | `trace[1].mode`, `trace[n].mode` (n ≥ 2, a device with a mode per trace: rsa.md, DPX) | Trace mode, Trace n mode | — | yes |
-| `spectrum.average_count` | `trace[1].average_count`, `trace[n].average_count` (n ≥ 2, a count per trace, or shared and read-only: soapy.md) | Sweep count | — | yes |
-| `spectrum.trace_enabled` | `trace[n].enabled` (n ≥ 2; channel `trace[1]` is always delivered) | Trace n | — | yes |
-| `spectrum.sweep_time` | `sweep_time` | Sweep time | s | yes |
-| `spectrum.level_unit` | `unit.power` | Unit | — | yes |
-| `spectrum.ref_level` | `ref_level` | Reference level | the level unit | yes where it sets the input range (FSH, RSA), no where it is a display value (tinySA, sim, SDRs) |
-| `spectrum.display_range` | `display.range` | Display range | dB | no |
-| `spectrum.attenuation` | `attenuation` | Attenuation | dB | yes |
-| `spectrum.preamp` | `preamp` | Preamp | — | yes |
-| `spectrum.continuous` | `continuous` | Continuous | — | no |
-| `spectrum.single_sweep` | `single_sweep` (action) | Single sweep | — | — |
-| `spectrum.trigger` | `trigger.mode`, `trigger.source`, `trigger.level`, `trigger.slope`, `trigger.position` | Trigger mode, Trigger source, Trigger level, Trigger slope, Trigger position | — (the level unit, or %, for `trigger.level` where the device states its video trigger level as a percentage; % for `trigger.position`) | yes |
-| `correction.transducer` | `correction.transducer[c].state`, `.select`, `.unit` | the transducer's name with on, factor, unit | — | yes |
-| `device.position` | `position.latitude`, `position.longitude`, `position.altitude`, `position.fix`, `position.satellites` | Latitude, Longitude, Altitude, Fix, Satellites | °, °, m, —, — | no |
-| `device.max_input_level` | `max_input_level` | Max input level | dBm | no |
-| `device.mode` | `mode` | Mode | — | yes |
-| `generator.frequency` | `generator.frequency` | Frequency | Hz | yes |
-| `generator.level` | `generator.level` | Level | dBm | yes |
-| `generator.output` | `generator.output` | Output | — | yes |
-| `iq.center` | `iq.center`, `rf.frequency` (the SDRs: the derived LO) | Center, Center frequency | Hz | yes |
-| `iq.sample_rate` | `iq.sample_rate`, `rf.sample_rate` (the SDRs) | Sample rate | Hz | yes |
-| `vna.if_bandwidth` | `if_bandwidth` | IF bandwidth | Hz | yes |
-| `vna.parameters` | `s_parameters.select` | S-parameters | — | yes |
-| `vna.calibration` | `calibration.active` | Calibration | — | yes |
-| `ecal.port_standard` | `port[n].standard` | Port n | — | no |
-| `ecal.stable` | `temperature.stable` | Temperature stable | — | no |
-| `ecal.coefficient_set` | `coefficients.set` | Coefficient set | — | no |
-| `ecal.coefficients` | `coefficients.p<n>_open`, `_short`, `_load`; `coefficients.p<n><m>_through` (n < m) | Port n open, …; Through n-m | — | no |
+| `spectrum.start` | `sweep.start` (Start) | real, Hz | yes | sweep window of any frequency sweep, spectrum or network analyzer |
+| `spectrum.stop` | `sweep.stop` (Stop) | real, Hz | yes | |
+| `spectrum.center` | `sweep.center` (Center) | real, Hz | yes | |
+| `spectrum.span` | `sweep.span` (Span) | real, Hz | yes | 0 is zero span (§6) |
+| `spectrum.points` | `sweep.points` (Points) | integer | yes | points per trace |
+| `spectrum.rbw` | `rbw` (RBW) | real, Hz | yes | resolution bandwidth, the resolved number, never "auto" |
+| `spectrum.vbw` | `vbw` (VBW) | real, Hz | yes | video bandwidth, resolved |
+| `spectrum.enbw_ratio` | `enbw_ratio` (ENBW ratio) | real | yes | equivalent noise bandwidth ÷ RBW of the RBW filter |
+| `spectrum.detector` | `detector` (Detector) for channel `trace[1]`, `trace[n].detector` (Trace n detector), n ≥ 2 | choice | yes | detector of a channel's trace; options carry `tag_value` (below) |
+| `spectrum.trace_mode` | `trace[1].mode` (Trace mode), `trace[n].mode` (Trace n mode) | choice | yes | device trace mode: `tag_value` `clear_write`, `max_hold`, `min_hold`, `average`, `view` |
+| `spectrum.average_count` | `trace[1].average_count`, `trace[n].average_count` (Sweep count) | integer | yes | sweeps averaged by the device |
+| `spectrum.trace_enabled` | `trace[n].enabled` (Trace n), n ≥ 2 | boolean | yes | whether channel `trace[n]` is delivered |
+| `spectrum.sweep_time` | `sweep_time` (Sweep time) | real, s | yes | |
+| `spectrum.level_unit` | `unit.power` (Unit) | choice | yes | unit of the level axis; `tag_value`s are the symbols the device shows (`dBm`, `dBµV`, …) |
+| `spectrum.ref_level` | `ref_level` (Reference level) | real, level unit | device | unit of `spectrum.level_unit`, without one as the plugin document states; `shapes_data` yes where it sets the input range (FSH, RSA), no where display only (tinySA, sim, SDRs) |
+| `spectrum.display_range` | `display.range` (Display range) | real, dB | no | level span of the display, from the reference level down |
+| `spectrum.attenuation` | `attenuation` (Attenuation) | real, dB | yes | input attenuation |
+| `spectrum.preamp` | `preamp` (Preamp) | boolean | yes | preamplifier or LNA |
+| `spectrum.continuous` | `continuous` (Continuous) | boolean | no | sweeps continuously; false: only when armed |
+| `spectrum.single_sweep` | `single_sweep` (Single sweep) | action | — | arm one sweep; its frame comes from `acquire` |
+| `spectrum.trigger` | `trigger.mode`, `.source`, `.level`, `.slope`, `.position` (Trigger mode, …) | choice, real; level unit or % (`.level`), % (`.position`) | yes | Trigger below |
+| `correction.transducer` | `correction.transducer[c].state`, `.select`, `.unit` (the transducer's name with on, factor, unit) | boolean, choice, text | yes | Transducers below |
+| `device.position` | `position.latitude`, `.longitude`, `.altitude`, `.fix`, `.satellites` (Latitude, Longitude, Altitude, Fix, Satellites) | °, °, m, choice, integer | no | GPS position, read-only (Position below) |
+| `device.fault` | `status.` + `pll_unlocked`, `level_error`, `adc_overload`, `adc_overrange`, `receiver_fault`, `over_temperature`, `battery_over_temperature`, `battery_error`, `ref_osc_unlock`, `low_supply`, `data_lost` | boolean or text, read-only | no | a fault: the flag is set, or the text says why. The web UI shows it on the device card; a status section without one sums up as `ok` |
+| `device.max_input_level` | `max_input_level` (Max input level) | real, dBm, read-only | no | maximum safe input, the data sheet's damage level ([input warning](measurement.md#input-warning)) |
+| `device.mode` | `mode` (Mode) | choice | yes | a change changes the schema; option ids `analyzer`, `network_analyzer`, `generator`, `iq`, `other` |
+| `generator.frequency` | `generator.frequency` (Frequency) | real, Hz | yes | |
+| `generator.level` | `generator.level` (Level) | real, dBm | yes | in a network analyzer mode the stimulus level of the sweep |
+| `generator.output` | `generator.output` (Output) | boolean | yes | none in network analyzer mode: the stimulus is on while it sweeps |
+| `iq.center` | `iq.center` (Center), `rf.frequency` (Center frequency; SDRs: the derived LO) | real, Hz | yes | center of the `iq` streams; a device with an `iq` stream carries it and `iq.sample_rate` ([spectrum](measurement.md#spectrum-from-iq)) |
+| `iq.sample_rate` | `iq.sample_rate`, `rf.sample_rate` (Sample rate; SDRs) | real, Hz | yes | |
+| `vna.if_bandwidth` | `if_bandwidth` (IF bandwidth) | real, Hz | yes | |
+| `vna.parameters` | `s_parameters.select` (S-parameters) | choice | yes | what a sweep measures, so also which ports transmit; `tag_value` the channel ids joined by `,` (`s11,s21`) |
+| `vna.calibration` | `calibration.active` (Calibration) | text | yes | the active error correction as the device names it, `None` without |
+| `ecal.port_standard` | `port[n].standard` (Port n) | choice | no | standard the calibration module switches to port n: `none`, `open`, `short`, `load`, `through<m>` (port m switches too) |
+| `ecal.stable` | `temperature.stable` (Temperature stable) | boolean | no | the stored coefficients are valid |
+| `ecal.coefficient_set` | `coefficients.set` (Coefficient set) | choice | no | set of stored coefficients the tables are read from |
+| `ecal.coefficients` | `coefficients.p<n>_open`, `_short`, `_load`; `coefficients.p<n><m>_through`, n < m (Port n open, …; Through n-m) | table | no | S-parameters of one standard: columns `frequency` (Hz), `s11_re`, `s11_im`, a through also `s21_…`, `s12_…`, `s22_…` |
 
-**Maximum input level.** A plugin carries `device.max_input_level` only when its device's damage level is documented
-in the repository, the source cited in the plugin's document; a device without a documented value carries no parameter,
-and the server warns on no frame of it. The sim carries it as a plugin-side constant ([sim](plugins/sim.md)).
+Detector `tag_value`s say **what the trace data contains**, not the vendor's name: `peak`, `neg_peak`, `sample`, `rms`,
+`average_voltage`, `normal` (alternating max/min, Rosenfell), `auto_peak` (positive and negative peak as two channels of
+one frame). The FSH "Auto Peak" trace holds positive peaks only, so it is `peak`. A detector or trace mode option
+outside the list has `tag_value` `vendor:<name>`. An SDR's gain, antenna and bandwidth carry no tag: no layer-2 function
+reads them. New tags are added as needed.
 
-**S-parameter frames.** A network analyzer's sweep is a frame of the stream `s_parameters`: one channel per measured S-parameter, id `s11`, `s21`, `s12`, `s22` (lowercase, in this
-order), `unit` `""`, complex linear values; `x` is the sweep's axis (`Hz` for a frequency sweep, `dBm` for a power sweep, `s` for a zero-span sweep). `Frame::uncalibrated` is true when
-no error correction is active. The average count of a device that has one count for every trace is `trace[1].average_count`.
+**Device traces.** A device with several detector traces carries per channel `trace[n]` (n ≥ 2) the switch
+`trace[n].enabled` (a change changes the channel set, so it is a schema change) and, with a detector per trace,
+`trace[n].detector`. Channel `trace[1]` is always delivered, has no switch, and its detector is `detector`. A setting
+the device holds once for several traces shows on the others as a read-only `trace[n].mode`, `.detector` or
+`.average_count` ([soapy](plugins/soapy.md)). A write of one is an ordinary `device.write`; layer 2's measurement never
+changes device settings.
 
-**Units.** A device with a choice of level units carries one `choice` parameter `unit.power` tagged `spectrum.level_unit`;
-its choices are the units the device accepts in its current state, `tag_value` and `label` the unit symbol as the
-instrument shows it. The selected unit is the unit of every level the device reports in it: the `unit` string of the
-parameter tagged `spectrum.ref_level`, the `unit` of a trace frame's channel and of its y axis, and `provenance` carries
-`unit.power` (a `shapes_data` parameter). A write of `unit.power` is a schema change (`WriteReport::schema_changed`, §7):
-the unit strings of the schema follow, so clients re-read them. Differences stay in dB and are untouched:
-`spectrum.display_range`, `ref_level.offset`, attenuation, the ENBW ratio; a limit threshold in dB stays dB. A device
-without a unit command has no such parameter and stays in the unit its plugin document states (dBm for the analyzers,
-dBFS for the SDRs); layer 2 reads the unit from the frame and does not assume dBm.
+**The input group.** A parameter of the group `input` says where the signal comes in (receiver, antenna port); the web
+UI gives the group its own chip. It carries no tag.
 
-**Transducers.** A device that holds transducer factors carries, per transducer `c`, the parameters
-`correction.transducer[c].state` (boolean: the factor is applied to the measurement), `correction.transducer[c].select`
-(choice: the factor the device holds — its choices are the factor names the device reports, read at open and on a
-refresh, and the label of a choice carries no extension) and `correction.transducer[c].unit` (read-only text: the unit
-of the selected factor). All three carry the tag `correction.transducer` and are `shapes_data`: the factor moves every
-level, and with a field-strength factor the unit of the axis and of the frames follows it (Units above). A state or
-select change that changes the level unit or the unit choices is a schema change (`WriteReport::schema_changed`, §7;
-`Sink::schema_changed()` in `acquire`, §4.3). A device without transducers has none of these parameters.
+**One spelling per function.** The same function has the same tag, id, label, unit and behaviour on every plugin; the
+table fixes them per tag. A plugin without the function has no parameter.
 
-**Position.** A device with a GPS receiver carries five read-only parameters tagged `device.position`:
-`position.latitude` (real, °, label Latitude), `position.longitude` (real, °, label Longitude), `position.altitude`
-(real, m, label Altitude), `position.fix` (choice, label Fix) and `position.satellites` (integer, label
-Satellites); with them the receiver switch `gps.receiver` (boolean, read_write, label GPS receiver) and the
-receiver's frequency correction, both untagged: a read-only `gps.correction` (real, no unit, label Frequency
-correction) on the FSH, the plugin's own `gnss.*` parameters on the RSA (the read-write choice
-`gnss.freq_correction` among them). A device without a
-receiver carries none of them. The five travel in the provenance of every frame (§6.2); none of these is
-`shapes_data`: a position change raises no settings sequence. A fix is valid when the device's own validity answer
-says so, whatever its quality answer names it. While no fix is valid the coordinates and the
-satellite count carry no value (`std::monostate`) and `position.fix` carries the state that says so; the
-`tag_value`s of `position.fix` are `none` (no valid position) and `vendor:<id>` for the device's own fix
-states until two devices share a scale.
+**Maximum input level.** A plugin carries `device.max_input_level` only when the damage level is documented, with the
+source cited in the plugin document; without it the server warns on no frame. The sim's is a constant
+([sim](plugins/sim.md)).
 
-**Trigger.** A device that can hold its sweep against a trigger condition carries the `spectrum.trigger`
-parameters it has; the set, the ids, the labels, the units and the `tag_value`s are fixed once here and each
-device maps its own names onto them (the consistency rule above). A device without one of the functions
-carries no parameter for it.
+**S-parameter frames.** A network analyzer sweep is a frame of the stream `s_parameters`: one channel per measured
+S-parameter (`s11`, `s21`, `s12`, `s22`, in this order), `unit` `""`, complex linear values; `x` is the sweep axis
+(`Hz`, `dBm` for a power sweep, `s` for zero span). `Frame::uncalibrated` is true when no error correction is active. A
+device with one average count for every trace uses `trace[1].average_count`.
 
-- `trigger.mode` — how the device runs its sweeps against the trigger: `auto` sweeps freely, `normal` holds
-  every sweep until its trigger condition, `single` waits for one trigger condition and then stops until it
-  is armed again. The `tag_value`s are the ids; a device that names the modes differently maps onto them
-  (the RSA's `freeRun` is `auto`, its `triggered` is `normal`).
-- `trigger.source` — what the trigger waits for: `free_run` (no trigger, the sweeps start on their own),
-  `video` (a level trigger on the detected signal — the video or the IF power), `external` (a trigger
-  input). An option without an equivalent carries the `tag_value` `vendor:<name>` (the FSH's `internal`,
-  the RSA's `time`).
-- `trigger.level` — the threshold of the `video` trigger, in the unit the device's trigger takes: the device's level
-  unit like `spectrum.ref_level` (dBm where the device has no unit choice) where the threshold is an absolute level
-  (tinySA, RSA), and a percentage of the reference level, 0–100, where the device states it as one (the R&S FSH's
-  `TRIG:LEV:VID`, K40: the video trigger runs in zero span; fsh.md §3).
-- `trigger.slope` — the edge of the trigger signal a sweep starts on: `rising`, `falling`; without an
-  equivalent, `vendor:<name>` (the RSA's `either`).
-- `trigger.position` — where in the acquired record the trigger point sits, in %; only a device that has
-  one carries it. A device whose trigger offers a delay instead of a position carries `trigger.delay`
-  (real, s, label Trigger delay); no supported device offers one, so no plugin fills a row for it and the
-  spelling table gains its entry only when one does.
+**Units.** A device with a choice of level units carries `unit.power` (`spectrum.level_unit`): the units it accepts now,
+`tag_value` and `label` the symbol the instrument shows. The selected unit is the unit of every level the device
+reports: the `unit` of `ref_level`, of a trace frame's channels and y axis; `provenance` carries `unit.power`. Writing
+it is a schema change (§7), so clients re-read the unit strings. Differences stay in dB (`display.range`,
+`ref_level.offset`, attenuation, ENBW ratio, a dB limit threshold). A device without a unit command has no parameter and
+stays in the unit its plugin document states (dBm analyzers, dBFS SDRs); layer 2 reads the unit from the frame, never
+assuming dBm.
 
-All trigger parameters are `shapes_data`: they decide whether and when `acquire` delivers frames. A device
-waiting for a trigger delivers no frames and reports the wait as §4.5 says — `busy_until(time_point::max(),
-"waiting for trigger")` while it waits deaf; a device that stays responsive during the wait follows §4.5's
-poll-and-return rule, or — as the FSH documents in fsh.md §2d — keeps its call alive with progress reports.
+**Transducers.** A device that holds transducer factors carries per transducer `c`: `correction.transducer[c].state`
+(boolean, the factor is applied), `.select` (choice: the factor names the device reports, read at open and refresh,
+labels without extension) and `.unit` (read-only text). The factor moves every level, and a field-strength factor
+changes the axis and frame unit: a change of the level unit or unit choices is a schema change
+(`WriteReport::schema_changed`; `Sink::schema_changed()` in `acquire`). A device without transducers has none of these.
 
-The trigger is per acquisition, not per trace: every layer-2 trace of a stream (measurement.md#traces) comes from the
-same triggered acquisition, as on the R&S and Keysight instruments where the trigger belongs to the measurement
-channel.
+**Position.** A GPS receiver gives five read-only parameters tagged `device.position` (ids below; `position.fix` is a
+`choice`, `position.satellites` an `integer`), plus the untagged switch `gps.receiver` (boolean, read_write) and
+frequency correction (FSH: read-only `gps.correction`; RSA: its own `gnss.*`, among them the writable
+`gnss.freq_correction`). A position change raises no settings sequence; the five travel in every frame's provenance
+(§6.2). A fix is valid when the device's validity answer says so, whatever its quality answer names. Without one,
+coordinates and satellite count are `std::monostate` and `position.fix` says so; its `tag_value`s are `none` and
+`vendor:<id>`.
 
-**Device marker results.** A device that computes a marker result of its own — a frequency counter, a noise
-marker, N dB down — offers it as an **action**, not as a layer-2 marker and not as a polled value: the action places
-the marker, switches the function on, runs one sweep synchronised to its end (the manuals' condition for a valid
-result), reads the result and puts the marker and the function back as it found them; open and close change nothing,
-and the device's markers are switched on by a user write or by that action only. The action is `long_running` and
-`cancellable`; a result the device reports no value for carries `std::monostate`. The ids, the arguments and the
-results are fixed once here and carry no tag — no layer-2 consumer keys on them yet, and a tag comes when the UI
-offers them (the consistency rule above):
+**Trigger.** A device that can hold its sweep against a trigger condition carries those of these it has; ids, labels,
+units and `tag_value`s are fixed here and each device maps its names onto them.
+
+| id | Values |
+| --- | --- |
+| `trigger.mode` | `auto` (sweeps freely), `normal` (every sweep waits), `single` (one trigger, then stops until armed again); `tag_value` = id (RSA `freeRun` is `auto`, `triggered` is `normal`) |
+| `trigger.source` | `free_run`, `video` (level on the detected signal, video or IF power), `external` (input); else `vendor:<name>` (FSH `internal`, RSA `time`) |
+| `trigger.level` | the `video` threshold: the level unit like `ref_level` (dBm without a choice; tinySA, RSA), or % of the reference level, 0–100, where the device states it so (FSH `TRIG:LEV:VID`, zero span, [fsh](plugins/fsh.md) §3) |
+| `trigger.slope` | `rising`, `falling`; else `vendor:<name>` (RSA `either`) |
+| `trigger.position` | the trigger point in the record, % |
+
+A device with a delay instead of a position would carry `trigger.delay` (real, s, label Trigger delay); none does. All
+are `shapes_data`. While waiting the device delivers no frames: deaf, it sets `busy_until` (§4.5); responsive, it polls
+and returns, or keeps the call alive with progress reports ([fsh](plugins/fsh.md) §2d). The trigger is per acquisition:
+all layer-2 traces of a stream come from the same triggered acquisition.
+
+**Device marker results.** A marker result the device computes itself is an **action**, not a layer-2 marker or a polled
+value. It places the marker, switches the function on, runs one sweep synchronised to its end, reads the result and puts
+marker and function back. The action is `long_running` and `cancellable`; a result without a value is `std::monostate`.
+No tags:
 
 | Action | Arguments | Results |
 | --- | --- | --- |
@@ -510,43 +422,33 @@ offers them (the consistency rule above):
 | `noise_marker` | `frequency` (real, Hz) | `noise` (real, unit `""`): the noise power density in the device's level unit per Hz |
 | `ndb_down` | `frequency` (real, Hz); `db` (real, dB): the distance below the marker, negative for an N dB up measurement | `left_frequency`, `right_frequency`, `bandwidth` (real, Hz) |
 
-The R&S FSH carries the three (fsh.md §4); a device without one of the functions carries no action for it. All three
-take arguments, and the web UI runs them from the Markers chip (webui.md#screens) with the active marker's position as
-`frequency` and, for `ndb_down`, its `db`; the API and the tests run them too.
+The FSH carries all three ([fsh](plugins/fsh.md) §4). The web UI runs them from the Markers chip with the active
+marker's position as `frequency` and, for `ndb_down`, its `db`.
 
-**Receiver controls of the SDRs.** The two SDR drivers of the soapy plugin carry these functions on both units
-where the function is the same; the ids, labels and units are fixed once here (the consistency rule above) and are
-untagged — no layer-2 consumer needs them yet — except `rf.sample_rate`, tagged `iq.sample_rate` (the SDRs also tag
-their `rf.frequency` `iq.center`). A function one driver does not carry has no
-parameter on that device; the per-device rows, ranges and the device calls behind them are in
-[doc/plugins/soapy.md](plugins/soapy.md).
+**Receiver controls of the SDRs.** The soapy plugin's two SDR drivers share these; only `rf.sample_rate` is tagged
+(`iq.sample_rate`; `rf.frequency` is `iq.center`). A driver without the function has no parameter. Device calls and
+ranges: [soapy](plugins/soapy.md).
 
 | id | Type, unit | Label | shapes_data | Carried by |
 | --- | --- | --- | --- | --- |
-| `rf.sample_rate` | real, Hz | Sample rate | yes | both — the capture rate: derived from the window while `rf.sample_rate.auto` is on, the fixed rate when it is off |
-| `rf.sample_rate.auto` | boolean | Sample rate auto | no | both — `auto_of` `rf.sample_rate`; on (the default): the derivation picks the rate (§3b of soapy.md) |
-| `rf.bandwidth` | real, Hz | Bandwidth | yes | both — the analogue RX bandwidth: it follows the rate while `rf.bandwidth.auto` is on, the fixed value when it is off |
-| `rf.bandwidth.auto` | boolean | Bandwidth auto | no | both — `auto_of` `rf.bandwidth` |
-| `rf.dc_offset_mode` | boolean | DC offset mode | yes | both — automatic DC offset correction of the RX path (Lime: `setDCOffsetMode`; the LibreSDR would use its libiio DC tracking attributes, one switch for both, but the firmware does not carry them, so the row is absent on it — soapy.md §7) |
-| `status.temperature` | real, °C | Temperature | no | both — the RF chip's temperature (the LMS7002M / the AD9361), a status value §4.3 polls |
+| `rf.sample_rate` | real, Hz | Sample rate | yes | both: capture rate, derived from the window while `.auto` is on |
+| `rf.sample_rate.auto` | boolean | Sample rate auto | no | both: `auto_of` `rf.sample_rate`, default on (soapy.md §3b) |
+| `rf.bandwidth` | real, Hz | Bandwidth | yes | both: analogue RX bandwidth, follows the rate while `.auto` is on |
+| `rf.bandwidth.auto` | boolean | Bandwidth auto | no | both: `auto_of` `rf.bandwidth` |
+| `rf.dc_offset_mode` | boolean | DC offset mode | yes | both (Lime `setDCOffsetMode`); absent on a LibreSDR whose firmware lacks the attributes (soapy.md §7) |
+| `status.temperature` | real, °C | Temperature | no | both: the RF chip's, polled |
 
-The rules of the two pairs: a write of `rf.sample_rate` or `rf.bandwidth` while its auto is on turns the auto off and
-applies the value (the front panel's manual override); with the rate fixed, the window must fit the capture's usable
-band and is coerced when it does not, and the stepped sweep does not run (soapy.md §3b step 4). `rf.sample_rate` and
-`rf.bandwidth` keep their `shapes_data`: the frames carry the rate and bandwidth they ran under. The LibreSDR adds
-device-specific status values the Lime does not carry — `status.board_temperature` (its XADC) and its supply sensors
-(`status.xadc_voltage0`…`status.xadc_voltage8`, `status.adm1177_current0`, `status.adm1177_voltage0`,
-`status.ad9361_phy_voltage2`); they are defined in soapy.md §4, not here, because no second device shares the
-function.
+Writing `rf.sample_rate` or `rf.bandwidth` while its auto is on turns auto off and applies the value. With the rate
+fixed, the window must fit the usable band (else coerced) and the stepped sweep does not run (soapy.md §3b step 4). The
+LibreSDR also has `status.board_temperature` and supply sensors (soapy.md §4).
 
-**Reference of the instruments.** The frequency-reference choice is the shared id `clock.source`, fixed once here
-(the consistency rule above) and untagged, like the receiver-control rows. The per-device choices, labels and the calls
-behind them are in the plugin documents; the LibreVNA's 10 MHz reference output is `reference.output`.
+**Reference of the instruments.** Shared ids, untagged; choices and calls in the plugin documents. A device without a
+choice (or whose reference output is only off) carries none.
 
 | id | Type, unit | Label | shapes_data | Carried by |
 | --- | --- | --- | --- | --- |
-| `clock.source` | choice | Clock source | FSH and LibreVNA yes, RSA and SDR no | FSH (`internal`, `external` — fsh.md §4), RSA (`internal`, `external`, `gnss`, `user` — rsa.md §4), SDR (the device's `listClockSources`: `internal`, `external`; Lime only — soapy.md §4), LibreVNA (`internal`, `external`, `auto` — librevna.md §4); a device whose reference offers no choice carries none |
-| `reference.output` | choice, MHz | Reference output | yes | LibreVNA (`0`, `10`, `100` — librevna.md §4); a device whose reference output is off only, or none, carries none |
+| `clock.source` | choice | Clock source | FSH, LibreVNA yes; RSA, SDR no | FSH (`internal`, `external`), RSA (`internal`, `external`, `gnss`, `user`), LimeSDR (`listClockSources`), LibreVNA (`internal`, `external`, `auto`) |
+| `reference.output` | choice, MHz | Reference output | yes | LibreVNA (`0`, `10`, `100`) |
 
 ## 6. Frames
 
@@ -580,59 +482,50 @@ struct Frame {
 };
 ```
 
-- A frame carries everything one sweep or one block measured: S11 and S21 of one VNA sweep, two coherent SDR channels, a
-  peak and a negative peak trace, the traces of a device that measures several at once. A change of the channel set (an SDR
-  channel enabled) is a schema change. A layer-2 processed frame is the exception: its channels are one per non-blank
-  layer-2 trace plus the raw channels no non-blank trace sources ([measurement.md#traces](measurement.md#traces)), not one per
-  `Stream::channels` entry.
-- A stream whose frames carry `y` states `y_unit`, the unit of that axis (the conformance suite holds the two together), so
-  a client picks the way to show a stream before its first frame: rows in `s` are a history over time, newest first;
-  rows in a level unit are an image over the level, row 0 the top.
-- `sequence` lets every consumer detect frames dropped on the way (a jump); `gap` reports data lost before the frame was made.
+- A frame carries everything one sweep or block measured (S11 and S21 of one sweep, coherent SDR channels, several
+  traces). A change of the channel set is a schema change. A layer-2 processed frame is the exception: its channels are
+  one per non-blank layer-2 trace plus the raw channels no trace sources ([traces](measurement.md#traces)).
+- A stream whose frames carry `y` states `y_unit` (conformance checks both), so a client picks the view before the first
+  frame: rows in `s` are a history over time, newest first; rows in a level unit are an image over level, row 0 the top.
+- A jump of `sequence` shows frames dropped on the way; `gap` reports data lost before the frame was made.
 
-**Zero span.** `spectrum.span` 0 is zero span: the level at the center frequency against time. The trace frame's `x` is
-`Grid{0, sweep_time, count}` in `s` — `count` the frame's points, `sweep_time` the `spectrum.sweep_time` value the sweep ran
-under — with one channel per trace in the level unit. The provenance carries the settings of the sweep as always (§6.2),
-`sweep.span` 0 and `sweep_time` among them. A plugin whose device has no native zero span offers it from IQ: the receiver
-measures the level at the center — its LO may sit outside the window, as the soapy derivation places it to keep the DC
-spike out (§3b of plugins/soapy.md) — the level is filtered to the RBW, and the power envelope over the sweep time is
-decimated to the points by the detector; the frame is the same. Clients show a zero-span frame of any device the same way,
-through the frame's `x` unit only.
+**Zero span.** `spectrum.span` 0 is the level at the center frequency against time: `x` is `Grid{0, sweep_time, count}`
+in `s`, one channel per trace in the level unit, provenance as always (`sweep.span` 0, `sweep_time`). A device without
+native zero span offers it from IQ: the level at the center (its LO may sit outside the window, to keep the DC spike
+out), filtered to the RBW, the power envelope decimated to the points by the detector. Clients tell it only by the `x`
+unit.
 
 ### 6.1 Settings sequence
 
-The plugin keeps a counter, starting at 1 after `open`, that it increments whenever a `shapes_data` parameter changes: by a
-write, a mode change, or a change it detected on the device. `WriteReport::settings_sequence` and `Sink::changed` carry the
-value after the change; a frame carries the value that was current when its sweep started. A client that wrote a setting
-ignores frames with a lower value; the first complete frame with the new value is the first valid one.
+A plugin counter, 1 after `open`, incremented whenever a `shapes_data` parameter changes (write, mode change, change
+detected on the device). `WriteReport::settings_sequence` and `Sink::changed` carry the value after the change; a frame
+carries the value current when its sweep started. A client that wrote a setting ignores lower values; the first complete
+frame with the new value is the first valid one.
 
 ### 6.2 Provenance
 
-`Frame::provenance` holds the value of every `shapes_data` parameter for that sweep, as the device applied them. The plugin
-may take them from its read-back after the last write; it need not query the device per sweep. The values of the parameters
-tagged `device.position` travel with them when the device offers them (§5 Position): the position the plugin's copy
-holds when the sweep starts (the plugin need not query the device per frame), an entry
-without a value carrying `std::monostate`.
+`Frame::provenance` holds every `shapes_data` parameter as the device applied it (from the read-back after the last
+write is fine, no query per sweep). When the device has `device.position` parameters, their values at sweep start travel
+too, `std::monostate` where unknown.
 
 ### 6.3 IQ streams
 
-A stream of kind `iq` delivers consecutive blocks of complex samples (`std::complex<float>`). The channel's unit states the scale: unit `""` is full scale 1.0, `V` is volts at 50 Ω (the RSA). `x` is a `Grid`
-in `s` measured from the start of the stream, so the position of every block is exact; the center frequency and the sample
-rate are `shapes_data` parameters in the provenance, tagged `iq.center` and `iq.sample_rate` (§5). When the settings sequence
-changes, the stream restarts and `x` starts again at 0. Clients receive IQ frames only when they ask for them (protocol `device.watch`).
+A stream of kind `iq` delivers consecutive blocks of `std::complex<float>`. Channel unit `""` is full scale 1.0, `V` is
+volts at 50 Ω (RSA). `x` is a `Grid` in `s` from the start of the stream. Center and sample rate are `shapes_data`
+parameters tagged `iq.center` and `iq.sample_rate`, present in the provenance. A settings sequence change restarts the
+stream (`x` from 0). Clients receive IQ only when they ask (`device.watch`).
 
-For every `iq` stream `S` of a device that carries both tags the server adds the trace stream `S.spectrum` with
-`source` `S` and the same channels to the schema it gives its clients ([measurement](measurement.md#spectrum-from-iq)). A
-plugin declares no such stream; the relay drops the other server's.
+For every `iq` stream `S` with both tags the server adds the trace stream `S.spectrum` (`source` `S`, same channels) to
+the schema it gives clients ([spectrum from IQ](measurement.md#spectrum-from-iq)). A plugin declares no such stream; the
+relay drops the other server's.
 
 ## 7. Schema changes
 
-`schema()` does no device I/O: it returns the schema built from what `open`, `read` and `write` learned. A write that changes
-the schema queries what the new schema needs (ranges, choices) before it returns.
+`schema()` does no device I/O: it is built from what `open`, `read` and `write` learned. A write that changes the schema
+queries what the new one needs before it returns.
 
-Any change of the schema (mode, instance count, channel set, a range or choice list that depends on another setting) sets
-`WriteReport::schema_changed`, or makes `acquire` call `sink.schema_changed()`. The runner then calls `schema()` and
-`read({})` and reports both to its owner whole.
+Any change of the schema (mode, instance count, channel set, a range or choice list) sets `WriteReport::schema_changed`,
+or makes `acquire` call `sink.schema_changed()`. The runner then calls `schema()` and `read({})` and reports both whole.
 
 ## 8. DeviceRunner
 
@@ -655,25 +548,14 @@ public:
   virtual void closed(std::optional<Error> reason) = 0;                // last event; nullopt: closed on request
 };
 
-class Clock {             // injectable for tests; clock.hpp
-public:
-  virtual ~Clock() = default;
-  virtual std::chrono::steady_clock::time_point now() const = 0;
-};
-class SteadyClock final : public Clock {   // now() = std::chrono::steady_clock::now()
-public:
-  std::chrono::steady_clock::time_point now() const override;
-};
-class ManualClock final : public Clock {   // tests; thread safe; starts at steady_clock::time_point{}
-public:
-  std::chrono::steady_clock::time_point now() const override;
-  void advance(std::chrono::nanoseconds step);
-};
+// clock.hpp, injectable for tests: Clock { now() }, SteadyClock, and the thread-safe ManualClock
+// (starts at time_point{}, advance(std::chrono::nanoseconds)).
 
-struct WatchdogTiming {              // the watchdog's two spans (§8); the defaults are §8's, a test lowers both so that
-  std::chrono::milliseconds heartbeat_span{30'000};   // a call past its expected end reports within milliseconds
+struct WatchdogTiming {              // tests lower both
+  std::chrono::milliseconds heartbeat_span{30'000};
   std::chrono::milliseconds unresponsive_after{10'000};
 };
+
 class DeviceRunner {
 public:
   DeviceRunner(std::shared_ptr<PluginLibrary> library,   // may be null: devices compiled into the caller (tests)
@@ -693,53 +575,46 @@ public:
 
 Rules:
 
-- Calls return at once; `done` callbacks run on the runner thread and must not block.
-- The runner calls `RunnerEvents` and `done` without holding any lock of its own; they may call `DeviceRunner` methods,
-  which only enqueue. `close()` and the destructor must not be called on the runner thread.
-- **Timed waits** (watchdog, acquire re-call and back-off, sim sweeps) wait at most 10 ms of real time per pass
-  (`condition_variable::wait_for`, so a command or close wakes them) and then compare `clock.now()` with their deadline.
-  Tests advance a `ManualClock` and wait for the expected event with a real-time limit of 5 s.
-- `cancel(op)` of the running action makes `stop_requested()` return `cancel`; of a queued one, it marks it cancelled, and
-  the runner thread removes it and calls `done` with `Error{Code::cancelled}`; otherwise it does nothing. No method calls
-  `done` or an event on the caller's thread.
-- The runner keeps the last settings sequence it saw (`WriteReport`, `Sink::changed`, `Frame`), starting at 1, and emits it
-  with values that have no sequence of their own (the reads at start and watch).
-- On start the runner thread calls `schema()` and `read({})` and emits `schema(...)`; a failure there emits `closed(error)`.
-- `watch()` taking the count from 0 to 1 queues a `read({})` whose result is emitted with `values(...)`, then starts
-  `acquire`. `unwatch()` taking it to 0 requests `StopReason::idle`.
-- `stop_requested()` returns the first that holds: `close`, `cancel` (the running action), `idle` (count 0, in `acquire`),
-  `pause` (a command queued, or `schema_changed()` called, in `acquire`), else `none`. When the count reaches 0 after `acquire` returned on `pause`, the
-  runner calls `acquire` once more with `stop_requested()` already `idle` before it goes idle.
-- After `closed(error)`, queued and new commands stay queued and are cancelled by `close()`.
-- The runner sets `Frame::sequence` before emitting `frame(...)`.
-- The runner emits `acquire_started()` before every `acquire` call, so that an owner can time the frames a call delivers.
-- `read` results are passed to `done` only; `values` events come from writes, `Sink::changed` and the reads above.
-- Commands run in arrival order. While `acquire` runs, a new command makes the runner request `StopReason::pause`, wait for
-  `acquire` to return, run every queued command, then call `acquire` again if the watch count is still positive.
-- After a successful `write` the runner emits `values(report.changed, report.settings_sequence)` before calling `done`. If
-  `report.schema_changed`, it emits `schema(...)` before `values`.
-- After a `write` that returned an error other than `disconnected` the device may have taken a part of it, a mode switch
-  included: the runner calls `schema()` and `read({})` and emits `schema(...)` before calling `done`, unless it is closing.
-- `busy` is exactly what the plugin last reported: emitted on every `busy_until` and `not_busy`. The runner infers nothing.
-- **Unresponsive**: a watchdog thread checks the running call. A call of `report`, `busy_until`, `not_busy`, `frame`,
-  `changed` or `schema_changed` by the plugin is a heartbeat (`stop_requested()` is not one) that moves the expected end to
-  the later of now + 30 s and the last `busy_until` value since the last `not_busy` (across calls); call start counts as the
-  first heartbeat. Only the watchdog thread emits `unresponsive`: `since` (the expected end) once when the call passes its expected end
-  + 10 s, and `nullopt` at its first pass after the call returned or sent a heartbeat. A call whose last `busy_until` was
-  `time_point::max()` is never reported. The runner does not kill threads. The two spans are the runner's
-  `WatchdogTiming`: its defaults are the 30 s and 10 s above, and a test lowers both so that an unresponsive call
-  reports within milliseconds of real time.
-- `acquire` returning without a stop: on success it is called again after 1 s (timed wait), or at once after a write or an
-  action, which may have started the device; on `disconnected` the runner closes the device and emits
-  `closed(error)`; on another error it logs it with `Host::log` (except an error returned after `close()` was requested) and calls again after
-  1 s, doubling to at most 10 s while errors repeat.
-- `close()` requests `StopReason::close`, cancels queued commands with `Error{Code::cancelled}`, waits for the running call to
-  return, destroys the `Device`, emits `closed(nullopt)` unless `closed(error)` was already emitted, and ends the thread.
+- Calls return at once. `done` callbacks and `RunnerEvents` run on the runner thread without any runner lock; they must
+  not block, and may call `DeviceRunner` methods, which only enqueue. No method calls them on the caller's thread.
+  `close()` and the destructor must not be called on the runner thread.
+- On start the runner calls `schema()` and `read({})` and emits `schema(...)`; a failure emits `closed(error)`.
+- `watch()` from 0 to 1 queues a `read({})` (emitted with `values(...)`), then starts `acquire`. `unwatch()` to 0
+  requests `StopReason::idle`; when the count reaches 0 after `acquire` returned on `pause`, `acquire` is called once
+  more with `idle` before the runner goes idle.
+- `stop_requested()` returns the first that holds: `close`, `cancel` (the running action), `idle` (count 0, in
+  `acquire`), `pause` (command queued or `schema_changed()` called, in `acquire`), else `none`.
+- Commands run in arrival order. A command arriving during `acquire` pauses it; after all queued commands it is called
+  again if the watch count is positive.
+- `cancel(op)` makes the running action's `stop_requested()` return `cancel`; a queued one gets `done` with
+  `Error{Code::cancelled}` from the runner thread; otherwise nothing happens.
+- After a successful `write`: `schema(...)` if `report.schema_changed`, then
+  `values(report.changed, report.settings_sequence)`, then `done`. After a `write` error other than `disconnected` the
+  device may have taken part of it (a mode switch included): unless closing, `schema()` and `read({})`, emit
+  `schema(...)`, then `done`.
+- `read` results go to `done` only; `values` events come from writes, `Sink::changed` and the reads above.
+- The runner keeps the last settings sequence seen (starting at 1) and emits it with values that have none. It sets
+  `Frame::sequence` before `frame(...)` and emits `acquire_started()` before each `acquire`.
+- `busy` is exactly what the plugin reported, on every `busy_until` and `not_busy`; the runner infers nothing.
+- **Unresponsive.** A watchdog thread checks the running call. Call start and each `report`, `busy_until`, `not_busy`,
+  `frame`, `changed` or `schema_changed` (not `stop_requested()`) is a heartbeat that moves the expected end to the
+  later of now + 30 s and the last `busy_until` since the last `not_busy` (across calls). Only the watchdog emits
+  `unresponsive`: `since` (the expected end) once when the call passes it by 10 s, and `nullopt` at its first pass after
+  the call returned or sent a heartbeat. A `busy_until(time_point::max())` call is never reported. Threads are never
+  killed. Both spans are `WatchdogTiming`.
+- `acquire` returning without a stop is called again after 1 s, or at once after a write or action (which may have
+  started the device). `disconnected` closes the device and emits `closed(error)`; another error is logged with
+  `Host::log` (not after `close()`) and retried after 1 s, doubling to 10 s while errors repeat.
+- After `closed(error)`, commands stay queued until `close()` cancels them.
+- `close()` requests `StopReason::close`, cancels queued commands with `Error{Code::cancelled}`, waits for the running
+  call, destroys the `Device`, emits `closed(nullopt)` unless `closed(error)` was emitted, and ends the thread.
+- **Timed waits** wait at most 10 ms of real time per pass, then compare `clock.now()` with their deadline; tests
+  advance a `ManualClock` and wait for the expected event with a real limit of 5 s.
 
 ## 9. Plugin modules
 
-Plugins are shared libraries (`rfbench_plugin_<name>.so`) loaded into the server process. They are built in this tree, or
-with the same toolchain family as the server.
+Plugins are shared libraries (`rfbench_plugin_<name>.so`) loaded into the server process. They are built in this tree,
+or with the same toolchain family as the server.
 
 ```cpp
 inline constexpr std::uint32_t abi_version = 3;
@@ -764,12 +639,12 @@ RFBENCH_PLUGIN(TinySaDriver)  // defines extern "C" __attribute__((visibility("d
 | `glibcxx_release` | plugin ≤ server |
 | `glibcxx_cxx11_abi`, `glibcxx_debug`, `cplusplus` | equal |
 
-- `static Result<std::shared_ptr<PluginLibrary>> PluginLibrary::load(std::filesystem::path const &path)` uses
-  `dlopen(path, RTLD_NOW | RTLD_LOCAL)`; a refusal is `Code::unsupported` with a message naming the field and both values.
-  Modules are never unloaded (no `dlclose`).
-- `Driver &PluginLibrary::driver()` returns the driver, created once and destroyed with `destroy` when the library object is
-  destroyed. Every `DeviceRunner` holds the `shared_ptr<PluginLibrary>` of its device, so the code outlives every object it
-  made.
+- With MSVC, `glibcxx_release` holds `_MSVC_STL_VERSION` and `glibcxx_debug` `_ITERATOR_DEBUG_LEVEL`.
+- `Result<std::shared_ptr<PluginLibrary>> PluginLibrary::load(path)` uses `dlopen(RTLD_NOW | RTLD_LOCAL)`; a refusal is
+  `Code::unsupported` naming the field and both values. Modules are never unloaded. `adopt(std::unique_ptr<Driver>)`
+  wraps a driver compiled into the caller.
+- `Driver &driver()` is created once and destroyed with the library object. Every `DeviceRunner` holds the
+  `shared_ptr<PluginLibrary>`, so the code outlives every object it made.
 
 ## 10. Host and discovery
 
@@ -796,21 +671,20 @@ struct Found {
 };
 ```
 
-- The server creates the `Host` before `Driver::open` and hands it to the `DeviceRunner` with the device. The `Progress`
-  given to `open` reports to the client that asked to open; `busy_until` there means "opening takes until then".
-  `data_directory()` is `$XDG_DATA_HOME/rfbench/<plugin>` (default `~/.local/share/rfbench/<plugin>`; on Windows `XDG_DATA_HOME` when set, else `%LOCALAPPDATA%\rfbench\<plugin>`), created on first use.
-- `log_level()` is the lowest level the host keeps, the level `rfb --log-level` chose; a plugin may skip building a message
-  below it. At `trace` a plugin wraps the stream it opened with `transport::traced` ([plugin guide](plugin_guide.md#transport)),
-  whose lines it logs at `trace`.
-- `discover` never opens a port or address that does not match its rules, and never one in `open`. A configured address
-  belongs to the plugin whose name is its prefix; that plugin checks it as its plugin document says (by connecting and asking for the identity, or
-  from an identity it reads without opening, like the tinySA's sysfs) and lists it when the check passes.
+- The server creates the `Host` before `Driver::open` and hands it to the `DeviceRunner`. `open`'s `Progress` reports to
+  the client that asked; `busy_until` there means "opening takes until then".
+- `data_directory()` is `$XDG_DATA_HOME/rfbench/<plugin>` (default `~/.local/share/rfbench/<plugin>`; Windows:
+  `XDG_DATA_HOME` when set, else `%LOCALAPPDATA%\rfbench\<plugin>`), created on first use.
+- `log_level()` is the level `rfb --log-level` chose; a plugin may skip building messages below it. At `trace` it wraps
+  its stream with `transport::traced` ([plugin guide](plugin_guide.md#transport)).
+- `discover` never opens a port or address that does not match its rules, nor one in `open`. A configured address
+  belongs to the plugin whose name is its prefix; that plugin checks it as its document says (identity query, or
+  identity read without opening, like the tinySA's sysfs) and lists it when the check passes.
 
 ## 11. Serialization
 
-`rfbench/device/json.hpp` (in `rfbench_device`, with nlohmann_json as a PUBLIC dependency)
-converts the types of this document as [the protocol](protocol.md#json-encoding-of-model-types) describes. The server uses this
-one codec.
+`rfbench/device/json.hpp` (nlohmann_json is a PUBLIC dependency) is the one codec, encoding the types as
+[the protocol](protocol.md#json-encoding-of-model-types) describes.
 
 ```cpp
 nlohmann::json to_json(Value const &value);
@@ -818,6 +692,7 @@ Result<Value> value_from_json(nlohmann::json const &json, Type type);
 Result<Value> value_from_json(nlohmann::json const &json);           // no schema type: number with fraction -> double
 nlohmann::json to_json(Values const &values);                        // {id: value}
 Result<Values> values_from_json(nlohmann::json const &json);         // {id: value}, without a schema type
+Result<Values> values_from_json(nlohmann::json const &json, std::vector<Parameter> const &parameters);
 nlohmann::json to_json(Schema const &schema);
 Result<Schema> schema_from_json(nlohmann::json const &json);
 nlohmann::json to_json(Error const &error);
@@ -825,15 +700,9 @@ std::string encode_frame(Frame const &frame, std::string_view device,           
                          nlohmann::json const &extra = nullptr);                 // extra: added header fields
 Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes);      // device id and frame
 std::string_view enum_name(Code code);                                          // the Code's name in the protocol
+std::optional<Code> code_from_name(std::string_view name);
+std::string_view outcome_name(Outcome outcome);
+bool nested_too_deep(std::string_view text);
 std::string format_iso_utc(std::chrono::system_clock::time_point const &time);   // ISO 8601 UTC with microseconds
 Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view text);
 ```
-
-## 12. Later additions (additive, not implemented yet)
-
-- **Transmit.** `Stream::direction` (`out` default, `in`); inside `acquire` the plugin pulls queued input frames with
-  `std::shared_ptr<Frame const> Sink::take(Id const &stream)` (nullptr when none); `DeviceRunner::send(stream, frame)`
-  returns `false` when its bounded queue is full; the runner keeps `acquire` running while input is queued. The protocol gets
-  a binary frame from a client to the server and a credit event.
-- **Recording of any device.** A `Device` decorator that records calls and `Sink` output with the codec of §11, and a replay
-  `Device`, for plugins without a byte stream (SoapySDR, RSA).
