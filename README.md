@@ -1,28 +1,107 @@
-# RFBench
+<h1 align="center">RFBench</h1>
 
-RFBench controls RF measurement instruments — spectrum analyzers, SDRs, vector network analyzers and generators — from a web
-browser. Every function of a device is reachable as if the user sat at it; on top of that control, RFBench plots the
-measured data and adds markers, trace processing and measurements that work the same for every device.
+<p align="center">
+  <b>Your whole RF bench in one browser tab.</b><br>
+  Spectrum analyzers, network analyzers, SDRs and generators, from any vendor, on Linux and Windows.
+</p>
 
-Device support comes from plugins, one per device family, written in C++ against a small SDK. A device describes itself
-(its parameters, actions and data streams), so the web UI shows each device's own functions without device-specific UI code.
+<p align="center">
+  <a href="https://github.com/jmacheta/RFBench/actions/workflows/ci.yml"><img src="https://github.com/jmacheta/RFBench/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="LICENSE.txt"><img src="https://img.shields.io/github/license/jmacheta/RFBench" alt="License: BSL-1.0"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-blue" alt="Linux and Windows">
+  <a href="https://github.com/jmacheta/RFBench/stargazers"><img src="https://img.shields.io/github/stars/jmacheta/RFBench?style=flat" alt="Stars"></a>
+</p>
 
-## Status
+<p align="center">
+  <a href="#quick-start">Quick start</a> •
+  <a href="#supported-devices">Devices</a> •
+  <a href="#features">Features</a> •
+  <a href="#documentation">Documentation</a>
+</p>
 
-The architecture in [doc/architecture.md](doc/architecture.md) is implemented; the open work is [doc/plan.md](doc/plan.md).
-Linux x86_64, and Windows x64 ([building](doc/development/building_and_testing.md#windows)), which is tested under Wine only. Devices: tinySA, R&S FSH, Tektronix RSA, LibreVNA (device protocol over USB), SoapySDR receivers (LimeSDR,
-LibreSDR) and the LibreCAL electronic calibration module are implemented, and the devices of another RFBench server can be used
-as local ones ([doc/plugins/remote.md](doc/plugins/remote.md)); the sim plugin provides simulated devices for the tests.
+## Why RFBench?
 
-## Build
+Every instrument comes with its own application. It knows one vendor's hardware, often runs on Windows only, and forgets
+your marker habits the moment you reach for the next box. A bench with four instruments means four programs, four ways to
+place a marker and four file formats.
 
+RFBench is one program for all of them:
+
+- **One way of working.** Markers, limit lines, channel power and exports behave the same on a pocket-size tinySA and on a Tektronix RSA.
+- **No lowest common denominator.** Each device keeps its own functions: triggers, detectors, preamps, calibration, generators.
+- **Linux is not an afterthought.** It is where RFBench is developed. Windows is built and tested on every change.
+- **Nothing to install on the client.** The instrument stays in the lab; you open a page on your laptop.
+- **Free, open source, no account, no cloud.**
+
+## Quick start
+
+```sh
+git clone https://github.com/jmacheta/RFBench.git && cd RFBench
+cmake --preset native-linux                    # Windows: native-windows
+cmake --build --preset native-linux-release
+./build/native-linux/Release/rfb serve
 ```
-cmake --workflow --preset native-linux      # Linux
-cmake --workflow --preset native-windows    # Windows, from a Visual Studio developer prompt
+
+Open <http://127.0.0.1:8080>. Connected instruments are already on the list: click one, press Run, and there is your signal.
+
+**No instrument at hand?** A simulated spectrum analyzer and a simulated network analyzer are always on the list. Play with those.
+
+[What you need to build it →](doc/development/building_and_testing.md)
+
+## Supported devices
+
+| Device | Connection | What you get |
+| --- | --- | --- |
+| [tinySA Basic / Ultra](doc/plugins/tinysa.md) | USB | spectrum, zero span, generator with modulation, screenshots |
+| [LibreVNA](doc/plugins/librevna.md) | USB | network analyzer, spectrum analyzer, generator |
+| [LibreCAL](doc/plugins/librecal.md) | USB | electronic calibration of a VNA without swapping standards |
+| [LimeSDR, LibreSDR / PlutoSDR](doc/plugins/soapy.md) | USB, network | live spectrum, IQ, transmitter, tracking generator |
+| [Rohde & Schwarz FSH4 – FSH20](doc/plugins/fsh.md) | LAN, USB | spectrum and network analyzer, tracking generator |
+| [Tektronix RSA507A](doc/plugins/rsa.md) | USB | real-time spectrum with DPX, IQ, tracking generator |
+| [Another RFBench](doc/plugins/remote.md) | network | the instruments of a remote bench, as if they were local |
+
+Yours is missing? [A plugin](doc/plugin_guide.md) describes the device; the user interface comes for free.
+
+## Features
+
+📈 **See the signal**: up to six traces per plot, max/min hold and averaging, waterfall, persistence, trace math and memories.
+Tile as many plots and instruments side by side as your screen holds.
+
+📍 **Measure it**: peak, delta, noise and N dB markers; channel power, ACLR, occupied bandwidth, C/N, harmonics, TOI, burst power;
+limit lines and ripple limits with a clear pass or fail.
+
+🎯 **Characterize networks**: Smith chart, magnitude, phase, group delay, VSWR, time domain with gating; SOLT and electronic
+calibration, de-embedding, port extension.
+
+📻 **Work with IQ**: constellation and IQ over time, AM/FM/PM demodulation with modulation depth, deviation and SINAD; record to
+[SigMF](https://sigmf.org) and play it back as if the radio were there.
+
+🔧 **Generate**: carriers and modulation, tracking generator sweeps with one-press normalization.
+
+💾 **Take it with you**: CSV, Touchstone and PNG, each with the settings it was measured with.
+
+## Everyday commands
+
+```sh
+# rfb is ./build/native-linux/Release/rfb
+rfb devices                                    # what is connected?
+rfb serve --bind 0.0.0.0                       # reach the bench from other computers (trusted networks only)
+rfb serve --address fsh:192.168.1.50           # add an instrument that cannot be discovered
+rfb serve --port 9000                          # another port
 ```
 
-Details: [doc/development/building_and_testing.md](doc/development/building_and_testing.md).
+## Documentation
+
+| I want to … | Read |
+| --- | --- |
+| build it, on Linux or Windows | [Building and testing](doc/development/building_and_testing.md) |
+| understand what a measurement does | [Measurements](doc/measurement.md) |
+| know what my instrument can do | [Device pages](doc/plugins) |
+| add my own instrument | [Plugin guide](doc/plugin_guide.md) |
+| see how it all fits together | [Architecture](doc/architecture.md) |
+
+Found a bug or own an instrument RFBench should speak to? [Open an issue](https://github.com/jmacheta/RFBench/issues).
 
 ## License
 
-See [LICENSE.txt](LICENSE.txt).
+[Boost Software License 1.0](LICENSE.txt): use it at work, at home, in your product.

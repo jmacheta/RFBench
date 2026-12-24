@@ -1,7 +1,7 @@
 {
   "file": "iq_tone_n9.cf32",
   "format": "interleaved float32 I,Q; volts at the 50 ohm input (power W = (I^2 + Q^2) / 100)",
-  "samples": 131072,
+  "samples": 4096,
   "center_hz": 1000000000.0,
   "sample_rate_hz": 109375.000,
   "bandwidth_hz": 78125.000,
@@ -15,11 +15,10 @@
   "loopback_attenuation_db": 30,
   "expected_tone_dbm": -50.0,
   "tone_tolerance_db": 1.5,
-  "measured_mean_power_dbm": -49.942,
-  "measured_dc_power_dbm": -50.040,
+  "measured_mean_power_dbm": -49.938,
+  "measured_dc_power_dbm": -49.940,
   "block_status_flags": 0,
   "first_block_timestamp_ticks": 2253262044905,
   "device": "RSA507A",
-  "api": "1.0.0014",
-  "captured": "2026-12-15"
+  "api": "1.0.0014"
 }

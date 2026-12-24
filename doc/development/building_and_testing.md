@@ -2,7 +2,7 @@
 
 ## Requirements
 
-Linux x86_64, GCC 15 or newer (CI: the newest GCC of [setup-gcc-toolchain](https://github.com/jmacheta/setup-gcc-toolchain), the bench machine: 16; code must build with both), CMake ≥ 3.30, Ninja. The `librevna` plugin needs libusb-1.0 with its development files, found
+Linux x86_64, GCC 15 or newer (CI uses the newest GCC of [setup-gcc-toolchain](https://github.com/jmacheta/setup-gcc-toolchain)), CMake ≥ 3.30, Ninja. The `librevna` plugin needs libusb-1.0 with its development files, found
 through `pkg-config`; the `soapy` plugin is built only where CMake finds the SoapySDR package. The web UI needs Node.js ≥ 22 (with an older one or
 none only a placeholder page is built), and its end-to-end tests need Playwright's Chromium, installed once with `npx playwright install chromium`
 in `webui/`. Dependencies are fetched by CPM into `.cpm-cache/`;
@@ -22,9 +22,9 @@ a package one project uses is declared in that project's `CMakeLists.txt`, one s
 | clang-tidy, one project | `run-clang-tidy -p build/native-linux '<source-dir regex>'`, e.g. `run-clang-tidy -p build/native-linux 'plugins/sim'` (no warnings are allowed: [conventions](conventions.md#style-checks)) |
 | hardware tests | see [hardware bench](hardware_bench.md) |
 | cppcheck (optional) | `cmake --build --preset native-linux-debug --target static_analysis`; the target exists when cppcheck is installed (`cmake/static_analysis.cmake`) |
-| run the server with its log | `build/<preset>/<Config>/rfb serve --log-level debug` (doc/server.md#logging) |
+| run the server with its log | `build/<preset>/<Config>/rfb serve --log-level debug` ([server logging](../server.md#logging)) |
 
-Build trees are `build/<preset>/`. A step of the plan is verified on all three presets (`native-linux`, `-asan`, `-tsan`).
+Build trees are `build/<preset>/`. A finished change passes all three presets: `native-linux`, `-asan`, `-tsan`.
 
 ## Windows
 

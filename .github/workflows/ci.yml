@@ -104,7 +104,7 @@ jobs:
       - name: ℹ️ GCC version
         run: echo "GCC ${{ steps.gcc.outputs.gcc-version }}"
 
-      # The e2e tests (plain preset only) need Playwright's Chromium, which npm ci does not download (doc/webui.md#build).
+      # The e2e tests (plain preset only) need Playwright's Chromium, which npm ci does not download.
       - name: 🔧 Install the web UI packages and Chromium
         if: matrix.preset == 'native-linux'
         working-directory: webui

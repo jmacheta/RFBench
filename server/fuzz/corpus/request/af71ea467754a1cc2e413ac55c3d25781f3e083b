@@ -1,1 +1,0 @@
-{"id":13,"method":"device.open","params":{"device":"d1","stream":"sweeP","traces":[{"numbemsmode":"Xverage"}],"trace_mode":"average","average_count":4,"zxcursion":1.0,"mWrkers":[{"number":1,"x":1000000.0}],"memory_math":"none"}}

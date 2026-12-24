@@ -7,12 +7,12 @@ Hardware tests may use them freely within the rules below.
 
 | Instrument | Connection | Address / identity | Notes |
 | --- | --- | --- | --- |
-| tinySA ULTRA+ ZS407, fw `tinySA4_v1.4-347-gb87432b` | USB serial | USB `1781:0a44`, product `tinySA4`, tty found in sysfs | an **antenna** is on its RF port |
+| tinySA ULTRA+ ZS407 | USB serial | USB `1781:0a44`, product `tinySA4`, tty found in sysfs | its RF port goes through 25 dB into the LimeSDR's RX1 `LNAW` input; the `tinysa_antenna` setup needs an antenna there instead |
 | R&S FSH20 (options K40, K42, K43, K15, K16) | LAN (VPN) | `192.168.11.117`, SCPI on TCP port 5555 | port 2 → attenuator → port 1; over USB it is a network device (RNDIS) at `172.16.10.10`, so LAN covers both |
-| Tektronix RSA507A (tracking generator) | USB (vendor library `libRSA_API.so`) | USB `0699:a500` | **not attached now**; when attached: tracking generator → 30 dB attenuator → RF input, and its advanced tests run with `rsa_loopback_30db` |
-| LibreCAL | USB serial (the `librecal` plugin) | USB `1209:4122`, product `LibreCAL`, fw 0.3.0, 4 ports | LibreCAL port 1 and port 2 are cabled to the LibreVNA's port 1 and port 2. Tests send queries and switch standards only, and end with all ports `none` ([librecal.md](../plugins/librecal.md)) |
+| Tektronix RSA507A (tracking generator) | USB (vendor library `libRSA_API.so`) | USB `0699:a500` | often not attached; cabled tracking generator → 30 dB attenuator → RF input (`rsa_loopback_30db`) |
+| LibreCAL | USB serial (the `librecal` plugin) | USB `1209:4122`, product `LibreCAL`, 4 ports | LibreCAL port 1 and port 2 are cabled to the LibreVNA's port 1 and port 2. Tests send queries and switch standards only, and end with all ports `none` ([librecal.md](../plugins/librecal.md)) |
 | LibreVNA | USB (`1209:4121`, the plugin speaks the device protocol with libusb, no GUI) | | cabled to the LibreCAL (port 1 → port 1, port 2 → port 2); the `librevna_thru` tests need port 1 → 3 dB attenuator → port 2 instead |
-| LimeSDR-USB (LimeSuite 23.11, SoapySDR 0.8.1) | USB 3.0 (SoapySDR `driver=lime`) | USB `1d50:6108`, serial `0009070602503135` | attached; all RX inputs are terminated and nothing is cabled to its TX ports |
+| LimeSDR-USB | USB 3.0 (SoapySDR `driver=lime`) | USB `1d50:6108`, serial `0009070602503135` | RX1 `LNAW` is fed by the tinySA through 25 dB, the other RX inputs are terminated, nothing is cabled to its TX ports |
 | LibreSDR (AD9363, Pluto-compatible firmware) | USB (libiio, SoapySDR `driver=plutosdr`) and Ethernet through a USB adapter (RTL8153, host side `192.168.1.20/24`) | USB `0456:b673`, shows as ADALM-PLUTO; Ethernet `libre.local` (192.168.1.10). The soapy plugin opens it as `soapy:driver=plutosdr,uri=usb:…` or `…,uri=ip:…` ([soapy.md §6a](../plugins/soapy.md)) | attached; TX1A → 25 dB attenuator → RX1A (`libresdr_loopback_25db`); the other TX ports end in attenuators with nothing behind them (LO leakage there is harmless) |
 
 Serial ports change names between boots. Identify a port only by its USB identity in
@@ -68,22 +68,20 @@ skip unless their setup is named, but `'^hardware$'` is the basic tier alone.
 
 ## Setup names
 
-`RFBENCH_RF_SETUP` names the cabling an advanced test measures over; every cabling condition is a setup name. Each
-name says which devices and cables it means:
+`RFBENCH_RF_SETUP` names the cabling an advanced test measures over. A test that skips prints the name it needs.
 
-| Setup name | Cabling | Tests that need it |
-| --- | --- | --- |
-| `tinysa_antenna` | an antenna on the tinySA's RF port | `ATinySaSweepsTheFmBand`, `ATinySaZeroSpanAtAnFmStationAgreesWithTheSpectrumPeak` |
-| `fsh_input_10db` | FSH port 2 (the tracking generator's output) through a 10 dB attenuator into port 1 | `AFshSweepsOnceSeesTheNoiseFloor` (the generator off), `AFshMeasuresTheThruOfTheTrackingGenerator` (the generator on at −20 dBm, rule 3) |
-| `rsa_loopback_<dB>db` (dB ≥ 20) | the RSA tracking generator through a <dB> dB attenuator into the RSA's own RF input | `ARsaSpectrumWithTheGeneratorOffShowsTheNoiseFloor`, `ARsaSeesTheTrackingResponseAndItFollowsTheGeneratorLevel` (the peak at the generator level minus the attenuation), `ARsaRunsInARunnerForSixtySeconds`, `ARsaTeardownLeavesTheDeviceClosedAndReadsTheStateBack`, `ARsaVideoTriggerHoldsTheSweepUntilTheLevelIsReached`, `ARsaUnitsTracesAndVbwMatchTheDevice`, `ARsaOverrangeShowsInTheStatus`, `ARsaIfPowerTriggerGatesTheSweepByItsLevelAndSetsTheTriggerEvent`, `ARsaZeroSpanOfTheTrackingToneIsAFlatLineAtItsLevel`, `ARsaIqStreamOfTheTrackingToneIsItsLevelAtDc`, `ARsaMeasuresTheFrameRate` (all of these except the noise-floor test switch the generator on) |
-| `librevna_thru` | the LibreVNA's port 1 through a 3 dB attenuator to port 2 | `ALibreVnaMeasuresTheThruOfPortOneToPortTwo`, `ALibreVnaPowerSweepOfTheThruStaysFlat`, `ALibreVnaSignalIdMovesTheImageLines`, `ALibreVnaThruDividedByItsStoredMemoryReadsZero` (the server's layer 2, `server/tests/hw_measure.cpp`) |
-| `librevna_librecal` | the LibreVNA's port 1 on the LibreCAL's port 1 and port 2 on port 2 | `HwCalibration.TheCorrectedStandardsAgreeWithTheFactoryCoefficients` (the server's calibration at −20 dBm, `server/tests/hw_measure.cpp`; with `RFBENCH_CAL_FIXTURE=<path>` it also writes the calibration it made) |
-| `libresdr_loopback_<dB>db` (dB ≥ 20) | the LibreSDR's TX1A through a <dB> dB attenuator into its own RX1A | `PlutoTransmit` (soapy) |
+| Setup name | Cabling |
+| --- | --- |
+| `tinysa_antenna` | an antenna on the tinySA's RF port |
+| `fsh_input_10db` | FSH port 2 (tracking generator) through a 10 dB attenuator into port 1 |
+| `rsa_loopback_<dB>db` (dB >= 20) | the RSA tracking generator through a <dB> dB attenuator into the RSA's RF input |
+| `librevna_thru` | LibreVNA port 1 through a 3 dB attenuator to port 2 |
+| `librevna_librecal` | LibreVNA ports 1 and 2 on the LibreCAL's ports 1 and 2 (with `RFBENCH_CAL_FIXTURE=<path>` the calibration test also writes the calibration it made) |
+| `libresdr_loopback_<dB>db` (dB >= 20) | LibreSDR TX1A through a <dB> dB attenuator into its RX1A |
 
-On this bench the fitted cabling is the antenna on the tinySA, the LibreSDR's TX1A through 25 dB into its RX1A, and the
-LibreVNA's ports 1 and 2 on the LibreCAL's ports 1 and 2:
-`RFBENCH_RF_SETUP=tinysa_antenna,libresdr_loopback_25db,librevna_librecal`; `librevna_thru` replaces `librevna_librecal` when the thru is fitted
-instead of the LibreCAL. The FSH carries the thru on `fsh_input_10db`. An advanced test runs with its instrument's setup names added to the value — `rsa_loopback_30db` for the RSA's, `fsh_input_10db` for the FSH's.
+The fitted cabling here is the LibreSDR's TX1A through 25 dB into RX1A and the LibreVNA on the LibreCAL:
+`RFBENCH_RF_SETUP=libresdr_loopback_25db,librevna_librecal`; `librevna_thru` replaces the last when the thru is
+fitted. The FSH carries the thru of `fsh_input_10db`. Add an instrument's setup name to run its advanced tests.
 
-Addresses stay variables: `RFBENCH_FSH_HOST` (default none: the FSH tests skip; on this bench `192.168.11.117`). Devices
-on USB are found by discovery.
+Addresses stay variables: `RFBENCH_FSH_HOST` (default none, so the FSH tests skip; here `192.168.11.117`). USB devices are found
+by discovery.

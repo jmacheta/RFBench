@@ -8,7 +8,7 @@
   program has open as in use without touching it; every other one it opens and closes again, sending nothing, and reports
   as in use when another program holds the port.
 - The serial port is opened exclusively; the baud rate is ignored.
-- Firmware 0.2.1 or newer (the whole-file coefficient read). Bench unit: serial `5mOUNssjiikA`, firmware 0.3.0, 4 ports.
+- Firmware 0.2.1 or newer (the whole-file coefficient read).
 - One program at a time: the vendor interface takes the same commands and shares the firmware's line buffer, so
   LibreVNA-GUI connected to the module at the same time disturbs both.
 - With `siglent/info.dat` on its user drive the module enumerates as `f4ec:1600` and is not found. Holding the Function
@@ -64,17 +64,15 @@ Never sent:
 The device has no stream and no action; `acquire` reads the port states, the temperature, the stability and the heater
 power and reports what changed. No parameter shapes data.
 
-| Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set | Status |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `port[1..4].standard` | choice | `none`, `open`, `short`, `load`, `through<m>` for each other port | read_write | no | `ecal.port_standard` | `:PORT?` / `:PORT` | implemented |
-| `temperature` | real, °C | | read | no | | `:TEMP?` | implemented |
-| `temperature.stable` | boolean | | read | no | `ecal.stable` | `:TEMPerature:STABLE?` | implemented |
-| `heater.power` | real, W | | read | no | | `:HEATer:POWer?` | implemented |
-| `coefficients.set` | choice | the sets of `:COEFF:LIST?` | read_write | no | `ecal.coefficient_set` | the plugin's own: the set the tables are read from | implemented |
-| `coefficients.p<n>_open`, `_short`, `_load` | table: `frequency` (Hz), `s11_re`, `s11_im` | n 1..4 | read | no | `ecal.coefficients` | `:COEFF:GET?` | implemented |
-| `coefficients.p<a><b>_through` | table: `frequency` (Hz), then `_re`, `_im` of `s11`, `s21`, `s12`, `s22`; S-port 1 is module port a | a < b | read | no | `ecal.coefficients` | `:COEFF:GET?` | implemented |
-| `firmware`, `date_time` | | | | | | `:FIRMWARE?`, `:DATE_TIME?` | not implemented: the firmware version is in the device label; the clock only stamps files |
-| coefficient writing | | | | | | | not implemented: never sent (section 2) |
+| Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set |
+| --- | --- | --- | --- | --- | --- | --- |
+| `port[1..4].standard` | choice | `none`, `open`, `short`, `load`, `through<m>` for each other port | read_write | no | `ecal.port_standard` | `:PORT?` / `:PORT` |
+| `temperature` | real, °C | | read | no | | `:TEMP?` |
+| `temperature.stable` | boolean | | read | no | `ecal.stable` | `:TEMPerature:STABLE?` |
+| `heater.power` | real, W | | read | no | | `:HEATer:POWer?` |
+| `coefficients.set` | choice | the sets of `:COEFF:LIST?` | read_write | no | `ecal.coefficient_set` | the plugin's own: the set the tables are read from |
+| `coefficients.p<n>_open`, `_short`, `_load` | table: `frequency` (Hz), `s11_re`, `s11_im` | n 1..4 | read | no | `ecal.coefficients` | `:COEFF:GET?` |
+| `coefficients.p<a><b>_through` | table: `frequency` (Hz), then `_re`, `_im` of `s11`, `s21`, `s12`, `s22`; S-port 1 is module port a | a < b | read | no | `ecal.coefficients` | `:COEFF:GET?` |
 
 A write that switches a port reads all ports back and reports the changed ones; an entry that a later entry undid is
 `coerced`. A write of `coefficients.set` drops the tables read from the previous set.

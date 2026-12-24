@@ -11,3 +11,7 @@ Tektronix/
 # Stryker's work and report directories
 webui/.stryker-tmp/
 webui/reports/
+# Local working directories of editors and agents
+.claude/
+.vscode/
+attic/

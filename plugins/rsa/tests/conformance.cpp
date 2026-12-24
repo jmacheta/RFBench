@@ -133,7 +133,7 @@ std::vector<Fixture> fixtures() {
   };
   iq_mode.x_units = {{"rx", "s"}};
   iq_mode.settings_sequence = 2; // the mode write
-  iq_mode.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "rsa.md: ref_level and the IQ samples are referred to dBm"};
+  iq_mode.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "ref_level and the IQ samples are referred to dBm"};
   iq_mode.safe_writes = {{"iq.center", Value{200.0e6}, std::nullopt, "an in-range write the device accepts"}};
   iq_mode.opt_outs.push_back({Check::open_close, "", "the mode write of this fixture sends setters; open is checked by the rsa fixture"});
 
@@ -151,7 +151,7 @@ std::vector<Fixture> fixtures() {
   };
   dpx_mode.x_units = {{"spectrum", "Hz"}, {"persistence", "Hz"}, {"spectrogram", "Hz"}};
   dpx_mode.settings_sequence = 3; // the two writes
-  dpx_mode.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "rsa.md: ref_level and the DPX levels are in dBm"};
+  dpx_mode.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "ref_level and the DPX levels are in dBm"};
   dpx_mode.safe_writes = {
       {"sweep.span", Value{20.0e6}, Value{1.0e12}, "the device accepts it and coerces out-of-range values"},
       {"dpx.persistence", Value{2.0}, Value{1.0e9}, "the device accepts it and coerces out-of-range values"},
