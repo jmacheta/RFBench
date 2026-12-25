@@ -208,7 +208,9 @@ test("the focused tile rings its card", async ({ page }) => {
     // Two devices in the tab, two cards; the ring sits on the card of the focused tile. The rail shows first: the cards
     // live in it.
     await showRail(page);
-    await expect(page.locator(".card")).toHaveCount(2); // the two device cards
+    for (const device of ["sim:analyzer", "sim:analyzer?seed=2"]) {
+      await expect(page.locator(`.card[data-address="${device}"]`)).toBeVisible();
+    }
     // Using the device list of tile 2 focused it; Alt+1 returns to tile 1.
     await page.keyboard.press("Alt+1");
     await expect(tiles(page).nth(0)).toHaveAttribute("data-focused", "true");

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { boxOf, openSim, openGroup, showRail } from "./helpers";
+import { boxOf, openSim, openGroup, rpc, showRail } from "./helpers";
 
 // The webServer's rfb loads every plugin next to it, so discovery may list real devices too; only the sim rows are
 // asserted (as the server tests do). Every wait stays within 10 s (playwright.config.ts).
@@ -254,6 +254,7 @@ test("a network analyzer that becomes a spectrum analyzer gets the spectrum's vi
   become();
   await expect(tiles).toHaveCount(1);
   await expect(page.getByRole("combobox", { name: /^View of/ })).toHaveValue("spectrum|trace");
+  await rpc(page, "device.close", { device: page.url().split("#/device/")[1], force: true });
   expect(errors).toEqual([]);
 });
 
