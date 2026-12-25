@@ -220,9 +220,10 @@ test("a measurement picked in the IQ mode starts on the received band", async ({
   await openSim(page);
   const mode = page.getByLabel("Mode", { exact: true });
   await mode.selectOption("iq");
+  // The plot of the new mode: a measurement picked before it belongs to the old one.
+  await expect(page.locator('[data-stream="rx.spectrum"]').first()).toBeVisible();
   await openGroup(page, "Measure");
   const measurement = page.getByLabel("Measurement", { exact: true });
-  await expect(page.locator("section.tile canvas").first()).toBeVisible();
   await measurement.selectOption("aclr");
   await expect(page.getByLabel(/Adjacent channel 1/i).first()).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);

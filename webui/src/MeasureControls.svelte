@@ -59,9 +59,9 @@
   const pointUnit = $derived(frame?.header.x.unit ?? edgeUnit);
   $effect(() => {
     const current = stream;
+    frame = null;
+    header = null;
     if (current === "") {
-      frame = null;
-      header = null;
       return;
     }
     return session.onFrame(current, (next) => {
@@ -98,6 +98,9 @@
     const xs = frame === null ? [] : axisValues(frame.header.x);
     return xs.at(id === "start" ? 0 : -1) ?? 0;
   }
+
+  /** Whether a measurement has a window to start on: a received band is known from its first frame only. */
+  const windowKnown = $derived(frame !== null || (schema?.parameters ?? []).some((parameter) => parameter.tag === "spectrum.start"));
 
   /** Picks the measurement of the select: its kind's defaults around the schema's current window; none clears it. */
   function pick(id: string): void {
@@ -482,6 +485,7 @@
       id={`${session.deviceId}-measure-select`}
       aria-label="Measurement"
       value={settings.measurement?.id ?? ""}
+      disabled={!windowKnown}
       onchange={(event) => pick(event.currentTarget.value)}
     >
       <option value="">None</option>
