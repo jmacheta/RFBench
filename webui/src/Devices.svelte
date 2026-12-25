@@ -6,6 +6,10 @@
   import type { ProtocolClient } from "./lib/protocol";
   import Recordings from "./Recordings.svelte";
   import SettingsMenu from "./SettingsMenu.svelte";
+  import TabBar from "./TabBar.svelte";
+  import { deviceLink } from "./lib/devices";
+  import { tilesOf } from "./lib/layout";
+  import { loadWorkspace, saveWorkspace, tabTitles } from "./lib/workspace_store";
   import type { SessionPool } from "./lib/session.svelte";
   import type { SchemeChoice } from "./lib/theme";
 
@@ -54,6 +58,15 @@
   // An address typed by hand: discovery cannot list every device (a LAN instrument, a simulator's options).
   let address = $state("");
 
+  // The layouts left open: one click goes back to them.
+  const workspace = loadWorkspace();
+
+  /** Goes to a tab of the workspace, by the first device it shows. */
+  function showTab(index: number): void {
+    saveWorkspace({ ...workspace, active: index });
+    window.location.hash = deviceLink(tilesOf(workspace.tabs[index].root)[0].device);
+  }
+
   /** Loads the open devices and with them who controls each. */
   const listOpen = async (): Promise<void> => {
     const result = await client.request<{ devices: OpenDevice[] }>("devices.list");
@@ -81,7 +94,8 @@
     try {
       const result = await client.request<{ device: string }>("device.open", { address });
       delete others[result.device];
-      window.location.hash = `#/device/${result.device}`;
+      await listOpen(); // one device may be reachable at two addresses: the list has the one it is open at
+      window.location.hash = deviceLink(openDevices.find((entry) => entry.device === result.device)?.address ?? address);
     } catch (reason) {
       if (typed) {
         addressError = errorMessage(reason);
@@ -133,6 +147,7 @@
   const nameOf = (entry: OpenDevice): string => displayName(entry.label, entry.serial, entry.address);
 
   onMount(() => {
+    document.title = "RFBench";
     // The open devices are listed whatever discovery does, so a failed round still shows them.
     listOpen().catch((reason: unknown) => {
       discoveryError = errorMessage(reason);
@@ -169,10 +184,9 @@
   });
 </script>
 
-<header class="top-bar">
-  <strong>RFBench</strong>
+<TabBar titles={tabTitles(workspace)} active={null} onSelect={showTab}>
   <SettingsMenu {schemeChoice} {onScheme} />
-</header>
+</TabBar>
 <!-- The block wrapper keeps the buttons at their content width inside the flex column of the app. -->
 <div class="devices-page">
   {#if error !== null}
@@ -209,7 +223,7 @@
           <tr>
             <td class="who" title={held?.device}>
               {#if held !== undefined}
-                <a class="device-name" href={`#/device/${held.device}`}>{name}</a>
+                <a class="device-name" href={deviceLink(held.address)}>{name}</a>
               {:else}
                 <span class="device-name">{name}</span>
               {/if}
@@ -262,21 +276,15 @@
 </div>
 
 <style>
-  .top-bar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: var(--gap) var(--pad) var(--gap) 16px;
-    background: var(--surface);
-    border-bottom: var(--border-w) solid var(--border);
-  }
   .devices-page {
-    width: min(60rem, 100%);
+    position: relative;
+    width: min(66rem, 100%);
     margin: 0 auto;
-    padding: 16px;
+    padding: 20px 16px 16px;
   }
   h2 {
-    margin: 16px 0 var(--pad);
+    margin: 28px 0 10px;
+    font-size: 16px;
   }
   h2:first-of-type {
     margin-top: 0;
@@ -336,7 +344,7 @@
     display: flex;
     gap: var(--pad);
     align-items: center;
-    margin-top: var(--pad);
+    margin-top: 14px;
     color: var(--text-dim);
   }
   .address input {
@@ -349,10 +357,22 @@
     margin: var(--pad) 0 0;
   }
   .discovery-state {
-    min-height: 1.4em;
+    position: absolute;
+    top: 24px;
+    right: 16px;
+    margin: 0;
     color: var(--text-dim);
     font-size: var(--t-s);
-    margin: 0 0 var(--pad);
+  }
+  tbody tr:hover td {
+    background: var(--surface-2);
+  }
+  a.device-name {
+    color: var(--text);
+    text-decoration: none;
+  }
+  a.device-name:hover {
+    text-decoration: underline;
   }
   .device-name {
     display: block;

@@ -48,7 +48,7 @@ test("records the sim's IQ stream, lists it, plays it back and deletes it", asyn
   expect((await file.body()).length).toBeGreaterThan(8);
 
   await row.getByRole("button", { name: /^Open / }).click();
-  await expect(page).toHaveURL(/#\/device\/file_/);
+  await expect(page).toHaveURL(/#\/device\/file%3A/);
   await showRail(page);
   const playback = page.getByRole("region", { name: /^Device Recording / });
   await expect(playback).toBeVisible();
@@ -92,7 +92,7 @@ test("records both receivers, says so before and in the list, and plays one of t
   await expect(row.getByRole("cell").nth(2)).toHaveText("2");
 
   await row.getByRole("button", { name: /^Open / }).click();
-  await expect(page).toHaveURL(/#\/device\/file_/);
+  await expect(page).toHaveURL(/#\/device\/file%3A/);
   await openGroup(page, "Setup");
   await expect(ring(page).getByLabel("Receiver", { exact: true })).toHaveValue("both");
 });

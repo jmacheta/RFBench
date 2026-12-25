@@ -2461,18 +2461,17 @@ function rbwOfFft(frame: DecodedFrame): string {
  *
  * @param frame the shown frame
  * @param schema the device schema
- * @param deviceName the device's display name
  * @param memories the shown memories, in slot order
  *
  * @return the line
  */
-export function provenanceLine(frame: DecodedFrame, schema: SchemaJson, deviceName: string, memories: MemoryNote[] = []): string {
+export function provenanceLine(frame: DecodedFrame, schema: SchemaJson, memories: MemoryNote[] = []): string {
   const sweep = frame.header.device_sweep_count ?? frame.header.sequence;
   const shown = memories.map((memory) => {
     const clock = clockOf(memory.frame);
     return clock === "" ? memory.slot : `${memory.slot} · ${clock}`;
   });
-  return [deviceName, clockOf(frame), `sweep ${sweep}`, rbwOfFft(frame), ...measureSegments(measureOfFrame(frame)), ...shown, ...calibrationText(frame, schema)]
+  return [clockOf(frame), `sweep ${sweep}`, rbwOfFft(frame), ...measureSegments(measureOfFrame(frame)), ...shown, ...calibrationText(frame, schema)]
     .filter((part) => part !== "")
     .join(" · ");
 }

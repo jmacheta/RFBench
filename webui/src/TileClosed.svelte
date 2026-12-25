@@ -3,11 +3,13 @@
   import TileHandle from "./TileHandle.svelte";
   import type { TileOps } from "./tile_ops";
   import { errorMessage } from "./lib/format";
+  import { seenNames } from "./lib/workspace_store";
 
   // A tile whose device is not open in this server run: the layout names it by address, so the tile keeps its place and
   // offers to open it; there is nothing to watch, hence no error.
   let { tile, ops }: { tile: Tile; ops: TileOps } = $props();
 
+  const name = $derived(seenNames[tile.device] ?? tile.device);
   let opening = $state(false);
   let failure = $state<string | null>(null);
 
@@ -41,18 +43,18 @@
       {#each ops.devices as device (device.id)}
         <option value={device.address}>{device.name}</option>
       {/each}
-      <option value={tile.device}>{tile.device} (not open)</option>
+      <option value={tile.device}>{name} (not open)</option>
     </select>
     <span class="spacer"></span>
     <button aria-label={ops.maximized ? `Restore tile ${ops.index}` : `Maximize tile ${ops.index}`} title={ops.maximized ? "Restore (Alt+M)" : "Maximize (Alt+M)"} aria-pressed={ops.maximized} onclick={ops.onMaximize}>⤢</button>
     <button aria-label="Close tile {ops.index}" title="Close tile" disabled={!ops.canClose} onclick={ops.onClose}>×</button>
   </header>
   <div class="tile-body not-open">
-    <p role="status">Device {tile.device} is not open.</p>
+    <p role="status" title={tile.device}>{name} is not open.</p>
     {#if ops.closedReason !== ""}
       <p role="alert">{ops.closedReason}</p>
     {/if}
-    <button onclick={open} disabled={opening}>Open</button>
+    <button class="primary" onclick={open} disabled={opening}>Open</button>
     {#if failure !== null}
       <p role="alert">{failure}</p>
     {/if}
@@ -73,28 +75,22 @@
   }
   .tile.focused {
     border-color: var(--accent);
-    box-shadow: inset 0 0 0 2px var(--accent);
   }
   .thead {
     display: flex;
     align-items: center;
-    gap: 0.3rem;
-    padding: 0.15rem 0.3rem;
-    background: var(--surface-2);
+    gap: var(--gap);
+    min-height: 36px;
+    padding: var(--gap) var(--pad);
+    border-bottom: var(--border-w) solid var(--border);
     flex: none;
     cursor: grab;
     user-select: none;
     touch-action: none;
-    font-size: 0.85em;
   }
   .thead select {
-    padding: 0.05rem 0.2rem;
-    font-size: 0.9em;
     min-width: 0;
-    max-width: 11rem;
-  }
-  .thead button {
-    padding: 0 0.4rem;
+    max-width: 16rem;
   }
   .spacer {
     margin-left: auto;

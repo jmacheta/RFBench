@@ -447,7 +447,7 @@
     {/each}
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
-  <TraceReadout {frame} {schema} deviceName={session.deviceName} memories={memoryNotes} />
+  <TraceReadout {frame} {schema} memories={memoryNotes} />
   <!-- The full provenance line lives behind the caption's toggle, closed by default. -->
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>

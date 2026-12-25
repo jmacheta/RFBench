@@ -795,7 +795,7 @@
             onchange={() => measure.toggleTrace(stream, trace.id)}
           />
           {#if section.kind === "srv"}
-            <button class="trash" aria-label={`Delete trace ${trace.id}`} title="Delete the server trace" onclick={() => measure.removeServerTrace(stream, trace.id)}>🗑</button>
+            <button class="trash" aria-label={`Delete trace ${trace.id}`} title="Delete the server trace" onclick={() => measure.removeServerTrace(stream, trace.id)}></button>
           {/if}
         </span>
       </div>
@@ -1007,7 +1007,7 @@
             checked={measure.shownSlots(stream).includes(slot)}
             onchange={() => measure.toggleShow(stream, slot)}
           />
-          <button class="trash" aria-label={`Clear ${slot}`} title="Delete the memory" onclick={() => void measure.clear(stream, slot)}>🗑</button>
+          <button class="trash" aria-label={`Clear ${slot}`} title="Delete the memory" onclick={() => void measure.clear(stream, slot)}></button>
         </span>
       </div>
       {#if open}

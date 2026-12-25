@@ -3,7 +3,7 @@
   import { onMount, getContext } from "svelte";
   import AxisControl from "./AxisControl.svelte";
   import { axisSetting, outside, withAxis, type Range } from "./lib/axis";
-  import { axisValues, isStale, plotProvenance, frameStep } from "./lib/plot";
+  import { axisValues, isStale, plot_font, plotProvenance, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
@@ -187,7 +187,7 @@
     const grid = cssColor("--uplot-grid", "#c9ccd2");
     const axis = cssColor("--uplot-axis", "#5a6068");
     const trace_color = cssColor("--uplot-trace-1", "#0057b8");
-    ctx.font = `11px ${getComputedStyle(document.documentElement).getPropertyValue("--font-ui") || "system-ui"}`;
+    ctx.font = `11px ${plot_font}`;
     ctx.lineWidth = 1;
     const circle = (x: number, y: number, r: number): void => {
       ctx.beginPath();
@@ -595,7 +595,6 @@
   .readout {
     margin: 0;
     min-height: 1.3em;
-    font-family: var(--font-readout);
     font-size: 0.8em;
     white-space: nowrap;
     overflow: hidden;

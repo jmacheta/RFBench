@@ -5,14 +5,13 @@
 
   // Under a trace plot: the compact provenance line of the shown frame; the shown memories are named in the line with
   // their times. The markers read out in the plot's corner (ReadoutCorner.svelte).
-  let { frame, schema, deviceName, memories = [] }: {
+  let { frame, schema, memories = [] }: {
     frame: DecodedFrame | null;
     schema: SchemaJson;
-    deviceName: string;
     memories?: MemoryNote[];
   } = $props();
 
-  const line = $derived(frame === null ? "" : provenanceLine(frame, schema, deviceName, memories));
+  const line = $derived(frame === null ? "" : provenanceLine(frame, schema, memories));
 </script>
 
 {#if line !== ""}

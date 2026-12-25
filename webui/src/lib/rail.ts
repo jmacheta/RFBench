@@ -46,15 +46,15 @@ export function railCards(tiles: Tile[], devices: OpenDevice[]): RailCard[] {
 const device_colors = 6;
 
 /**
- * The colour that marks a device in the panel and in its tiles, by its place in the server's list.
+ * The colour that marks a device in the panel and in its tiles: its own for good, whatever opens or closes beside it.
  *
- * @param devices the open devices of this server run
+ * @param seen the addresses of the devices this browser saw, the first seen first
  * @param address the device's address
  *
- * @return a CSS colour, the dim text colour for a device that is not open
+ * @return a CSS colour, the dim text colour for a device never seen
  */
-export function deviceColor(devices: OpenDevice[], address: string): string {
-  const index = devices.findIndex((device) => device.address === address);
+export function deviceColor(seen: string[], address: string): string {
+  const index = seen.indexOf(address);
   return index < 0 ? "var(--text-dim)" : `var(--device-${(index % device_colors) + 1})`;
 }
 

@@ -154,7 +154,7 @@
     {/if}
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
-  <TraceReadout {frame} schema={session.schema as SchemaJson} deviceName={session.deviceName} memories={[]} />
+  <TraceReadout {frame} schema={session.schema as SchemaJson} memories={[]} />
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>
   {/if}

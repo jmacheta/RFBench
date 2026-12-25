@@ -2,10 +2,22 @@
    properties below, the light scheme on :root and the dark one on the `data-scheme` attribute of <html>
    (src/lib/theme.ts), which the scheme switch and the system preference set. */
 
+/* IBM Plex Sans cut to the signs the UI writes, under another name as its licence asks (public/fonts/OFL.txt). */
+@font-face {
+  font-family: "RFBench Sans";
+  src: url("/fonts/rfbench-sans-400.woff2") format("woff2");
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: "RFBench Sans";
+  src: url("/fonts/rfbench-sans-600.woff2") format("woff2");
+  font-weight: 600 700;
+}
+
 :root {
   color-scheme: light;
-  --font-ui: system-ui, "Segoe UI", sans-serif;
-  --font-readout: ui-monospace, "Cascadia Mono", "Menlo", monospace;
+  --font-ui: "RFBench Sans", system-ui, "Segoe UI", sans-serif;
 
   --bg: #eef0f3;
   --surface: #ffffff;
@@ -13,7 +25,7 @@
   --text: #14171c;
   --text-dim: #545b66;
   --border: #dde0e5;
-  --border-control: #c3c8d0;
+  --border-control: #b9bfc9;
   --accent: #0b5cd6;
   --on-accent: #ffffff;
   --danger: #b3261e;
@@ -24,6 +36,8 @@
 
   --radius: 6px;
   --border-w: 1px;
+  /* the height of every button, field and list */
+  --control-h: 26px;
   --gap: 4px;
   --pad: 8px;
   --shadow: 0 4px 16px rgb(0 0 0 / 0.18);
@@ -32,14 +46,14 @@
   --t-m: 13px;
   --t-l: 15px;
 
-  --uplot-grid: #e3e5e8;
+  --uplot-grid: #e6e8ec;
   --uplot-axis: #545b66;
-  --uplot-trace-1: #0f62fe;
-  --uplot-trace-2: #da1e28;
-  --uplot-trace-3: #24a148;
-  --uplot-trace-4: #8a3ffc;
-  --uplot-trace-5: #08bdba;
-  --uplot-trace-6: #b28600;
+  --uplot-trace-1: #1669f2;
+  --uplot-trace-2: #960000;
+  --uplot-trace-3: #00a100;
+  --uplot-trace-4: #8a1a9e;
+  --uplot-trace-5: #00a4bf;
+  --uplot-trace-6: #8a5e00;
   /* one colour per open device: its card in the panel and the mark in its tiles */
   --device-1: #0b7285;
   --device-2: #c2410c;
@@ -57,21 +71,21 @@
   --text: #e8eaed;
   --text-dim: #a4abb5;
   --border: #2c3037;
-  --border-control: #454b54;
+  --border-control: #4a515b;
   --accent: #7cb0ff;
   --on-accent: #0b1220;
   --danger: #ff8a80;
   --warn: #e8b84b;
   --ok: #6fd08c;
   --shadow: 0 4px 16px rgb(0 0 0 / 0.6);
-  --uplot-grid: #2a2e35;
+  --uplot-grid: #282c33;
   --uplot-axis: #a4abb5;
-  --uplot-trace-1: #78a9ff;
-  --uplot-trace-2: #fa4d56;
-  --uplot-trace-3: #42be65;
-  --uplot-trace-4: #be95ff;
-  --uplot-trace-5: #3ddbd9;
-  --uplot-trace-6: #f1c21b;
+  --uplot-trace-1: #3f7dff;
+  --uplot-trace-2: #ff6472;
+  --uplot-trace-3: #7df57a;
+  --uplot-trace-4: #ee7ff8;
+  --uplot-trace-5: #19e0da;
+  --uplot-trace-6: #bd7e00;
   --device-1: #3bc9db;
   --device-2: #fb923c;
   --device-3: #b197fc;
@@ -95,6 +109,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }
 
@@ -121,6 +136,10 @@ a {
   color: var(--accent);
 }
 
+code {
+  font-family: inherit;
+}
+
 button,
 input,
 select {
@@ -135,6 +154,25 @@ select {
   border: var(--border-w) solid var(--border-control);
   border-radius: var(--radius);
   padding: 4px 8px;
+}
+
+button,
+input:not([type="checkbox"], [type="radio"], [type="range"]),
+select {
+  min-height: var(--control-h);
+  line-height: 1.25;
+}
+
+/* One drawn arrow in place of each browser's own. */
+select {
+  appearance: none;
+  padding-right: 22px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(-45deg, transparent 50%, var(--text-dim) 50%);
+  background-position:
+    right 11px center,
+    right 7px center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
 }
 
 button {
@@ -254,7 +292,6 @@ caption {
 .card .box {
   width: 100%;
   min-width: 0;
-  font-family: var(--font-readout);
   font-size: var(--t-s);
   padding: 3px 6px;
   text-align: right;
@@ -264,13 +301,11 @@ caption {
 .card .box.wide {
   grid-column: 2 / 4;
   text-align: left;
-  font-family: inherit;
 }
 
 .card .unitcol {
   font-size: var(--t-s);
   color: var(--text-dim);
-  font-family: var(--font-readout);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -295,6 +330,7 @@ caption {
 }
 
 .card .shexpand {
+  min-height: 0;
   display: flex;
   align-items: baseline;
   gap: 0.35rem;
@@ -328,7 +364,21 @@ caption {
 }
 
 .card .trash {
-  padding: 0 4px;
+  width: 24px;
+  min-height: 22px;
+  padding: 0;
+  background: none;
+  border-color: transparent;
+}
+
+.card .trash::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  margin: auto;
+  background: var(--text-dim);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5h11M6 4.5V2.5h4v2M4 4.5l.6 9h6.8l.6-9M6.7 7v4M9.3 7v4'/%3E%3C/svg%3E");
 }
 
 .card .sbody {

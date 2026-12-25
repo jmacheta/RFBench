@@ -210,15 +210,14 @@ describe("measure header texts", () => {
   it("adds a factor as a 0 dB loss across the window under the lowest free name, above 0 Hz", () => {
     expect(newTransducer([{ name: "T1", kind: "loss", points: [] }], 0, 3e9)).toEqual({ name: "T2", enabled: true, kind: "loss", points: [[1, 0], [3e9, 0]] });
   });
-  it("builds the provenance line from the device, the sweep, the layer-2 state and the calibration", () => {
+  it("builds the provenance line from the sweep, the layer-2 state and the calibration", () => {
     const schema: SchemaJson = { parameters: [{ id: "calibration.active", tag: "vna.calibration", type: "text" }] } as SchemaJson;
     const line = provenanceLine(
       frame({ device_sweep_count: 42, provenance: { "calibration.active": "SOLT" }, measure: header({ traces: [entry({ mode: "max_hold", count: 2, sweeps: 2 })] }) }),
       schema,
-      "Sim",
     );
-    expect(line).toMatch(/^Sim · \d\d:\d\d:\d\d · sweep 42 · T1 max hold 2 sweeps · calibration SOLT$/);
-    expect(provenanceLine(frame({ uncalibrated: true }), {} as SchemaJson, "VNA")).toMatch(/· sweep 7 · uncalibrated$/);
+    expect(line).toMatch(/^\d\d:\d\d:\d\d · sweep 42 · T1 max hold 2 sweeps · calibration SOLT$/);
+    expect(provenanceLine(frame({ uncalibrated: true }), {} as SchemaJson)).toMatch(/· sweep 7 · uncalibrated$/);
   });
   it("names a transducer that is on by its selected factor", () => {
     const schema = {
@@ -573,9 +572,9 @@ describe("memory traces", () => {
     expect(sameAxis({ points: [], unit: "Hz" }, { start: 0, stop: 1, count: 0, unit: "Hz" })).toBe(false); // a grid never equals a points axis
   });
   it("names each shown memory with its time in the provenance line", () => {
-    const line = provenanceLine(frame(), {} as SchemaJson, "Sim", [{ slot: "MEM1", frame: frame({ time: "2026-12-13T12:03:44.000000Z" }) }]);
+    const line = provenanceLine(frame(), {} as SchemaJson, [{ slot: "MEM1", frame: frame({ time: "2026-12-13T12:03:44.000000Z" }) }]);
     expect(line).toMatch(/· MEM1 · \d\d:\d\d:\d\d/); // the clock is the local time of the stored frame's UTC
-    expect(provenanceLine(frame(), {} as SchemaJson, "Sim")).not.toContain("MEM1");
+    expect(provenanceLine(frame(), {} as SchemaJson)).not.toContain("MEM1");
   });
 });
 
@@ -1465,8 +1464,8 @@ describe("frame texts", () => {
     expect(texts({ "a.state": false })).toEqual([]);
   });
   it("shows the bin bandwidth of a computed spectrum and the clock of a stored memory", () => {
-    const line = provenanceLine(frame({ provenance: { "fft.rbw": 1000 }, time: "x" }), {}, "dev", [{ slot: "MEM1", frame: frame({ time: "x" }) }]);
-    expect(line).toBe("dev · sweep 7 · RBW 1 kHz · MEM1");
+    const line = provenanceLine(frame({ provenance: { "fft.rbw": 1000 }, time: "x" }), {}, [{ slot: "MEM1", frame: frame({ time: "x" }) }]);
+    expect(line).toBe("sweep 7 · RBW 1 kHz · MEM1");
     expect(memorySummary("MEM1", undefined)).toBe("MEM1 · empty");
     expect(memorySummary("MEM1", frame({ time: "x" }))).toBe("MEM1 · from T1");
   });

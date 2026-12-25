@@ -3,7 +3,8 @@
   import { errorMessage } from "./lib/format";
   import type { OpenDevice } from "./lib/devices";
   import type { Tile } from "./lib/layout";
-  import { deviceColor, railCards } from "./lib/rail";
+  import { railCards } from "./lib/rail";
+  import { colorOf, seenNames } from "./lib/workspace_store";
   import type { ProtocolClient } from "./lib/protocol";
 
   // The device panel: one card per open device, the focused one unfolded and the others a line each, then the "not open"
@@ -71,13 +72,13 @@
         <!-- The key is the session id: a reopened device gets a new id and a fresh card. -->
         {#key card.id}
           <DeviceCard deviceId={card.id} address={card.address} rung={focusedAddress === card.address} timeTile={timeTiles.get(card.address)}
-            color={deviceColor(devices, card.address)} collapsed={folded} onCollapse={() => onFold(card.address, !folded)} />
+            color={colorOf(card.address)} collapsed={folded} onCollapse={() => onFold(card.address, !folded)} />
         {/key}
       {:else}
         <section class="card closed" class:rung={focusedAddress === card.address} data-address={card.address} aria-label="Device {card.name}">
           <header class="cardhead">
             <span class="dot" style:background="var(--text-dim)"></span>
-            <h2 title={card.address}>{card.name}</h2>
+            <h2 title={card.address}>{seenNames[card.address] ?? card.name}</h2>
             <button onclick={() => openCard(card.address)} disabled={opening === card.address}>Open</button>
           </header>
           {#if failure !== null && failure.address === card.address}

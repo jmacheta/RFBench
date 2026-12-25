@@ -314,7 +314,9 @@
         onfocus={ops.onDevices}
         onclick={() => (devPop = !devPop)}>
         <span class="device-mark" style:background={color} aria-hidden="true"></span>
-        <span class="devname">{shortName}</span>
+        {#if ops.named}
+          <span class="devname">{shortName}</span>
+        {/if}
         <span class="devarrow" aria-hidden="true">▾</span>
       </button>
       {#if devPop}
@@ -521,11 +523,12 @@
     font-size: var(--t-s);
     padding: 0 6px;
     border-radius: var(--radius);
-    border: var(--border-w) solid var(--border-control);
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
     color: var(--warn);
     white-space: nowrap;
   }
   .uncal.calibrated {
+    background: color-mix(in srgb, var(--ok) 12%, transparent);
     color: var(--ok);
   }
   /* One tool row: the device name gives way first; where the tools still do not fit, they take a row of their own. */
@@ -534,6 +537,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--gap);
+    min-height: 36px;
     padding: var(--gap) var(--pad);
     border-bottom: var(--border-w) solid var(--border);
     flex: none;
@@ -550,8 +554,15 @@
     margin-left: auto;
   }
   .thead select {
-    padding: 2px 4px;
-    max-width: 14rem;
+    field-sizing: content;
+    max-width: 16rem;
+    padding: 2px 22px 2px 6px;
+    border-color: transparent;
+    background-color: transparent;
+    font-weight: 600;
+  }
+  .thead select:hover {
+    background-color: var(--surface-2);
   }
   .view-tools {
     display: flex;
@@ -580,11 +591,11 @@
     display: flex;
     align-items: center;
     gap: 0.2rem;
-    max-width: clamp(6rem, 28cqw, 16rem);
+    max-width: clamp(6rem, 40cqw, 16rem);
     min-width: 0;
     background: none;
     border-color: transparent;
-    font-weight: 600;
+    color: var(--text-dim);
   }
   .device-mark {
     flex: none;
@@ -616,7 +627,7 @@
     border-radius: var(--radius);
     box-shadow: var(--shadow);
     min-width: 12rem;
-    max-width: 16rem;
+    max-width: 24rem;
   }
   .devpop button {
     display: block;
@@ -630,6 +641,7 @@
     white-space: nowrap;
   }
   .devpop button[aria-selected="true"] {
+    background: var(--key-active-bg);
     color: var(--key-active-text);
   }
   .tile-body {
@@ -638,6 +650,6 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    padding: var(--pad);
+    padding: 4px 8px 6px;
   }
 </style>

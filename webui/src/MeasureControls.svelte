@@ -631,7 +631,7 @@
                   checked={measure.lineShown(stream, line.id)}
                   onchange={() => measure.toggleLimitShown(stream, line.id)}
                 />
-                <button class="trash" aria-label={`Delete ${line.id}`} title="Delete the limit line" onclick={() => measure.removeLimitLine(stream, line.id)}>🗑</button>
+                <button class="trash" aria-label={`Delete ${line.id}`} title="Delete the limit line" onclick={() => measure.removeLimitLine(stream, line.id)}></button>
               </span>
             </div>
             {#each header?.limits?.lines.filter((entry) => entry.id === line.id && entry.passed === undefined) ?? [] as verdict (verdict.id)}
@@ -897,7 +897,7 @@
                     <span class="sp">
                       <input type="checkbox" class="switch" aria-label={`Apply ${fixture.name} on port ${port}`} checked={fixture.enabled !== false} onchange={(event) => patchFixture(index, { enabled: event.currentTarget.checked })} />
                       <button class="trash" aria-label={`Move ${fixture.name} on port ${port} earlier`} title="Apply earlier" onclick={() => setFixtures(moveFixtureUp(fixtures, index))}>↑</button>
-                      <button class="trash" aria-label={`Delete ${fixture.name} on port ${port}`} title="Delete the fixture" onclick={() => setFixtures(fixtures.filter((_fixture, at) => at !== index))}>🗑</button>
+                      <button class="trash" aria-label={`Delete ${fixture.name} on port ${port}`} title="Delete the fixture" onclick={() => setFixtures(fixtures.filter((_fixture, at) => at !== index))}></button>
                     </span>
                   </div>
                   <div class="pgrid">
@@ -967,7 +967,7 @@
                     checked={factor.enabled !== false}
                     onchange={(event) => patchTransducer(index, { enabled: event.currentTarget.checked })}
                   />
-                  <button class="trash" aria-label={`Delete ${factor.name}`} title="Delete the factor" onclick={() => setTransducers(transducers.filter((_factor, at) => at !== index))}>🗑</button>
+                  <button class="trash" aria-label={`Delete ${factor.name}`} title="Delete the factor" onclick={() => setTransducers(transducers.filter((_factor, at) => at !== index))}></button>
                 </span>
               </div>
               {#if open}
@@ -1094,7 +1094,7 @@
                 <span class="st">{rippleSummary(table)}</span>
               </button>
               <span class="sp">
-                <button class="trash" aria-label={`Delete ${table.id}`} title="Delete the ripple table" onclick={() => removeTable(table.id)}>🗑</button>
+                <button class="trash" aria-label={`Delete ${table.id}`} title="Delete the ripple table" onclick={() => removeTable(table.id)}></button>
               </span>
             </div>
             {#each header?.ripple?.tables.filter((entry) => entry.id === table.id && entry.passed === undefined) ?? [] as verdict (verdict.id)}

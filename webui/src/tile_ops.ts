@@ -15,6 +15,8 @@ export interface TileOps {
   /** Why the server closed the tile's device, "" when it did not. */
   closedReason: string;
   devices: { id: string; address: string; name: string }[];
+  /** Tiles of several devices are on screen, so each says which one it shows. */
+  named: boolean;
   onFocus: () => void;
   onPatch: (patch: Partial<Omit<Tile, "t" | "id">>) => void;
   onSplit: (dir: Direction) => void;

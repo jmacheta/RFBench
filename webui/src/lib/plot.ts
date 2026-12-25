@@ -9,6 +9,52 @@ import { formatQuantity, formatValue, numberText, pointSpacing } from "./format"
 import type { MeasureHeader, MeasurementArt, Readout } from "./measure";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
+import { plot_axis_size, plot_label_size } from "./waterfall";
+
+/** The family of every text drawn on a canvas, which reads no custom property: the UI's own. */
+export const plot_font = '"RFBench Sans", system-ui, sans-serif';
+
+/** What an axis shows, by its unit. */
+const quantity_names: [RegExp, string][] = [
+  [/^[kMG]?Hz$/, "Frequency"],
+  [/^[mµnp]?s$/, "Time"],
+  [/^[mc]?m$/, "Distance"],
+  [/^°$/, "Phase"],
+  [/^(dB|V|W|FS|[mµ][VW])/, "Level"],
+];
+
+/**
+ * The title of an axis: what it shows and the unit, `Frequency (MHz)`.
+ *
+ * @param unit the axis unit; "" for a bare number
+ * @param name what it shows, where the unit does not tell it
+ *
+ * @return the title; the unit alone where neither tells what the axis shows
+ */
+export function axisTitle(unit: string, name = quantity_names.find(([pattern]) => pattern.test(unit))?.[1] ?? ""): string {
+  return name === "" ? unit : unit === "" ? name : `${name} (${unit})`;
+}
+
+/**
+ * The look every plot axis shares, as uPlot options: the fonts, the ticks and the room for labels.
+ *
+ * @param side "x" for the axis below the plot
+ * @param grid the grid colour, null for an axis that draws none
+ * @param color the colour of the ticks and texts
+ *
+ * @return the options
+ */
+export function axisStyle(side: "x" | "y", grid: string | null, color: string) {
+  return {
+    font: `12px ${plot_font}`,
+    labelFont: `600 12px ${plot_font}`,
+    space: side === "x" ? 60 : 44,
+    ...(side === "x" ? { size: 28, labelSize: 20 } : { size: plot_axis_size, labelSize: plot_label_size }),
+    grid: grid === null ? { show: false } : { stroke: grid, width: 1 },
+    ticks: { stroke: color, size: 5, width: 1 },
+    stroke: color,
+  };
+}
 
 /** One plotted channel: its id, the unit of its y axis and its values; a memory line is dashed. */
 export interface PlotSeries {

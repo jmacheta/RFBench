@@ -35,11 +35,6 @@ async function writeSettings(page: Page, device: string, changes: [string, unkno
   );
 }
 
-/** The session id of the device the page stands on. */
-function deviceId(page: Page): string {
-  return new URL(page.url()).hash.slice("#/device/".length);
-}
-
 /** The number of distinct non-transparent packed pixels of a canvas's top rows. */
 async function colorCount(canvas: Locator): Promise<number> {
   return canvas.evaluate((el: HTMLCanvasElement) => {
@@ -163,7 +158,7 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
   await showWaterfall(page);
   // A single channel shows no label strip.
   await expect(page.locator(".wf-label")).toHaveCount(0);
-  const device = deviceId(page);
+  const device = "sim_sim-1"; // the session id of sim:analyzer
   // The sim's second trace joins the stream.
   await writeSettings(page, device, [["trace[2].enabled", true]]);
   try {
@@ -216,7 +211,7 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     const point = { x: box2.x + box2.width / 2, y: box2.y + box2.height * 0.05 };
     await page.mouse.move(point.x, point.y);
     await expect(readout).toBeVisible();
-    const levelBefore = (await readout.textContent())?.match(/· (−?[\d,]+) dBm$/)?.[1] ?? "";
+    const levelBefore = (await readout.textContent())?.match(/· (−?[\d.]+) dBm$/)?.[1] ?? "";
     expect(levelBefore).not.toBe("");
     await page.getByRole("button", { name: "Display" }).click();
     const popup = page.getByRole("group", { name: "Waterfall display settings" });
@@ -224,7 +219,7 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     await page.getByRole("button", { name: "Display" }).click(); // the popup closes
     await page.mouse.move(point.x, point.y);
     await expect(readout).toBeVisible();
-    const levelAfter = (await readout.textContent())?.match(/· (−?[\d,]+) dBm$/)?.[1] ?? "";
+    const levelAfter = (await readout.textContent())?.match(/· (−?[\d.]+) dBm$/)?.[1] ?? "";
     expect(levelAfter).toBe(levelBefore);
     await writeSettings(page, device, [["continuous", true]]);
     // The sim goes back to its single channel.
@@ -265,7 +260,7 @@ test("the cursor readout names the true level of a pixel clamped outside the sca
   await page.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.004);
   const readout = page.locator('[data-testid="waterfall-cursor"]');
   await expect(readout).toBeVisible();
-  const level = Number((await readout.textContent())?.match(/· (−?[\d,]+) dBm$/)?.[1]?.replace(",", ".").replace("−", "-") ?? Number.NaN);
+  const level = Number((await readout.textContent())?.match(/· (−?[\d.]+) dBm$/)?.[1]?.replace("−", "-") ?? Number.NaN);
   expect(level).toBeLessThan(-105);
   await hideWaterfall(page);
 });
@@ -277,7 +272,7 @@ test("screenshots of the multi-channel waterfall, light and dark", async ({ page
     await openSim(page);
     await page.setViewportSize({ width: 1280, height: 800 });
     await showWaterfall(page);
-    const device = deviceId(page);
+    const device = "sim_sim-1"; // the session id of sim:analyzer
     await writeSettings(page, device, [["trace[2].enabled", true]]);
     try {
       await page.keyboard.press("Escape"); // the rail stands aside: the screenshot shows the plots

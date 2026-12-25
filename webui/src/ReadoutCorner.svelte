@@ -97,13 +97,12 @@
     display: grid;
     grid-template-columns: auto auto auto auto auto auto auto auto;
     column-gap: 0.5rem;
-    row-gap: 0.1rem;
+    row-gap: 2px;
     background: color-mix(in srgb, var(--surface) 88%, transparent);
     border: var(--border-w) solid var(--border);
     border-radius: var(--radius);
-    padding: 0.2rem 0.5rem;
-    font-family: var(--font-readout);
-    font-size: 0.78em;
+    padding: 4px 8px;
+    font-size: 11.5px;
     pointer-events: none;
   }
   /* One line per marker: the cells of every line share the container's columns, so name, x and y align. */

@@ -8,7 +8,7 @@
   import { numberText } from "./lib/format";
   import { largest } from "./lib/iq";
   import { latestFrames } from "./lib/latest";
-  import { isStale, plotProvenance } from "./lib/plot";
+  import { isStale, plot_font, plotProvenance } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -107,7 +107,7 @@
     ctx.lineWidth = 1;
     ctx.strokeStyle = color("--uplot-grid", "#c9ccd2");
     ctx.fillStyle = color("--uplot-axis", "#5a6068");
-    ctx.font = "11px sans-serif";
+    ctx.font = `11px ${plot_font}`;
     ctx.textAlign = "center";
     for (const step of [-1, -0.5, 0, 0.5, 1]) {
       const x = cx + step * half;

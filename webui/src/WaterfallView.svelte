@@ -570,7 +570,6 @@
     background: color-mix(in srgb, var(--surface) 88%, transparent);
     border: var(--border-w) solid var(--border);
     border-radius: var(--radius);
-    font-family: var(--font-readout);
     font-size: 0.78em;
     color: var(--text);
     white-space: nowrap;

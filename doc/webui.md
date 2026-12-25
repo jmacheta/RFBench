@@ -20,9 +20,11 @@ The web UI is a browser application in `webui/`, served by `rfb serve`. It talks
 
 Every page connected to a device controls it; two pages see each other's changes.
 
-- **Top bar**: **‹ Devices**, the workspace tabs and **+**; at the right the **Layout** menu (presets, saved default of
+- **Top bar** (`src/TabBar.svelte`), the same on every screen: **Devices**, the workspace tabs and **+**; at the right the **Layout** menu (presets, saved default of
   the kind, reset) and **Settings** (colour scheme auto, light or dark; export and import of the layout). The scheme
   follows `prefers-color-scheme` until chosen, is kept in `localStorage`, and `?scheme=` overrides it for one page load.
+- **Links**: `#/device/<address>` (or a session id) is a device's screen. A closed device's link shows its tiles with
+  **Open**, or, without a layout, a page with **Open**. The browser's tab is named by the focused device and its band.
 - **Device panel**: docked left of the plots, never over them. **«** collapses it to a strip, **»** shows it again; its
   width is dragged or moved with the arrow keys on its divider (double click: the initial width). Width, state and
   folded cards are kept.
@@ -112,18 +114,25 @@ JSON. A tab starts with the saved default of the device's kind, else one plot fo
 Dividers drag and move with the arrows. A tile moves by dragging its bar (side: split, middle: group), or from the menu
 of its grip (Alt+G); tabs reorder the same way; Alt+M maximizes. A grid too small for its tiles scrolls.
 
-A tile has one tool row: grip, device (short name, the list of open devices), view, state badges, the view's controls,
+A tile has one tool row: grip, device (its colour and the list of open devices; its short name when tiles of several devices are shown), view, state badges, the view's controls,
 **Export** (CSV, Touchstone, PNG) and **⋯** (split, maximize, close, overlay or split traces, provenance). A narrow tile
 has the export entries and the Smith chart's readout choice in ⋯; from about two plots side by side the row is one line. With two or more tiles the focused one is framed. A device that is not open shows **Open**.
 
 When a device's views change (a mode switch), its tiles become those arranged for that mode before, else the mode's
 start layout; other devices' tiles stay. A plot without a sweep of the current settings says why after a second.
 
-**Lost connection**: a banner with **Reconnect**; the last data stays, greyed and inert, exports keep working. After 5 s
+A device has one colour (`colorOf` in `lib/workspace_store.ts`), given when the browser first sees it, on its card and
+its tiles.
+
+**Lost connection**: a banner with **Reconnect**; the last data stays, greyed and inert, exports keep working. The page
+asks for the server every 2 s and starts over by itself when the device on screen is still open; after a server restart it
+is not, so the data stays until the user reconnects. After 5 s
 of silence the page asks `devices.list`; 15 s later the connection counts as lost.
 
 ## Plots
 
+- The colours, sizes and the font come from the custom properties of `src/styles.css`; canvases take the font from
+  `plot_font` and uPlot's axes from `axisStyle` (`lib/plot.ts`), which names an axis by what it shows: `Frequency (MHz)`.
 - One channel per line (other complex channels as magnitude in dB); frames older than the last write are greyed; a plot
   redraws at most once per animation frame with the newest frame. A drag zooms the x axis; a zoomed plot carries
   **Reset zoom** and, on a frequency axis of a device with a writable start and stop, **Sweep this range**, which writes

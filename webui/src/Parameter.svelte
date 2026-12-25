@@ -482,7 +482,6 @@
     color: var(--text-dim);
   }
   .roval {
-    font-family: var(--font-readout);
     font-size: 0.85em;
     text-align: right;
     color: var(--text-dim);
@@ -495,7 +494,6 @@
     grid-column: 1 / -1;
     max-height: 12rem;
     overflow: auto;
-    font-family: var(--font-readout);
     font-size: 0.8em;
   }
   .tablebox table {

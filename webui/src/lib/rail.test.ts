@@ -7,8 +7,8 @@ import type { SchemaJson } from "./panel";
 const device = (id: string, address: string) => ({ id, address, name: address });
 
 describe("deviceColor", () => {
-  it("gives neighbours different colours, starts over after six and dims a closed device", () => {
-    const devices = ["a", "b", "c", "d", "e", "f", "g"].map((address) => device(address, address));
+  it("gives neighbours different colours, starts over after six and dims an unknown one", () => {
+    const devices = ["a", "b", "c", "d", "e", "f", "g"];
     expect(deviceColor(devices, "a")).toBe("var(--device-1)");
     expect(deviceColor(devices, "b")).toBe("var(--device-2)");
     expect(deviceColor(devices, "g")).toBe("var(--device-1)");

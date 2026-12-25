@@ -33,6 +33,17 @@ export function openDevicesOf(entries: ListedDevice[]): OpenDevice[] {
 }
 
 /**
+ * The link to a device's screen. It names the address, which outlives a server run.
+ *
+ * @param address the device's address
+ *
+ * @return the hash of the page
+ */
+export function deviceLink(address: string): string {
+  return `#/device/${encodeURIComponent(address)}`;
+}
+
+/**
  * The session id that a device address has in this server run.
  *
  * @param devices the open devices

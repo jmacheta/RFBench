@@ -120,3 +120,4 @@ Found a bug or own an instrument RFBench should speak to? [Open an issue](https:
 ## License
 
 [Boost Software License 1.0](LICENSE.txt): use it at work, at home, in your product.
+The UI font is a subset of IBM Plex Sans under the [SIL Open Font License](webui/public/fonts/OFL.txt).

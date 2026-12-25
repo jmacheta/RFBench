@@ -132,7 +132,7 @@ const numberIn = async (page: Page, id: string, cell: string): Promise<number> =
     }),
     cell,
   );
-  const value = text.replaceAll(",", ".").replaceAll("−", "-").trim();
+  const value = text.replaceAll("−", "-").trim();
   if (cell !== ".x") {
     return Number.parseFloat(value);
   }
@@ -239,7 +239,7 @@ test("the Measure chip computes the channel power and its value is visible", asy
   // The result: a number in the channel's unit, not a dash, once a frame has arrived.
   const value = page.locator('[data-testid="measurement-value"]');
   await expect(value).not.toHaveText(/^(—|waiting for a sweep)$/);
-  const shown = Number.parseFloat(((((await value.textContent()) ?? "").replaceAll(",", "."))).replaceAll("−", "-"));
+  const shown = Number.parseFloat(((((await value.textContent()) ?? ""))).replaceAll("−", "-"));
   expect(Number.isFinite(shown)).toBe(true);
   expect(shown).toBeLessThan(-20); // the window's power: the tone dominates, but it is nowhere near 0 dBm
   expect(shown).toBeGreaterThan(-120);
@@ -250,7 +250,7 @@ test("the Measure chip computes the channel power and its value is visible", asy
   await page.getByLabel("Stop of the measurement").fill("95M");
   await page.getByLabel("Stop of the measurement").press("Enter");
   await expect
-    .poll(async () => Number.parseFloat(((((await value.textContent()) ?? "").replaceAll(",", "."))).replaceAll("−", "-")))
+    .poll(async () => Number.parseFloat(((((await value.textContent()) ?? ""))).replaceAll("−", "-")))
     .toBeLessThan(-80);
 });
 
@@ -278,7 +278,7 @@ test("a marker that does not track stays at its frequency and is out of window i
 
 /** The chip's headline value as a number: NaN while the frame carries none (the box shows a dash). */
 const headline = async (page: Page): Promise<number> => {
-  const text = ((await page.locator('[data-testid="measurement-value"]').textContent()) ?? "").replaceAll(",", ".").replaceAll("−", "-");
+  const text = ((await page.locator('[data-testid="measurement-value"]').textContent()) ?? "").replaceAll("−", "-");
   return Number.parseFloat(text);
 };
 

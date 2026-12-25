@@ -358,14 +358,13 @@ test("a server restart with no device open: the route says so, the list opens it
   await server.start();
   // The old id of the page: no device with it in this run.
   await page.goto(`${server.base}/#/device/${ids[0]}`);
-  await expect(page.getByText(`Device ${ids[0]} is not open`)).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${ids[0]} is not open` })).toBeVisible();
   await expect(alerts(page)).toHaveCount(0);
   await page.getByRole("button", { name: "All devices" }).click();
   await expect(page).toHaveURL(/#\/$/);
   const row = page.getByRole("table").filter({ hasText: "Devices" }).first().getByRole("row").filter({ hasText: "sim:analyzer" }).first();
   await row.getByRole("button", { name: /^(Open|Show) sim:analyzer$/ }).click();
-  // The list ran a discovery, so the device's id carries its serial.
-  await expect(page).toHaveURL(/#\/device\/sim_sim-1/);
+  await expect(page).toHaveURL(/#\/device\/sim%3Aanalyzer$/);
   // The stored tab shows the opened device; the second address is not open and says so, with Open.
   await expect(deviceButton(page, 1)).toHaveAttribute("data-address", addresses[0]);
   await expect(tiles(page)).toHaveCount(2);
@@ -429,7 +428,7 @@ test("the All devices button goes to the list and the device link comes back to 
   await expect(page).toHaveURL(/#\/$/);
   await expect(page.getByRole("heading", { name: "Devices", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Simulated analyzer" }).first().click();
-  await expect(page).toHaveURL(new RegExp(`#/device/${ids[0]}$`));
+  await expect(page).toHaveURL(new RegExp(`#/device/${encodeURIComponent(addresses[0])}$`));
   await expect(tiles(page)).toHaveCount(2);
   await page.getByRole("button", { name: "All devices" }).click();
   await page.goBack();

@@ -4,6 +4,8 @@
  * text lines under them, in the current theme's colours. DOM code; the e2e covers it.
  */
 
+import { plot_font } from "./plot";
+
 /**
  * The composed screenshot's metrics at a pixel ratio: the padding, the header's band, a text line and the gaps.
  *
@@ -84,15 +86,15 @@ export async function tilePngBlob(tile: HTMLElement, header: { device: string; s
   context.textBaseline = "top";
   const heading = `${header.device} · ${header.stream} · ${header.time}`;
   let headerSize = Math.round(14 * scale);
-  context.font = `600 ${headerSize}px system-ui, sans-serif`;
+  context.font = `600 ${headerSize}px ${plot_font}`;
   const measured = context.measureText(heading).width;
   if (measured > out.width - 2 * pad) {
     // A long device name shrinks to fit the canvas instead of clipping at its edge.
     headerSize = Math.max(8, Math.floor((headerSize * (out.width - 2 * pad)) / measured));
-    context.font = `600 ${headerSize}px system-ui, sans-serif`;
+    context.font = `600 ${headerSize}px ${plot_font}`;
   }
   context.fillText(heading, pad, pad);
-  context.font = `${Math.round(12 * scale)}px system-ui, sans-serif`;
+  context.font = `${Math.round(12 * scale)}px ${plot_font}`;
   for (let index = 0; index < canvases.length; ++index) {
     const { x, y, w, h } = layout.rects[index];
     if (sizes[index].label !== "") {

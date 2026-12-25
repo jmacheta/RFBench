@@ -1,34 +1,23 @@
-<script lang="ts" module>
-  // The names of the devices seen open, by address: a tab of a closed device keeps its name.
-  const names_key = "rfbench.names";
-  const seenNames: Record<string, string> = storedNames();
-
-  function storedNames(): Record<string, string> {
-    try {
-      return (JSON.parse(localStorage.getItem(names_key) ?? "{}") ?? {}) as Record<string, string>;
-    } catch {
-      return {}; // a damaged entry only loses the names
-    }
-  }
-</script>
-
 <script lang="ts">
   import { onDestroy, onMount, setContext, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import type { Attachment } from "svelte/attachments";
   import Rail from "./Rail.svelte";
-  import { deviceColor } from "./lib/rail";
   import Tree from "./Tree.svelte";
   import Tile from "./Tile.svelte";
   import TileClosed from "./TileClosed.svelte";
   import Menu from "./Menu.svelte";
   import Popup from "./Popup.svelte";
   import SettingsMenu from "./SettingsMenu.svelte";
+  import TabBar from "./TabBar.svelte";
   import { followDrag } from "./tile_drag";
   import type { MenuItem } from "./lib/menu";
   import Divider from "./Divider.svelte";
   import { loadPanelPrefs, panel_width, savePanelPrefs, type PanelPrefs } from "./lib/panel_prefs";
   import { errorMessage } from "./lib/format";
+  import { chips } from "./lib/groups";
+  import { nameParts } from "./lib/name";
+  import { chipSummary } from "./lib/summary";
   import { downloadBlob } from "./lib/download";
   import {
     addTab,
@@ -52,7 +41,6 @@
     shownOf,
     splitTile,
     tabShowing,
-    tabTitle,
     tilesOf,
     updateTile,
     zoneAt,
@@ -64,11 +52,11 @@
     type Workspace,
     type Zone,
   } from "./lib/layout";
-  import { idOf, openDevicesOf, type ListedDevice, type OpenDevice } from "./lib/devices";
+  import { deviceLink, idOf, openDevicesOf, type ListedDevice, type OpenDevice } from "./lib/devices";
   import type { SchemaJson } from "./lib/panel";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
   import { kindSignature, offersOf, startPreset, views } from "./lib/views";
-  import { loadWorkspace, saveWorkspace } from "./lib/workspace_store";
+  import { colorOf, loadWorkspace, rememberNames, saveWorkspace, seenNames, tabTitles } from "./lib/workspace_store";
   import type { SchemeChoice } from "./lib/theme";
   import type { ProtocolClient } from "./lib/protocol";
   import type { PlaceOps, TileOps } from "./tile_ops";
@@ -123,12 +111,13 @@
   let listed = $state(false);
   // Why a device was lost, by its address: the tiles and cards say it until the device opens again.
   let closedReasons = $state<Record<string, string>>({});
-  // The address of the device the page was opened for, known once `devices.list` has it.
+  // The address of the device the page was opened for; null when an old link names a session id nothing has.
   let routeKey = $state<string | null>(null);
+  const routeId = $derived(routeKey === null ? null : idOf(devices, routeKey));
   let routeSession = $state<DeviceSession | null>(null);
 
   // The tab of the device the page was opened for is shown once, when the page comes up.
-  let entered = false;
+  let entered = $state(false);
 
   const tab = $derived(workspace.tabs[workspace.active] as Layout | undefined);
   const tiles = $derived(tab === undefined ? [] : tilesOf(tab.root));
@@ -167,17 +156,25 @@
     focusSession = pool.acquire(id);
   });
 
-  // The route's device, once it is found in the list: the page's first tab is made from its schema.
+  // The route names the device by its address or by its session id. The page's first tab is made from its schema.
   $effect(() => {
     if (routeKey === null && listed) {
-      routeKey = devices.find((entry) => entry.id === deviceId)?.address ?? null;
+      routeKey = devices.find((entry) => entry.id === deviceId || entry.address === deviceId)?.address ?? (deviceId.includes(":") ? deviceId : null);
     }
   });
   $effect(() => {
-    if (routeKey === null) {
-      return;
+    if (routeId !== null) {
+      routeSession = pool.acquire(routeId);
     }
-    routeSession = pool.acquire(deviceId);
+  });
+
+  // The browser's tab says what is measured, for a window among many.
+  $effect(() => {
+    const device = devices.find((entry) => entry.id === barDeviceId);
+    const session = focusSession;
+    const frequency = session?.schema == null ? undefined : chips(session.schema).find((chip) => chip.id === "frequency");
+    const band = session?.schema == null || frequency === undefined ? [] : chipSummary(session.schema, session.values, frequency).slice(0, 2);
+    document.title = [device === undefined ? "RFBench" : nameParts(device.name)[0], band.join(", ")].filter((part) => part !== "").join(" · ");
   });
 
   const focusSchema = $derived<SchemaJson | null>(focusSession?.schema ?? null);
@@ -216,19 +213,21 @@
     return saved === undefined ? applyPreset(startPreset(schema), device, offers) : retarget(freshIds(saved), device, offers);
   }
 
-  // The page's device gets a tab the first time its schema is known: the active one when a tab already shows it.
+  // The page's device gets a tab the first time its schema is known: the active one when a tab already shows it, whose
+  // tiles offer to open a device that is closed.
   $effect(() => {
-    const session = routeSession;
     const key = routeKey;
-    if (session === null || key === null || session.schema === null) {
+    const schema = routeSession?.schema ?? null;
+    if (key === null) {
       return;
     }
-    const schema = session.schema;
     untrack(() => {
       const at = tabShowing(workspace, key);
       if (at < 0) {
-        commit(addTab(workspace, startTree(key, schema)));
-        entered = true;
+        if (schema !== null) {
+          commit(addTab(workspace, startTree(key, schema)));
+          entered = true;
+        }
       } else if (!entered) {
         entered = true;
         const activeShows = tab !== undefined && tilesOf(tab.root).some((candidate) => candidate.device === key);
@@ -245,10 +244,7 @@
     try {
       const result = await client.request<{ devices: ListedDevice[] }>("devices.list");
       devices = openDevicesOf(result.devices);
-      for (const entry of devices) {
-        seenNames[entry.address] = entry.name;
-      }
-      localStorage.setItem(names_key, JSON.stringify(seenNames));
+      rememberNames(devices);
       listed = true;
     } catch {
       // the selects keep the devices they have
@@ -269,7 +265,7 @@
   });
 
   /** The tab titles: the tab's name or the display names of its devices. */
-  const titleOf = (index: number): string => tabTitle(workspace.tabs[index], (address) => devices.find((entry) => entry.address === address)?.name ?? seenNames[address] ?? address);
+  const titleOf = (index: number): string => tabTitles(workspace, devices)[index];
 
   /**
    * Opens the device a tile names and puts the tile on the address the list gives it (one device may be reachable at two).
@@ -287,6 +283,26 @@
     if (address !== undefined && address !== tile.device) {
       patchTile(tileId, { device: address });
     }
+  }
+
+  let opening = $state(false);
+  let refusal = $state<string | null>(null);
+
+  /** Opens the device the page's link names, which may answer at another address than the link's. */
+  async function openRoute(address: string): Promise<void> {
+    opening = true;
+    refusal = null;
+    try {
+      const result = await client.request<{ device: string }>("device.open", { address });
+      await listDevices();
+      const at = devices.find((entry) => entry.id === result.device)?.address ?? address;
+      if (at !== address) {
+        window.location.hash = deviceLink(at);
+      }
+    } catch (reason) {
+      refusal = errorMessage(reason);
+    }
+    opening = false;
   }
 
   /** Changes a tile; a settings patch arrives as the whole new `settings`. */
@@ -361,6 +377,9 @@
     return true;
   }
 
+  // A tile names its device only where another one is beside it; the tab and the panel name the only one.
+  const severalDevices = $derived(new Set(placed.map((tile) => tile.device)).size > 1);
+
   /** What a tile of this tab may do and show. */
   function opsFor(id: string): TileOps {
     const index = placed.findIndex((candidate) => candidate.id === id);
@@ -376,6 +395,7 @@
       maximized: maximizedId === id,
       canClose: tiles.length > 1,
       devices,
+      named: severalDevices,
       onFocus: () => (focusId = id),
       onPatch: (patch) => patchTile(id, patch),
       onSplit: (dir) => split(id, dir),
@@ -708,27 +728,24 @@
 
 {#if !listed}
   <p>Reading the open devices…</p>
-{:else if routeKey === null}
+{:else if routeKey === null || (routeId === null && !entered)}
+  <TabBar titles={tabTitles(workspace, devices)} active={-1} onSelect={(index) => { selectTab(index); entered = true; }}>
+    <SettingsMenu {schemeChoice} {onScheme} />
+  </TabBar>
   <div class="not-open">
-    <h2>Device {deviceId} is not open</h2>
-    <p role="status">The server has no open device with this id.</p>
-    <button onclick={() => (window.location.hash = "#/")}>All devices</button>
+    <h2>{seenNames[routeKey ?? ""] ?? deviceId} is not open</h2>
+    {#if routeKey === null}
+      <p role="status">The server has no open device with this id. Open it from the list of devices.</p>
+    {:else}
+      <button class="primary" disabled={opening} onclick={() => routeKey !== null && openRoute(routeKey)}>{opening ? "Opening…" : "Open"}</button>
+      {#if refusal !== null}
+        <p role="alert">{refusal}</p>
+      {/if}
+    {/if}
   </div>
 {:else}
 <div class="device-screen" class:dragging>
-  <header class="top-bar">
-    <button class="quiet" aria-label="All devices" title="The list of devices" onclick={() => (window.location.hash = "#/")}>‹ Devices</button>
-    <div class="tabs" role="tablist" aria-label="Layouts">
-      {#each workspace.tabs as _, index (index)}
-        <span class="tab" class:active={index === workspace.active}>
-          <button role="tab" data-workspace-tab={index} aria-selected={index === workspace.active} title={titleOf(index)} onclick={() => selectTab(index)}>{titleOf(index)}</button>
-          {#if workspace.tabs.length > 1}
-            <button class="tab-close" aria-label="Close tab {titleOf(index)}" title="Close tab" onclick={() => closeTab(index)}>×</button>
-          {/if}
-        </span>
-      {/each}
-      <button class="tab-add quiet" aria-label="New tab" title="New tab with this device's layout" onclick={newTab} disabled={focusSchema === null}>+</button>
-    </div>
+  <TabBar titles={workspace.tabs.map((_, index) => titleOf(index))} active={workspace.active} onSelect={selectTab} onClose={closeTab} onAdd={newTab} canAdd={focusSchema !== null}>
     {#if notice !== null}
       <span class="notice" role="status" title={notice}>{notice}</span>
     {/if}
@@ -745,7 +762,7 @@
       {/snippet}
     </Popup>
     <SettingsMenu {schemeChoice} {onScheme} onExport={exportLayout} onImport={importLayout} />
-  </header>
+  </TabBar>
   <div class="work-area" bind:this={workArea} bind:clientWidth={workWidth}>
     {#if prefs.open}
       <div class="rail-box" style:width="{railWidth}px">
@@ -797,7 +814,7 @@
                   {#if ops.sessionId === null}
                     <TileClosed {tile} {ops} />
                   {:else}
-                    <Tile {tile} {scheme} {ops} sessionId={ops.sessionId} color={deviceColor(devices, tile.device)} />
+                    <Tile {tile} {scheme} {ops} sessionId={ops.sessionId} color={colorOf(tile.device)} />
                   {/if}
                 </div>
               </div>
@@ -841,18 +858,13 @@
     flex-direction: column;
     overflow: hidden;
   }
+  .not-open {
+    margin: 15vh auto 0;
+    text-align: center;
+  }
   .device-screen.dragging,
   .device-screen.dragging :global(*) {
     cursor: grabbing;
-  }
-  .top-bar {
-    display: flex;
-    align-items: center;
-    gap: var(--pad);
-    flex: none;
-    padding: var(--gap) var(--pad);
-    background: var(--surface);
-    border-bottom: var(--border-w) solid var(--border);
   }
   .work-area {
     flex: 1;
@@ -886,41 +898,6 @@
     min-width: 0;
     overflow: hidden;
     padding: var(--pad);
-  }
-  .tabs {
-    display: flex;
-    gap: var(--gap);
-    align-items: center;
-    flex: 1;
-    min-width: 0;
-    overflow-x: auto;
-  }
-  .tab {
-    display: flex;
-    align-items: center;
-    min-width: 6rem;
-    border-bottom: 2px solid transparent;
-  }
-  .tab.active {
-    border-bottom-color: var(--accent);
-  }
-  .tab button {
-    border: none;
-    background: none;
-    padding: 4px 8px;
-  }
-  .tab button[role="tab"] {
-    min-width: 0;
-    max-width: 18rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .tab:not(.active) button[role="tab"] {
-    color: var(--text-dim);
-  }
-  .tab .tab-close {
-    padding-inline: 4px;
-    color: var(--text-dim);
   }
   .notice {
     min-width: 0;

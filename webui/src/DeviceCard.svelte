@@ -316,14 +316,14 @@
   .cardhead {
     margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) 0 -9px;
     padding: 6px var(--pad) 6px 9px;
-    background: color-mix(in srgb, var(--device) 10%, var(--surface));
+    background: color-mix(in srgb, var(--device) 6%, var(--surface));
     display: flex;
     align-items: center;
     gap: 6px;
     min-height: 26px;
   }
   .card.rung .cardhead {
-    background: color-mix(in srgb, var(--device) 24%, var(--surface));
+    background: color-mix(in srgb, var(--device) 13%, var(--surface));
   }
   .card.folded .cardhead {
     margin-bottom: calc(-1 * var(--pad));
@@ -348,6 +348,7 @@
   .disclose,
   .refresh {
     flex: none;
+    min-height: 0;
     padding: 0 6px;
     color: var(--text-dim);
   }
@@ -423,7 +424,9 @@
     align-items: baseline;
     gap: 6px;
     width: 100%;
+    min-height: 0;
     padding: 6px var(--pad);
+    line-height: 1.4;
     text-align: left;
     background: none;
     border: none;

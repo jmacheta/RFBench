@@ -58,7 +58,7 @@ test("a server that stops under a sweep: the banner, nothing looks live or takes
   }
 });
 
-test("a server that stops under the devices page: the banner, no more discovery; Reconnect gives a live page", async ({ page }) => {
+test("a server that stops under the devices page: the banner, no more discovery; the page comes back with the server", async ({ page }) => {
   await page.goto("/");
   const open = page.getByRole("button", { name: "Open sim:analyzer" });
   await expect(open).toBeVisible();
@@ -74,8 +74,39 @@ test("a server that stops under the devices page: the banner, no more discovery;
 
   await server.start();
   running = true;
-  await page.getByRole("button", { name: "Reconnect" }).click();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0, { timeout: 10_000 });
   await open.click();
   await expect(page.locator(".plot-canvas").first()).toHaveAttribute("data-series", "1");
+});
+
+test("a restarted server closed the device: the last data stay until Reconnect, and the device opens from its place", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open sim:analyzer" }).click();
+  const plot = page.locator(".plot-canvas").first();
+  await expect(plot).toHaveAttribute("data-series", "1");
+  await expect(page).toHaveTitle(/^Simulated analyzer · .*Hz$/);
+
+  await stop();
+  await expect(page.getByRole("alert")).toContainText(lost);
+  await server.start();
+  running = true;
+  await expect(page.getByRole("alert")).toContainText("The server was restarted", { timeout: 10_000 });
+  await expect(plot).toHaveAttribute("data-series", "1");
+  await page.getByRole("button", { name: "Reconnect" }).click();
+  // The link and the layout name the device by its address, which the new server run knows too.
+  const closed = page.locator('[data-device-open="false"]');
+  await expect(closed).toContainText("Simulated analyzer · sim-1 is not open.");
+  await closed.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(plot).toHaveAttribute("data-series", "1");
+});
+
+test("the link of a closed device without a layout offers to open it", async ({ page }) => {
+  await page.goto(`/#/device/${encodeURIComponent("sim:vna")}`);
+  await expect(page.getByRole("heading", { name: "sim:vna is not open" })).toBeVisible();
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.locator("[data-vna-view]").first()).toBeVisible();
+  // The layout left behind is one click away from the list of devices.
+  await page.getByRole("button", { name: "All devices" }).click();
+  await page.getByRole("tab", { name: "Simulated network analyzer" }).click();
+  await expect(page.locator("[data-vna-view]").first()).toBeVisible();
 });

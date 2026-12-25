@@ -5,7 +5,7 @@
   import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { axisScale, axisValues, drawFailing, failingPoints, isStale, plotProvenance, scaleFrequency, tickTexts, type Failing, frameStep } from "./lib/plot";
+  import { axisScale, axisStyle, axisTitle, axisValues, drawFailing, failingPoints, isStale, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
@@ -14,7 +14,7 @@
   import { cornerRows, failingOf, frameX, measureOfFrame, placeMarker, plotX, sampleLimitLine, sameAxis, speed_of_light, timeDomainNotice, worstLimit, writableParameter, type MeasureHeader, type TimeDomainReadout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
-  import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
+  import { plot_padding_right } from "./lib/waterfall";
   import { formatQuantity, numberText, pointSpacing, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
@@ -51,6 +51,8 @@
   }
 
   const format = $derived(view.replace(/^vna_/, "") as Format);
+  /** What the y axis of a format shows, where its unit does not tell it. */
+  const axis_names: Partial<Record<Format, string>> = { logmag: "Magnitude", magphase: "Magnitude", returnloss: "Return loss", vswr: "VSWR", delay: "Group delay", time: "Magnitude" };
   const channels = $derived(stream.channels ?? []);
   // Magnitude with phase draws one channel on two axes; the other formats may draw every channel.
   const allowAll = $derived(format !== "magphase");
@@ -801,18 +803,18 @@
     // The time domain view labels its x axis with the display prefix and renders the ticks in it; every other view
     // labels it with the frame's unit and ticks in it.
     const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
-    const xAxis: uPlot.Axis = { label: format === "time" ? timeAxisScale.unit : xUnit, grid: { stroke: grid }, ticks: { stroke: axisColor }, stroke: axisColor, values: ticks };
+    const xAxis: uPlot.Axis = { ...axisStyle("x", grid, axisColor), label: axisTitle(format === "time" ? timeAxisScale.unit : xUnit), values: ticks };
     if (format === "time") {
       xAxis.values = (_u: uPlot, splits: number[]) => splits.map((value) => timeTick(value));
     }
     const axes: uPlot.Axis[] = [
       xAxis,
-      { scale: "y", values: ticks, label: format === "vswr" ? "VSWR" : yUnit, size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axisColor }, stroke: axisColor },
+      { ...axisStyle("y", grid, axisColor), scale: "y", values: ticks, label: axisTitle(yUnit, axis_names[format]) },
     ];
     const scales: uPlot.Scales = { x: { time: false }, y: { range: rangeOf("y") } };
     if (format === "magphase") {
       scales.y2 = { range: rangeOf("y2") };
-      axes.push({ scale: "y2", values: ticks, side: 1, label: "°", size: plot_axis_size, labelSize: plot_label_size, grid: { show: false }, ticks: { stroke: axisColor }, stroke: axisColor });
+      axes.push({ ...axisStyle("y", null, axisColor), scale: "y2", values: ticks, side: 1, label: axisTitle("°") });
     }
     const drawn = [...lines, ...memoryLines];
     return {
@@ -823,7 +825,7 @@
       legend: { show: false },
       // A double click keeps the zoom: the plot's button ends it.
       cursor: { bind: { dblclick: () => () => null } },
-      series: [{}, ...drawn.map((line, index) => ({ label: line.label, scale: line.scale, stroke: colors[index % colors.length], width: 1, ...(line.dashed === true ? { dash: [4, 4] } : {}) }))],
+      series: [{}, ...drawn.map((line, index) => ({ label: line.label, scale: line.scale, stroke: colors[index % colors.length], width: 1.5, ...(line.dashed === true ? { dash: [4, 4] } : {}) }))],
       axes,
       hooks: {
         setCursor: [(u: uPlot) => (readout = readoutAt(u.cursor.idx ?? null))],
@@ -847,7 +849,7 @@
     ctx.beginPath();
     ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
     ctx.clip();
-    ctx.font = `${11 * ratio}px sans-serif`;
+    ctx.font = `${11 * ratio}px ${plot_font}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     for (const table of rippleArt) {
@@ -918,7 +920,7 @@
     ctx.beginPath();
     ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
     ctx.clip();
-    ctx.font = `${11 * ratio}px sans-serif`;
+    ctx.font = `${11 * ratio}px ${plot_font}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     if (gateArt !== null) {
@@ -990,7 +992,7 @@
     ctx.save();
     ctx.strokeStyle = cssColor("--uplot-axis", "#5a6068");
     ctx.fillStyle = cssColor("--text", "#1b1f24");
-    ctx.font = `${11 * ratio}px sans-serif`;
+    ctx.font = `${11 * ratio}px ${plot_font}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     // The name of each drawn memory at its line's last point.
@@ -1013,9 +1015,12 @@
       ctx.moveTo(cx, u.bbox.top);
       ctx.lineTo(cx, u.bbox.top + u.bbox.height);
       ctx.stroke();
+      // The name stands beside its line: right of it, or left at the plot's right edge.
       const half = ctx.measureText(marker.id).width / 2;
-      const under = box !== undefined && cx + half > (box.left - canvas.left) * ratio && cx - half < (box.right - canvas.left) * ratio;
-      ctx.fillText(marker.id, cx, under ? (box.bottom - canvas.top + 2) * ratio : u.bbox.top + 2 * ratio);
+      const beside = half + 3 * ratio;
+      const nx = cx + (cx + beside + half > u.bbox.left + u.bbox.width ? -beside : beside);
+      const under = box !== undefined && nx + half > (box.left - canvas.left) * ratio && nx - half < (box.right - canvas.left) * ratio;
+      ctx.fillText(marker.id, nx, under ? (box.bottom - canvas.top + 2) * ratio : u.bbox.top + 2 * ratio);
     }
     ctx.restore();
   }
@@ -1151,7 +1156,6 @@
   .readout {
     margin: 0;
     min-height: 1.3em;
-    font-family: var(--font-readout);
     font-size: 0.8em;
     white-space: nowrap;
     overflow: hidden;

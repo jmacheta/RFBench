@@ -62,14 +62,14 @@ function csvRows(text: string): string[][] {
 /** A readout corner row's marker x in Hz: the SI-prefixed mantissa with its unit. */
 async function markerHz(row: Locator): Promise<number> {
   const factors: Record<string, number> = { Hz: 1, kHz: 1e3, MHz: 1e6, GHz: 1e9 };
-  const mantissa = Number(((await row.locator(".num.x").textContent()) ?? "").replaceAll(",", ".").replaceAll("−", "-"));
+  const mantissa = Number(((await row.locator(".num.x").textContent()) ?? "").replaceAll("−", "-"));
   const unit = ((await row.locator(".u").first().textContent()) ?? "").trim();
   return mantissa * (factors[unit] ?? 1);
 }
 
 /** A readout corner row's level as a number: the comma decimal and the U+2212 minus of the readout. */
 async function markerY(row: Locator): Promise<number> {
-  return Number(((await row.locator(".num.y").textContent()) ?? "").replaceAll(",", ".").replaceAll("−", "-"));
+  return Number(((await row.locator(".num.y").textContent()) ?? "").replaceAll("−", "-"));
 }
 
 /** The CSV x range against the plot's: both ends share one factor, a power of 1000 — the plot's display prefix. */
@@ -218,8 +218,8 @@ test("a VNA tile exports the frame as CSV in the format shown and the raw data a
   await stopSweep(page, "sim:vna?speed=5");
   const markerX = await markerHz(row);
   const { mag, phase } = await row.evaluate((el) => ({
-    mag: Number.parseFloat(((el.querySelector(".num.y")?.textContent ?? "")).replaceAll(",", ".").replaceAll("−", "-")),
-    phase: Number.parseFloat((((el.querySelectorAll(".u")[1]?.textContent ?? "").split("∠")[1] ?? "").replaceAll(",", ".").replaceAll("−", "-"))),
+    mag: Number.parseFloat(((el.querySelector(".num.y")?.textContent ?? "")).replaceAll("−", "-")),
+    phase: Number.parseFloat((((el.querySelectorAll(".u")[1]?.textContent ?? "").split("∠")[1] ?? "").replaceAll("−", "-"))),
   }));
   // The CSV: the one dB column the log-mag view shows, the x range against the plot, the value against the readout.
   const [csv] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, /Export CSV/)).click()]);

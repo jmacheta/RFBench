@@ -246,9 +246,7 @@
             checked={marker.enabled !== false}
             onchange={(event) => patchMarker(marker.id, { enabled: event.currentTarget.checked })}
           />
-          <button class="trash" aria-label={`Delete ${marker.id}`} title={`Delete ${marker.id}`} onclick={() => void measure.update(stream, { markers: deleteMarker(settings.markers, marker.id) })}>
-            🗑
-          </button>
+          <button class="trash" aria-label={`Delete ${marker.id}`} title={`Delete ${marker.id}`} onclick={() => void measure.update(stream, { markers: deleteMarker(settings.markers, marker.id) })}></button>
         </span>
       </div>
       {#if open}
@@ -442,7 +440,6 @@
   }
   .at {
     flex: none;
-    font-family: var(--font-readout);
     font-size: var(--t-s);
   }
   .exc {
@@ -454,6 +451,5 @@
   .exc .box {
     width: 4rem;
     text-align: right;
-    font-family: var(--font-readout);
   }
 </style>

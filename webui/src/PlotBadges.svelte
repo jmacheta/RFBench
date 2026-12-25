@@ -116,7 +116,6 @@
     gap: 0.3rem;
   }
   .badge {
-    font-family: var(--font-readout);
     font-size: 0.72em;
     font-weight: 700;
     letter-spacing: 0.04em;

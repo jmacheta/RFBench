@@ -3,11 +3,11 @@
   import Devices from "./Devices.svelte";
   import { onMount, tick } from "svelte";
   import { errorMessage } from "./lib/format";
+  import type { ListedDevice } from "./lib/devices";
   import { freeze } from "./lib/offline";
   import { ProtocolClient, type HelloResult } from "./lib/protocol";
   import { SessionPool } from "./lib/session.svelte";
   import { applyTheme, effectiveScheme, onSystemSchemeChange, storedScheme, storeScheme, type SchemeChoice } from "./lib/theme";
-  import "./styles.css";
 
   // One connection for the life of the page; the screens mount only after `hello` answered.
   const client = new ProtocolClient();
@@ -18,6 +18,8 @@
   let route = $state(window.location.hash);
   // The connection ended under a running page: the screen keeps the last data and takes no input.
   let lost = $state(false);
+  // The server answers again, but without the device on screen: only the user gives up the last data.
+  let restarted = $state(false);
   let screen = $state<HTMLElement | null>(null);
   // The colour scheme of the page; the theme module keeps it on <html>.
   let schemeChoice = $state<SchemeChoice>("auto");
@@ -30,6 +32,7 @@
       document.querySelectorAll<HTMLDialogElement>("dialog[open]").forEach((dialog) => dialog.close());
       // After the screen has drawn the loss, so that what it removes or adds is not missed.
       void tick().then(() => screen !== null && freeze(screen));
+      void reconnect();
     });
     schemeChoice = storedScheme();
     scheme = effectiveScheme(schemeChoice);
@@ -77,6 +80,30 @@
     applyTheme(choice);
     storeScheme(choice);
   }
+  const retry_ms = 2000;
+
+  /** Waits for the server; the page starts over by itself where that loses nothing: its device is still open. */
+  async function reconnect(): Promise<void> {
+    for (;;) {
+      await new Promise((resolve) => setTimeout(resolve, retry_ms));
+      const probe = new ProtocolClient();
+      try {
+        await probe.connect();
+        const { devices } = await probe.request<{ devices: ListedDevice[] }>("devices.list");
+        if (deviceId === null || devices.some((entry) => entry.device === deviceId || entry.address === deviceId)) {
+          window.location.reload();
+        } else {
+          restarted = true;
+        }
+        return;
+      } catch {
+        // not there yet
+      } finally {
+        probe.close();
+      }
+    }
+  }
+
   /** Alt+M would remount the tiles of a lost page, and their data would be gone. */
   function onKeydown(event: KeyboardEvent): void {
     if (lost && event.altKey && event.key.toLowerCase() === "m") {
@@ -89,7 +116,7 @@
 
 {#if lost}
   <div class="lost" role="alert">
-    <span>Connection to the server lost. The screen shows the last received data.</span>
+    <span>{restarted ? "The server was restarted and its devices are closed. The screen shows the last received data." : "Connection to the server lost. The screen shows the last received data. Reconnecting…"}</span>
     <button onclick={() => window.location.reload()}>Reconnect</button>
   </div>
 {/if}
@@ -127,8 +154,16 @@
     align-items: center;
     justify-content: center;
     padding: var(--pad);
-    background: var(--uplot-trace-2);
-    color: var(--bg);
+    background: #b3261e;
+    color: #fff;
     font-weight: 600;
+  }
+  .lost button {
+    border-color: #fff;
+    background: none;
+    color: inherit;
+  }
+  .lost button:hover {
+    background: rgb(255 255 255 / 0.15);
   }
 </style>

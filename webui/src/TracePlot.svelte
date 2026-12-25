@@ -5,11 +5,11 @@
   import PlotBadges from "./PlotBadges.svelte";
   import ZoomButtons from "./ZoomButtons.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
-  import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
+  import { plot_padding_right } from "./lib/waterfall";
   import { cornerRows, frameX, type LimitCorner, type MarkerSetting, type MeasurementHeadline } from "./lib/measure";
   import { formatSI, levelText, pointSpacing } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
-  import { axisScale, drawFailing, failingPoints, tickTexts, type PlotUnit } from "./lib/plot";
+  import { axisScale, axisStyle, axisTitle, drawFailing, failingPoints, plot_font, tickTexts, type PlotUnit } from "./lib/plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";
   import type { Underlay } from "./lib/spectral2d";
@@ -271,8 +271,8 @@
         })),
       ],
       axes: [
-        { label: current.logX === true ? "Offset from the carrier" : time.unit, values: current.logX === true ? decades : x_ticks, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
-        { label: data.series[0]?.unit ?? "", values: ticks, size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
+        { ...axisStyle("x", grid, axis_color), label: current.logX === true ? "Offset from the carrier" : axisTitle(time.unit), values: current.logX === true ? decades : x_ticks },
+        { ...axisStyle("y", grid, axis_color), label: axisTitle(data.series[0]?.unit ?? ""), values: ticks },
       ],
     };
   }
@@ -385,14 +385,14 @@
       ctx.lineTo(to, end);
       ctx.stroke();
       if (segment.label !== undefined) {
-        ctx.font = `${11 * ratio}px sans-serif`;
+        ctx.font = `${11 * ratio}px ${plot_font}`;
         ctx.textAlign = "right";
         ctx.fillStyle = plotColor("--text", "#1b1f24");
         ctx.fillText(segment.label, Math.min(to, u.bbox.left + u.bbox.width) - 2 * ratio, end + 13 * ratio);
       }
     }
     ctx.restore();
-    ctx.font = `${11 * ratio}px sans-serif`;
+    ctx.font = `${11 * ratio}px ${plot_font}`;
     ctx.textAlign = "center";
     ctx.lineJoin = "round";
     ctx.lineWidth = 3 * ratio;
@@ -431,7 +431,7 @@
     const ratio = window.devicePixelRatio || 1;
     ctx.save();
     ctx.fillStyle = plotColor("--text", "#1b1f24");
-    ctx.font = `${11 * ratio}px sans-serif`;
+    ctx.font = `${11 * ratio}px ${plot_font}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic"; // the names stand clear above their triangles
     // The name of each drawn memory ends at its line's last point, inside the plot.
@@ -468,7 +468,7 @@
       ctx.lineTo(cx + size, cy - 2 * ratio - 1.6 * size);
       ctx.closePath();
       ctx.fill();
-      ctx.fillText(marker.id, cx, cy - 6 * ratio - 1.6 * size);
+      ctx.fillText(marker.id, cx, cy - 7 * ratio - 1.6 * size);
       // A noise marker carries its density under the point.
       if (marker.noise !== undefined) {
         ctx.fillText(levelText(marker.noise, `${marker.unit ?? ""}/Hz`), cx, cy + 12 * ratio);

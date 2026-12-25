@@ -140,7 +140,7 @@ async function vnaMarkerComplex(page: Page): Promise<[number, number]> {
   const row = tileOf(page, 3).getByTestId("readout-corner").locator('[data-marker="M1"]');
   await expect(row.locator(".u").nth(1)).toContainText("∠");
   const { y, unit } = await row.evaluate((el) => ({ y: el.querySelector(".y")?.textContent ?? "", unit: el.querySelectorAll(".u")[1]?.textContent ?? "" }));
-  const number = (text: string): number => Number.parseFloat(text.replaceAll(",", ".").replaceAll("−", "-"));
+  const number = (text: string): number => Number.parseFloat(text.replaceAll("−", "-"));
   return [number(y), number(unit.split("∠")[1] ?? "")];
 }
 

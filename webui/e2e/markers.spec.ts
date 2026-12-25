@@ -66,7 +66,7 @@ const numberIn = async (page: Page, id: string, cell: string): Promise<number> =
     }),
     cell,
   );
-  const value = text.replaceAll(",", ".").replaceAll("−", "-").trim();
+  const value = text.replaceAll("−", "-").trim();
   if (cell !== ".x") {
     return Number.parseFloat(value);
   }
@@ -111,7 +111,7 @@ test("the Markers key opens the chip: three added markers chain onto three diffe
   // The sample detector's noise (σ 5.6 dB) gives the chain its peaks: with the default rms detector nothing stands out
   // by the 6 dB excursion.
   await writeSettings(server, device, [["detector", "sample"]]);
-  await expect(line(page)).toContainText("Sim");
+  await expect(line(page)).toContainText("sweep");
   // Three added markers: the first a tracking peak, each further one the next peak below — the server's chain rule.
   await markers(page).getByRole("button", { name: "Add marker" }).click();
   await markers(page).getByRole("button", { name: "Add marker" }).click();
@@ -299,7 +299,7 @@ test("the noise marker reads the sim's noise density", async ({ page }) => {
   // −40 dBm is far from it.
   const distance = async (): Promise<number> => {
     const text = (await row(page, "M1").locator(".extra").textContent()) ?? "";
-    return Math.abs(Number.parseFloat(text.replaceAll(",", ".").replaceAll("−", "-")) + 164);
+    return Math.abs(Number.parseFloat(text.replaceAll("−", "-")) + 164);
   };
   await expect.poll(distance).toBeLessThan(6);
 });
@@ -405,7 +405,7 @@ test("a tile of S21 reads an S11 marker on S21, and the panel says which S-param
   await tile(page, 1).getByRole("combobox", { name: "Channel" }).selectOption("s11");
   await expect(value(3)).toHaveText(/\d/);
   // the sim's match reflects far less in band than it passes
-  const level = async (index: number): Promise<number> => Number((await value(index).textContent())!.replace(",", ".").replace("−", "-"));
+  const level = async (index: number): Promise<number> => Number((await value(index).textContent())!.replace("−", "-"));
   await expect.poll(async () => (await level(3)) - (await level(1))).toBeGreaterThan(10);
   await openGroup(page, "Markers", card(page, "sim:vna?speed=5"));
   await expect(sect(page, "M1").locator(".shexpand")).toContainText("S11");

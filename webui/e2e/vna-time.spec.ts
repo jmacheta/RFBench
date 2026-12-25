@@ -114,7 +114,7 @@ async function centreDb(page: Page): Promise<number> {
   const text = (await tile(page, 1).locator("[data-readout]").textContent()) ?? "";
   // The readout writes a decimal comma and U+2212 for a minus.
   const found = /([−-]?\d+(?:,\d+)?) dB/.exec(text);
-  return found === null ? Number.NaN : Number(found[1].replace(",", ".").replace("−", "-"));
+  return found === null ? Number.NaN : Number(found[1].replace("−", "-"));
 }
 
 test("the band-pass time domain of a harmonic grid peaks at the DUT's delay and a gate around it leaves the pass band", async ({ page }) => {
@@ -235,7 +235,7 @@ test("the cable loss of the sim's S11 shows a value", async ({ page }) => {
   await chip.getByLabel("Measurement").selectOption("cable_loss");
   // The frame's first channel is S11, a reflection, so the measurement computes: a headline value in dB and the loss
   // at both ends of the window. At the band edges the filter reflects nearly everything, so those read near 0.
-  await expect(chip.getByTestId("measurement-value")).toHaveText(/\d+,\d\d dB/);
+  await expect(chip.getByTestId("measurement-value")).toHaveText(/\d+\.\d\d dB/);
   await expect(chip).toContainText("Loss at start");
   await expect(chip).toContainText("Loss at stop");
   await expect(chip.locator('[data-testid="measurement-row"]')).toHaveCount(2);

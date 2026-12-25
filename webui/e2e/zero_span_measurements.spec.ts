@@ -67,14 +67,14 @@ async function openMeasure(page: Page): Promise<void> {
 
 /** The chip's headline value as a number: NaN while the frame carries none (the box shows a dash). */
 const headline = async (page: Page): Promise<number> => {
-  const text = ((await page.locator('[data-testid="measurement-value"]').textContent()) ?? "").replaceAll(",", ".").replaceAll("−", "-");
+  const text = ((await page.locator('[data-testid="measurement-value"]').textContent()) ?? "").replaceAll("−", "-");
   return Number.parseFloat(text);
 };
 
 /** The value of one result-table row as a number, found by its label. */
 const rowNumber = async (page: Page, label: string): Promise<number> => {
   const text = (await page.locator(`div.lab:has-text("${label}") + [data-testid="measurement-row"]`).textContent()) ?? "";
-  return Number.parseFloat(text.replaceAll(",", ".").replaceAll("−", "-"));
+  return Number.parseFloat(text.replaceAll("−", "-"));
 };
 
 test("the zero-span view lists the zero-span measurements and the AM depth reads the sim's envelope", async ({ page }) => {
