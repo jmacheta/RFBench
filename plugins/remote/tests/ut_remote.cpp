@@ -24,9 +24,12 @@
 #include "remote_internal.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/plugins/remote/remote.hpp"
+#include "rfbench/server/announcer.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
 #include "rfbench/test_support/posix.hpp"
+#include "rfbench/transport/announce.hpp"
+#include "rfbench/transport/udp_socket.hpp"
 
 namespace {
 
@@ -38,6 +41,7 @@ using rfbench::device::Frame;
 using rfbench::device::StopReason;
 using rfbench::device::Value;
 using rfbench::device::Values;
+using rfbench::plugins::remote::neighbours;
 using rfbench::plugins::remote::RemoteDriver;
 using Clock = std::chrono::steady_clock;
 
@@ -271,6 +275,66 @@ TEST_F(Remote, DiscoveryListsTheDevicesOfTheServersNamedAndNoRelayedOnes) {
   EXPECT_EQ(found[1].address, "remote:" + server.name + "?inner=sim:vna");
 }
 
+TEST_F(Remote, ALocalDiscoveryLeavesTheDevicesOfOtherServersOut) {
+  Server const server;
+  Server relay;
+  Observer other{relay};
+  ::setenv("RFBENCH_REMOTES", server.name.c_str(), 1); // NOLINT(concurrency-mt-unsafe): no thread reads it now
+  auto const all = other.call("devices.discover");
+  auto const local = other.call("devices.discover", {{"local", true}});
+  ::unsetenv("RFBENCH_REMOTES"); // NOLINT(concurrency-mt-unsafe): the discoveries have ended
+  auto const relayed = [](json const &answer) {
+    return std::ranges::count_if(answer["result"]["devices"],
+                                 [](json const &entry) { return entry["address"].get<std::string>().starts_with("remote:"); });
+  };
+  EXPECT_EQ(relayed(all), 2);
+  EXPECT_EQ(relayed(local), 0);
+}
+
+rfbench::transport::Datagram answer_of(std::uint64_t instance, std::uint32_t address = 0x7F000001, std::uint16_t port = 8080) {
+  return {.data = rfbench::transport::encode_announcement({.instance = instance, .port = port, .name = "lab"}), .address = address, .port = 1};
+}
+
+TEST(RemoteNeighbours, LeaveOutSelfDuplicatesAndGarbageAndAreCapped) {
+  std::vector<rfbench::transport::Datagram> received{
+      answer_of(1), answer_of(2, 0x0A000002, 9000), answer_of(2, 0x0A000003), {.data = "RFBA", .address = 1, .port = 1}};
+  auto const found = neighbours(received, 1);
+  ASSERT_EQ(found.size(), 1U);
+  EXPECT_EQ(found[0].address, "10.0.0.2") << "the sender's address, and the first answer of an instance";
+  EXPECT_EQ(found[0].port, 9000);
+  EXPECT_EQ(found[0].name, "lab");
+  for(std::uint64_t instance = 10; instance < 40; ++instance) {
+    received.push_back(answer_of(instance));
+  }
+  EXPECT_EQ(neighbours(received, 1).size(), rfbench::plugins::remote::max_neighbours);
+}
+
+TEST_F(Remote, DiscoveryFindsAnAnnouncedServerAndNotItself) {
+  Server const server;
+  auto const port = rfbench::transport::UdpSocket::open(0x7F000001, 0).value().port();
+  std::string const target = "127.0.0.1:" + std::to_string(port);
+  auto const announcer = rfbench::server::Announcer::start(*rfbench::transport::discovery_target(target.c_str()), "127.0.0.1",
+                                                           {.instance = 7, .port = server.http->port(), .name = "lab-pc"});
+  ASSERT_NE(announcer, nullptr);
+  ::setenv("RFBENCH_DISCOVERY", target.c_str(), 1); // NOLINT(concurrency-mt-unsafe): no thread reads it now
+  ::setenv("RFBENCH_INSTANCE", "8", 1);             // NOLINT(concurrency-mt-unsafe): as above
+  auto const found = discovered(driver);
+  ::setenv("RFBENCH_INSTANCE", "7", 1); // NOLINT(concurrency-mt-unsafe): the discovery has ended
+  auto const own = discovered(driver);
+  auto const configured = [&] {
+    ::setenv("RFBENCH_INSTANCE", "8", 1); // NOLINT(concurrency-mt-unsafe): as above
+    return discovered(driver, {server.address("sim:vna")});
+  }();
+  ::unsetenv("RFBENCH_DISCOVERY"); // NOLINT(concurrency-mt-unsafe): as above
+  ::unsetenv("RFBENCH_INSTANCE");  // NOLINT(concurrency-mt-unsafe): as above
+  ASSERT_EQ(found.size(), 2U);
+  EXPECT_EQ(found[0].address, server.address("sim:analyzer"));
+  EXPECT_TRUE(found[0].label.ends_with(" on lab-pc")) << found[0].label;
+  EXPECT_TRUE(own.empty());
+  ASSERT_EQ(configured.size(), 2U) << "a server both configured and found is listed once";
+  EXPECT_EQ(configured[1].address, server.address("sim:vna"));
+}
+
 TEST_F(Remote, AConfiguredAddressIsListedAsWrittenAndAloneOfItsServer) {
   Server const server;
   auto const found = discovered(driver, {server.address("sim:vna")});
@@ -347,7 +411,7 @@ TEST_F(Remote, AWriteReachesADeviceClosedAndOpenedAgainWhileTheRelayDidNotWatch)
   std::string const id = other.open("sim:analyzer");
   auto device = opened(server.address("sim:analyzer"));
   ASSERT_NE(device, nullptr);
-  ASSERT_TRUE(other.call("device.close", {{"device", id}}).contains("result"));
+  ASSERT_TRUE(other.call("device.close", {{"device", id}, {"force", true}}).contains("result"));
   ASSERT_EQ(other.open("sim:analyzer"), id);
   auto const report = device->write({{"sweep.points", Value{std::int64_t{201}}}}, progress);
   EXPECT_TRUE(report.has_value()) << report.error().message;
@@ -361,6 +425,18 @@ TEST_F(Remote, ADeviceTheRelayOpenedIsClosedWithIt) {
   EXPECT_EQ(other.devices().size(), 1U);
   device.reset();
   EXPECT_EQ(other.devices().size(), 0U);
+}
+
+TEST_F(Remote, ADeviceAnotherClientWatchesStaysOpenAtTheRemoteWhenTheRelayCloses) {
+  Server server;
+  Observer other{server};
+  auto device = opened(server.address("sim:vna"));
+  ASSERT_NE(device, nullptr);
+  std::string const id = other.devices().at(0).at("device");
+  ASSERT_TRUE(other.call("device.watch", {{"device", id}}).contains("result"));
+  device.reset();
+  EXPECT_EQ(other.devices().size(), 1U);
+  EXPECT_EQ(other.call("device.close", {{"device", id}})["result"], (json{{"closed", true}}));
 }
 
 TEST_F(Remote, AFrameIsBitIdenticalToTheRemotes) {
@@ -466,7 +542,7 @@ TEST_F(Remote, ADeviceClosedAtTheRemoteIsDisconnected) {
   auto device = opened(server.address("sim:analyzer%3Fspeed%3D1000"));
   ASSERT_NE(device, nullptr);
   ASSERT_TRUE(progress.acquire(*device, [this] { return !progress.frames.empty(); }).has_value());
-  ASSERT_TRUE(other.call("device.close", {{"device", id}}).contains("result"));
+  ASSERT_TRUE(other.call("device.close", {{"device", id}, {"force", true}}).contains("result"));
   auto const lost = progress.acquire(*device, [] { return false; });
   ASSERT_FALSE(lost.has_value());
   EXPECT_EQ(lost.error().code, Code::disconnected) << lost.error().message;

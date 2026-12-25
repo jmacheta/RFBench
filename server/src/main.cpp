@@ -19,6 +19,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,13 +27,16 @@
 #include <argparse/argparse.hpp>
 #include <nlohmann/json.hpp>
 
+#include "rfbench/server/announcer.hpp"
 #include "rfbench/server/device_manager.hpp"
 #include "rfbench/server/http_server.hpp"
 #include "rfbench/server/logging.hpp"
+#include "rfbench/transport/udp_socket.hpp"
 
 namespace {
 
 using rfbench::device::Level;
+using rfbench::server::Announcer;
 using rfbench::server::ClientId;
 using rfbench::server::DeviceManager;
 using rfbench::server::HttpServer;
@@ -135,6 +139,7 @@ struct CommandLine {
   Level log_level = Level::info;
   std::filesystem::path log_file;
   rfbench::server::PluginHosting hosting;
+  bool announce = true;
 };
 
 // The log level a --log-level value names.
@@ -211,6 +216,8 @@ std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string
   std::filesystem::path webui;
   serve.add_argument("--port").metavar("<n>").help("the port to listen on (default: 8080)").store_into(port);
   serve.add_argument("--bind").metavar("<ip>").help("the address to listen on (default: 127.0.0.1)").store_into(bind);
+  bool no_announce = false;
+  serve.add_argument("--no-announce").help("do not answer the discovery queries of other servers").store_into(no_announce);
   serve.add_argument("--webui").metavar("<dir>").help("the directory of the web UI files (default: webui/ next to the executable)").store_into(webui);
   add_shared(serve);
 
@@ -242,6 +249,7 @@ std::optional<CommandLine> parse_command_line(int argc, char **argv, std::string
   cmd.port = port;
   cmd.bind = bind;
   cmd.webui = webui;
+  cmd.announce = !no_announce;
   cmd.log_level = level_from_name(level_text);
   cmd.log_file = log_file;
   for(std::string const &dir : plugin_texts) {
@@ -350,6 +358,14 @@ int run_serve(CommandLine const &cmd) {
     }();
     rfbench::server::logging::server_log(Level::info, "listening on " + cmd.bind + ":" + std::to_string(server.port()) + ", web UI " +
                                                           cmd.webui.string() + ", plugins: " + plugins);
+    // Set by main: the discovery the remote plugin uses too, and the id by which it leaves this server out.
+    std::unique_ptr<Announcer> announcer;
+    auto const target = rfbench::transport::discovery_target(std::getenv("RFBENCH_DISCOVERY")); // NOLINT(concurrency-mt-unsafe)
+    char const *const instance = std::getenv("RFBENCH_INSTANCE");                               // NOLINT(concurrency-mt-unsafe)
+    if(cmd.announce && target.has_value() && instance != nullptr) {
+      announcer = Announcer::start(
+          *target, cmd.bind, {.instance = std::strtoull(instance, nullptr, 10), .port = server.port(), .name = rfbench::transport::host_name()});
+    }
     wait_for_stop();
   }
 #ifndef _WIN32
@@ -358,6 +374,24 @@ int run_serve(CommandLine const &cmd) {
   close(signal_pipe[1]);
 #endif
   return 0;
+}
+
+/**
+ * What the remote plugin and the announcer read: a random id of this process, and the discovery of the local network
+ * unless the environment says otherwise. Called before any thread starts.
+ */
+void set_discovery_environment() {
+  std::random_device random;
+  std::string const instance = std::to_string((std::uint64_t{random()} << 32U) | random());
+#ifdef _WIN32
+  _putenv_s("RFBENCH_INSTANCE", instance.c_str());
+  if(std::getenv("RFBENCH_DISCOVERY") == nullptr) {
+    _putenv_s("RFBENCH_DISCOVERY", "lan");
+  }
+#else
+  setenv("RFBENCH_INSTANCE", instance.c_str(), 1); // NOLINT(concurrency-mt-unsafe,misc-include-cleaner)
+  setenv("RFBENCH_DISCOVERY", "lan", 0);           // NOLINT(concurrency-mt-unsafe,misc-include-cleaner)
+#endif
 }
 
 } // namespace
@@ -383,6 +417,7 @@ int main(int argc, char **argv) {
 #else
   options.hosting.program = executable_dir(argv[0]) / "rfb-plugin-host";
 #endif
+  set_discovery_environment();
   rfbench::server::logging::start(options.log_level, options.log_file);
   if(options.subcommand == "devices") {
     return run_devices(options);

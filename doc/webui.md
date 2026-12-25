@@ -32,7 +32,8 @@ Every page connected to a device controls it; two pages see each other's changes
 
 One list of what discovery finds and what is open beyond that: display name (`label` plus the last six characters of
 the `serial`), address, the kind of instrument where discovery tells it (`role`), else the plugin's name, and the state
-with a dot (available, open, in use). **Open** opens a device and goes to it, **Show** goes to an open one, **Close**
+with a dot (available, open, in use). **Open** opens a device and goes to it, **Show** goes to an open one, **Close** ends
+this page's use of it; when other clients use it too, it stays open, the row says how many, and **Close for everyone**
 closes it. A device found twice (network and USB) says so. An address field opens what discovery cannot list, with a
 line that says how. A refused open stays shown until the next one; a device the server closed is named with the reason.
 Discovery runs only while the page is shown, one `devices.discover` at a time, `discover_interval_ms` after the last

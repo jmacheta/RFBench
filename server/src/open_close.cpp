@@ -49,6 +49,13 @@ void DeviceManager::Impl::send_opening(std::shared_ptr<DeviceEntry> const &entry
   }
 }
 
+// A client that asks to open or watches a device uses it; one that has disconnected does not.
+void DeviceManager::Impl::add_user(DeviceEntry &entry, std::weak_ptr<Client> const &who) const {
+  if(auto const client = who.lock(); client != nullptr && clients.contains(client->id)) {
+    entry.users.insert(client->id);
+  }
+}
+
 // One mutex per plugin, so that the opens of one driver run one at a time.
 std::shared_ptr<std::mutex> DeviceManager::Impl::open_mutex(std::string const &plugin) {
   std::scoped_lock const lock{mutex};
@@ -62,11 +69,13 @@ std::shared_ptr<std::mutex> DeviceManager::Impl::open_mutex(std::string const &p
 }
 
 // A second device.open of an address that is open: its id at once, or the waiter of the open still running.
-QueuedAnswer DeviceManager::Impl::answer_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, DeviceEntry &entry, RequestLog const &log) {
+QueuedAnswer DeviceManager::Impl::answer_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, DeviceEntry &entry,
+                                              RequestLog const &log) const {
   auto const client = who.lock();
   if(client == nullptr) {
     return {};
   }
+  add_user(entry, who);
   if(entry.ready()) {
     return queue_answer(client->queue, client->id, id, nlohmann::json{{"device", entry.id}}, log);
   }
@@ -141,6 +150,7 @@ std::shared_ptr<DeviceManager::Impl::DeviceEntry> DeviceManager::Impl::start_ope
   devices.insert_or_assign(entry->id, entry);
   by_address.emplace(address, entry);
   entry->opening.push_back(OpenWaiter{.id = id, .client = who, .log = log});
+  add_user(*entry, who);
   return entry;
 }
 
@@ -267,9 +277,11 @@ void DeviceManager::Impl::fail_open(std::shared_ptr<DeviceEntry> const &entry, d
   }
 }
 
-// device.close: the closer is answered at once; the entry keeps its id and address until the runner has closed on the
+// device.close ends the client's use of the device, its watch included, and closes it when nobody else uses it or with
+// `force`. The closer is answered at once; a closing entry keeps its id and address until the runner has closed on the
 // worker pool, and an open of that device waits for it (finish_close).
-void DeviceManager::Impl::do_close(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id, RequestLog const &log) {
+void DeviceManager::Impl::do_close(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
+                                   nlohmann::json const &params, RequestLog const &log) {
   std::shared_ptr<DeviceEntry> entry;
   std::string closed;
   bool closes = false;
@@ -281,17 +293,29 @@ void DeviceManager::Impl::do_close(std::weak_ptr<Client> const &who, nlohmann::j
       if(!found.has_value()) {
         return refuse(who, id, found.error(), log);
       }
+      auto const force = params.find("force");
+      if(force != params.end() && !force->is_boolean()) {
+        return refuse(who, id, "bad_request", "force is not a boolean", log);
+      }
       entry = *found;
+      entry->users.erase(client);
+      if(!entry->users.empty() && (force == params.end() || !force->get<bool>())) {
+        if(entry->watchers.erase(client) > 0) {
+          entry->runner->unwatch();
+        }
+        drop_measures(*entry, client);
+        return answer(who, id, nlohmann::json{{"closed", false}, {"users", entry->users.size()}}, log);
+      }
       closed = "closed " + entry->id + " " + entry->address + " " + entry->label;
       entry->closing = true;
-      if(auto const client = who.lock()) {
-        entry->closer = client->id;
+      if(auto const closer = who.lock()) {
+        entry->closer = closer->id;
       }
       closes = true;
       if(entry->recording) {
         entry->recorder->stop("the device was closed");
       }
-      return answer(who, id, nlohmann::json::object(), log);
+      return answer(who, id, nlohmann::json{{"closed", true}}, log);
     }();
   }
   if(!closed.empty()) {

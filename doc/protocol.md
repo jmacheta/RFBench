@@ -32,10 +32,10 @@ connection; any other before it gets `bad_request`.
 | Method | Params | Result |
 | --- | --- | --- |
 | `hello` | `{"client": "webui", "protocol": 2}` | `{"server": "rfbench <version>", "protocol": 2, "client": "c1", "plugins": ["tinysa", ...]}` |
-| `devices.discover` | `{}` | `{"devices": [{"address", "label", "serial", "in_use", "open": bool, "role"?}]}`; `role` is `calibration_module` for a module a VNA is calibrated with and absent otherwise |
+| `devices.discover` | `{"local": bool}` (optional) | `{"devices": [{"address", "label", "serial", "in_use", "open": bool, "role"?}]}`; `role` is `calibration_module` for a module a VNA is calibrated with and absent otherwise. `local: true` lists only this server's own devices, without the [remote plugin](plugins/remote.md)'s |
 | `devices.list` | `{}` | `{"devices": [{"device", "address", "label", "serial"}]}`: open devices, `serial` as discovery gave it or empty. Both lists are sorted by plugin (the address up to `:`), `label`, `address` |
 | `device.open` | `{"address"}` | `{"device": "<device id>"}`; opening an open address, or another address of a device with the same plugin and serial, returns its id |
-| `device.close` | `{"device"}` | `{}`; the watchers get `device.closed` |
+| `device.close` | `{"device", "force": bool}` (`force` optional) | ends the client's use of the device, its watch included. `{"closed": true}`: nobody else used it or `force` was set; it closes and the watchers get `device.closed`. `{"closed": false, "users": n}`: it stays open for n other clients |
 | `device.watch` | `{"device", "streams": {stream id: "latest" \| "all" \| "none"}}` (`streams` optional) | `{}`; then events `device.schema`, `device.values` (all values), frames; watching again changes the choice |
 | `device.unwatch` | `{"device"}` | `{}` |
 | `device.read` | `{"device", "ids": [], "refresh": bool}` | `{"values": {id: value}}`; empty `ids`: all. `refresh: true` reads the device; every other read is answered from the server's cache, which holds the values the watchers have heard (a value it does not hold, such as a large table, needs `refresh`) |
@@ -95,9 +95,10 @@ The server pings a client silent for 5 s and disconnects one that answers none o
 watches and cancels its running calibration (browsers and libraries answer pings). A send that makes no progress for 10
 s ends the connection too. A client that reads slowly stays connected while it takes some data every 10 s.
 
-- Opening does not watch. A device stays open until a `device.close` by any client, a `disconnected` error or server
-  exit.
-- There is no owner: every client may write, run, record, calibrate and close an open device. Writes run one after
+- Opening does not watch. A client uses a device from its `device.open` (also of an open one) or `device.watch` until
+  its `device.close` or its disconnect; `device.unwatch` does not end that. A device stays open until a `device.close`
+  by or after its last user (or with `force`), a `disconnected` error or server exit: a disconnect alone never closes it.
+- There is no owner: every client may write, run, record, calibrate and close (`force`) an open device. Writes run one after
   another, the last one wins, and every watcher gets the changes. One operation or calibration runs at a time (`busy`).
 - A `calibration.level.run` makes both devices `busy` for everyone, a `spurious.run` its device.
 - `operation.progress` and `operation.done` go to the client that started the operation. Operation ids (`o1`, `o2`, ...)
@@ -113,6 +114,7 @@ opening) is `no_such_device`.
 | --- | --- |
 | `hello` | `unsupported` when the `protocol` is present and no integer 2 |
 | `device.open` | `bad_request` "there is no address" when the address is missing or no string; the address's parse error, `invalid_argument`; `invalid_argument` "there is no plugin named X"; the open's own error when `Driver::open` fails |
+| `device.close` | `bad_request` when `force` is no boolean |
 | `device.watch` | `bad_request` when `streams` is no object, a mode of it is no string, or a mode is outside `latest`, `all` and `none` |
 | `device.read` | `bad_request` when `ids` is no array or an entry of it is no string; the read's own error when the read reaches the device |
 | `device.write` | `bad_request` when `changes` is no array or an entry of it is no `[id, value]` pair; the write's own error when the write reaches the device; after an error that reached the device (not `disconnected`), every watcher gets `device.values` with all values, read again, before the answer |

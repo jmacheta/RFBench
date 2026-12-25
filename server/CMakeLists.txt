@@ -9,6 +9,7 @@ CPMAddPackage(NAME argparse GITHUB_REPOSITORY p-ranav/argparse GIT_TAG v3.2 SYST
 CPMAddPackage(NAME spdlog GITHUB_REPOSITORY gabime/spdlog GIT_TAG v1.15.3 SYSTEM YES OPTIONS "SPDLOG_USE_STD_FORMAT ON" "SPDLOG_BUILD_SHARED OFF")
 add_library(
   rfbench_server STATIC
+  src/announcer.cpp
   src/calibration.cpp
   src/calibration_file.cpp
   src/calibration_kits.cpp
@@ -41,7 +42,7 @@ target_include_directories(
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>
 )
 target_compile_features(rfbench_server PUBLIC cxx_std_26)
-target_link_libraries(rfbench_server PUBLIC rfbench_device PRIVATE rfbench_host rfbench_measure civetweb-c-library spdlog::spdlog)
+target_link_libraries(rfbench_server PUBLIC rfbench_device rfbench_transport PRIVATE rfbench_host rfbench_measure civetweb-c-library spdlog::spdlog)
 target_compile_definitions(rfbench_server PRIVATE RFBENCH_VERSION="${RFBench_VERSION}")
 
 add_executable(rfb src/main.cpp)

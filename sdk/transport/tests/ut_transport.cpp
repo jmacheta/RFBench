@@ -24,6 +24,7 @@
 #endif
 
 #include "rfbench/test_support/posix.hpp"
+#include "rfbench/transport/announce.hpp"
 #include "rfbench/transport/process.hpp"
 #include "rfbench/transport/scpi.hpp"
 #include "rfbench/transport/serial_port.hpp"
@@ -682,3 +683,49 @@ TEST(ChildProcess, RunsAProgramAndStopsIt) {
   EXPECT_FALSE(rfbench::transport::ChildProcess::start("C:\\nonexistent\\program.exe", {}, {}).has_value());
 }
 #endif
+
+namespace {
+
+TEST(Announce, ParsesExactlyWhatItEncodes) {
+  using rfbench::transport::Announcement;
+  using rfbench::transport::parse_announcement;
+  Announcement const said{.instance = 0x0102030405060708, .port = 8080, .name = "lab-pc"};
+  std::string const packet = rfbench::transport::encode_announcement(said);
+  auto const heard = parse_announcement(packet);
+  ASSERT_TRUE(heard.has_value());
+  EXPECT_EQ(heard->instance, said.instance);
+  EXPECT_EQ(heard->port, said.port);
+  EXPECT_EQ(heard->name, said.name);
+
+  auto const changed = [&packet](std::size_t offset, char byte) {
+    std::string out = packet;
+    out[offset] = byte;
+    return out;
+  };
+  EXPECT_FALSE(parse_announcement("").has_value());
+  EXPECT_FALSE(parse_announcement(packet.substr(0, packet.size() - 1)).has_value()) << "short";
+  EXPECT_FALSE(parse_announcement(packet + 'x').has_value()) << "long";
+  EXPECT_FALSE(parse_announcement(changed(0, 'X')).has_value()) << "magic";
+  EXPECT_FALSE(parse_announcement(changed(4, 2)).has_value()) << "version";
+  EXPECT_FALSE(parse_announcement(changed(16, ' ')).has_value()) << "a blank in the name";
+  EXPECT_FALSE(parse_announcement(changed(16, '\x1b')).has_value()) << "an escape in the name";
+  EXPECT_FALSE(parse_announcement(rfbench::transport::encode_announcement({.instance = 1, .port = 0, .name = "a"})).has_value()) << "port 0";
+  EXPECT_FALSE(parse_announcement(rfbench::transport::encode_announcement({.instance = 1, .port = 1, .name = ""})).has_value());
+  EXPECT_FALSE(parse_announcement(rfbench::transport::encode_announcement({.instance = 1, .port = 1, .name = std::string(64, 'a')})).has_value());
+
+  EXPECT_TRUE(rfbench::transport::is_discovery_query(rfbench::transport::discovery_query()));
+  EXPECT_FALSE(rfbench::transport::is_discovery_query("RFBQ\x01")) << "shorter than an answer";
+}
+
+TEST(Announce, DiscoveryGoesToTheNetworkOrToALoopbackPortOnly) {
+  using rfbench::transport::discovery_target;
+  EXPECT_TRUE(discovery_target("lan")->lan);
+  EXPECT_EQ(discovery_target("127.0.0.1:4000")->port, 4000);
+  EXPECT_FALSE(discovery_target("127.0.0.1:4000")->lan);
+  for(char const *const off : {"off", "", "192.168.1.1:4000", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:x"}) {
+    EXPECT_FALSE(discovery_target(off).has_value()) << off;
+  }
+  EXPECT_FALSE(discovery_target(nullptr).has_value());
+}
+
+} // namespace

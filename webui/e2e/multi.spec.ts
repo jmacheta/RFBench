@@ -288,7 +288,7 @@ test("closing a device turns its tiles into not-open tiles; Open brings it back"
   await page.keyboard.press("Alt+2");
   await showRail(page);
   await expect(ring(page)).toHaveAttribute("data-device", ids[1]);
-  await server.rpc("device.close", { device: ids[1] });
+  await server.rpc("device.close", { device: ids[1], force: true });
   await expect(tiles(page).nth(1)).toHaveAttribute("data-device-open", "false");
   await expect(tiles(page).nth(1)).toContainText("is not open");
   await expect(tiles(page).nth(1)).toContainText("closed by another client");

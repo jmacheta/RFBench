@@ -19,8 +19,10 @@ namespace rfbench::server {
 
 // devices.discover runs on the worker pool: one task per driver, one shared deadline, and the answer when the last one
 // is back.
-void DeviceManager::Impl::do_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log) {
-  post([this, who, id, log] { discover_round(who, id, log); });
+// `local`: only this server's own devices, without the plugin that lists those of other servers, so that servers which
+// find each other do not ask each other round and round.
+void DeviceManager::Impl::do_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id, bool local, RequestLog const &log) {
+  post([this, who, id, local, log] { discover_round(who, id, local, log); });
 }
 
 // What a discovery round of this manager hands the drivers: the buses, the addresses to probe, the open addresses and the
@@ -62,17 +64,21 @@ void DeviceManager::Impl::probe_serial(std::string const &address, std::shared_p
   probed.insert(address);
 }
 
-void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log) {
+void DeviceManager::Impl::discover_round(std::weak_ptr<Client> const &who, nlohmann::json const &id, bool local, RequestLog const &log) {
   device::DiscoveryContext const context = discovery_context(configured);
 
   auto const found = std::make_shared<std::vector<device::Found>>();
   auto const found_mutex = std::make_shared<std::mutex>();
-  auto const remaining = std::make_shared<std::atomic<std::size_t>>(loaded_plugins.size());
-  if(loaded_plugins.empty()) {
+  auto libraries = loaded_plugins;
+  if(local) {
+    libraries.erase("remote");
+  }
+  auto const remaining = std::make_shared<std::atomic<std::size_t>>(libraries.size());
+  if(libraries.empty()) {
     finish_discover(who, id, found, log);
     return;
   }
-  for(auto const &[name, library] : loaded_plugins) {
+  for(auto const &[name, library] : libraries) {
     post([this, who, id, context, library, found, found_mutex, remaining, log] {
       try {
         auto const result = library->driver().discover(context);

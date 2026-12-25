@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/transport/udp_socket.hpp"
 
 namespace rfbench::plugins::remote {
 
@@ -35,6 +36,19 @@ struct ServerAddress {
 
 // "<host>[:<port>]" with an IPv6 address in brackets.
 device::Result<ServerAddress> parse_server(std::string_view text);
+
+// A server that answered the discovery query.
+struct Neighbour {
+  std::string address; // the sender's, never one the packet claims
+  std::uint16_t port = 0;
+  std::string name; // its host name
+};
+
+inline constexpr std::size_t max_neighbours = 16;
+
+// The servers among the datagrams received: valid answers only, without this process's own instance and without a second
+// answer of one instance, at most max_neighbours.
+std::vector<Neighbour> neighbours(std::vector<transport::Datagram> const &received, std::uint64_t own_instance);
 
 // --- the connection ---------------------------------------------------------------------------------------------
 

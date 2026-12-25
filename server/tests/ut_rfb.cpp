@@ -171,6 +171,15 @@ protected:
   std::filesystem::path webui;
 };
 
+// The rfb this file runs searches no network, whatever starts the tests.
+[[maybe_unused]] bool const discovery_off = []() noexcept {
+#ifdef _WIN32
+  return _putenv_s("RFBENCH_DISCOVERY", "off") == 0;
+#else
+  return setenv("RFBENCH_DISCOVERY", "off", 1) == 0; // NOLINT(concurrency-mt-unsafe,misc-include-cleaner): before any thread
+#endif
+}();
+
 // The rfb binary as the shell names it: cmd.exe reads a leading "/" as a switch.
 std::string native_rfb() {
   std::filesystem::path binary{RFBENCH_RFB};

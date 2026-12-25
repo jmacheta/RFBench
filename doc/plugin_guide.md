@@ -66,6 +66,7 @@ pass `transport::replay(file)`.
 | `stream.hpp` | `Stream`: `write(data)`, `read_until(delimiter, timeout)`, `discard_input()`; the base of all transports |
 | `serial_port.hpp` | `SerialPort::open(path, baud)`, exclusive; the path is `/dev/ttyACM1` or `COM3` |
 | `tcp_socket.hpp` | `TcpSocket::connect(host, port, timeout)` |
+| `udp_socket.hpp`, `announce.hpp` | `UdpSocket` (broadcast, multicast, shared port), the IPv4 interfaces, and the packets of server discovery |
 | `scpi.hpp` | `Scpi` over a stream: `write`, `command`, `query`, `check_errors` (error queue or `*ESR?`), `poll` for completion, `read_reply`; a late reply to an abandoned query is discarded; its `is_aborted` callback ends a wait early, and a dialect with `abort_grace` first waits that long for the reply of the call it aborts and drops it (default 0); binary blocks (`#4...`) are not supported by `Scpi`; the FSH reads them from the stream directly (fsh.md §2d) |
 | `usb_serial.hpp` | `list_usb_serial_ports()` and `list_usb_devices()`, from sysfs on Linux and SetupAPI on Windows; discovery gets both in `DiscoveryContext` |
 | `process.hpp` | `ChildProcess`: start a helper program, stop it; `start_with_channel` gives it a private `Channel` back |

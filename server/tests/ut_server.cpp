@@ -678,6 +678,53 @@ TEST_F(Server, TheFrameHeaderCarriesTheInputWarning) {
   EXPECT_GE((*over)["input_warning"]["level"].get<double>(), 20.0);
 }
 
+TEST_F(Server, ADeviceClosesOnlyAfterItsLastUser) {
+  ClientId const opener = hello();
+  ClientId const second = hello();
+  ClientId const watcher = hello();
+  std::string const device = open_device(opener, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  ASSERT_EQ(open_device(second, "sim:analyzer?speed=1000"), device); // uses it by the open alone
+  watch(watcher, device);                                            // and by the watch alone
+  watch(opener, device);
+
+  auto const close = [&](ClientId const &client, int id, nlohmann::json params = nlohmann::json::object()) {
+    params["device"] = device;
+    manager->request(client, request(id, "device.close", params));
+    auto const answer = wait_answer(*manager, client, id);
+    EXPECT_TRUE(answer.has_value());
+    return answer.value_or(nlohmann::json::object());
+  };
+  auto const open_count = [&](ClientId const &client, int id) {
+    manager->request(client, request(id, "devices.list"));
+    return wait_answer(*manager, client, id).value()["result"]["devices"].size();
+  };
+
+  EXPECT_EQ(close(opener, 90, {{"force", 1}})["error"]["code"], "bad_request");
+  EXPECT_EQ(close(opener, 91)["result"], (nlohmann::json{{"closed", false}, {"users", 2}}));
+  EXPECT_FALSE(wait_event(*manager, watcher, "device.closed", std::chrono::milliseconds(300)).has_value());
+  EXPECT_EQ(close(second, 92)["result"], (nlohmann::json{{"closed", false}, {"users", 1}}));
+  // a client that uses it no more and closes again changes nothing
+  EXPECT_EQ(close(second, 93)["result"], (nlohmann::json{{"closed", false}, {"users", 1}}));
+  EXPECT_EQ(open_count(second, 94), 1U);
+  EXPECT_EQ(close(watcher, 95)["result"], (nlohmann::json{{"closed", true}}));
+}
+
+TEST_F(Server, ADisconnectLeavesTheDeviceOpenAndEndsTheUse) {
+  ClientId const gone = hello();
+  std::string const device = open_device(gone, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(gone, device);
+  manager->disconnect(gone);
+
+  ClientId const other = hello();
+  manager->request(other, request(90, "devices.list"));
+  EXPECT_EQ(wait_answer(*manager, other, 90).value()["result"]["devices"].size(), 1U);
+  // nobody uses it, so anyone may close it
+  manager->request(other, request(91, "device.close", {{"device", device}}));
+  EXPECT_EQ(wait_answer(*manager, other, 91).value()["result"], (nlohmann::json{{"closed", true}}));
+}
+
 TEST_F(Server, AClientClosingADeviceAnotherUsesTellsTheOtherWhy) {
   ClientId const closer = hello();
   ClientId const user = hello();
@@ -687,7 +734,7 @@ TEST_F(Server, AClientClosingADeviceAnotherUsesTellsTheOtherWhy) {
   watch(user, device);
   ASSERT_TRUE(wait_event(*manager, user, "device.schema").has_value());
 
-  manager->request(closer, request(90, "device.close", {{"device", device}}));
+  manager->request(closer, request(90, "device.close", {{"device", device}, {"force", true}}));
   auto const own = wait_event(*manager, closer, "device.closed");
   ASSERT_TRUE(own.has_value());
   EXPECT_TRUE((*own)["reason"].is_null()) << own->dump();
@@ -998,7 +1045,7 @@ TEST_F(Server, AReopenAfterACloseKeepsTheIdAndFramesFlowAfterTheNewWatch) {
   ASSERT_FALSE(device.empty());
   watch(other, device);
   int const close_id = ++next_id;
-  manager->request(owner, request(close_id, "device.close", {{"device", device}}));
+  manager->request(owner, request(close_id, "device.close", {{"device", device}, {"force", true}}));
   int const open_id = ++next_id;
   manager->request(other, request(open_id, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
   auto const texts = texts_until(*manager, other, open_id);
@@ -3730,7 +3777,7 @@ TEST_F(EvTest, ACloseThenAReopenFromAnotherClientSendsDeviceClosedFirst) {
   ASSERT_FALSE(device.empty());
   watch(other, device);
   int const close_id = ++next_id;
-  manager->request(owner, request(close_id, "device.close", {{"device", device}}));
+  manager->request(owner, request(close_id, "device.close", {{"device", device}, {"force", true}}));
   int const open_id = ++next_id;
   manager->request(other, request(open_id, "device.open", {{"address", "evtest:plain?progress=1"}}));
   auto const texts = texts_until(*manager, other, open_id);

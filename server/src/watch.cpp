@@ -148,6 +148,7 @@ void DeviceManager::Impl::do_watch(ClientId const &client, std::weak_ptr<Client>
       }
       std::shared_ptr<SendQueue> const &queue = held->second->queue;
       queue->set_streams(device_id, modes);
+      entry.users.insert(client);
       bool const first = entry.watchers.insert(client).second;
       auto const queued = queue_answer(queue, client, id, nlohmann::json::object(), log);
       if(first) {                            // a client that watches again only changes its stream choices

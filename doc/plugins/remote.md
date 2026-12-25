@@ -12,12 +12,20 @@ brackets (`remote:[::1]:8080?inner=sim:vna`). In `inner` the characters `?`, `&`
 **No security.** The connection has no TLS and no authentication, because [the server](../server.md) has neither: whoever
 reaches a server's port controls its devices. Use it on a trusted network only.
 
-**Discovery** never scans the network. The environment variable `RFBENCH_REMOTES` (comma-separated `host[:port]`) names
-the servers to ask with `devices.discover`; without it, and without a `remote:` address given with `--address`, nothing is
-listed. A server of the variable lists all its devices; a server named only by `--address` addresses lists those. Devices
-of the server's own `remote` plugin are left out, so discovery makes no chains and no loops. A server that does not
-answer within the discovery deadline is left out with a line on standard error. A device's serial is
-`<host>[:<port>]-<its serial there>`.
+**Discovery** asks three kinds of servers for their devices (`devices.discover` with `local: true`, so that discovery
+makes no chains and no loops; devices of a server's own `remote` plugin are left out too):
+
+- servers that answer the query on the local network ([server](../server.md#discovery-of-servers)): sent on every IPv4
+  interface to the multicast group and to broadcast, answers collected for 300 ms, at most 16 servers. The address is the
+  sender's, never one a packet claims; the process's own answer and a second answer of one server are dropped. A
+  server on `127.0.0.1` searches too. `RFBENCH_DISCOVERY=off` turns this off; outside `rfb` it is off unless set.
+- servers named in `RFBENCH_REMOTES` (comma-separated `host[:port]`), for those no query reaches;
+- servers of `remote:` addresses given with `--address`, which list those addresses only unless found otherwise. A server
+  both named and found is one, under the named spelling.
+
+A server that does not answer within the discovery deadline is left out with a line on standard error. A device's label
+ends in ` on <host name>` (without discovery: the host as written) and its serial is `<host>[:<port>]-<its serial
+there>`.
 
 ## 2. Protocol
 
@@ -26,16 +34,16 @@ method is ever sent, layer 2 runs in the local server.
 
 | Device model | At the remote server |
 | --- | --- |
-| `open` | `devices.list`, `device.open`, one `device.watch` and `device.unwatch` for the schema and values |
+| `open` | `device.open`, one `device.watch` and `device.unwatch` for the schema and values |
 | `schema` | the last `device.schema` event |
 | `read` | `device.read` with `refresh: true` |
 | `write` | `device.write`, inside a `device.watch` with every stream `none` when the device is not watched |
 | `run`, cancel | `device.run`, `operation.cancel`; `operation.progress` and `operation.done` |
 | `acquire` | `device.watch` with `latest` for trace streams and `all` for `iq` streams (the spectra the other server computes are not in the mirrored schema: the local server computes its own); `device.unwatch` when the runner goes idle |
-| close | `device.close` when this connection's `device.open` opened it; the connection's end releases the watch |
+| close | `device.close`, which ends this connection's use: the server closes the device unless another client uses it |
 
-- Other clients of the remote server may write to and close the device; the last write wins. A device the remote server
-  had open before stays open after the local close; one this connection opened is closed again, whoever else watches it.
+- Other clients of the remote server may write to and close (`force`) the device; the last write wins. After the local
+  close it stays open while another client uses it there; a device that was open with no user is closed.
 - Timestamps, units, tags, `settings_sequence`, log lines, busy states, sweep progress and errors pass through; a
   frame's `sequence` is the local runner's, so an `iq` frame after one the server dropped carries `gap`.
 

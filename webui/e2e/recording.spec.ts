@@ -65,7 +65,7 @@ test("records the sim's IQ stream, lists it, plays it back and deletes it", asyn
   expect(whole).toBe(true);
 
   const opened = (await server.rpc("devices.list")).devices.find((entry: { address: string }) => entry.address.startsWith("file:"));
-  await server.rpc("device.close", { device: opened.device });
+  await server.rpc("device.close", { device: opened.device, force: true });
   await page.goto(`${server.base}/#/`);
   page.once("dialog", (dialog) => void dialog.accept());
   await row.getByRole("button", { name: /^Delete / }).click();
@@ -83,7 +83,7 @@ test("records both receivers, says so before and in the list, and plays one of t
   await recording.getByLabel("Recording limit", { exact: true }).fill("0.2");
   await recording.getByRole("button", { name: "Record" }).click();
   await expect(recording.getByRole("status")).toContainText("the limit was reached");
-  await server.rpc("device.close", { device: sim });
+  await server.rpc("device.close", { device: sim, force: true });
 
   await page.goto(`${server.base}/#/`);
   const table = page.getByRole("table", { name: "Recordings" });

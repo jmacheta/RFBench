@@ -42,6 +42,17 @@ describe("SessionPool", () => {
     expect(pool.acquire("d1")).not.toBe(pool.acquire("d2"));
     expect(pool.size).toBe(2);
   });
+  it("starts over on a device the page left open for others", () => {
+    const { client, requests } = fakeClient();
+    const pool = new SessionPool(client);
+    const session = pool.acquire("d1");
+    const revived = vi.fn(); // the layer-2 settings are forgotten with it: the server dropped them
+    session.onRevive(revived);
+    session.leave();
+    pool.acquire("d1");
+    expect(revived).toHaveBeenCalledOnce();
+    expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(2);
+  });
   it("asks for frames only while a tile draws the device", () => {
     const { client, requests, emit } = fakeClient();
     const session = new SessionPool(client).acquire("d1");

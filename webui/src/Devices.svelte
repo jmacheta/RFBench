@@ -6,9 +6,10 @@
   import type { ProtocolClient } from "./lib/protocol";
   import Recordings from "./Recordings.svelte";
   import SettingsMenu from "./SettingsMenu.svelte";
+  import type { SessionPool } from "./lib/session.svelte";
   import type { SchemeChoice } from "./lib/theme";
 
-  let { client, schemeChoice, onScheme }: { client: ProtocolClient; schemeChoice: SchemeChoice; onScheme: (choice: SchemeChoice) => void } = $props();
+  let { client, pool, schemeChoice, onScheme }: { client: ProtocolClient; pool: SessionPool | null; schemeChoice: SchemeChoice; onScheme: (choice: SchemeChoice) => void } = $props();
 
   /** One entry of `devices.discover`. */
   interface FoundDevice {
@@ -46,6 +47,8 @@
   let openingNote = $state("");
   // Why the server closed a device; it stays, unlike the error of a discovery round.
   let closedNotice = $state("");
+  // How many others used a device this page left open with Close, by device id.
+  let others = $state<Record<string, number>>({});
   // An address typed by hand: discovery cannot list every device (a LAN instrument, a simulator's options).
   let address = $state("");
 
@@ -75,6 +78,7 @@
     error = null;
     try {
       const result = await client.request<{ device: string }>("device.open", { address });
+      delete others[result.device];
       window.location.hash = `#/device/${result.device}`;
     } catch (reason) {
       error = errorMessage(reason);
@@ -83,11 +87,20 @@
     }
   };
 
-  /** Closes an open device; its `device.closed` event and the list answer both take it out of the table. */
-  const close = async (device: string): Promise<void> => {
+  /**
+   * Ends this page's use of a device. It closes when nobody else uses it, or with `force` for everyone; its
+   * `device.closed` event and the list answer both take it out of the table.
+   */
+  const close = async (device: string, force = false): Promise<void> => {
     error = null;
     try {
-      await client.request("device.close", { device });
+      const result = await client.request<{ closed?: boolean; users?: number }>("device.close", { device, ...(force && { force }) });
+      if (result.closed === false) {
+        pool?.peek(device)?.leave();
+        others[device] = result.users ?? 1;
+      } else {
+        delete others[device];
+      }
     } catch (reason) {
       error = errorMessage(reason);
     }
@@ -133,6 +146,7 @@
         closedNotice = `${nameOf(lost)} closed: ${event.reason.message}`;
       }
       openDevices = openDevices.filter((entry) => entry.device !== event.device);
+      delete others[event.device];
     });
     const offOpening = client.on("device.opening", (params) => {
       openingNote = (params as { note?: string }).note ?? "";
@@ -201,7 +215,10 @@
             <td class="kind">{kindOf(found, at)}</td>
             <td class="state {state.replace(" ", "-")}">{state}</td>
             <td class="act">
-              {#if held !== undefined}
+              {#if held !== undefined && others[held.device] !== undefined}
+                <span class="others" role="status">in use by {others[held.device]} {others[held.device] === 1 ? "other" : "others"}</span>
+                <button class="quiet" aria-label={`Close ${name} for everyone`} onclick={() => close(held.device, true)}>Close for everyone</button>
+              {:else if held !== undefined}
                 <button class="quiet" aria-label={`Close ${name}`} onclick={() => close(held.device)}>Close</button>
               {/if}
               <button aria-label={`${held !== undefined ? "Show" : "Open"} ${at}`} onclick={() => open(at)} disabled={opening}>{held !== undefined ? "Show" : "Open"}</button>
@@ -293,6 +310,11 @@
   .act {
     text-align: right;
     white-space: nowrap;
+  }
+  .others {
+    margin-right: var(--pad);
+    color: var(--text-dim);
+    font-size: var(--t-s);
   }
   .act button {
     min-width: 5rem;

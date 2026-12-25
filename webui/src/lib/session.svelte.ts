@@ -243,7 +243,7 @@ export class DeviceSession {
   readonly stripVisible = $derived(this.busy !== null || Object.keys(this.running).length > 0 || this.writing.length > 0 || this.operationStatus !== null);
   readonly valueIds = $derived(Object.keys(this.values).sort());
 
-  // The device closed (`device.closed`): there is nothing left to unwatch.
+  // The device closed (`device.closed`) or this page left it: there is nothing left to unwatch.
   private closed = false;
   private readonly reviveListeners: (() => void)[] = [];
   // The server queues an operation's `done` event before its `device.run` answer, so a fast operation can finish before
@@ -570,6 +570,11 @@ export class DeviceSession {
       listener();
     }
     this.bootstrap(true);
+  }
+
+  /** After a `device.close` that left the device open for others: the server dropped this page's watch, the next panel watches again. */
+  leave(): void {
+    this.closed = true;
   }
 
   /** After a `device.closed`: asks the server whether the id is open again, as it is when another client reopened it at once. */

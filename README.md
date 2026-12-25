@@ -96,10 +96,14 @@ calibration, de-embedding, port extension.
 ```sh
 # rfb is ./build/native-linux/Release/rfb
 rfb devices                                    # what is connected?
-rfb serve --bind 0.0.0.0                       # reach the bench from other computers (trusted networks only)
+rfb serve --bind 0.0.0.0                       # share the bench: other RFBench servers on the network list its devices
 rfb serve --address fsh:192.168.1.50           # add an instrument that cannot be discovered
 rfb serve --port 9000                          # another port
 ```
+
+A server listens to your own computer only. With `--bind` it is announced on the local network and has **no password and
+no encryption**: whoever reaches it controls your instruments, so use it on a trusted network only (`--no-announce` keeps
+it unlisted, not protected). On Windows, allow `rfb` in the firewall for private networks.
 
 ## Documentation
 

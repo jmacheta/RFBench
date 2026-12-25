@@ -47,7 +47,7 @@ async function closeDevice(page: Page, device: string): Promise<void> {
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data));
           if (message.id === 1) {
-            socket.send(JSON.stringify({ id: 2, method: "device.close", params: { device: id } }));
+            socket.send(JSON.stringify({ id: 2, method: "device.close", params: { device: id, force: true } }));
           } else if (message.id === 2) {
             socket.close();
             resolve();

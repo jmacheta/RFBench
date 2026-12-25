@@ -80,7 +80,7 @@ test("a mixed tab: the ring follows the focused tile and a write stays on its ca
     await page.keyboard.press("Alt+2"); // the keyboard does not hide the rail
     await expect(page.locator(".card.rung")).toHaveAttribute("data-device", second);
   } finally {
-    await rpc(page, "device.close", { device: first });
-    await rpc(page, "device.close", { device: second });
+    await rpc(page, "device.close", { device: first, force: true });
+    await rpc(page, "device.close", { device: second, force: true });
   }
 });

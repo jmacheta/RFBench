@@ -222,7 +222,11 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
              .handle = +[](Impl &impl, MethodCall const &call) { impl.do_hello(call.client, call.who, call.id, call.params, call.log); }},
       Method{.name = "devices.discover",
              .names_device = false,
-             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_discover(call.who, call.id, call.log); }},
+             .handle =
+                 +[](Impl &impl, MethodCall const &call) {
+                   auto const local = call.params.find("local");
+                   impl.do_discover(call.who, call.id, local != call.params.end() && *local == true, call.log);
+                 }},
       Method{.name = "devices.list",
              .names_device = false,
              .handle = +[](Impl &impl, MethodCall const &call) { impl.do_list(call.who, call.id, call.log); }},
@@ -239,7 +243,8 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
                  }},
       Method{.name = "device.close",
              .names_device = true,
-             .handle = +[](Impl &impl, MethodCall const &call) { impl.do_close(call.who, call.id, call.device, call.log); }},
+             .handle =
+                 +[](Impl &impl, MethodCall const &call) { impl.do_close(call.client, call.who, call.id, call.device, call.params, call.log); }},
       Method{.name = "device.watch",
              .names_device = true,
              .handle =
@@ -390,6 +395,7 @@ void DeviceManager::Impl::disconnect(ClientId const &client) {
         entry->runner->unwatch();
       }
       drop_measures(*entry, client);
+      entry->users.erase(client);
       if(entry->calibrating != nullptr && entry->calibrating->client == client) {
         entry->calibrating->cancel();
       }

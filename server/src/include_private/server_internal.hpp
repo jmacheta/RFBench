@@ -280,6 +280,7 @@ public:
     // Null until the first schema event; declared after the events, so that closing the runner still finds them alive.
     std::shared_ptr<device::DeviceRunner> runner;
     std::set<ClientId> watchers;
+    std::set<ClientId> users; // who opened or watched it and has not closed or disconnected: a close by one of several leaves it
     Cache cache;
     FrameStats stats;
     std::vector<OpenWaiter> opening;
@@ -390,6 +391,7 @@ public:
 
   // The clients and the request dispatch (device_manager.cpp).
   [[nodiscard]] std::vector<std::string> plugins() const;
+  void add_user(DeviceEntry &entry, std::weak_ptr<Client> const &who) const; // under the manager mutex
   [[nodiscard]] ClientId connect();
   [[nodiscard]] std::shared_ptr<SendQueue> queue(ClientId const &client);
   void request(ClientId const &client, nlohmann::json const &message);
@@ -442,8 +444,8 @@ public:
   void stop_stats();
 
   // Discovery and the device list (discovery.cpp).
-  void do_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log);
-  void discover_round(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log);
+  void do_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id, bool local, RequestLog const &log);
+  void discover_round(std::weak_ptr<Client> const &who, nlohmann::json const &id, bool local, RequestLog const &log);
   [[nodiscard]] static auto listing_key(std::string const &address, std::string const &label);
   void finish_discover(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::shared_ptr<std::vector<device::Found>> const &found,
                        RequestLog const &log);
@@ -458,15 +460,15 @@ public:
                 std::optional<std::weak_ptr<Client>> const &opening);
   [[nodiscard]] std::shared_ptr<std::mutex> open_mutex(std::string const &plugin);
   [[nodiscard]] std::string next_device_id(std::string const &plugin, std::string const &serial, std::string const &address);
-  [[nodiscard]] static QueuedAnswer answer_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, DeviceEntry &entry,
-                                                RequestLog const &log);
+  [[nodiscard]] QueuedAnswer answer_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, DeviceEntry &entry, RequestLog const &log) const;
   std::shared_ptr<DeviceEntry> start_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &address,
                                           std::shared_ptr<device::PluginLibrary> const &library, std::string const &plugin, RequestLog const &log);
   void do_open(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &address, RequestLog const &log);
   void run_open(std::shared_ptr<DeviceEntry> const &entry);
   void finish_close(std::shared_ptr<DeviceEntry> const &entry);
   void fail_open(std::shared_ptr<DeviceEntry> const &entry, device::Error const &error);
-  void do_close(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id, RequestLog const &log);
+  void do_close(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
+                nlohmann::json const &params, RequestLog const &log);
   void push_closed(DeviceEntry const &entry, std::optional<device::Error> const &reason);
   void on_closed(DeviceEntry &entry, std::optional<device::Error> reason);
 

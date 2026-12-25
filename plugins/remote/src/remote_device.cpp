@@ -46,10 +46,10 @@ public:
   RemoteDevice(RemoteDevice &&) = delete;
   RemoteDevice &operator=(RemoteDevice &&) = delete;
 
-  // A device this connection opened is closed again, one that was open before keeps running. The close is asked for, so
-  // that it is done when this returns and not when the server notices the closed connection.
+  // Ends this connection's use of the device: the server closes it unless somebody else uses it there. The close is asked
+  // for, so that it is done when this returns and not when the server notices the closed connection.
   ~RemoteDevice() override {
-    if(opened_here && !session->mirror.device.empty() && !session->lost().has_value()) {
+    if(!session->mirror.device.empty() && !session->lost().has_value()) {
       try {
         Unwatched progress;
         session->busy_floor = {}; // a close does not wait out a sweep
@@ -60,10 +60,6 @@ public:
   }
 
   device::Result<void> open(std::string const &inner, device::Progress &progress) {
-    auto const list = session->request("devices.list", json::object(), progress, answer_patience);
-    if(!list.has_value()) {
-      return std::unexpected(list.error());
-    }
     auto const opened = session->request("device.open", {{"address", inner}}, progress, open_patience);
     if(!opened.has_value()) {
       return std::unexpected(opened.error());
@@ -73,11 +69,6 @@ public:
       return std::unexpected(bad_answer("no device id"));
     }
     session->mirror.device = id->get<std::string>();
-    opened_here = true;
-    if(auto const devices = list->find("devices"); devices != list->end() && devices->is_array()) {
-      opened_here =
-          std::ranges::none_of(*devices, [&](json const &entry) { return entry.is_object() && entry.contains("device") && entry["device"] == *id; });
-    }
     if(auto const watched = watch(json::object(), progress); !watched.has_value()) {
       return std::unexpected(watched.error());
     }
@@ -347,7 +338,6 @@ private:
   }
 
   std::unique_ptr<Session> session;
-  bool opened_here = false;
   bool watching = false;
   bool streaming = false;           // the watch asks for frames
   std::uint64_t watched_schema = 0; // the schema whose streams the watch names

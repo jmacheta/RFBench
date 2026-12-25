@@ -40,10 +40,28 @@ The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` 
 | `--log-file <path>` | both | none | append the log to this file |
 | `--port <n>` | serve | `8080` | port |
 | `--bind <ip>` | serve | `127.0.0.1` | address to listen on |
+| `--no-announce` | serve | off | do not answer [discovery queries](#discovery-of-servers) |
 | `--webui <dir>` | serve | `webui/` next to the executable | web UI files |
 
 Exit codes: 0 ran, 1 failed (discovery did not answer, cannot listen), 2 a command line the usage does not cover (the
 message and the subcommand's usage go to stderr).
+
+## Discovery of servers
+
+**There is no TLS and no authentication: whoever reaches the port of a server that listens on the network controls its
+devices.** By default it listens on `127.0.0.1` only, opens no UDP socket and is announced to nobody.
+
+With `--bind` on a non-loopback IPv4 address (and without `--no-announce`) the server answers the query that the
+[remote plugin](plugins/remote.md) of another `rfb` sends to the multicast group `239.255.82.70` and to broadcast, UDP
+port 48650 (`rfbench/transport/announce.hpp`): a random id of the process, the HTTP port and the host name. Several
+servers on one machine share the port and each answers a multicast or broadcast query. A server bound to one address
+answers only queries from that address's subnet; interfaces that come up later hear broadcast, not multicast. IPv4
+only. Windows asks on the first run whether `rfb` may listen: allow it on private networks (inbound TCP on the port and
+UDP 48650).
+
+`rfb` puts its id in `RFBENCH_INSTANCE`, so that it does not find itself, and `RFBENCH_DISCOVERY` says where discovery
+goes: `lan` (set by `rfb` when unset), `off` (no queries, no answers) or `127.0.0.1:<port>`, a loopback port in place
+of the network, for tests; a loopback server answers there too.
 
 ## Logging
 
@@ -92,6 +110,7 @@ and the executable `rfb` (`server/src/main.cpp`). Sources in `server/src/`:
 
 | Files | Concern |
 | --- | --- |
+| `announcer.cpp` | the answers to discovery queries |
 | `device_manager.cpp`, `open_close.cpp`, `watch.cpp`, `write_action.cpp`, `discovery.cpp` | the core API and requests |
 | `http_server.cpp`, `send_queue.cpp` | HTTP, WebSocket, per-client queue |
 | `measure_*.cpp` | layer-2 requests, settings, files, frame header, memory slots |
@@ -192,6 +211,7 @@ the server.
 | one per device | `DeviceRunner` watchdog | unresponsive check |
 | one per client | server | sends that client's messages |
 | one per calibration or manual step | server | module, VNA sweeps, restore (`calibration_sequence.cpp`) |
+| one for discovery answers | server | `Announcer`, only while announced |
 | one per level calibration | server | generator and receiver, restore (`level_sequence.cpp`) |
 | one per recording | server | writes IQ frames and metadata (`recorder.cpp`) |
 | one per computation on IQ | server | spectrum or views of one `iq` stream with one set of settings, then its clients' layer 2 (`iq_streams.cpp`) |
@@ -223,7 +243,8 @@ the server.
   `no_such_device`, `devices.list` omits it, and shutdown waits for it. `device.open` answers after the cache is filled,
   or with the `closed(error)` that came first.
 - **Closed.** `closed(error)` sends `device.closed` to the watchers, then a pool task removes the entry and calls
-  `close()`; `closed(nullopt)` only sends. `device.close` marks the entry closing, answers at once, and a pool worker
+  `close()`; `closed(nullopt)` only sends. A `device.close` that leaves other
+  users only unwatches; otherwise it marks the entry closing, answers at once, and a pool worker
   calls `close()` (sending `device.closed`) before the entry leaves and waiting opens run. An entry that closed itself
   frees its id at once. `close()` is always called without the mutex, holding a `shared_ptr` to the entry until it
   returns; the runner thread never destroys its own runner.
