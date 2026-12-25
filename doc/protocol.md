@@ -475,7 +475,7 @@ unknown id or a value outside its rule is refused.
 | `gate` | `gate_start`, `gate_stop` in s (missing: the whole window) |
 | `am` | none |
 | `cable_loss` | `start`, `stop`, `length` in m, > 0 (absent: no per-metre result) |
-| `phase_noise` | `carrier` (x, absent: highest point), `offsets` up to 16 above 0 (1k, 10k, 100k, 1M), `sides` `both` (default) or `better`, `int_start`, `int_stop` (stop above start) |
+| `phase_noise` | `carrier` (x, absent: highest point), `offsets` up to 16 above 0 (1k, 10k, 100k, 1M), `offset_limits` (dBc/Hz or null, one per entry of `offsets`; absent: none), `sides` `both` (default) or `better`, `int_start`, `int_stop` (stop above start) |
 | `sem` | `reference` `channel_power` (default) or `peak`; `segments` 1–16 `{"start", "stop", "side", "dbc", "dbm", "ibw"}`: offsets from the window's middle, 0 ≤ start < stop, `side` `both`, `lower`, `upper`, at least one of `dbc`/`dbm`, `ibw` ≥ 0 |
 | `spurious` | `carrier`, `ranges` 1–16 `{"start", "stop", "limit"}` (start < stop), `margin` ≥ 0 dB (6), `exclude` ≥ 0 x each side of the carrier (0), `peaks`, `window` |
 
@@ -643,7 +643,7 @@ unwatch or disconnect. Refusals are `bad_request` with the reason.
 | `cnr` | `carrier`, `noise`, `density` (per Hz), `cn0` (dB) |
 | `harmonics` | `fundamental_x`, `harmonics` (`n`, `x`, `level` dBc, `reason` `outside span` or `no value`), `thd_percent`, `thd_db` |
 | `toi` | `tone1_x`, `tone1_power`, `tone2_x`, `tone2_power`, `im3_lower`, `im3_upper` (each `x`, `power`, `toi`, `reason`) |
-| `phase_noise` (`unit` `dBc/Hz`) | `fundamental_x`, `carrier`, `noise_points` (`offset`, `level`, `at_most`, `reason`), `curve` (`x` offset, `y` dBc/Hz), `int_start`, `int_stop`, `jitter_deg`, `jitter_s`, `jitter_at_most` |
+| `phase_noise` (`unit` `dBc/Hz`) | `fundamental_x`, `carrier`, `noise_points` (`offset`, `level`, `at_most`, `reason`, `limit`, `margin`, `passed`), `passed`, `worst_margin`, `worst_offset` ([verdict](measurement.md#measurements); `passed` absent: no verdict), `curve` (`x` offset, `y` dBc/Hz), `int_start`, `int_stop`, `jitter_deg`, `jitter_s`, `jitter_at_most` |
 | `sem` (`value` worst margin, dB) | `fundamental_x` (window's middle), `carrier` (reference level), `passed` (absent: no verdict), `segments` (`x`, `level`, `limit`, `margin`, `passed`, `reason`) |
 | `spurious` (`value` worst margin) | `fundamental_x`, `passed`, `found`, `spurs` (`x`, `level`, `limit`, `margin`, `range` from 1, `harmonic`) |
 | `peak_table` | `peaks` (`x`, `y`) |

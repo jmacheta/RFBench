@@ -79,7 +79,10 @@ const default_offsets = [1e3, 1e4, 1e5, 1e6];
 /** The rows of a measurement that has a table. */
 export function tableRows(setting: MeasurementSetting): TableRow[] {
   if (setting.id === "phase_noise") {
-    return (setting.offsets ?? default_offsets).map((offset) => ({ offset }));
+    return (setting.offsets ?? default_offsets).map((offset, at) => {
+      const limit = setting.offset_limits?.[at];
+      return limit === null || limit === undefined ? { offset } : { offset, limit };
+    });
   }
   return (setting.id === "sem" ? setting.segments : setting.ranges) ?? [];
 }
@@ -87,7 +90,8 @@ export function tableRows(setting: MeasurementSetting): TableRow[] {
 /** The settings with their table's rows replaced. */
 export function withRows(setting: MeasurementSetting, rows: TableRow[]): MeasurementSetting {
   if (setting.id === "phase_noise") {
-    return { ...setting, offsets: rows.map((row) => row.offset!) };
+    const limits = rows.map((row) => row.limit ?? null);
+    return { ...setting, offsets: rows.map((row) => row.offset!), offset_limits: limits.some((limit) => limit !== null) ? limits : undefined };
   }
   return setting.id === "sem" ? { ...setting, segments: rows as MaskSegment[] } : { ...setting, ranges: rows as SpurRange[] };
 }

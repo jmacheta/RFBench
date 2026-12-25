@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { maskText, nextRow, parseMask, tableRows, withRows } from "./mask";
-import { defaultMeasurement, limitLines, measurementArt, measurementRows, type MaskSegment, type MeasurementReadout } from "./measure";
+import { defaultMeasurement, limitLines, measurementArt, measurementHeadline, measurementRows, noiseLimitLine, type MaskSegment, type MeasurementReadout } from "./measure";
 
 const mask: MaskSegment[] = [
   { start: 1e5, stop: 5e5, side: "both", dbc: -30 },
@@ -47,6 +47,41 @@ describe("transmitter measurements", () => {
     expect(limitLines(fields, { id: "phase_noise" }, "Hz", "dBm").map((line) => `${line.name}|${line.value}`)).toEqual(["1 kHz|≤ −90,00 dBc/Hz", "10 Hz|below 3 RBW"]);
     expect(measurementRows(fields, "Hz", "dBm")).toEqual([]);
   });
+  it("says each offset's margin and verdict, and the overall one with its worst margin", () => {
+    const point = { at_most: false, reason: "" };
+    const fields = readout({
+      id: "phase_noise",
+      unit: "dBc/Hz",
+      passed: false,
+      worst_margin: -3.2,
+      worst_offset: 199526,
+      noise_points: [
+        { ...point, offset: 1e3, level: -90, limit: -80, margin: 10, passed: true },
+        { ...point, offset: 1e4, level: -90, limit: -95, margin: -5, passed: false },
+        { ...point, offset: 1e5, level: -120, at_most: true, limit: -130, margin: -10 },
+        { ...point, offset: 1e6, level: -120 },
+      ],
+    });
+    expect(limitLines(fields, { id: "phase_noise" }, "Hz", "dBm").map((line) => `${line.margin}|${line.verdict}`)).toEqual([
+      "10,00 dB|PASS",
+      "−5,00 dB|FAIL",
+      "no verdict|",
+      "|",
+    ]);
+    expect(measurementRows(fields, "Hz", "dBm")).toEqual([
+      { label: "Verdict", value: "FAIL" },
+      { label: "Worst margin", value: "−3,20 dB at 200 kHz" },
+    ]);
+    expect(measurementHeadline(fields)?.verdict).toEqual({ text: "FAIL, −3,20 dB at 200 kHz", fail: true });
+    expect(measurementHeadline(readout({ id: "phase_noise", noise_points: [{ ...point, offset: 1e3 }] }))?.verdict).toBeUndefined();
+  });
+  it("draws the limit line between the limited offsets only", () => {
+    const point = { at_most: false, reason: "" };
+    const points = [{ ...point, offset: 1e6, limit: -110 }, { ...point, offset: 1e5 }, { ...point, offset: 1e4, limit: -70 }, { ...point, offset: 1e4, limit: -60 }];
+    expect(noiseLimitLine(points)).toEqual([{ from: 1e4, to: 1e6, y: -70, y2: -110, dashed: true, label: "Limit" }]);
+    expect(noiseLimitLine([{ ...point, offset: 100, limit: -50 }])).toMatchObject([{ from: 80, to: 125, y: -50, y2: -50 }]);
+    expect(noiseLimitLine([{ ...point, offset: 100 }])).toEqual([]);
+  });
   it("orders mask segments worst first, each with its place, limit, margin and verdict", () => {
     const setting = { id: "sem", segments: [{ start: 2.4e6, stop: 5e6, dbc: -30 }, { start: 5e5, stop: 2e6, side: "upper" as const, dbm: -50 }, { start: 6e6, stop: 7e6, dbc: -40 }] };
     const fields = readout({ segments: [{ margin: 4, reason: "" }, { margin: -12.3, reason: "" }, { reason: "outside span" }] });
@@ -72,6 +107,9 @@ describe("transmitter measurements", () => {
   it("edits the rows of each table", () => {
     expect(tableRows({ id: "phase_noise" }).map((row) => row.offset)).toEqual([1e3, 1e4, 1e5, 1e6]);
     expect(withRows({ id: "phase_noise" }, [{ offset: 5 }]).offsets).toEqual([5]);
+    expect(withRows({ id: "phase_noise", offset_limits: [-80] }, [{ offset: 5 }]).offset_limits).toBeUndefined();
+    expect(withRows({ id: "phase_noise" }, [{ offset: 5 }, { offset: 50, limit: -90 }]).offset_limits).toEqual([null, -90]);
+    expect(tableRows({ id: "phase_noise", offsets: [5, 50], offset_limits: [null, -90] })).toEqual([{ offset: 5 }, { offset: 50, limit: -90 }]);
     expect(nextRow({ id: "phase_noise", offsets: [2e3] })).toEqual({ offset: 2e4 });
     expect(nextRow({ id: "sem", segments: [{ start: 1, stop: 3, dbc: -30 }] })).toEqual({ start: 3, stop: 5, dbc: -30 });
     expect(nextRow({ id: "spurious", ranges: [{ start: 1, stop: 3, limit: -40 }] })).toEqual({ start: 1, stop: 3, limit: -40 });

@@ -2488,7 +2488,7 @@ TEST_F(Server, MeasureSetCarriesTheTransmitterResultsInTheHeader) {
     });
     return header.has_value() ? (*header)["measure"]["measurement"] : nlohmann::json::object();
   };
-  auto const noise = result_of({{"id", "phase_noise"}, {"offsets", {1e3, 10e6}}, {"sides", "better"}});
+  auto const noise = result_of({{"id", "phase_noise"}, {"offsets", {1e3, 10e6}}, {"offset_limits", {nullptr, -20}}, {"sides", "better"}});
   EXPECT_NEAR(noise.value("fundamental_x", 0.0), 100e6, 1e5);
   ASSERT_EQ(noise["noise_points"].size(), 2U);
   EXPECT_EQ(noise["noise_points"][0]["reason"], "below 3 RBW");
@@ -2496,6 +2496,14 @@ TEST_F(Server, MeasureSetCarriesTheTransmitterResultsInTheHeader) {
   EXPECT_TRUE(noise["noise_points"][1]["at_most"].get<bool>()); // 10 MHz off the sim's tone there is only the floor
   EXPECT_FALSE(noise["curve"].empty());
   EXPECT_TRUE(noise.contains("jitter_deg"));
+  // The floor bound lies far under the limit: it passes, and the margin is where the line is.
+  EXPECT_FALSE(noise["noise_points"][0].contains("limit"));
+  EXPECT_EQ(noise["noise_points"][1]["limit"], -20);
+  EXPECT_GT(noise["noise_points"][1]["margin"].get<double>(), 0);
+  EXPECT_TRUE(noise["noise_points"][1]["passed"].get<bool>());
+  EXPECT_TRUE(noise["passed"].get<bool>());
+  EXPECT_EQ(noise["worst_offset"], 10e6);
+  EXPECT_EQ(noise["worst_margin"], noise["noise_points"][1]["margin"]);
 
   nlohmann::json const segment{{"start", 1e6}, {"stop", 5e6}, {"side", "upper"}, {"dbc", -20}, {"dbm", 0}, {"ibw", 1e6}};
   auto const mask =
@@ -3149,6 +3157,8 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
       {with(nlohmann::json{{"id", "harmonics"}, {"window", -1}}), "measurement: window is not a number of at least 0"},
       {with(nlohmann::json{{"id", "toi"}, {"tone1", 100}}), "measurement: toi needs both tones or none"},
       {with(nlohmann::json{{"id", "phase_noise"}, {"offsets", 5}}), "measurement: offsets are not up to 16 numbers above 0"},
+      {with(nlohmann::json{{"id", "phase_noise"}, {"offsets", {1e3}}, {"offset_limits", {"-80"}}}),
+       "measurement: offset_limits are not one number or null per offset"},
       {with(nlohmann::json{{"id", "phase_noise"}, {"sides", 5}}), "measurement: a field of phase_noise, sem or spurious is of the wrong type"},
       {with(nlohmann::json{{"id", "sem"}, {"segments", {5}}}), "measurement: segments are not {start, stop, side, dbc, dbm, ibw} objects"},
       {with(nlohmann::json{{"id", "spurious"}, {"ranges", 5}}), "measurement: ranges are not {start, stop, limit} objects"},
@@ -3920,7 +3930,7 @@ nlohmann::json full_settings() {
     "stop_on_fail": true,
     "measurement": {"id": "obw", "mode": "percent", "start": 1, "stop": 2, "percent": 99, "db_down": 3, "db": 3, "noise_offset": 1,
                     "noise_bandwidth": 1, "window": 1, "gate_start": 0, "gate_stop": 1, "fundamental": 1, "tone1": 1, "tone2": 2,
-                    "threshold": -30, "length": 1, "count": 5, "peaks": 5, "adjacent": [{"offset": 1, "bandwidth": 1}], "carrier": 1, "offsets": [1000], "sides": "both",
+                    "threshold": -30, "length": 1, "count": 5, "peaks": 5, "adjacent": [{"offset": 1, "bandwidth": 1}], "carrier": 1, "offsets": [1000], "offset_limits": [-80], "sides": "both",
                     "int_start": 1, "int_stop": 2, "reference": "peak", "margin": 6, "exclude": 1,
                     "segments": [{"start": 1, "stop": 2, "side": "both", "dbc": -30, "dbm": 0, "ibw": 0}],
                     "ranges": [{"start": 1, "stop": 2, "limit": -40}]},
@@ -3963,7 +3973,8 @@ std::set<std::string> result_keys() {
     one.on_periods = {{.start = 0, .end = 1}};
     one.rise_points = {{.x = 1, .level = 1}};
     one.fall_points = one.rise_points;
-    one.noise_points = {{.offset = 1, .level = 1}};
+    one.noise_points = {{.offset = 1, .level = 1, .limit = 1, .margin = 1, .passed = true}};
+    one.worst_margin = one.worst_offset = 1.0;
     one.curve = one.peaks;
     one.segments = {{.x = 1, .level = 1, .limit = 1, .margin = 1, .passed = true}};
     one.spurs = {{.x = 1}};

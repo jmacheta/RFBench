@@ -3,7 +3,7 @@
   import { axisSetting, holdRange, levelRange, withAxis, type Range } from "./lib/axis";
   import { commaNumber, formatParts } from "./lib/format";
   import { latestFrames } from "./lib/latest";
-  import { measureOfFrame } from "./lib/measure";
+  import { measureOfFrame, measurementHeadline, noiseLimitLine } from "./lib/measure";
   import { isStale, stableLevelAxis, type PlotData, type PlotUnit } from "./lib/plot";
   import type { JsonValue, SchemaStream } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
@@ -49,19 +49,22 @@
       xUnit: "Hz",
       series: [{ id: "L(f)", unit: unit_name, values: Float64Array.from(curve, (point) => point.y) }],
     };
+    const limits = noiseLimitLine(result?.noise_points);
     const own = axisSetting(settings, "phase_noise", unit_name);
     // Held from the first complete sweep of the window, so the axis does not move from sweep to sweep.
-    const shown = `${frame.header.x.start}:${frame.header.x.stop}`;
+    const levels = [...data.series[0].values, ...limits.flatMap((piece) => [piece.y, piece.y2!])];
+    // The limits belong to the window: a new one moves the axis.
+    const shown = `${frame.header.x.start}:${frame.header.x.stop}:${limits.map((piece) => `${piece.y},${piece.y2}`).join()}`;
     const complete = frame.header.complete !== false;
-    const axis = own !== null && own !== "auto" ? own : autoscale ? null : holdRange(`${tileId}:phase_noise`, shown, complete, () => levelRange(Math.min(...data.series[0].values), Math.max(...data.series[0].values), 40));
+    const axis = own !== null && own !== "auto" ? own : autoscale ? null : holdRange(`${tileId}:phase_noise`, shown, complete, () => levelRange(Math.min(...levels), Math.max(...levels), 40));
     const marks = (result?.noise_points ?? []).flatMap((point) => {
       if (point.level === undefined) {
         return [];
       }
       const offset = formatParts(point.offset, "Hz");
-      return [{ x: point.offset, y: point.level, label: `${offset.mantissa} ${offset.unit}: ${point.at_most ? "≤ " : ""}${commaNumber(point.level.toFixed(1))}` }];
+      return [{ x: point.offset, y: point.level, label: `${offset.mantissa} ${offset.unit}: ${point.at_most ? "≤ " : ""}${commaNumber(point.level.toFixed(1))}${point.passed === false ? " FAIL" : ""}` }];
     });
-    return { key: "phase_noise", data, axis, markers: [], art: { bands: [], lines: [], marks }, memoryNames: [], xs: [], readouts: [], logX: true };
+    return { key: "phase_noise", data, axis, markers: [], art: { bands: [], lines: [], segments: limits, marks }, memoryNames: [], xs: [], readouts: [], logX: true };
   });
 
   function setRange(range: Range | null): void {
@@ -87,6 +90,7 @@
     {session}
     {unit}
     {scheme}
+    measurement={measurementHeadline(result)}
     stale={isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence)}
     streamId={stream.id}
     label="Phase noise"

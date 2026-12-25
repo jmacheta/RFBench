@@ -157,12 +157,19 @@ void transmitter_json(nlohmann::json &out, measure::MeasurementResult const &mea
     for(auto const &point : measurement.noise_points) {
       nlohmann::json entry{{"offset", point.offset}, {"at_most", point.at_most}, {"reason", point.reason}};
       number(entry, "level", point.level);
+      number(entry, "limit", point.limit);
+      number(entry, "margin", point.margin);
+      if(point.passed.has_value()) {
+        entry["passed"] = *point.passed;
+      }
       points.push_back(std::move(entry));
     }
     auto &curve = out["curve"] = nlohmann::json::array();
     for(auto const &point : measurement.curve) {
       curve.push_back({{"x", point.x}, {"y", point.y}});
     }
+    number(out, "worst_margin", measurement.worst_margin);
+    number(out, "worst_offset", measurement.worst_offset);
     number(out, "int_start", measurement.int_start);
     number(out, "int_stop", measurement.int_stop);
     number(out, "jitter_deg", measurement.jitter_deg);

@@ -52,6 +52,12 @@
           <span class="nf">{measurement.warnings === "" ? "no result" : measurement.warnings}</span>
         {/if}
       </div>
+      {#if measurement.verdict !== undefined}
+        <div class="r" data-result="Limit" data-testid="verdict-corner">
+          <span class="nm">Limit</span>
+          <span class="nf verdict" class:fail={measurement.verdict.fail}>{measurement.verdict.text}</span>
+        </div>
+      {/if}
     {/if}
     {#each results as result (result.label)}
       <div class="r" data-result={result.label}>
@@ -124,6 +130,13 @@
   .num.fail {
     color: #e03131;
     font-weight: 700;
+  }
+  .nf.verdict {
+    color: inherit;
+    font-weight: 700;
+  }
+  .nf.verdict.fail {
+    color: #e03131;
   }
   .r.act .nm,
   .r.act .num {

@@ -71,6 +71,45 @@ test("phase noise, the emission mask and the spurious search show their results"
   expect(await axis()).toBe(held);
   await page.screenshot({ path: "test-results/phase-noise-1920x1080.png" });
 
+  // Limits: none, no verdict line. The sim's sidebands are all floor, so a generous line passes and a tight one decides
+  // nothing; a transducer factor that raises 101-103 MHz above the floor fails it.
+  const verdict = page.getByTestId("verdict-corner");
+  await expect(verdict).toBeHidden();
+  await page.getByRole("button", { name: "Edit offsets…" }).click();
+  await setField(page, "Offset 1", "100k");
+  await setField(page, "Offset 2", "2M");
+  await setField(page, "Offset 1 limit", "-20");
+  await setField(page, "Offset 3 limit", "-20");
+  await expect(verdict).toContainText("PASS");
+  await expect(rows.first()).toHaveText("pass");
+  await expect(lines.filter({ hasText: "PASS" })).toHaveCount(2);
+  await setField(page, "Offset 3 limit", "-200");
+  await expect(lines.filter({ hasText: "no verdict" })).toHaveCount(1);
+  await setField(page, "Offset 3 limit", "-20");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByTestId("transducers").locator(".shexpand").click();
+  await page.getByTestId("import-transducers").setInputFiles({
+    name: "bump.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("# kind=loss name=Bump\nf,db\n90000000,0\n100900000,0\n101000000,40\n103000000,40\n103100000,0\n110000000,0\n"),
+  });
+  await page.getByRole("button", { name: "Edit offsets…" }).click();
+  await setField(page, "Offset 2 limit", "-150");
+  await expect(verdict).toContainText(/FAIL, −\d+,\d\d dB at/);
+  await expect(rows.first()).toHaveText("FAIL");
+  await expect(lines.filter({ hasText: "FAIL" })).toHaveCount(1);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: `test-results/phase-noise-limits-dialog-${scheme}.png` });
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `test-results/phase-noise-limits-${scheme}.png` });
+    await page.getByRole("button", { name: "Edit offsets…" }).click();
+  }
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByLabel("Apply Bump").uncheck();
+
   await page.getByLabel("View of tile 1").selectOption("spectrum|trace");
   await select.selectOption("sem");
   await expect(rows.first()).toHaveText("pass");

@@ -410,6 +410,13 @@ bound), since the analyzer's own noise cannot be told apart. The **RMS jitter** 
 `at most` when the mean there is within 3 dB of the floor. The integral takes in AM noise and spurs. `curve` is L(f) in
 20 steps a decade. Points farther apart than the RBW draw a warning: the carrier may read low.
 
+**Phase noise limits.** `offset_limits` gives an offset a limit in dBc/Hz. The limits form a line, linear in dB over
+log f between neighbouring limited offsets (the strictest of a repeated one) and not extrapolated. Judged are the limited
+offsets and the `curve` points between them: margin = limit − level. A level under its limit passes; above it fails,
+except an `at most` value, which decides nothing. A limited offset without a value decides nothing either. `passed` is
+false with any failure, true when everything is judged and passes, else absent; `worst_margin` at `worst_offset` is the
+smallest margin among the judged ones.
+
 **Mask.** Offsets are distances from the middle of the carrier window `start`…`stop`. A level is the point as read (per
 RBW), or with `ibw` above RBW·ENBW the power in `ibw` around it, the window staying inside the segment. Powers are
 integrated as Σp·spacing/(RBW·ENBW). `dbc` is against the channel power of the carrier window (as `channel_power`) or, with `reference` `peak`,

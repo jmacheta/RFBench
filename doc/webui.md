@@ -152,7 +152,9 @@ and bandwidth, demodulation (AM, FM, PM) with post filters and de-emphasis, and 
 ### Phase noise view
 
 A spectrum stream offers **Phase noise** (`src/PhaseNoiseView.svelte`): L(f) of the measurement in dBc/Hz against the
-offset from the carrier on a log axis in whole decades, the offsets marked. Its level axis is held like any value axis.
+offset from the carrier on a log axis in whole decades, the offsets marked. Offsets with a limit draw the dashed limit
+line, a failing one is marked `FAIL`, and the readout corner says PASS, FAIL or no verdict with the worst margin. Its
+level axis is held like any value axis.
 Layout presets do not put it in a tile.
 
 ## Layer 2
@@ -173,7 +175,8 @@ its results. Settings are held per session and stream (`lib/measure.svelte.ts`) 
 - **Measure**: the measurement of the data's kind with its settings and result rows. The emission mask's segments, the
   spurious ranges and the phase noise offsets are tables in a dialog (`src/MeasureTableDialog.svelte`; add, duplicate,
   delete; the mask also imports and exports JSON and CSV). The section shows one line each: a segment or range with
-  its limit, margin and PASS/FAIL, worst first, and an offset with its L(f), `≤` where the noise floor is near;
+  its limit, margin and PASS/FAIL, worst first, and an offset with its L(f), `≤` where the noise floor is near, and, with a limit, its margin and
+  PASS/FAIL or `no verdict`;
   **Limit lines** (add, import, export, points, format, stop on fail), **Ripple**, **Transducers** and, for a VNA,
   **De-embedding** with port extension. A measurement or noise marker the data no longer answers is dropped.
 

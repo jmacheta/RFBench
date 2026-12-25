@@ -79,14 +79,15 @@ struct MeasurementSpec {
   std::optional<double> length = std::nullopt;      // cable_loss: the cable's length in m; nullopt: no per-metre result
   std::optional<double> carrier = std::nullopt;     // phase_noise, spurious: the carrier, x unit; nullopt: the highest point
   std::vector<double> offsets = {};                 // phase_noise: the offsets from the carrier; empty: 1k, 10k, 100k, 1M
-  std::string sides = "both";                       // phase_noise: "both" (their mean) or "better" (the lower of the two)
-  std::optional<double> int_start = std::nullopt;   // phase_noise: the jitter integral's offsets; nullopt: 3 RBW
-  std::optional<double> int_stop = std::nullopt;    // nullopt: the farthest offset the span covers on both sides
-  std::string reference = "channel_power";          // sem: what dBc is against, "channel_power" or "peak"
-  std::vector<SemSegment> segments = {};            // sem: the mask
-  std::vector<SpurRange> ranges = {};               // spurious: the ranges to search
-  double margin = 6;                                // spurious: list peaks above limit - margin, dB
-  double exclude = 0;                               // spurious: skip peaks within this distance of the carrier; 0: none
+  std::vector<std::optional<double>> offset_limits = {}; // phase_noise: dBc/Hz per offset; empty or nullopt: no limit
+  std::string sides = "both";                            // phase_noise: "both" (their mean) or "better" (the lower of the two)
+  std::optional<double> int_start = std::nullopt;        // phase_noise: the jitter integral's offsets; nullopt: 3 RBW
+  std::optional<double> int_stop = std::nullopt;         // nullopt: the farthest offset the span covers on both sides
+  std::string reference = "channel_power";               // sem: what dBc is against, "channel_power" or "peak"
+  std::vector<SemSegment> segments = {};                 // sem: the mask
+  std::vector<SpurRange> ranges = {};                    // spurious: the ranges to search
+  double margin = 6;                                     // spurious: list peaks above limit - margin, dB
+  double exclude = 0;                                    // spurious: skip peaks within this distance of the carrier; 0: none
 
   /**
    * Whether two measurements are the same rule.
@@ -202,6 +203,9 @@ struct PhaseNoisePoint {
   std::optional<double> level = std::nullopt; // dBc/Hz; nullopt: no value, see reason
   bool at_most = false;                       // within 3 dB of the floor beside the carrier: an upper bound
   std::string reason = {};
+  std::optional<double> limit = std::nullopt;  // dBc/Hz, as set for this offset
+  std::optional<double> margin = std::nullopt; // limit - level, dB; a lower bound where at_most
+  std::optional<bool> passed = std::nullopt;   // nullopt: no limit, no value, or at_most above the limit
 
   bool operator==(PhaseNoisePoint const &other) const = default;
 };
@@ -284,7 +288,9 @@ struct MeasurementResult {
   std::vector<SemSegmentResult> segments = {};       // sem: one entry per segment, in the settings' order
   std::vector<Spur> spurs = {};                      // spurious: smallest margin first
   std::optional<std::uint32_t> found = std::nullopt; // spurious: how many there are, of which spurs holds the first
-  std::optional<bool> passed = std::nullopt;         // sem, spurious: the verdict; nullopt: none
+  std::optional<bool> passed = std::nullopt;         // phase_noise, sem, spurious: the verdict; nullopt: none
+  std::optional<double> worst_margin = std::nullopt; // phase_noise: the smallest judged margin along the limit line, dB
+  std::optional<double> worst_offset = std::nullopt; // phase_noise: the offset it is at
 
   /**
    * Whether two results are the same.

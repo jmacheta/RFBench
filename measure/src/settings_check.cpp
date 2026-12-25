@@ -323,6 +323,10 @@ std::optional<std::string> check_phase_noise(MeasurementSpec const &spec) {
   if(spec.offsets.size() > 16 || !std::ranges::all_of(spec.offsets, [](double offset) { return offset > 0 && std::isfinite(offset); })) {
     return "measurement: offsets are not up to 16 numbers above 0";
   }
+  if(!spec.offset_limits.empty() && (spec.offset_limits.size() != spec.offsets.size() ||
+                                     !std::ranges::all_of(spec.offset_limits, [](auto const &limit) { return std::isfinite(limit.value_or(0)); }))) {
+    return "measurement: offset_limits are not one number or null per offset";
+  }
   if(spec.sides != "both" && spec.sides != "better") {
     return "measurement: sides is not both or better";
   }

@@ -188,6 +188,75 @@ void integrate_jitter(MeasurementResult &out, PhaseNoise const &noise, Measureme
   out.jitter_at_most = mean <= 2 * noise.floor;
 }
 
+// The limit line of phase noise: the limited offsets, ascending, each once with its strictest limit.
+using LimitLine = std::vector<std::pair<double, double>>;
+
+LimitLine limit_line(std::vector<PhaseNoisePoint> const &points) {
+  LimitLine line;
+  for(PhaseNoisePoint const &point : points) {
+    if(point.limit.has_value()) {
+      line.emplace_back(point.offset, *point.limit);
+    }
+  }
+  std::ranges::sort(line);
+  auto const rest = std::ranges::unique(line, {}, &std::pair<double, double>::first);
+  line.erase(rest.begin(), rest.end());
+  return line;
+}
+
+/** The line at an offset: linear in dB over log f between its neighbours, nullopt outside them. */
+std::optional<double> limit_at(LimitLine const &line, double offset) {
+  auto const above = std::ranges::lower_bound(line, offset, {}, &std::pair<double, double>::first);
+  if(above == line.end() || (above == line.begin() && offset < above->first)) {
+    return std::nullopt;
+  }
+  if(above->first == offset) {
+    return above->second;
+  }
+  auto const below = std::prev(above);
+  return std::lerp(below->second, above->second, std::log(offset / below->first) / std::log(above->first / below->first));
+}
+
+/** A level under its limit passes; above it fails, unless the level is only an upper bound. */
+std::optional<bool> judged(double margin, bool at_most) {
+  if(margin >= 0) {
+    return true;
+  }
+  return at_most ? std::nullopt : std::optional{false};
+}
+
+// One level against its limit.
+struct Judged {
+  double offset = 0;
+  double margin = 0;                         // limit - level, dB
+  std::optional<bool> passed = std::nullopt; // nullopt: the level decides nothing
+};
+
+// The verdict over the table's offsets and the curve between them.
+struct Verdict {
+  bool failed = false;
+  bool open = false; // a limit no value decides
+
+  void take(MeasurementResult &out, Judged const &judged) {
+    if(!judged.passed.has_value()) {
+      open = true;
+      return;
+    }
+    failed = failed || !*judged.passed;
+    if(!out.worst_margin.has_value() || judged.margin < *out.worst_margin) {
+      out.worst_margin = judged.margin;
+      out.worst_offset = judged.offset;
+    }
+  }
+
+  [[nodiscard]] std::optional<bool> overall() const {
+    if(failed) {
+      return false;
+    }
+    return open ? std::nullopt : std::optional{true};
+  }
+};
+
 /** The RBW times the ENBW ratio, the width one point's noise is in. */
 double noise_bandwidth_of(MeasurementResult &out, Provenance const &prov) {
   if(!prov.enbw_ratio.has_value()) {
@@ -352,8 +421,12 @@ void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenanc
                          .better = spec.sides == "better",
                          .floor = floor_of(prepared)};
   std::vector<double> const offsets = spec.offsets.empty() ? std::vector<double>{default_offsets.begin(), default_offsets.end()} : spec.offsets;
-  for(double const offset : offsets) {
+  Verdict verdict;
+  for(auto const [index, offset] : enumerate(offsets)) {
     PhaseNoisePoint point{.offset = offset};
+    if(static_cast<std::size_t>(index) < spec.offset_limits.size()) {
+      point.limit = spec.offset_limits[static_cast<std::size_t>(index)];
+    }
     auto const mean = noise.sidebands({.low = offset * (1 - offset_window), .high = offset * (1 + offset_window)});
     if(offset < nearest_rbws * rbw) {
       point.reason = "below 3 RBW";
@@ -366,17 +439,33 @@ void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenanc
         out.value = point.level;
       }
     }
+    if(point.limit.has_value() && point.level.has_value()) {
+      point.margin = *point.limit - *point.level;
+      point.passed = judged(*point.margin, point.at_most);
+      verdict.take(out, {.offset = offset, .margin = *point.margin, .passed = point.passed});
+    } else if(point.limit.has_value()) {
+      verdict.open = true;
+    }
     out.noise_points.push_back(std::move(point));
   }
   double const farthest = std::max(prepared.x_max - carrier->x, carrier->x - prepared.x_min);
   double const nearest = nearest_rbws * rbw;
   auto const steps = farthest > nearest ? static_cast<int>(std::ceil(std::log10(farthest / nearest) * curve_per_decade)) : 0;
+  LimitLine const line = limit_line(out.noise_points);
   for(int step = 0; step < steps; ++step) {
     Extent const bin{.low = nearest * std::pow(10.0, step / curve_per_decade),
                      .high = std::min(nearest * std::pow(10.0, (step + 1) / curve_per_decade), farthest)};
     if(auto const mean = noise.sidebands(bin); mean.has_value()) {
-      out.curve.push_back(PeakEntry{.x = std::sqrt(bin.low * bin.high), .y = noise.dbc_per_hz(*mean)});
+      PeakEntry const step_point{.x = std::sqrt(bin.low * bin.high), .y = noise.dbc_per_hz(*mean)};
+      out.curve.push_back(step_point);
+      if(auto const limit = limit_at(line, step_point.x); limit.has_value()) {
+        double const margin = *limit - step_point.y;
+        verdict.take(out, {.offset = step_point.x, .margin = margin, .passed = judged(margin, mean->first <= 2 * noise.floor)});
+      }
     }
+  }
+  if(!line.empty()) {
+    out.passed = verdict.overall();
   }
   integrate_jitter(out, noise, spec, rbw);
 }

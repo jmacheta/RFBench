@@ -38,7 +38,10 @@
             { key: "stop", label: "To", name: "to", kind: "hz" },
             { key: "limit", label: "Limit", name: "limit", kind: "level" },
           ]
-        : [{ key: "offset", label: "Offset from the carrier", name: "", kind: "hz" }],
+        : [
+            { key: "offset", label: "Offset from the carrier", name: "", kind: "hz" },
+            { key: "limit", label: "Limit dBc/Hz", name: "limit", kind: "db", optional: true },
+          ],
   );
   const rows = $derived(tableRows(setting));
   const full = $derived(rows.length >= 16);

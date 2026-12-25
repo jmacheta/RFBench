@@ -59,6 +59,7 @@ export interface MeasurementSetting {
   length?: number; // cable_loss: the cable's length in m; unset: no per-metre result
   carrier?: number; // phase_noise, spurious: the carrier, x unit; unset: the highest point
   offsets?: number[]; // phase_noise: the offsets from the carrier; unset: 1k, 10k, 100k, 1M
+  offset_limits?: (number | null)[]; // phase_noise: the limit of each offset in dBc/Hz; null: none
   sides?: "both" | "better"; // phase_noise: the mean of both sidebands or the lower one
   int_start?: number; // phase_noise: the jitter integral's offsets; unset: 3 RBW
   int_stop?: number; // unset: the farthest offset the span covers on both sides
@@ -677,7 +678,9 @@ export interface MeasurementReadout {
   start_loss?: number; // cable_loss: the one-way loss at the window's first point, dB
   stop_loss?: number; // cable_loss: the one-way loss at the window's last point, dB
   per_metre?: number; // cable_loss: the mean loss per metre, dB/m; absent without a length
-  noise_points?: { offset: number; level?: number; at_most: boolean; reason: string }[]; // phase_noise: dBc/Hz per offset
+  noise_points?: { offset: number; level?: number; at_most: boolean; reason: string; limit?: number; margin?: number; passed?: boolean }[]; // phase_noise: dBc/Hz per offset
+  worst_margin?: number; // phase_noise: the smallest margin along the limit line, dB
+  worst_offset?: number; // phase_noise: the offset it is at
   curve?: PeakEntry[]; // phase_noise: L(f), x the offset
   int_start?: number; // phase_noise: the offsets the jitter was integrated between
   int_stop?: number;
@@ -687,7 +690,7 @@ export interface MeasurementReadout {
   segments?: { x?: number; level?: number; limit?: number; margin?: number; passed?: boolean; reason: string }[]; // sem
   spurs?: { x: number; level: number; limit: number; margin: number; range: number; harmonic: number }[]; // spurious
   found?: number; // spurious: how many there are
-  passed?: boolean; // sem, spurious: the verdict; absent: none
+  passed?: boolean; // phase_noise, sem, spurious: the verdict; absent: none
 }
 
 /** One row of the measurement's result table in the Measure chip: its text carries the unit. */
@@ -897,6 +900,12 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
       break;
     }
     case "phase_noise": {
+      if (limited(readout)) {
+        rows.push({ label: "Verdict", value: verdictText(readout.passed) });
+        if (readout.worst_margin !== undefined && readout.worst_offset !== undefined) {
+          rows.push({ label: "Worst margin", value: worstText(readout.worst_margin, readout.worst_offset) });
+        }
+      }
       if (readout.fundamental_x !== undefined && readout.carrier !== undefined) {
         rows.push({ label: "Carrier", value: siText(readout.fundamental_x, xUnit) }, { label: "Carrier level", value: quantity(readout.carrier, levelUnit) });
       }
@@ -982,8 +991,8 @@ export function limitLines(readout: MeasurementReadout | null, setting: Measurem
     return (result?.noise_points ?? []).map((point) => ({
       name: siText(point.offset, "Hz"),
       value: point.level === undefined ? point.reason : `${point.at_most ? "≤ " : ""}${quantity(point.level, "dBc/Hz")}`,
-      margin: "",
-      verdict: "",
+      margin: point.limit === undefined ? "" : point.passed === undefined ? "no verdict" : `${point.at_most ? "≥ " : ""}${quantity(point.margin!, "dB")}`,
+      verdict: point.passed === undefined ? "" : point.passed ? "PASS" : "FAIL",
       worst: Infinity,
     }));
   }
@@ -1034,6 +1043,16 @@ export function limitLines(readout: MeasurementReadout | null, setting: Measurem
   return lines.sort((a, b) => (a.worst === b.worst ? 0 : a.worst - b.worst));
 }
 
+/** Whether any offset of a phase noise result has a limit. */
+function limited(readout: MeasurementReadout): boolean {
+  return (readout.noise_points ?? []).some((point) => point.limit !== undefined);
+}
+
+/** The worst margin and where it is; the offsets of the curve are no round numbers. */
+function worstText(margin: number, offset: number): string {
+  return `${quantity(margin, "dB")} at ${siText(Number(offset.toPrecision(3)), "Hz")}`;
+}
+
 /** The words of a verdict. */
 function verdictText(passed: boolean | undefined): string {
   return passed === undefined ? "no verdict" : passed ? "pass" : "FAIL";
@@ -1045,6 +1064,7 @@ export interface MeasurementHeadline {
   value: string;
   unit: string;
   warnings: string; // the warnings joined with "; ", "" when none
+  verdict?: { text: string; fail: boolean }; // phase_noise with limits: PASS or FAIL and the worst margin
 }
 
 /** The corner's label of each measurement kind. */
@@ -1083,7 +1103,14 @@ export function measurementHeadline(readout: MeasurementReadout | null): Measure
     value: readout.value === undefined ? "" : parts === null ? commaNumber(readout.value.toFixed(1)) : parts.mantissa,
     unit: readout.value === undefined ? "" : parts === null ? readout.unit : parts.unit,
     warnings: readout.warnings.join("; "),
+    ...(limited(readout) ? { verdict: verdictLine(readout) } : {}),
   };
+}
+
+function verdictLine(readout: MeasurementReadout): { text: string; fail: boolean } {
+  const word = readout.passed === undefined ? "no verdict" : readout.passed ? "PASS" : "FAIL";
+  const worst = readout.worst_margin === undefined || readout.worst_offset === undefined ? "" : `, ${worstText(readout.worst_margin, readout.worst_offset)}`;
+  return { text: `${word}${worst}`, fail: readout.passed === false };
 }
 
 /**
@@ -1094,8 +1121,27 @@ export interface MeasurementArt {
   bands: { from: number; to: number }[];
   lines: { x: number }[];
   hlines?: { y: number; dashed?: boolean }[];
-  segments?: { from: number; to: number; y: number }[]; // the limits of a mask or a spurious range
+  segments?: { from: number; to: number; y: number; y2?: number; dashed?: boolean; label?: string }[]; // the limits of a mask, a spurious range or phase noise; y2: the level at `to` of a sloped one
   marks: { x: number; y: number; label: string }[];
+}
+
+/**
+ * The limit line of L(f) on a log offset axis: straight pieces between neighbouring limited offsets (the strictest limit
+ * of a repeated one), no extrapolation; a single limited offset is a short level piece around it.
+ */
+export function noiseLimitLine(points: MeasurementReadout["noise_points"]): NonNullable<MeasurementArt["segments"]> {
+  const limits = new Map<number, number>();
+  for (const { offset, limit } of points ?? []) {
+    if (limit !== undefined) {
+      limits.set(offset, Math.min(limit, limits.get(offset) ?? Infinity));
+    }
+  }
+  const sorted = [...limits].sort((a, b) => a[0] - b[0]);
+  const pieces =
+    sorted.length === 1
+      ? [{ from: sorted[0][0] / 1.25, to: sorted[0][0] * 1.25, y: sorted[0][1], y2: sorted[0][1] }]
+      : sorted.slice(1).map(([to, y2], at) => ({ from: sorted[at][0], to, y: sorted[at][1], y2 }));
+  return pieces.map((piece, at) => ({ ...piece, dashed: true, ...(at === pieces.length - 1 ? { label: "Limit" } : {}) }));
 }
 
 /**

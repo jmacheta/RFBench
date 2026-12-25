@@ -1616,6 +1616,10 @@ TEST(Measure, TheMeasurementSettingsOfEveryKindAreChecked) {
   EXPECT_EQ(refused({.id = "phase_noise", .sides = "upper"}), "measurement: sides is not both or better");
   EXPECT_EQ(refused({.id = "phase_noise", .offsets = {0}}), "measurement: offsets are not up to 16 numbers above 0");
   EXPECT_EQ(refused({.id = "phase_noise", .int_start = 10, .int_stop = 5}), "measurement: int_stop is not above int_start");
+  EXPECT_EQ(refused({.id = "phase_noise", .offsets = {1e3, 1e4}, .offset_limits = {-80}}),
+            "measurement: offset_limits are not one number or null per offset");
+  EXPECT_EQ(refused({.id = "phase_noise", .offsets = {1e3}, .offset_limits = {std::numeric_limits<double>::infinity()}}),
+            "measurement: offset_limits are not one number or null per offset");
   EXPECT_EQ(refused({.id = "sem"}), "measurement: sem needs 1 to 16 segments");
   EXPECT_EQ(refused({.id = "sem", .segments = {{.start = 1, .stop = 2}}}), "measurement: a segment has no limit");
   EXPECT_EQ(refused({.id = "spurious"}), "measurement: spurious needs 1 to 16 ranges");
@@ -5120,7 +5124,7 @@ namespace {
 
 // A 4 MHz trace of 1 kHz points around a 0 dBm carrier at 1 GHz whose L(f) is 1/f^2 from -60 dBc/Hz at 1 kHz, plus an
 // optional flat floor in dBm per point and a factor on the lower sideband.
-std::shared_ptr<Frame const> noisy_carrier(double floor_dbm = -300, double lower_factor = 1) {
+std::shared_ptr<Frame const> noisy_carrier(double floor_dbm = -300, double lower_factor = 1, std::optional<int> spur = std::nullopt) {
   std::vector<float> levels(4001);
   for(int index = 0; index < 4001; ++index) {
     int const offset = index - 2000;
@@ -5128,7 +5132,7 @@ std::shared_ptr<Frame const> noisy_carrier(double floor_dbm = -300, double lower
     if(offset != 0) {
       power = (1e-3 / (static_cast<double>(offset) * offset) * (offset < -1 ? lower_factor : 1.0)) + std::pow(10.0, floor_dbm / 10.0);
     }
-    levels[static_cast<std::size_t>(index)] = static_cast<float>(10.0 * std::log10(power));
+    levels[static_cast<std::size_t>(index)] = spur == offset ? -40.0F : static_cast<float>(10.0 * std::log10(power));
   }
   return frame(std::move(levels), "dBm", 1, 1e9 - 2e6, 1e9 + 2e6, {{"rbw", 1000.0}, {"detector", "rms"}});
 }
@@ -5189,6 +5193,60 @@ TEST(Measure, PhaseNoiseTakesBothSidebandsOrTheBetterOne) {
   EXPECT_NEAR(both.noise_points[0].level.value_or(0), -79.913 + 7.404, 0.02); // the mean of 1 and 10
   EXPECT_NEAR(better.noise_points[0].level.value_or(0), -79.913, 0.02);
   EXPECT_EQ(both.noise_points[1].reason, "outside span");
+}
+
+TEST(Measure, PhaseNoiseUnderItsLimitLinePasses) {
+  auto const result = measurement_of(noisy_carrier(), {.id = "phase_noise", .offsets = {1e6, 1e4}, .offset_limits = {-110, -70}});
+  EXPECT_EQ(result.passed, std::optional{true});
+  EXPECT_NEAR(result.noise_points[1].margin.value_or(0), -70 + 79.913, 0.02);
+  EXPECT_EQ(result.noise_points[1].passed, std::optional{true});
+  EXPECT_NEAR(result.worst_margin.value_or(0), 9.8, 0.1); // a curve step reads 1/f^2 a little high
+  auto const open = measurement_of(noisy_carrier(), {.id = "phase_noise", .offsets = {1e4}});
+  EXPECT_FALSE(open.passed.has_value());
+  EXPECT_FALSE(open.worst_margin.has_value());
+  EXPECT_FALSE(open.noise_points[0].limit.has_value());
+}
+
+TEST(Measure, PhaseNoiseAboveALimitAtAnOffsetFails) {
+  auto const result = measurement_of(noisy_carrier(), {.id = "phase_noise", .offsets = {1e5}, .offset_limits = {-105}});
+  EXPECT_EQ(result.passed, std::optional{false});
+  EXPECT_EQ(result.noise_points[0].passed, std::optional{false});
+  EXPECT_NEAR(result.worst_margin.value_or(0), -105 + 99.956, 0.02);
+  EXPECT_EQ(result.worst_offset, std::optional{1e5});
+}
+
+TEST(Measure, PhaseNoiseSpurBetweenTheOffsetsFails) {
+  auto const result = measurement_of(noisy_carrier(-300, 1, 200), {.id = "phase_noise", .offsets = {1e4, 1e6}, .offset_limits = {-70, -110}});
+  EXPECT_EQ(result.noise_points[0].passed, std::optional{true});
+  EXPECT_EQ(result.noise_points[1].passed, std::optional{true});
+  EXPECT_EQ(result.passed, std::optional{false});
+  EXPECT_LT(result.worst_margin.value_or(0), -5);
+  EXPECT_NEAR(result.worst_offset.value_or(0), 2e5, 2e4);
+  // Outside the limited offsets the line does not go on: the spur does not count.
+  auto const beside = measurement_of(noisy_carrier(-300, 1, 200), {.id = "phase_noise", .offsets = {1e4, 1e5}, .offset_limits = {-70, -90}});
+  EXPECT_EQ(beside.passed, std::optional{true});
+}
+
+TEST(Measure, PhaseNoiseUpperBoundPassesUnderItsLimitAndDecidesNothingAbove) {
+  auto const under = measurement_of(noisy_carrier(-89), {.id = "phase_noise", .offsets = {1e6}, .offset_limits = {-100}});
+  ASSERT_TRUE(under.noise_points[0].at_most);
+  EXPECT_EQ(under.passed, std::optional{true});
+  auto const above = measurement_of(noisy_carrier(-89), {.id = "phase_noise", .offsets = {1e6}, .offset_limits = {-130}});
+  EXPECT_FALSE(above.passed.has_value());
+  EXPECT_FALSE(above.noise_points[0].passed.has_value());
+  EXPECT_LT(above.noise_points[0].margin.value_or(0), 0);
+  // A failure elsewhere beats the undecided offset.
+  auto const failing = measurement_of(noisy_carrier(-89), {.id = "phase_noise", .offsets = {1e4, 1e6}, .offset_limits = {-90, -130}});
+  EXPECT_EQ(failing.passed, std::optional{false});
+}
+
+TEST(Measure, PhaseNoiseLimitWithoutAValueLeavesNoPass) {
+  auto const near = measurement_of(noisy_carrier(), {.id = "phase_noise", .offsets = {1e3, 1e4}, .offset_limits = {-50, -50}});
+  EXPECT_EQ(near.noise_points[1].passed, std::optional{true});
+  EXPECT_FALSE(near.passed.has_value());
+  EXPECT_EQ(near.noise_points[0].limit, std::optional{-50.0});
+  auto const far = measurement_of(noisy_carrier(), {.id = "phase_noise", .offsets = {1e4, 3e6}, .offset_limits = {std::nullopt, -100}});
+  EXPECT_FALSE(far.passed.has_value());
 }
 
 TEST(Measure, AMaskGivesEverySegmentItsWorstMargin) {

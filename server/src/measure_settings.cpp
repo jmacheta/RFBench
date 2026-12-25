@@ -93,6 +93,14 @@ std::optional<std::string> parse_transmitter_fields(Fields const &json, measure:
     }
     spec.offsets = offsets->template get<std::vector<double>>();
   }
+  if(auto const limits = json.find("offset_limits"); limits != json.end()) {
+    if(!limits->is_array() || !std::ranges::all_of(*limits, [](auto const &limit) { return limit.is_number() || limit.is_null(); })) {
+      return "measurement: offset_limits are not one number or null per offset";
+    }
+    for(auto const &limit : *limits) {
+      spec.offset_limits.push_back(limit.is_null() ? std::nullopt : std::optional{limit.template get<double>()});
+    }
+  }
   bool const segments = read_entries(json, "segments", "measurement.segments.", spec.segments, [](Fields const &entry, measure::SemSegment &segment) {
     return read_number(entry, "start", segment.start) && read_number(entry, "stop", segment.stop) && read_string(entry, "side", segment.side) &&
            read_optional(entry, "dbc", segment.dbc) && read_optional(entry, "dbm", segment.dbm) && read_number(entry, "ibw", segment.ibw);

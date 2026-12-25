@@ -95,8 +95,8 @@
       <li data-testid="measurement-line">
         <span>{line.name}</span>
         <span>{line.value}</span>
-        {#if setting.id !== "phase_noise"}
-          <span class="margin">{line.margin}</span>
+        {#if line.margin !== ""}
+          <span class="margin" class:short={setting.id === "phase_noise"}>{line.margin}</span>
           <span class="verdict" class:fail={line.verdict === "FAIL"}>{line.verdict}</span>
         {/if}
       </li>
@@ -139,6 +139,10 @@
   .lines .margin {
     min-width: 8.5em;
     text-align: right;
+  }
+  /* L(f) is long: its margin takes no more than it needs, so the verdict stays on the line. */
+  .lines .margin.short {
+    min-width: 0;
   }
   .verdict {
     min-width: 2.6em;

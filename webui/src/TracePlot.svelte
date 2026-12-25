@@ -345,21 +345,32 @@
     }
     ctx.strokeStyle = plotColor("--uplot-trace-2", "#c2410c");
     ctx.lineWidth = 2 * ratio;
+    // A line past the plot's edge is cut at it.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
+    ctx.clip();
     for (const segment of art.segments ?? []) {
       const from = u.valToPos(segment.from, "x", true);
       const to = u.valToPos(segment.to, "x", true);
       const y = u.valToPos(segment.y, "y", true);
-      // A line past the plot's edge is cut at it; one above or below the level axis is not drawn.
-      const left = Math.max(Math.min(from, to), u.bbox.left);
-      const right = Math.min(Math.max(from, to), u.bbox.left + u.bbox.width);
-      if (!Number.isFinite(y) || y < u.bbox.top || y > u.bbox.top + u.bbox.height || !(right > left)) {
+      const end = u.valToPos(segment.y2 ?? segment.y, "y", true);
+      if (![from, to, y, end].every(Number.isFinite)) {
         continue;
       }
       ctx.beginPath();
-      ctx.moveTo(left, y);
-      ctx.lineTo(right, y);
+      ctx.setLineDash(segment.dashed === true ? [6 * ratio, 4 * ratio] : []);
+      ctx.moveTo(from, y);
+      ctx.lineTo(to, end);
       ctx.stroke();
+      if (segment.label !== undefined) {
+        ctx.font = `${11 * ratio}px sans-serif`;
+        ctx.textAlign = "right";
+        ctx.fillStyle = plotColor("--text", "#1b1f24");
+        ctx.fillText(segment.label, Math.min(to, u.bbox.left + u.bbox.width) - 2 * ratio, end + 13 * ratio);
+      }
     }
+    ctx.restore();
     ctx.font = `${11 * ratio}px sans-serif`;
     ctx.textAlign = "center";
     ctx.lineJoin = "round";
