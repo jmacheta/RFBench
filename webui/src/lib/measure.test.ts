@@ -419,7 +419,7 @@ describe("MeasureState", () => {
   });
   it("brings an earlier page's markers and traces back, without the memories the server dropped", async () => {
     const storage = new Map<string, string>();
-    vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) });
+    vi.stubGlobal("sessionStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) });
     const page = async () => {
       const sent: Record<string, unknown>[] = [];
       const handlers: Record<string, (params: unknown) => void> = {};
@@ -710,9 +710,9 @@ describe("marker and memory summaries", () => {
     expect(adoptMarkers(undefined)).toEqual([]);
   });
   it("summarises a memory slot with its time and its stored trace, and none when it holds no frame", () => {
-    expect(memorySummary("MEM1", frame({ time: "2026-12-13T12:07:10.000000Z", measure: { trace: 2 } }))).toMatch(/^MEM1 · \d\d:\d\d:\d\d · from T2$/); // the clock is the local time of the stored frame's UTC
-    expect(memorySummary("MEM2", frame())).toMatch(/^MEM2 · \d\d:\d\d:\d\d · from T1$/);
-    expect(memorySummary("MEM3", undefined)).toBe("MEM3 · empty");
+    expect(memorySummary(frame({ time: "2026-12-13T12:07:10.000000Z", measure: { trace: 2 } }))).toMatch(/^T2 · \d\d:\d\d:\d\d$/); // the clock is the local time of the stored frame's UTC
+    expect(memorySummary(frame())).toMatch(/^T1 · \d\d:\d\d:\d\d$/);
+    expect(memorySummary(undefined)).toBe("empty");
   });
 });
 
@@ -1542,8 +1542,8 @@ describe("frame texts", () => {
   it("shows the bin bandwidth of a computed spectrum and the clock of a stored memory", () => {
     const line = provenanceLine(frame({ provenance: { "fft.rbw": 1000 }, time: "x" }), {}, [{ slot: "MEM1", frame: frame({ time: "x" }) }]);
     expect(line).toBe("sweep 7 · RBW 1 kHz · MEM1");
-    expect(memorySummary("MEM1", undefined)).toBe("MEM1 · empty");
-    expect(memorySummary("MEM1", frame({ time: "x" }))).toBe("MEM1 · from T1");
+    expect(memorySummary(undefined)).toBe("empty");
+    expect(memorySummary(frame({ time: "x" }))).toBe("T1");
   });
   it("drops the null levels of a measurement readout", () => {
     const measure = measureOfFrame(frame({ measure: { traces: [], measurement: { id: "cnr", carrier: null, noise: -3 } } }));

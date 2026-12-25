@@ -262,6 +262,7 @@ TEST_F(Server, HelloMustComeFirst) {
   auto const answer = wait_answer(*manager, client, 2);
   ASSERT_TRUE(answer.has_value());
   EXPECT_EQ((*answer)["result"]["client"], client);
+  EXPECT_NE((*answer)["result"]["run"], "");
   EXPECT_EQ((*answer)["result"]["protocol"], 2);
   EXPECT_EQ((*answer)["result"]["server"].get<std::string>().rfind("rfbench ", 0), 0U);
 }

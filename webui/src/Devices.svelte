@@ -1,3 +1,17 @@
+<script module lang="ts">
+  /** One entry of `devices.discover`. */
+  interface FoundDevice {
+    address: string;
+    label?: string;
+    serial?: string;
+    in_use: boolean;
+    open: boolean;
+  }
+
+  // Outlives the page: coming back shows the list at once.
+  let discovered = $state<FoundDevice[] | null>(null);
+</script>
+
 <script lang="ts">
   import { onMount } from "svelte";
   import { discover_interval_ms, scheduleDiscovery } from "./lib/discovery";
@@ -15,16 +29,6 @@
 
   let { client, pool, schemeChoice, onScheme }: { client: ProtocolClient; pool: SessionPool | null; schemeChoice: SchemeChoice; onScheme: (choice: SchemeChoice) => void } = $props();
 
-  /** One entry of `devices.discover`. */
-  interface FoundDevice {
-    address: string;
-    label?: string;
-    serial?: string;
-    in_use: boolean;
-    open: boolean;
-    role?: string;
-  }
-
   /** One open device of `devices.list`. */
   interface OpenDevice {
     device: string;
@@ -39,16 +43,13 @@
     reason?: { code: string; message: string } | null;
   }
 
-  let discovered = $state<FoundDevice[] | null>(null);
   let openDevices = $state<OpenDevice[]>([]);
   // A refused open or close; it stays until the next open or close, unlike the error of a discovery round.
   let error = $state<string | null>(null);
   // The address form's own refusal, told beside its field.
   let addressError = $state<string | null>(null);
   let discoveryError = $state<string | null>(null);
-  let busy = $state(false);
-  // An open request in flight; the Open buttons stay disabled until it answers so a double click sends one open.
-  let opening = $state(false);
+  let opening = $state<string | null>(null); // the address being opened
   // What the driver says it is doing while the open runs (`device.opening`).
   let openingNote = $state("");
   // Why the server closed a device; it stays, unlike the error of a discovery round.
@@ -75,20 +76,15 @@
 
   /** One discovery round; the server gives it a 5 s deadline. The open devices and who controls them are read with it. */
   const discoverOnce = async (): Promise<void> => {
-    busy = true;
-    try {
-      const result = await client.request<{ devices: FoundDevice[] }>("devices.discover");
-      discovered = result.devices.filter((found) => !found.address.startsWith("file:")); // the recordings have a table of their own
-      await listOpen();
-      discoveryError = null;
-    } finally {
-      busy = false;
-    }
+    const result = await client.request<{ devices: FoundDevice[] }>("devices.discover");
+    await listOpen();
+    discovered = result.devices.filter((found) => !found.address.startsWith("file:")); // recordings have their own table
+    discoveryError = null;
   };
 
   /** Opens a device and goes to its screen; an address that is open returns its id. */
   const open = async (address: string, typed = false): Promise<void> => {
-    opening = true;
+    opening = address;
     openingNote = "";
     error = addressError = null;
     try {
@@ -103,7 +99,7 @@
         error = errorMessage(reason);
       }
     } finally {
-      opening = false;
+      opening = null;
     }
   };
 
@@ -135,8 +131,6 @@
   const alsoAt = (found: FoundDevice): string[] =>
     (discovered ?? []).filter((other) => found.serial && other.serial === found.serial && other.label === found.label && other.address !== found.address).map((other) => other.address);
 
-  // The kind of instrument where discovery tells it (`role`), else the plugin its address names.
-  const kindOf = (found: FoundDevice | undefined, deviceAddress: string): string => found?.role?.replaceAll("_", " ") ?? deviceAddress.split(":")[0];
   // One list: what discovery finds, and what is open beyond that (an address typed by hand).
   const rows = $derived([
     ...(discovered ?? []).map((found) => ({ found, held: openDevices.find((entry) => entry.address === found.address) })),
@@ -199,27 +193,42 @@
     <p role="alert">{closedNotice}</p>
   {/if}
 
-  <h2>Devices</h2>
-  <p class="discovery-state" role="status">
-    {#if busy}
-      <span class="discovery-busy" aria-label="Discovering devices">Discovering…</span>
-    {/if}
-  </p>
+  <div class="head">
+    <h2>Devices</h2>
+    <form
+      class="address"
+      onsubmit={(event) => {
+        event.preventDefault();
+        if (address.trim() !== "") {
+          void open(address.trim(), true);
+        }
+      }}
+    >
+      <input type="text" bind:value={address} placeholder="Address, e.g. fsh:192.168.1.20" aria-label="Address" aria-invalid={addressError !== null} aria-describedby={addressError === null ? undefined : "address-error"} oninput={() => (addressError = null)} />
+      <button type="submit" disabled={opening !== null || address.trim() === ""}>Open address</button>
+    </form>
+  </div>
+  {#if addressError !== null}
+    <p id="address-error" class="address-error" role="alert">{addressError}</p>
+  {/if}
+  {#if opening !== null && openingNote !== ""}
+    <p role="status">{openingNote}</p>
+  {/if}
   {#if discovered === null && openDevices.length === 0}
-    <p>Looking for the devices the plugins find…</p>
+    <p class="searching" role="status">Searching…</p>
   {:else if rows.length === 0}
-    <p>No device found. Connect one, or open it by its address.</p>
+    <p>No devices found.</p>
   {:else}
     <table>
       <caption class="sr-only">Devices</caption>
       <thead class="sr-only">
-        <tr><th>Device</th><th>Kind</th><th>State</th><th>Actions</th></tr>
+        <tr><th>Device</th><th>State</th><th>Actions</th></tr>
       </thead>
       <tbody>
         {#each rows as { found, held } (held?.address ?? found!.address)}
           {@const at = held?.address ?? found!.address}
           {@const name = held !== undefined ? nameOf(held) : displayName(found!.label, found!.serial, at)}
-          {@const state = held !== undefined ? "open" : found!.in_use ? "in use" : "available"}
+          {@const state = held !== undefined ? "open" : found!.in_use ? "in use" : ""}
           <tr>
             <td class="who" title={held?.device}>
               {#if held !== undefined}
@@ -232,7 +241,6 @@
                 <span class="device-detail">same device as {alsoAt(found).join(", ")}</span>
               {/if}
             </td>
-            <td class="kind">{kindOf(found, at)}</td>
             <td class="state {state.replace(" ", "-")}">{state}</td>
             <td class="act">
               {#if held !== undefined && others[held.device] !== undefined}
@@ -241,7 +249,7 @@
               {:else if held !== undefined}
                 <button class="quiet" aria-label={`Close ${name}`} onclick={() => close(held.device)}>Close</button>
               {/if}
-              <button aria-label={`${held !== undefined ? "Show" : "Open"} ${at}`} onclick={() => open(at)} disabled={opening}>{held !== undefined ? "Show" : "Open"}</button>
+              <button aria-label={`${held !== undefined ? "Show" : "Open"} ${at}`} onclick={() => open(at)} disabled={opening !== null}>{opening === at ? "Opening…" : held !== undefined ? "Show" : "Open"}</button>
             </td>
           </tr>
         {/each}
@@ -249,30 +257,9 @@
     </table>
   {/if}
 
-  <form
-    class="address"
-    onsubmit={(event) => {
-      event.preventDefault();
-      if (address.trim() !== "") {
-        void open(address.trim(), true);
-      }
-    }}
-  >
-    <label for="device-address">Address</label>
-    <input id="device-address" type="text" bind:value={address} placeholder="plugin:address" aria-invalid={addressError !== null} aria-describedby={addressError === null ? undefined : "address-error"} oninput={() => (addressError = null)} />
-    <button type="submit" disabled={opening || address.trim() === ""}>Open address</button>
-    {#if opening}
-      <span class="opening" role="status">Opening… {openingNote}</span>
-    {/if}
-  </form>
-  {#if addressError !== null}
-    <p id="address-error" class="address-error" role="alert">Cannot open this address: {addressError}</p>
+  {#if discovered !== null}
+    <Recordings {client} onOpen={open} opening={opening !== null} />
   {/if}
-
-  <p class="hint">A device that is not listed, a LAN instrument for one, is opened by its address: the plugin's name, a colon and where it is, such as <code>fsh:192.168.1.20</code>.</p>
-
-  <h2>Recordings</h2>
-  <Recordings {client} onOpen={open} {opening} />
 </div>
 
 <style>
@@ -283,11 +270,8 @@
     padding: 20px 16px 16px;
   }
   h2 {
-    margin: 28px 0 10px;
+    margin: 0;
     font-size: 16px;
-  }
-  h2:first-of-type {
-    margin-top: 0;
   }
   table {
     border: var(--border-w) solid var(--border);
@@ -307,13 +291,12 @@
     margin: 4px 0;
     color: var(--danger);
   }
-  .kind,
   .state {
     min-width: 6rem;
     white-space: nowrap;
     color: var(--text-dim);
   }
-  .state::before {
+  .state:not(:empty)::before {
     content: "";
     display: inline-block;
     width: 8px;
@@ -338,31 +321,21 @@
     font-size: var(--t-s);
   }
   .act button {
-    min-width: 5rem;
+    min-width: 5.5rem;
+  }
+  .head {
+    display: flex;
+    gap: var(--pad);
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
   }
   .address {
     display: flex;
     gap: var(--pad);
-    align-items: center;
-    margin-top: 14px;
-    color: var(--text-dim);
   }
   .address input {
-    width: 24rem;
-    max-width: 100%;
-  }
-  .hint {
-    color: var(--text-dim);
-    font-size: var(--t-s);
-    margin: var(--pad) 0 0;
-  }
-  .discovery-state {
-    position: absolute;
-    top: 24px;
-    right: 16px;
-    margin: 0;
-    color: var(--text-dim);
-    font-size: var(--t-s);
+    width: 20rem;
   }
   tbody tr:hover td {
     background: var(--surface-2);

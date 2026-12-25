@@ -69,7 +69,7 @@ test("a stored memory is drawn beside the live trace, and its show switch takes 
   await openTraces(page);
   await storeFrom(page, 1);
   // The memory section: its slot, the stored time and the trace it came from.
-  await expect(mem(page, "MEM1").locator(".st")).toContainText(/MEM1 · \d\d:\d\d:\d\d · from T1/);
+  await expect(mem(page, "MEM1").locator(".st")).toHaveText(/^T1 · \d\d:\d\d:\d\d$/);
   // The show switch draws the memory beside the live trace; switching it off takes the line away.
   await page.getByLabel("Show MEM1").check();
   await expect(plot(page)).toHaveAttribute("data-memory", "MEM1");
@@ -89,9 +89,9 @@ test("a memory saved and loaded back keeps its place in the chip", async ({ page
   // The trash clears the slot: it reads "empty"; the load brings the file back.
   await mem(page, "MEM1").getByRole("button", { name: "Clear MEM1" }).click();
   await openMemories(page);
-  await expect(mem(page, "MEM1").locator(".st")).toHaveText("MEM1 · empty", { useInnerText: false });
+  await expect(mem(page, "MEM1").locator(".st")).toHaveText("empty", { useInnerText: false });
   await page.getByLabel("Load MEM1").setInputFiles(path as string);
-  await expect(mem(page, "MEM1").locator(".st")).toContainText("from T1");
+  await expect(mem(page, "MEM1").locator(".st")).toContainText("T1 ·");
 });
 
 test("a load of a file that is not a frame shows the refusal", async ({ page }) => {
@@ -147,7 +147,7 @@ async function vnaMarkerComplex(page: Page): Promise<[number, number]> {
 async function storeAndDivide(page: Page): Promise<void> {
   await expect(tileOf(page, 3).locator(".plot-canvas")).toHaveAttribute("data-x-min", /\d/);
   await dataSect(page).getByRole("button", { name: "Store the data into a memory" }).click();
-  await expect(mem(page, "MEM1").locator(".st")).toContainText("MEM1 ·");
+  await expect(mem(page, "MEM1").locator(".st")).toHaveText(/^S11, S21 · \d\d:\d\d:\d\d$/);
   await page.getByLabel("Trace math").selectOption("MEM1");
   await openGroup(page, "Markers", card(page, "sim:vna?speed=5"));
   await page.getByRole("group", { name: "Markers" }).getByRole("button", { name: "Add marker" }).click();

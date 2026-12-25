@@ -347,6 +347,7 @@ public:
   std::vector<std::string> configured;
   std::map<std::string, std::shared_ptr<device::PluginLibrary>> loaded_plugins; // plugin name -> the loaded module
   std::vector<std::string> plugin_order;
+  std::string const run = std::to_string(std::chrono::system_clock::now().time_since_epoch().count()); // in `hello`
 
   std::mutex mutex;
   std::map<ClientId, std::shared_ptr<Client>> clients;

@@ -1,38 +1,44 @@
-/**
- * What the page keeps in localStorage: the workspace and the names of the devices it saw. The workspace: one key holds the JSON form of `layout.ts`. A missing, unreadable or newer-versioned
- * entry gives an empty workspace, so a broken entry never stops the page.
- */
+// The tabs last as long as the browser tab and the server run; the saved default layouts stay in localStorage.
 
 import type { OpenDevice } from "./devices";
 import { emptyWorkspace, parseWorkspace, serialiseWorkspace, tabTitle, type Workspace } from "./layout";
 import { deviceColor } from "./rail";
 
-/** The localStorage key. */
 export const workspace_key = "rfb:workspace";
+export const measure_prefix = "rfb:measure:";
+const run_key = "rfb:run";
 
-/**
- * Loads the stored workspace.
- *
- * @param storage the storage to read; the page's by default
- *
- * @return the workspace; empty when nothing usable is stored
- */
-export function loadWorkspace(storage: Pick<Storage, "getItem"> = window.localStorage): Workspace {
-  const text = storage.getItem(workspace_key);
-  return (text === null ? null : parseWorkspace(text)) ?? emptyWorkspace();
+/** Drops the tabs and measurement settings of an earlier server run. */
+export function startRun(run: string, storage: Storage = window.sessionStorage): void {
+  if (storage.getItem(run_key) === run) {
+    return;
+  }
+  for (const key of Object.keys(storage)) {
+    if (key === workspace_key || key.startsWith(measure_prefix)) {
+      storage.removeItem(key);
+    }
+  }
+  storage.setItem(run_key, run);
 }
 
-/**
- * Stores the workspace; a full or blocked storage is ignored, the page keeps working with what is in memory.
- *
- * @param ws the workspace
- * @param storage the storage to write; the page's by default
- */
-export function saveWorkspace(ws: Workspace, storage: Pick<Storage, "setItem"> = window.localStorage): void {
+type Read = Pick<Storage, "getItem">;
+type Write = Pick<Storage, "setItem">;
+
+function read(storage: Read): Workspace | null {
+  const text = storage.getItem(workspace_key);
+  return text === null ? null : parseWorkspace(text);
+}
+
+export function loadWorkspace(session: Read = window.sessionStorage, local: Read = window.localStorage): Workspace {
+  return read(session) ?? { ...emptyWorkspace(), defaults: read(local)?.defaults ?? {} };
+}
+
+export function saveWorkspace(ws: Workspace, session: Write = window.sessionStorage, local: Write = window.localStorage): void {
   try {
-    storage.setItem(workspace_key, serialiseWorkspace(ws));
+    session.setItem(workspace_key, serialiseWorkspace(ws));
+    local.setItem(workspace_key, serialiseWorkspace({ ...ws, tabs: [], active: 0 }));
   } catch {
-    // quota or privacy mode: nothing to do
+    // quota or privacy mode
   }
 }
 

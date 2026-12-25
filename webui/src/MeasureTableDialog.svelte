@@ -216,7 +216,7 @@
     <p role="alert">{error !== "" ? error : serverError}</p>
   {/if}
   {#if own.length > 0}
-    <p class="note">{own.map((column) => column.label).join(", ")}: only for the run over all ranges; empty leaves the device's. The live measurement ignores them.</p>
+    <p class="note">{own.map((column) => column.label).join(", ")}: used by Run only. Empty = device setting.</p>
   {/if}
   <div class="bar">
     <button disabled={full} onclick={() => put([...rows, nextRow(setting)])}>+ Add {what.row}</button>

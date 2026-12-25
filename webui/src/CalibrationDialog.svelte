@@ -286,13 +286,13 @@
         <button onclick={() => session.cancelOperation(session.calibration!.operation!)}>Abort</button>
       {:else}
         <button class="primary" disabled={module === null || !idle || problem !== null || stimulusProblem !== null || (unstable && !allowUnstable)} onclick={() => start()}>Start</button>
-        <button title="Only find which module port each Auto VNA port is on" disabled={module === null || !idle || problem !== null || stimulusProblem !== null || (unstable && !allowUnstable)} onclick={() => start(true)}>Detect ports</button>
+        <button title="Detect the port connections only" disabled={module === null || !idle || problem !== null || stimulusProblem !== null || (unstable && !allowUnstable)} onclick={() => start(true)}>Detect ports</button>
       {/if}
     </div>
     <div class="bar">
       <button disabled={label === ""} onclick={save}>Save</button>
       <button disabled={!idle} onclick={() => fileInput?.click()}>Load file…</button>
-      <button disabled={!idle} title="The copy the server kept at the last save for this VNA" onclick={() => void load({})}>Load saved copy</button>
+      <button disabled={!idle} title="Last saved for this VNA" onclick={() => void load({})}>Load saved copy</button>
       <button disabled={!idle || label === ""} onclick={clear}>Clear</button>
       <span class="spacer"></span>
       <button onclick={() => dialog?.close()}>Close</button>

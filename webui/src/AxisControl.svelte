@@ -184,7 +184,7 @@
     {/if}
     <span class="row">
       <button type="submit">Set</button>
-      <button type="button" title="Fit the range to the sweep on screen and keep it" onclick={() => { onFit(); close(); }}>Fit once</button>
+      <button type="button" title="Fit to the current sweep" onclick={() => { onFit(); close(); }}>Fit once</button>
       {#if onAuto !== undefined}
         <button type="button" title="Fit every sweep" onclick={() => { onAuto(); close(); }}>Auto</button>
       {/if}

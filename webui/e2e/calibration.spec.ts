@@ -233,7 +233,7 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
 
   await dialog(page).getByLabel("Kit on port 2", { exact: true }).selectOption("Ideal kit");
   await dialog(page).getByRole("button", { name: "Start manual calibration" }).click();
-  await expect(dialog(page)).toContainText("Port 1: bench, Port 2: ideal kit.");
+  await expect(dialog(page)).toContainText("Port 1: bench, Port 2: ideal kit");
   const steps = dialog(page).getByRole("list", { name: "Calibration steps" }).getByRole("listitem");
   await expect(steps).toHaveCount(7);
   await expect(steps.first()).toContainText("Connect the open standard to VNA port 1.");

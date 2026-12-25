@@ -74,7 +74,7 @@ test("records the sim's IQ stream, lists it, plays it back and deletes it", asyn
   await page.goto(`${server.base}/#/`);
   page.once("dialog", (dialog) => void dialog.accept());
   await row.getByRole("button", { name: /^Delete / }).click();
-  await expect(page.getByText("No recording.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Recordings" })).toHaveCount(0);
 });
 
 test("records both receivers, says so before and in the list, and plays one of them back", async ({ page }) => {

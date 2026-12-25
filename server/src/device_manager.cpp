@@ -375,7 +375,7 @@ void DeviceManager::Impl::do_hello(ClientId const &client, std::weak_ptr<Client>
     names.push_back(name);
   }
   reply(who, id,
-        nlohmann::json{{"server", std::string("rfbench ") + RFBENCH_VERSION}, {"protocol", 2}, {"client", client}, {"plugins", std::move(names)}},
+        nlohmann::json{{"server", std::string("rfbench ") + RFBENCH_VERSION}, {"protocol", 2}, {"client", client}, {"run", run}, {"plugins", std::move(names)}},
         log);
 }
 

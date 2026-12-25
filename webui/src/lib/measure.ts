@@ -2157,27 +2157,15 @@ export function markerSummary(marker: MarkerSetting): string {
   return parts.join(" · ");
 }
 
-/**
- * The summary line of a memory section: its slot, the stored time and the trace it was stored from — `MEM1 · 12:07:10 ·
- * from T1` — or "empty".
- *
- * @param slot the slot's name
- * @param file the slot's stored frame, or undefined when it holds none
- *
- * @return the summary text
- */
-export function memorySummary(slot: string, file: DecodedFrame | undefined): string {
+/** What a memory slot holds: `T1 · 12:07:10`, `S11, S21 · 12:07:10` or `empty`. */
+export function memorySummary(file: DecodedFrame | undefined): string {
   if (file === undefined) {
-    return `${slot} · empty`;
+    return "empty";
   }
-  const clock = clockOf(file);
   const trace = (file.header as { measure?: { trace?: number } }).measure?.trace ?? 1;
-  const parts = [slot];
-  if (clock !== "") {
-    parts.push(clock);
-  }
-  parts.push(`from T${trace}`);
-  return parts.join(" · ");
+  // A complex frame is stored whole, a real one as the one trace.
+  const from = file.channels.some((channel) => channel.complex) ? file.channels.map((channel) => channel.id.toUpperCase()).join(", ") : `T${trace}`;
+  return [from, clockOf(file)].filter((part) => part !== "").join(" · ");
 }
 
 /** One marker of the `measure.set` answer. */

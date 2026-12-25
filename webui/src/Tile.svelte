@@ -387,12 +387,12 @@
     </select>
     {/if}
     {#if level === "calibrated"}
-      <span class="uncal calibrated" title="The levels are calibrated to dBm">calibrated</span>
+      <span class="uncal calibrated" title="Levels in dBm">calibrated</span>
     {:else if level === "outside"}
-      <span class="uncal" title="The calibration does not cover what is shown">dBFS: outside calibration</span>
+      <span class="uncal" title="Outside the calibrated range">dBFS: outside calibration</span>
     {/if}
     {#if uncalibrated}
-      <span class="uncal" title="The shown frame was measured without error correction">uncalibrated</span>
+      <span class="uncal" title="No error correction applied">uncalibrated</span>
     {/if}
     <span class="right">
     {#if viewTools?.controls !== undefined && !plotless}
@@ -435,13 +435,13 @@
     {#if session.error !== null}
       <p role="alert">{session.error}</p>
     {:else if schema === null}
-      <p>Waiting for the device schema…</p>
+      <p>Loading…</p>
     {:else if plotless}
-      <p class="panel-only">No data to plot: the controls of {session.deviceName} are in the device panel.</p>
+      <p class="panel-only">No plot for this device</p>
     {:else if stream === undefined}
       <p>No trace streams.</p>
     {:else if !accepted || View === undefined}
-      <p>The view {tile.view} does not show the stream {stream.id}.</p>
+      <p>{tile.view} cannot show {stream.id}</p>
     {:else}
       <!-- a view reads one stream; another one gets a fresh view, not the last stream's frame -->
       {#key stream.id}

@@ -22,7 +22,7 @@
   }
 </script>
 
-<button bind:this={handle} class="handle" data-drag aria-label="Move tile {ops.index}" aria-haspopup="menu" title="Drag the bar to move the tile; this menu moves it too (Alt+G)" onclick={open}>⠿</button>
+<button bind:this={handle} class="handle" data-drag aria-label="Move tile {ops.index}" aria-haspopup="menu" title="Move tile (Alt+G)" onclick={open}>⠿</button>
 <Menu bind:this={menu} label="Tile actions" />
 
 <style>

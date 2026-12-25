@@ -8,7 +8,7 @@ import { discover_interval_ms } from "../src/lib/discovery";
 const server = new OwnServer(18900);
 let running = false;
 
-const lost = "Connection to the server lost. The screen shows the last received data.";
+const lost = "Connection lost. Reconnecting…";
 
 test.use({ baseURL: server.base, viewport: { width: 1920, height: 1080 } });
 test.setTimeout(30_000);
@@ -68,7 +68,7 @@ test("a server that stops under the devices page: the banner, no more discovery;
   // One alert only, past the discovery interval: a discovery that went on would add its error.
   await page.waitForTimeout(discover_interval_ms + 500);
   await expect(page.getByRole("alert")).toHaveCount(1);
-  await expect(page.getByText("Discovering…")).toHaveCount(0);
+  await expect(page.getByText("Searching…")).toHaveCount(0);
   await expect(page.getByText(/^every /)).toHaveCount(0);
   expect(await frozen(page, '[aria-label="Open sim:analyzer"]')).toBe(true);
 
@@ -90,13 +90,11 @@ test("a restarted server closed the device: the last data stay until Reconnect, 
   await expect(page.getByRole("alert")).toContainText(lost);
   await server.start();
   running = true;
-  await expect(page.getByRole("alert")).toContainText("The server was restarted", { timeout: 10_000 });
+  await expect(page.getByRole("alert")).toContainText("Server restarted", { timeout: 10_000 });
   await expect(plot).toHaveAttribute("data-series", "1");
   await page.getByRole("button", { name: "Reconnect" }).click();
-  // The link and the layout name the device by its address, which the new server run knows too.
-  const closed = page.locator('[data-device-open="false"]');
-  await expect(closed).toContainText("Simulated analyzer · sim-1 is not open.");
-  await closed.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /is not open$/ })).toBeVisible();
+  await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(plot).toHaveAttribute("data-series", "1");
 });
 

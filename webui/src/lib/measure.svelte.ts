@@ -29,6 +29,7 @@ import {
 } from "./measure";
 import type { DecodedFrame, Method } from "./protocol";
 import type { DeviceSession } from "./session.svelte";
+import { measure_prefix } from "./workspace_store";
 
 /** The memory files of one stream, per slot; a slot without a file holds none. */
 type SlotFiles = Record<string, DecodedFrame | undefined>;
@@ -38,13 +39,12 @@ function download(base64: string, name: string): void {
   downloadBlob(new Blob([decodeBytes(base64).buffer as ArrayBuffer]), name);
 }
 
-/** The localStorage key of the settings of one device, by its address: the server forgets them with the page. */
-const settings_key = (address: string): string => `rfb:measure:${address}`;
+const settings_key = (address: string): string => `${measure_prefix}${address}`;
 
 /** The settings kept for a device, per stream; a missing or broken entry gives none. */
 function keptSettings(address: string): Record<string, StreamSettings> {
   try {
-    const kept: unknown = JSON.parse(localStorage.getItem(settings_key(address)) ?? "{}");
+    const kept: unknown = JSON.parse(sessionStorage.getItem(settings_key(address)) ?? "{}");
     return typeof kept === "object" && kept !== null ? (kept as Record<string, StreamSettings>) : {};
   } catch {
     return {};
@@ -91,7 +91,7 @@ export class MeasureState {
       return;
     }
     try {
-      localStorage.setItem(settings_key(address), JSON.stringify({ ...keptSettings(address), [stream]: withoutMemories(this.accepted[stream]) }));
+      sessionStorage.setItem(settings_key(address), JSON.stringify({ ...keptSettings(address), [stream]: withoutMemories(this.accepted[stream]) }));
     } catch {
       // quota or privacy mode: the settings last as long as the page
     }

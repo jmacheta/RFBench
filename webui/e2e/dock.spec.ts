@@ -68,7 +68,7 @@ test("a double click on a divider makes the parts equal, nested and between spli
   const part = async (at: number): Promise<number> => (await plots.nth(at).boundingBox())!.height;
   expect(await part(0)).toBeGreaterThan((await part(1)) + 60);
   // The sizes are kept with the tile's settings.
-  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("rfb:workspace")!) as { tabs: { root: { settings: { sizes: number[] } } }[] });
+  const stored = await page.evaluate(() => JSON.parse(sessionStorage.getItem("rfb:workspace")!) as { tabs: { root: { settings: { sizes: number[] } } }[] });
   expect(stored.tabs[0].root.settings.sizes[0]).toBeGreaterThan(stored.tabs[0].root.settings.sizes[1]);
   await between.dblclick();
   expect(Math.abs((await part(0)) - (await part(1)))).toBeLessThan(3);

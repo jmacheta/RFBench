@@ -324,78 +324,41 @@ test("closing a device turns its tiles into not-open tiles; Open brings it back"
   await expect(alerts(page)).toHaveCount(0);
 });
 
-test("after a server restart the stored layout finds its devices by address, whatever their ids are", async ({ page }) => {
-  const ids = await openThree(page);
-  expect(ids).toEqual(["sim_sim-1", "sim_1", "sim_2"]); // the serial of sim:analyzer is known without a discovery round
+test("the tabs survive a reload but not a server restart or a new window", async ({ page, context }) => {
+  const [first] = await openThree(page);
   await preset(page, "2 side by side");
-  await pointTile(page, 2, addresses[2]);
   await page.getByRole("button", { name: "New tab" }).click();
-  await preset(page, "2×2");
   await expect(page.getByRole("tab")).toHaveCount(2);
-  const stored = await page.evaluate(() => localStorage.getItem("rfb:workspace"));
-  // Leave the page, restart the server and open the devices in the reverse order: sim_1 now is the third address, and the sim:analyzer id stays by its serial.
-  await page.goto("about:blank");
-  await server.stop();
-  await server.start();
-  const again = await server.open(...[...addresses].reverse());
-  expect(again).toEqual(["sim_1", "sim_2", "sim_sim-1"]);
-  await page.goto(`${server.base}/#/device/${again[0]}`);
-  await showRail(page);
-  await expect(ring(page)).toHaveAttribute("data-device", again[0]);
-  expect(await page.evaluate(() => localStorage.getItem("rfb:workspace"))).not.toBeNull();
-  // The page's device is on the stored first tab, so no tab is added and that tab is shown.
+  await page.reload();
   await expect(page.getByRole("tab")).toHaveCount(2);
-  // The first tab of the stored layout shows the first and third address, wherever their ids moved. The rail stands
-  // aside first: its overlay covers the tab's left end.
-  await page.keyboard.press("Escape");
-  await page.getByRole("tab").first().click();
-  await expect(deviceButton(page, 1)).toHaveAttribute("data-address", addresses[0]);
-  await expect(deviceButton(page, 2)).toHaveAttribute("data-address", addresses[2]);
-  await showRail(page); // the tab press hid the rail; the ring shows on its cards
-  await page.keyboard.press("Alt+1");
-  await expect(ring(page)).toHaveAttribute("data-device", again[2]);
-  await page.keyboard.press("Alt+2");
-  await expect(ring(page)).toHaveAttribute("data-device", again[0]);
-  await expect(alerts(page)).toHaveCount(0);
-  expect(stored).not.toBeNull();
-});
+  const other = await context.newPage();
+  await other.goto(`${server.base}/`);
+  await expect(other.getByRole("button", { name: `Show ${addresses[0]}`, exact: true })).toBeVisible();
+  await expect(other.getByRole("tab")).toHaveCount(0);
+  await other.close();
 
-test("a server restart with no device open: the route says so, the list opens it, the layout comes back", async ({ page }) => {
-  const ids = await openThree(page);
-  await preset(page, "2 side by side");
-  await pointTile(page, 2, addresses[1]);
   await page.goto("about:blank");
   await server.stop();
   await server.start();
-  // The old id of the page: no device with it in this run.
-  await page.goto(`${server.base}/#/device/${ids[0]}`);
-  await expect(page.getByRole("heading", { name: `${ids[0]} is not open` })).toBeVisible();
-  await expect(alerts(page)).toHaveCount(0);
+  await page.goto(`${server.base}/#/device/${first}`);
+  await expect(page.getByRole("heading", { name: `${first} is not open` })).toBeVisible();
   await page.getByRole("button", { name: "All devices" }).click();
-  await expect(page).toHaveURL(/#\/$/);
-  const row = page.getByRole("table").filter({ hasText: "Devices" }).first().getByRole("row").filter({ hasText: "sim:analyzer" }).first();
-  await row.getByRole("button", { name: /^(Open|Show) sim:analyzer$/ }).click();
-  await expect(page).toHaveURL(new RegExp(`#/device/${encodeURIComponent(addresses[0])}$`));
-  // The stored tab shows the opened device; the second address is not open and says so, with Open.
-  await expect(deviceButton(page, 1)).toHaveAttribute("data-address", addresses[0]);
-  await expect(tiles(page)).toHaveCount(2);
-  await expect(tiles(page).nth(1)).toHaveAttribute("data-device-open", "false");
-  await showRail(page);
-  await card(page, addresses[1]).getByRole("button", { name: "Open" }).click();
-  await expect(tiles(page).nth(1)).not.toHaveAttribute("data-device-open", "false");
-  await expect(alerts(page)).toHaveCount(0);
+  await expect(page.getByRole("tab")).toHaveCount(0);
+  await page.getByRole("button", { name: `Open ${addresses[0]}`, exact: true }).click();
+  await expect(page.getByRole("tab")).toHaveCount(1);
+  await expect(tiles(page)).toHaveCount(1);
 });
 
 test("a version 1 layout with session ids is dropped without an error", async ({ page }) => {
   const [id] = await server.open(addresses[0]);
   await page.goto("/");
   const tile = (device: string) => ({ t: "tile", id: "x", device, stream: "spectrum", view: "trace", settings: {} });
-  await page.evaluate((text) => localStorage.setItem("rfb:workspace", text), JSON.stringify({ version: 1, active: 0, defaults: {}, tabs: [{ name: "", root: { t: "split", dir: "row", kids: [tile(id), tile("sim_2")], sizes: [1, 1] } }] }));
+  await page.evaluate((text) => sessionStorage.setItem("rfb:workspace", text), JSON.stringify({ version: 1, active: 0, defaults: {}, tabs: [{ name: "", root: { t: "split", dir: "row", kids: [tile(id), tile("sim_2")], sizes: [1, 1] } }] }));
   await page.goto(`/#/device/${id}`);
   await page.reload();
   await expect(tiles(page)).toHaveCount(1);
   await expect(deviceButton(page, 1)).toHaveAttribute("data-address", addresses[0]);
-  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("rfb:workspace"))) as string).version).toBe(3);
+  expect(JSON.parse((await page.evaluate(() => sessionStorage.getItem("rfb:workspace"))) as string).version).toBe(3);
   await expect(alerts(page)).toHaveCount(0);
 });
 

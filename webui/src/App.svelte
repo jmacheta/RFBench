@@ -7,6 +7,7 @@
   import { freeze } from "./lib/offline";
   import { ProtocolClient, type HelloResult } from "./lib/protocol";
   import { SessionPool } from "./lib/session.svelte";
+  import { startRun } from "./lib/workspace_store";
   import { applyTheme, effectiveScheme, onSystemSchemeChange, storedScheme, storeScheme, type SchemeChoice } from "./lib/theme";
 
   // One connection for the life of the page; the screens mount only after `hello` answered.
@@ -39,6 +40,7 @@
     client
       .connect()
       .then((result) => {
+        startRun(result.run);
         pool = new SessionPool(client);
         hello = result;
       })
@@ -116,7 +118,7 @@
 
 {#if lost}
   <div class="lost" role="alert">
-    <span>{restarted ? "The server was restarted and its devices are closed. The screen shows the last received data." : "Connection to the server lost. The screen shows the last received data. Reconnecting…"}</span>
+    <span>{restarted ? "Server restarted, devices closed." : "Connection lost. Reconnecting…"}</span>
     <button onclick={() => window.location.reload()}>Reconnect</button>
   </div>
 {/if}
@@ -125,7 +127,7 @@
   {#if error !== null}
     <p role="alert">Could not connect to the server: {error}</p>
   {:else if hello === null}
-    <p>Connecting to the server…</p>
+    <p>Connecting…</p>
   {:else if deviceId !== null && pool !== null}
     {#key deviceId}
       <Workspace {client} {pool} {deviceId} {scheme} {schemeChoice} onScheme={setScheme} />

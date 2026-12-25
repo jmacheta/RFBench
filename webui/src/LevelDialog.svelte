@@ -268,7 +268,7 @@
           <label><input type="radio" name="level-source" checked={source === entry.deviceId} onchange={() => (source = entry.deviceId)} /> {nameOf(entry)}</label>
         {/each}
         {#if generators.length === 0}
-          <p class="dim">No open device has a generator. Open one on the <a href="#/">All devices</a> screen.</p>
+          <p class="dim">No open device has a generator. <a href="#/">Devices</a></p>
         {/if}
         <label><input type="radio" name="level-source" checked={source === "manual"} onchange={() => (source = "manual")} /> A generator set by hand</label>
         <label><input type="radio" name="level-source" checked={source === "file"} onchange={() => (source = "file")} /> A file: CSV of Hz,dB or an exported calibration</label>
@@ -277,7 +277,7 @@
         <label class="file">Calibration file
           <input type="file" accept=".json,.csv,text/csv,application/json" onchange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file !== undefined) { importFile(file); } }} />
         </label>
-        <p class="dim">A table of Hz,dB holds for the receiver, antenna and gains as they are now.</p>
+        <p class="dim">CSV: Hz,dB. Applies to the current receiver, antenna and gains.</p>
       {/if}
       <div class="bar">
         <button class="primary" disabled={source === "" || source === "file"} onclick={() => (chosen = 2)}>Next</button>
@@ -359,9 +359,9 @@
         {#if checked === null}
           <p role="status">Checking the connection…</p>
         {:else if checked.error === undefined}
-          <p role="status">✓ Tone seen: the connection works.</p>
+          <p role="status">✓ Tone detected</p>
         {:else}
-          <p role="alert">✗ {checked.error.message || checked.error.code} Check that the cable is on the right input, the generator's output is the one connected and the loss is right.</p>
+          <p role="alert">✗ {checked.error.message || checked.error.code} Check the cable, the generator output and the loss.</p>
         {/if}
         {#if run.prompt !== null}
           {@render asked()}
@@ -383,7 +383,7 @@
         </div>
         <p class="dim">{timeLeft(fraction, (now - run!.started) / 1000)}</p>
       {:else if failure !== undefined}
-        <p role="alert">{failure.code === "cancelled" ? "Cancelled: nothing was saved, the previous calibration stays." : `${failure.message || failure.code}. Nothing was saved; check the connection and start again.`}</p>
+        <p role="alert">{failure.code === "cancelled" ? "Cancelled, nothing saved." : `${failure.message || failure.code}. Nothing saved.`}</p>
       {:else if summary !== undefined}
         <p role="status">Calibrated {rangeText(summary, session.values.receiver, session.values.antenna)}. Saved and in use.</p>
         {#each flaggedLines(run!.points, summary.skipped) as line (line)}
@@ -394,7 +394,7 @@
         <p role="status">Switch the output of your generator off.</p>
       {/if}
       {#if run!.done?.restore_problem !== undefined}
-        <p role="alert">The devices were not put back: {run!.done.restore_problem}</p>
+        <p role="alert">Device settings not restored: {run!.done.restore_problem}</p>
       {/if}
       {#if run!.points.length > 0}
         <svg class="curve" viewBox="0 0 300 130" role="img" aria-label="Correction over frequency, {run!.points.length} points">

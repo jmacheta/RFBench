@@ -552,7 +552,7 @@
           <button
             class="addadj"
             aria-label="Add an adjacent channel"
-            title="Adds an adjacent channel pair at the main channel's width"
+           
             onclick={addAdjacent}
           >
             + Add adjacent channel
@@ -706,7 +706,7 @@
                     aria-label={`Format of ${line.id}`}
                     value={line.format ?? "logmag"}
                     disabled={line.relative === true}
-                    title={line.relative === true ? "A relative line compares in dB" : "The format an absolute line on a complex channel compares in"}
+                    title={line.relative === true ? "Relative lines are in dB" : "Format to compare"}
                     onchange={(event) => {
                       const format = event.currentTarget.value as SFormat;
                       measure.patchLimitLine(stream, line.id, { format, unit: sFormatUnit(format) });
@@ -803,7 +803,7 @@
           </div>
         {/each}
         <div class="bar two">
-          <button data-testid="add-limit" title="Adds an upper line at 0 across the shown window" onclick={addLine}>+ Add line</button>
+          <button data-testid="add-limit" onclick={addLine}>+ Add line</button>
           <button data-testid="import-button" onclick={() => fileInput?.click()}>Import…</button>
           <input
             hidden
@@ -880,13 +880,13 @@
               />
             </div>
             <div class="bar two">
-              <button title="Connect an open or a short at the end of the port's line first" onclick={() => void measure.autoExtension(stream, port).then((limit) => (maxDelay = limit ?? maxDelay))}>
+              <button title="Connect an open or short first" onclick={() => void measure.autoExtension(stream, port).then((limit) => (maxDelay = limit ?? maxDelay))}>
                 Auto port {port} (open or short)
               </button>
             </div>
           {/each}
           {#if maxDelay !== null}
-            <p class="twarn" data-testid="max-delay">The fit is unambiguous up to a delay of {formatSI(maxDelay, "s").mantissa} {formatSI(maxDelay, "s").unit} at this point spacing.</p>
+            <p class="twarn" data-testid="max-delay">Max. delay at this point spacing: {formatSI(maxDelay, "s").mantissa} {formatSI(maxDelay, "s").unit}</p>
           {/if}
           {#each port_numbers as port (port)}
             {#each fixtures as fixture, index (index)}

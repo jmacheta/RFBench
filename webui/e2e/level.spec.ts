@@ -73,7 +73,7 @@ test("a run with a generator measures, saves and calibrates the levels; the stor
   await box.getByLabel("Start", { exact: true }).fill("10M");
   await box.getByLabel("Stop").fill("1G");
   await box.getByRole("button", { name: "Check the connection" }).click();
-  await expect(box.getByText("Tone seen: the connection works.")).toBeVisible();
+  await expect(box.getByText("Tone detected")).toBeVisible();
   await box.getByRole("button", { name: "Start", exact: true }).click();
   await expect(box.getByRole("progressbar", { name: "Calibration progress" })).toBeVisible();
   await expect(box.getByRole("img", { name: /^Correction over frequency/ })).toBeVisible({ timeout: 30_000 });
@@ -130,7 +130,7 @@ test("a generator set by hand is asked for, and a run can be cancelled from the 
   await asked.getByRole("button", { name: "Continue" }).press("Enter");
   await expect(asked).toContainText("output on");
   await box.getByRole("button", { name: "Cancel" }).press("Enter");
-  await expect(box.getByRole("alert")).toHaveText("Cancelled: nothing was saved, the previous calibration stays.");
+  await expect(box.getByRole("alert")).toHaveText("Cancelled, nothing saved.");
   await expect(box.getByText("Switch the output of your generator off.")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(box).toBeHidden();

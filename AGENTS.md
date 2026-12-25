@@ -37,6 +37,7 @@ Formatters, clang-tidy, sanitizers, Windows and benchmarks: [building and testin
   schema or the protocol: `RFBENCH_UPDATE_GOLDEN=1 ctest --test-dir build/native-linux -C Debug -R 'ConformanceSchema|ProtocolGolden'`,
   then look at the diff.
 - **A write reports what the device read back**, not what was asked: `applied`, `coerced` or `rejected`.
+- **Comments and UI texts are short and plain**, only where the code or a label does not say it already.
 - **Opening a device changes nothing on it**, and an output never comes on by itself.
 - **A changed header can break files you did not touch**: run clang-tidy on what includes it too.
 - **Windows is built by CI with MSVC**: `json{x}` with one element is a copy there; write `json::array({x})` or `json(x)`. An iterator is not a pointer.

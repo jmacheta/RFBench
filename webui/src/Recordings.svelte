@@ -74,11 +74,8 @@
 {#each [failure, readFailure].filter((text) => text !== "") as text (text)}
   <p role="alert">{text}</p>
 {/each}
-{#if recordings === null}
-  <p>Reading the recordings…</p>
-{:else if recordings.length === 0}
-  <p>No recording. Record one from a device in an IQ mode.</p>
-{:else}
+{#if recordings !== null && recordings.length > 0}
+  <h2>Recordings</h2>
   <div class="scroll">
     <table>
       <caption class="sr-only">Recordings</caption>
@@ -124,6 +121,10 @@
 {/if}
 
 <style>
+  h2 {
+    margin: 28px 0 10px;
+    font-size: 16px;
+  }
   .scroll {
     overflow-x: auto;
   }

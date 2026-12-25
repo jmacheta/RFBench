@@ -33,14 +33,13 @@ Every page connected to a device controls it; two pages see each other's changes
 ### Devices page
 
 One list of what discovery finds and what is open beyond that: display name (`label` plus the last six characters of
-the `serial`), address, the kind of instrument where discovery tells it (`role`), else the plugin's name, and the state
-with a dot (available, open, in use). **Open** opens a device and goes to it, **Show** goes to an open one, **Close** ends
-this page's use of it; when other clients use it too, it stays open, the row says how many, and **Close for everyone**
-closes it. A device found twice (network and USB) says so. An address field opens what discovery cannot list, with a
-line that says how. A refused open stays shown until the next one; a device the server closed is named with the reason.
+the `serial`), address and the state where it is open or in use. **Open** opens a device and goes to it, **Show** goes to
+an open one, **Close** ends this page's use of it; when other clients use it too, it stays open, the row says how many, and
+**Close for everyone** closes it. A device found twice (network and USB) says so. The address field at the top opens what
+discovery cannot list. A refused open stays shown until the next one; a device the server closed is named with the reason.
 Discovery runs only while the page is shown, one `devices.discover` at a time, `discover_interval_ms` after the last
-ended (`lib/discovery.ts`); the order is the server's. A **Recordings** table lists the server's IQ recordings, their channels among the facts, with
-Open, the data and metadata downloads and Delete (confirmed first).
+ended (`lib/discovery.ts`); the last list is shown at once on return. A **Recordings** table lists the server's IQ
+recordings, if there are any, with Open, the data and metadata downloads and Delete (confirmed first).
 
 ### Device card
 
@@ -50,8 +49,7 @@ and Run/Stop. From top to bottom:
 - The first line, alike for every device: name, run state (continuous, stopped, streaming, not responding) and Refresh,
   which reads all values anew.
 - **Run/Stop**, the one primary button, and **Single**, where the schema has the tags `spectrum.continuous` and
-  `spectrum.single_sweep` (Alt+R and Alt+S act on the focused tile's device). A device that streams by itself says that
-  there is nothing to start. Single stops a continuous sweep first. A stopped device keeps its last frames.
+  `spectrum.single_sweep` (Alt+R and Alt+S act on the focused tile's device). Single stops a continuous sweep first. A stopped device keeps its last frames.
 - The **mode** (`device.mode`), always in sight: it decides what the sections hold.
 - State chips: output on, correction state, position fix.
 - The status strip while there is something to say: busy countdown, writes waiting over 300 ms, running operations with
@@ -112,8 +110,9 @@ decimal point and the minus U+2212 everywhere, whatever the locale (`lib/format.
 
 ### Workspace and tiles
 
-Tabs hold a split tree of tiles (`lib/layout.ts`), kept in `localStorage` by device address and exported as versioned
-JSON. A tab starts with the saved default of the device's kind, else one plot for a spectrum and four for S-parameters.
+Tabs hold a split tree of tiles (`lib/layout.ts`), kept in `sessionStorage` by device address and exported as
+versioned JSON: the tabs survive a reload, but not a new window or a server restart (`run` of `hello`). The saved
+defaults are in `localStorage`. A tab starts with the saved default of the device's kind, else one plot for a spectrum and four for S-parameters.
 Dividers drag and move with the arrows. A tile moves by dragging its bar (side: split, middle: group), or from the menu
 of its grip (Alt+G); tabs reorder the same way; Alt+M maximizes. A grid too small for its tiles scrolls.
 
@@ -193,8 +192,8 @@ Layout presets do not put it in a tile.
 ## Layer 2
 
 Layer 2 runs in the server ([measurement](measurement.md), [protocol](protocol.md#layer-2)); the web UI sets it and shows
-its results. Settings are held per session and stream (`lib/measure.svelte.ts`) and sent whole with `measure.set`; `localStorage` keeps
-them per device address, and a page that opens the device sends them again, without the memories. Only → Center, → Ref level and the device's own trace parameters write the device.
+its results. Settings are held per session and stream (`lib/measure.svelte.ts`) and sent whole with `measure.set`; `sessionStorage` keeps
+them per device address for one server run, and a page that opens the device sends them again, without the memories. Only → Center, → Ref level and the device's own trace parameters write the device.
 
 - **Traces**: one row per trace, the
   device's (`dev`, with its mode, detector, count and enable parameters) and the server's (`srv`: mode, source, math,

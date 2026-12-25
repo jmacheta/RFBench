@@ -109,7 +109,7 @@ test("a server trace with Ta − MEM1 over a stored memory, and the reason when 
   await expect(plot(page)).toHaveAttribute("data-series", "2");
   await storeFrom(page, 1);
   await expect(mem(page, "MEM1")).toHaveCount(1);
-  await expect(mem(page, "MEM1").locator(".st")).toContainText("from T1");
+  await expect(mem(page, "MEM1").locator(".st")).toContainText("T1 ·");
   // The math: Ta − MEM1. The section's summary shows the readable label and the server computes it — no reason shows.
   await page.getByLabel("Math of trace 3").selectOption("mem");
   await expect(page.getByLabel("Memory slot of trace 3")).toHaveValue("MEM1");
@@ -118,7 +118,7 @@ test("a server trace with Ta − MEM1 over a stored memory, and the reason when 
   // Clearing the memory leaves the math without its target: the server answers with the reason, shown in the section.
   await mem(page, "MEM1").getByRole("button", { name: "Clear MEM1" }).click();
   await openMemories(page);
-  await expect(mem(page, "MEM1").locator(".st")).toHaveText("MEM1 · empty", { useInnerText: false });
+  await expect(mem(page, "MEM1").locator(".st")).toHaveText("empty", { useInnerText: false });
   await expect(sect(page, 3)).toContainText("memory MEM1 holds no trace");
 });
 
@@ -126,7 +126,7 @@ test("storing and hiding a memory: the section, the show switch and the drawn li
   await openTraces(page);
   await storeFrom(page, 1);
   // The memory section: its slot, the stored time and the trace it came from.
-  await expect(mem(page, "MEM1").locator(".st")).toContainText(/MEM1 · \d\d:\d\d:\d\d · from T1/);
+  await expect(mem(page, "MEM1").locator(".st")).toHaveText(/^T1 · \d\d:\d\d:\d\d$/);
   // The show switch draws the memory beside the live trace; switching it off takes the line away.
   await page.getByLabel("Show MEM1").check();
   await expect(plot(page)).toHaveAttribute("data-memory", "MEM1");

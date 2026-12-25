@@ -144,7 +144,7 @@
 <figure class="plot">
   <div class="part">
     {#if off}
-      <p class="message">Demodulation is off: choose AM, FM or PM under IQ views in the Traces chip.</p>
+      <p class="message">Demodulation is off (Traces → IQ views)</p>
     {:else if unit !== null}
       <TracePlot
         bind:this={plot}

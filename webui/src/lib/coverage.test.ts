@@ -32,9 +32,9 @@ interface Protocol {
 
 const protocol = read<Protocol>("protocol.json");
 
-/** A source file without its comments. */
+/** A source file without its comments, tooltips and labels. */
 function source(file: string): string {
-  return readFileSync(new URL(`../${file}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|(^|\s)\/\/.*$/gm, "");
+  return readFileSync(new URL(`../${file}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|(^|\s)\/\/.*$|\b(title|aria-label|placeholder)="[^"]*"/gm, "");
 }
 
 // The names of one list of protocol.json, each with the file the client's record names for it. A file must really hold

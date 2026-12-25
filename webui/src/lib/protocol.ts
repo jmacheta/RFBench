@@ -356,7 +356,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "markers.formats.logmag": "MeasureControls.svelte",
   "markers.formats.mag": "lib/measure.ts",
   "markers.formats.phase": "VnaPlot.svelte",
-  "markers.formats.re": "TracesControls.svelte",
+  "markers.formats.re": "lib/measure.ts",
   "markers.formats.rl": "lib/measure.ts",
   "markers.formats.swr": "VnaPlot.svelte",
   "markers.formats.unwrap": "VnaPlot.svelte",
@@ -375,7 +375,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "markers.x": "MarkersControls.svelte",
   "markers.y": "MarkersControls.svelte",
   "markers.y.im": "lib/measure.ts",
-  "markers.y.re": "TracesControls.svelte",
+  "markers.y.re": "lib/measure.ts",
   measurement: "MeasureControls.svelte",
   "measurement.adjacent": "MeasureControls.svelte",
   "measurement.adjacent.bandwidth": "MeasureControls.svelte",
@@ -385,7 +385,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "measurement.adjacent.upper_power": "lib/measure.ts",
   "measurement.adjacent.upper_ratio": "lib/measure.ts",
   "measurement.carrier": "lib/measure.ts",
-  "measurement.centre": "MarkersControls.svelte",
+  "measurement.centre": "lib/measure.ts",
   "measurement.cn0": "lib/measure.ts",
   "measurement.density": "lib/measure.ts",
   "measurement.duty_cycle": "lib/measure.ts",
@@ -393,7 +393,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "measurement.fall_points.level": "MarkersControls.svelte",
   "measurement.fall_points.x": "MarkersControls.svelte",
   "measurement.fall_time": "lib/measure.ts",
-  "measurement.frequency": "MarkersControls.svelte",
+  "measurement.frequency": "lib/measure.ts",
   "measurement.fundamental_x": "lib/measure.ts",
   "measurement.harmonics": "lib/measure.ts",
   "measurement.harmonics.level": "MarkersControls.svelte",
@@ -417,7 +417,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "measurement.off_level": "lib/measure.ts",
   "measurement.offset": "MeasureControls.svelte",
   "measurement.on_periods": "lib/measure.ts",
-  "measurement.on_periods.end": "MeasureControls.svelte",
+  "measurement.on_periods.end": "lib/measure.ts",
   "measurement.on_periods.start": "lib/measure.ts",
   "measurement.peak": "MarkersControls.svelte",
   "measurement.peaks": "lib/measure.ts",
@@ -521,7 +521,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "traces.source": "TracesControls.svelte",
   "traces.sweeps": "lib/measure.ts",
   transducers: "MeasureControls.svelte",
-  "transducers.factors": "MeasureControls.svelte",
+  "transducers.factors": "lib/measure.ts",
   "transducers.factors.kind": "MarkersControls.svelte",
   "transducers.factors.name": "MeasureControls.svelte",
   "transducers.revision": "TraceView.svelte",
@@ -534,6 +534,7 @@ export interface HelloResult {
   server: string;
   protocol: number;
   client: string;
+  run: string; // differs after every start of the server
   plugins: string[];
 }
 

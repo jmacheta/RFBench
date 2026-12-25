@@ -165,7 +165,7 @@
 
 <div class="markers" role="group" aria-label="Markers">
   <div class="bar">
-    <button aria-label="Add marker" title="Adds a marker at the next free peak of the trace" onclick={add}>+ Add marker</button>
+    <button aria-label="Add marker" onclick={add}>+ Add marker</button>
     <button aria-label="Clear all markers" title="Removes every marker of the stream" disabled={settings.markers.length === 0} onclick={() => void measure.update(stream, { markers: [] })}>
       Clear all
     </button>
@@ -184,7 +184,7 @@
     {#if centerParameter !== undefined && frameXUnit === "Hz"}
       <button
         aria-label="Write the marker to the centre"
-        title="Write the active marker's frequency to the centre"
+        title="Center on the active marker"
         disabled={activeReadout?.x === undefined}
         onclick={() => void writeTo(centerParameter, activeReadout?.x)}
       >
@@ -194,7 +194,7 @@
     {#if refLevelParameter !== undefined && typeof activeReadout?.y === "number"}
       <button
         aria-label="Write the marker to the reference level"
-        title="Write the active marker's level to the reference level"
+        title="Reference level = active marker"
         onclick={() => void writeTo(refLevelParameter, typeof activeReadout?.y === "number" ? activeReadout.y - (session.levelOffset ?? 0) : undefined)}
       >
         → Ref level

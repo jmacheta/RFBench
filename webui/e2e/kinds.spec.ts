@@ -97,7 +97,7 @@ test("the Calibration key opens a discovered module from the dialog", async ({ p
 test("a device with nothing to plot shows its controls, and a tile's device list leaves it out", async ({ page }) => {
   const [vna] = await server.open("sim:vna?speed=5");
   await open(page, "sim:ecal");
-  await expect(tile(page).getByText("No data to plot")).toBeVisible();
+  await expect(tile(page).getByText("No plot for this device")).toBeVisible();
   await showRail(page);
   const controls = card(page, "sim:ecal");
   const folded = controls.locator('.section-head button[aria-expanded="false"]');
@@ -141,7 +141,7 @@ test("a mode switch shows one plot for four, keeps the other device's tile and b
   await expect(picker(2)).toContainText("network");
   // The way through a mode with no data, and back to the four as they were.
   await writeSettings(server, device, [["mode", "generator"]]);
-  await expect(tile(page, 1).getByText("No data to plot")).toBeVisible();
+  await expect(tile(page, 1).getByText("No plot for this device")).toBeVisible();
   await expect(tiles).toHaveCount(2);
   await writeSettings(server, device, [["mode", "iq"]]);
   await expect(tiles).toHaveCount(4);

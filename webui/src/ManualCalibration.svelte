@@ -74,7 +74,7 @@
     <button class="primary" disabled={session.calibrating || chosen.length === 0} onclick={() => void attempt(() => request("calibration.manual.start", { ports: chosen, kits: chosen.map((port) => picked[port] ?? "") }))}>Start manual calibration</button>
   </div>
 {:else}
-  <p>{manual.ports.map((port, index) => `Port ${port}: ${manual.kits[index] || "ideal kit"}`).join(", ")}. Connect each standard, then measure it.</p>
+  <p>{manual.ports.map((port, index) => `Port ${port}: ${manual.kits[index] || "ideal kit"}`).join(", ")}</p>
   <ol aria-label="Calibration steps">
     {#each manual.steps as step (step.step)}
       <li>

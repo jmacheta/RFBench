@@ -206,9 +206,6 @@
     {/if}
   </header>
   {#if !collapsed}
-  {#if runState === "streaming" && session.runParameter === null && session.singleAction === null}
-    <p class="self-run">Streams by itself: there is nothing to start.</p>
-  {/if}
   {#if session.runParameter !== null || session.singleAction !== null}
     <div class="cardcontrols">
       {@render run()}
@@ -530,11 +527,6 @@
     max-height: 10rem;
     overflow: auto;
     overflow-wrap: anywhere;
-  }
-  .self-run {
-    margin: 0;
-    font-size: var(--t-s);
-    color: var(--text-dim);
   }
   p[role="alert"] {
     margin: 0;

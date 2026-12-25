@@ -42,7 +42,7 @@
       inputmode="decimal"
       id="{id}-rbw"
       aria-label="Spectrum RBW"
-      title="Noise bandwidth of one bin; empty: 4096 points over the sample rate"
+      title="Empty = 4096-point FFT"
       placeholder="Auto"
       value={fft.rbw ? formatQuantity(fft.rbw, "Hz") : ""}
       onchange={(event) => commitRbw(event.currentTarget.value)}

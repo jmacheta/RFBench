@@ -31,7 +31,7 @@ connection; any other before it gets `bad_request`.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `hello` | `{"client": "webui", "protocol": 2}` | `{"server": "rfbench <version>", "protocol": 2, "client": "c1", "plugins": ["tinysa", ...]}` |
+| `hello` | `{"client": "webui", "protocol": 2}` | `{"server": "rfbench <version>", "protocol": 2, "client": "c1", "run": "<id>", "plugins": ["tinysa", ...]}`; `run` changes with every start of the server |
 | `devices.discover` | `{"local": bool}` (optional) | `{"devices": [{"address", "label", "serial", "in_use", "open": bool, "role"?}]}`; `role` is `calibration_module` for a module a VNA is calibrated with and absent otherwise. `local: true` lists only this server's own devices, without the [remote plugin](plugins/remote.md)'s |
 | `devices.list` | `{}` | `{"devices": [{"device", "address", "label", "serial"}]}`: open devices, `serial` as discovery gave it or empty. Both lists are sorted by plugin (the address up to `:`), `label`, `address` |
 | `device.open` | `{"address"}` | `{"device": "<device id>"}`; opening an open address, or another address of a device with the same plugin and serial, returns its id |

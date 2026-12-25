@@ -111,7 +111,7 @@
     {/each}
   </p>
   {#if traces === undefined}
-    <p>No trace stream to draw the persistence under.</p>
+    <p>No data</p>
   {:else}
     <TraceView {session} stream={traces} {settings} {onSettings} {scheme} {underlay} />
   {/if}

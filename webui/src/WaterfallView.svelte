@@ -494,7 +494,7 @@
   <div class="axis"><span>{xLeft}</span><span>{xRight}</span></div>
   <div class="bar" data-clip={[clipped.above ? "above" : "", clipped.below ? "below" : ""].join(" ").trim()}>
     <span title={clipped.below ? "Data below the scale" : ""}>{clipped.below ? "◂ " : ""}{numberText(+barMin.toFixed(1))}</span>
-    <button type="button" class="ramp" aria-label="Colour scale" title="Click to set the scale, wheel to zoom, drag to move" style:background={paletteCss(display.palette)}
+    <button type="button" class="ramp" aria-label="Colour scale" title="Click: set scale, wheel: zoom, drag: move" style:background={paletteCss(display.palette)}
       onclick={() => (open = true)} oncontextmenu={onBarMenu} onwheel={onBarWheel} onpointerdown={onBarDown} onpointermove={onBarMove} onpointerup={() => (barDrag = null)}></button>
     <span title={clipped.above ? "Data above the scale" : ""}>{numberText(+barMax.toFixed(1))} {frame?.channels[0]?.unit ?? ""}{clipped.above ? " ▸" : ""}</span>
   </div>

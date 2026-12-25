@@ -498,7 +498,7 @@
               inputmode="decimal"
               id={`${session.deviceId}-data-smoothing`}
               aria-label="Smoothing"
-              title="Moving average over this share of the span; 0 switches it off"
+              title="Share of the span; 0 = off"
               value={numberText(smoothing)}
               onchange={(event) => commitSmoothing(event.currentTarget)}
             />
@@ -510,7 +510,7 @@
               inputmode="decimal"
               id={`${session.deviceId}-data-delay`}
               aria-label="Delay aperture"
-              title="The group delay aperture: points either side, or a frequency span"
+              title="Group delay aperture"
               value={apertureText()}
               onchange={(event) => commitDelay(event.currentTarget)}
             />
@@ -524,12 +524,11 @@
                 <option value="hz">Hz</option>
               </select>
             </span>
-            <div class="lab"><label for={`${session.deviceId}-data-time-mode`}>Mode</label></div>
+            <div class="lab"><label for={`${session.deviceId}-data-time-mode`}>Time domain</label></div>
             <select
               class="box wide"
               id={`${session.deviceId}-data-time-mode`}
               aria-label="Time domain mode"
-              title="The VNA time domain transform of the stream's complex channels"
               value={time.mode}
               onchange={(event) => commitTimeMode(event.currentTarget.value)}
             >
@@ -572,7 +571,7 @@
                 inputmode="decimal"
                 id={`${session.deviceId}-data-time-start`}
                 aria-label="Time domain start"
-                title="The time grid's low edge; empty reads as 0"
+                title="Empty = 0"
                 placeholder={placeholderText(timeGrid?.lo)}
                 value={boxText(time.start)}
                 onchange={(event) => commitTimeEdge(event.currentTarget, "start")}
@@ -585,7 +584,7 @@
                 inputmode="decimal"
                 id={`${session.deviceId}-data-time-stop`}
                 aria-label="Time domain stop"
-                title="The time grid's high edge; empty reads as the alias-free range"
+                title="Empty = alias-free range"
                 placeholder={placeholderText(timeGrid?.hi)}
                 value={boxText(time.stop)}
                 onchange={(event) => commitTimeEdge(event.currentTarget, "stop")}
@@ -599,7 +598,7 @@
                 data-step="1"
                 id={`${session.deviceId}-data-time-points`}
                 aria-label="Time domain points"
-                title="The time grid's point count, 2–10001"
+                title="2–10001"
                 value={numberText(time.points)}
                 onchange={(event) => commitNumber(event.currentTarget, "Points", (value) => commitTime({ points: value }))}
               />
@@ -611,7 +610,7 @@
                 inputmode="decimal"
                 id={`${session.deviceId}-data-time-vf`}
                 aria-label="Velocity factor"
-                title="The cable's velocity factor, above 0 and at most 1, for the distance"
+                title="0–1"
                 value={numberText(time.velocity_factor)}
                 onchange={(event) => commitNumber(event.currentTarget, "Velocity factor", (value) => commitTime({ velocity_factor: value }))}
               />
@@ -623,7 +622,7 @@
                 inputmode="decimal"
                 id={`${session.deviceId}-data-time-dtf`}
                 aria-label="Distance to fault threshold"
-                title="A band-pass peak above this level, dB re full reflection, is listed as a fault"
+                title="Lowest level listed as a fault, relative to full reflection"
                 value={numberText(time.dtf_threshold)}
                 onchange={(event) => commitNumber(event.currentTarget, "DTF threshold", (value) => commitTime({ dtf_threshold: value }))}
               />
@@ -691,7 +690,7 @@
             <p class="message">{memoryReason}</p>
           {/if}
           <div class="bar">
-            <button aria-label="Store the data into a memory" title="Store the stream's data into a memory slot" onclick={() => void measure.storeFrom(stream, 1)}>→ MEM</button>
+            <button aria-label="Store the data into a memory" onclick={() => void measure.storeFrom(stream, 1)}>→ MEM</button>
           </div>
         </div>
       {/if}
@@ -717,7 +716,7 @@
             onchange={() => measure.toggleTrace(stream, trace.id)}
           />
           {#if section.kind === "srv"}
-            <button class="trash" aria-label={`Delete trace ${trace.id}`} title="Delete the server trace" onclick={() => measure.removeServerTrace(stream, trace.id)}></button>
+            <button class="trash" aria-label={`Delete trace ${trace.id}`} onclick={() => measure.removeServerTrace(stream, trace.id)}></button>
           {/if}
         </span>
       </div>
@@ -879,7 +878,7 @@
             <p class="message">{reasons[trace.id]}</p>
           {/if}
           <div class="bar">
-            <button aria-label={`Store trace ${trace.id} into a memory`} title="Store this trace into a memory slot" onclick={() => void measure.storeFrom(stream, trace.id)}>→ MEM</button>
+            <button aria-label={`Store trace ${trace.id} into a memory`} onclick={() => void measure.storeFrom(stream, trace.id)}>→ MEM</button>
           </div>
         </div>
       {/if}
@@ -901,11 +900,11 @@
   {/each}
   <div class="bar">
     {#if normalisable}
-      <button title={normalised ? "Show the levels again" : "Store trace 1 as the reference (connect a through first) and show the gain against it in dB"} onclick={() => void measure.normalise(stream)}>
+      <button title={normalised ? "Show the levels again" : "Connect a through first"} onclick={() => void measure.normalise(stream)}>
         {normalised ? "End normalising" : "Normalise"}
       </button>
     {/if}
-    <button aria-label="Add trace" title="Adds a trace computed in the server (layer 2), up to T6 in total" disabled={sections.length >= 6} onclick={addTrace}>
+    <button aria-label="Add trace" disabled={sections.length >= 6} onclick={addTrace}>
       + Add trace
     </button>
   </div>
@@ -919,7 +918,7 @@
       <div class="shead">
         <button class="shexpand" aria-expanded={open} onclick={() => (openSects[slot] = !open)}>
           <span class="nm">{slot}</span>
-          <span class="st">{memorySummary(slot, measure.fileOf(stream, slot))}</span>
+          <span class="st">{memorySummary(measure.fileOf(stream, slot))}</span>
         </button>
         <span class="sp">
           <input
@@ -980,7 +979,7 @@
     <p role="alert">{writeError}</p>
   {/if}
   <div class="bar">
-    <button title="Restarts the average and the hold of every trace" onclick={() => void measure.reset(stream)}>Restart traces</button>
+    <button title="Restart averaging and hold" onclick={() => void measure.reset(stream)}>Restart traces</button>
   </div>
 </div>
 

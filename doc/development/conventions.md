@@ -30,13 +30,13 @@
   `schema.cpp` (the schema building), `values.cpp` (the parameter table, the Value conversions and the window plan of a
   write), `read_write.cpp` (read, write, run), `acquire.cpp` (the acquire loops and the frame building),
   `sim_device.cpp` (the constructor and the driver seam).
-- A function that is not trivial has a Doxygen comment: what it does, `@param`, `@return`.
 
 ## Comments and documents
 
 - Describe the current state only. No history ("was", "no longer", "now"), no comparisons with earlier designs.
-- A comment is at most two sentences and says why, not what. It explains the code in place: it does not refer to a file
-  in doc/, to a plan or task id or to a working convention.
+- Comment only what the code cannot say: a unit, a hardware quirk, a reason. One short plain line; no `@param`/`@return`
+  that repeats a name, no summary of what the next lines do. It does not refer to doc/, a plan or a task.
+- A text in the UI is a label or a few words. An example goes into the placeholder, not into a sentence.
 - A document holds what a reader needs to use, build, extend or debug the current program: no dates, plans, history,
   commit hashes or paths outside the repository, and at most 1000 lines. A decision is written as the rule it set.
 - One place per fact; other documents link to it. Facts are precise (names, numbers with units, file paths); a missing
