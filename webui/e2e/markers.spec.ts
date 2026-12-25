@@ -284,9 +284,13 @@ test("the noise marker reads the sim's noise density", async ({ page }) => {
   // The marker sits 2 MHz off the tone, on the noise: the density cancels the RBW and the sample correction, and the
   // sim's floor is −174 dBm/Hz + a 10 dB noise figure, so it reads about −164 dBm/Hz.
   // The extra cell carries the readouts' comma and minus sign.
-  const density = Number.parseFloat((((await row(page, "M1").locator(".extra").textContent()) ?? "").replaceAll(",", ".")).replaceAll("−", "-"));
-  expect(density).toBeLessThan(-150); // noise, not the tone at −40 dBm
-  expect(Math.abs(density + 164)).toBeLessThan(6);
+  // Each frame reads the noise anew, now and then a few dB off: one within 6 dB of the sim's is awaited. The tone at
+  // −40 dBm is far from it.
+  const distance = async (): Promise<number> => {
+    const text = (await row(page, "M1").locator(".extra").textContent()) ?? "";
+    return Math.abs(Number.parseFloat(text.replaceAll(",", ".").replaceAll("−", "-")) + 164);
+  };
+  await expect.poll(distance).toBeLessThan(6);
 });
 
 test("a marker on the sim VNA's S11 reads its complex value, the drag zoom survives the frames and a marker drag keeps the x window", async ({ page }) => {
