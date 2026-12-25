@@ -435,6 +435,7 @@ private:
   std::int64_t iq_overflow_every = 0;
   ToneModulation modulation;
   // bookkeeping
+  std::uint64_t writes = 0;            // counted for reject_write
   std::uint64_t settings_sequence = 1; // increments on every shapes_data change
   std::uint64_t sweeps_done = 0;       // device_sweep_count
   Sweep pending;                       // the sweep in progress or finished and not yet delivered

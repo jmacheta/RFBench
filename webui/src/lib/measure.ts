@@ -85,6 +85,21 @@ export interface SpurRange {
   start: number;
   stop: number;
   limit: number; // in the channel's unit
+  // Only the run over all ranges (`spurious.run`) reads these; unset: the device's.
+  rbw?: number;
+  attenuation?: number;
+  ref_level?: number;
+}
+
+/** The result of `spurious.run`. */
+export interface SpurRunResult {
+  passed: boolean | null;
+  unit: string;
+  carrier: number | null;
+  found: number;
+  ranges: (SpurRange & { passed: boolean | null; found: number; sweeps: number })[];
+  spurs: { x: number; level: number; limit: number; margin: number; range: number; harmonic: number }[];
+  warnings: string[];
 }
 
 /** The settings fields a measurement's kind takes; `hz` and `s` fields show the schema's x unit, `level` the channel's. */

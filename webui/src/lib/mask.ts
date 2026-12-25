@@ -1,7 +1,7 @@
 /** The files of an emission mask and the rows of the measurement's table: pure functions. */
 
 import { parseQuantity } from "./format";
-import type { MaskSegment, MeasurementSetting, SpurRange } from "./measure";
+import type { MaskSegment, MeasurementSetting, SpurRange, SpurRunResult } from "./measure";
 
 const columns = ["start", "stop", "side", "dbc", "dbm", "ibw"] as const;
 
@@ -107,4 +107,37 @@ export function nextRow(setting: MeasurementSetting): TableRow {
   }
   const stop = last.stop ?? 0;
   return { ...last, start: stop, stop: stop + (stop - (last.start ?? 0)) };
+}
+
+/**
+ * The CSV of a run over all ranges: comment lines for the device, the time, the overall verdict and the warnings, then
+ * one row per listed spur with its range's settings, and one row for a range without any.
+ *
+ * @param result the run's result
+ * @param device the device's display name
+ * @param time when the run ended, ISO 8601
+ *
+ * @return the CSV text
+ */
+export function spurCsv(result: SpurRunResult, device: string, time: string): string {
+  const line = (text: string): string => text.replace(/[\r\n]+/g, " ");
+  const lines = [`# device=${line(device)}`, `# time=${time}`, `# unit=${result.unit}`, `# verdict=${verdictText(result.passed)}`];
+  lines.push(...result.warnings.map((warning) => `# warning=${line(warning)}`));
+  lines.push("range,start_Hz,stop_Hz,limit,rbw_Hz,attenuation_dB,ref_level,verdict,spur_Hz,level,margin_dB,harmonic");
+  for (const [index, range] of result.ranges.entries()) {
+    const head = [index + 1, range.start, range.stop, range.limit, range.rbw ?? "", range.attenuation ?? "", range.ref_level ?? "", verdictText(range.passed)];
+    const spurs = result.spurs.filter((spur) => spur.range === index + 1);
+    for (const spur of spurs) {
+      lines.push([...head, spur.x, spur.level, spur.margin, spur.harmonic || ""].join(","));
+    }
+    if (spurs.length === 0) {
+      lines.push([...head, "", "", "", ""].join(","));
+    }
+  }
+  return lines.join("\n") + "\n";
+}
+
+/** PASS, FAIL, or what a verdict without either reads. */
+export function verdictText(passed: boolean | null): string {
+  return passed === null ? "no verdict" : passed ? "PASS" : "FAIL";
 }

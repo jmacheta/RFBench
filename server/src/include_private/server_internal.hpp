@@ -570,6 +570,12 @@ public:
   void autoload_level(DeviceEntry &entry);
   class LevelSequence;
 
+  // The spurious search over several ranges (spur_sequence.cpp): spurious.run.
+  void do_spurious(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
+                   nlohmann::json const &params, RequestLog const &log);
+  Answer spurious_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params);
+  class SpurSequence;
+
   // The worker pool: a task runs to completion; stop() lets the threads end once the queue is empty.
   void post(std::function<void()> task);
   void worker_loop();

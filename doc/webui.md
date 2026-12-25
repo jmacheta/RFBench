@@ -174,9 +174,12 @@ its results. Settings are held per session and stream (`lib/measure.svelte.ts`) 
   search base, delta reference, tracking and the peak functions. The schema's marker actions run at the marker.
 - **Measure**: the measurement of the data's kind with its settings and result rows. The emission mask's segments, the
   spurious ranges and the phase noise offsets are tables in a dialog (`src/MeasureTableDialog.svelte`; add, duplicate,
-  delete; the mask also imports and exports JSON and CSV). The section shows one line each: a segment or range with
-  its limit, margin and PASS/FAIL, worst first, and an offset with its L(f), `≤` where the noise floor is near, and, with a limit, its margin and
-  PASS/FAIL or `no verdict`;
+  delete; the mask also imports and exports JSON and CSV). The spurious ranges of a swept analyzer add a column per
+  setting the device can write (RBW, attenuation, reference level; empty: the device's) and **Run over all ranges**
+  (`spurious.run`) with progress, Cancel, the verdict per range and overall, the spurs and a CSV export; the live
+  measurement ignores those columns. The section shows one line each: a segment or range with its limit, margin and
+  PASS/FAIL, worst first, and an offset with its L(f), `≤` where the noise floor is near, and, with a limit, its margin
+  and PASS/FAIL or `no verdict`;
   **Limit lines** (add, import, export, points, format, stop on fail), **Ripple**, **Transducers** and, for a VNA,
   **De-embedding** with port extension. A measurement or noise marker the data no longer answers is dropped.
 

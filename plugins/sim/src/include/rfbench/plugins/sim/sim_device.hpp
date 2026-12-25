@@ -27,10 +27,11 @@ struct SimOptions {
   // sim:vna only: the sim:ecal port each VNA port is cabled to through an error box, one digit per VNA port, 0: none.
   // Without it the VNA sees the filter directly.
   std::string ecal;
-  bool incomplete = false;      // sim:vna only: every frame says complete false
-  double clock_offset_s = 0;    // sim:vna only: the frame times are this far off, as another machine's clock
-  bool unstable = false;        // sim:ecal only: the temperature is not stable
-  std::uint64_t fail_write = 0; // sim:ecal only: this write (from 1) returns Error{Code::io_error}; 0 never
+  bool incomplete = false;        // sim:vna only: every frame says complete false
+  double clock_offset_s = 0;      // sim:vna only: the frame times are this far off, as another machine's clock
+  bool unstable = false;          // sim:ecal only: the temperature is not stable
+  std::uint64_t fail_write = 0;   // sim:ecal only: this write (from 1) returns Error{Code::io_error}; 0 never
+  std::uint64_t reject_write = 0; // sim:analyzer only: every entry of this write (from 1) is rejected; 0 never
   // sim:analyzer only: the iq mode receives what a sim:analyzer in generator mode sends, through 20 dB of cable, and
   // has an antenna choice and gains.
   bool cable = false;

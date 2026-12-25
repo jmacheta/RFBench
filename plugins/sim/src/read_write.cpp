@@ -77,6 +77,14 @@ Result<Values> SimDevice::read(std::span<Id const> ids, Progress &progress) {
 
 Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) {
   WriteReport report{};
+  if(++writes == options.reject_write) {
+    for(auto const &[id, value] : changes) {
+      report.results.push_back(rejected(id, "sim: rejected on request"));
+      report.results.back().value = value_of(id);
+    }
+    report.settings_sequence = settings_sequence;
+    return report;
+  }
   std::vector<std::pair<Id, Value>> touched{}; // each id at most once, with the value it had before this write
   auto touch = [&](Id const &id) {
     if(find_parameter(schema_for(mode).parameters, id) != nullptr &&

@@ -221,6 +221,8 @@ inline nlohmann::json file_reply(std::string const &file) { return nlohmann::jso
 [[nodiscard]] Parsed<device::Bytes> file_bytes(nlohmann::json const &params);
 
 // The settings of a measure.set request and the answers that echo its lists (measure_settings.cpp).
+// The trace stream a request names by `stream`, or nullptr.
+[[nodiscard]] device::Stream const *trace_stream(device::Schema const &schema, nlohmann::json const &params);
 [[nodiscard]] Parsed<measure::Settings> parse_settings(Fields const &params);
 [[nodiscard]] nlohmann::json marker_answer_json(measure::MarkerSpec const &marker);
 [[nodiscard]] nlohmann::json fixture_answer_json(measure::FixtureSpec const &fixture);

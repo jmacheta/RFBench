@@ -51,23 +51,6 @@ std::optional<std::pair<double, double>> last_window(std::map<device::Id, std::s
 }
 
 /**
- * The trace stream a layer-2 request names.
- *
- * @param schema the device's schema
- * @param params the request's params
- *
- * @return the stream, or nullptr when the request names none of kind trace
- */
-device::Stream const *trace_stream(device::Schema const &schema, nlohmann::json const &params) {
-  auto const name = params.find("stream");
-  if(name == params.end() || !name->is_string()) {
-    return nullptr;
-  }
-  auto const found = std::ranges::find(schema.streams, name->get<std::string>(), &device::Stream::id);
-  return found == schema.streams.end() || found->kind != device::StreamKind::trace ? nullptr : &*found;
-}
-
-/**
  * Whether the stream carries S-parameters: every channel is named by a `vna.parameters` choice's tag values, so its
  * frames are processed with the default settings too and carry the header's group delay.
  *
@@ -141,6 +124,23 @@ std::string fail_reason(measure::LimitsReport const &report) {
 }
 
 } // namespace
+
+/**
+ * The trace stream a layer-2 request names.
+ *
+ * @param schema the device's schema
+ * @param params the request's params
+ *
+ * @return the stream, or nullptr when the request names none of kind trace
+ */
+device::Stream const *trace_stream(device::Schema const &schema, nlohmann::json const &params) {
+  auto const name = params.find("stream");
+  if(name == params.end() || !name->is_string()) {
+    return nullptr;
+  }
+  auto const found = std::ranges::find(schema.streams, name->get<std::string>(), &device::Stream::id);
+  return found == schema.streams.end() || found->kind != device::StreamKind::trace ? nullptr : &*found;
+}
 
 Parsed<device::Bytes> file_bytes(nlohmann::json const &params) {
   auto const file = params.find("file");

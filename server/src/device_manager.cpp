@@ -304,6 +304,10 @@ std::span<DeviceManager::Impl::Method const> DeviceManager::Impl::methods() {
       Method{.name = "calibration.level.delete", .names_device = true, .handle = level},
       Method{.name = "calibration.level.export", .names_device = true, .handle = level},
       Method{.name = "calibration.level.import", .names_device = true, .handle = level},
+      Method{.name = "spurious.run",
+             .names_device = true,
+             .handle =
+                 +[](Impl &impl, MethodCall const &call) { impl.do_spurious(call.client, call.who, call.id, call.device, call.params, call.log); }},
       Method{.name = "calibration.kit.list", .names_device = false, .handle = kits},
       Method{.name = "calibration.kit.save", .names_device = false, .handle = kits},
       Method{.name = "calibration.kit.delete", .names_device = false, .handle = kits},
@@ -340,7 +344,7 @@ std::expected<std::shared_ptr<DeviceManager::Impl::DeviceEntry>, Refusal> Device
     return refused("no_such_device", "there is no device " + device_id);
   }
   if(need == Need::use && found->second->calibrating != nullptr) {
-    return refused("busy", device_id + " is in use by a calibration");
+    return refused("busy", device_id + " is in use by a " + found->second->calibrating->kind);
   }
   return found->second;
 }

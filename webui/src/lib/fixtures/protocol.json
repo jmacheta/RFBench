@@ -492,7 +492,8 @@
     "record.start",
     "record.stop",
     "recordings.delete",
-    "recordings.list"
+    "recordings.list",
+    "spurious.run"
   ],
   "trace_modes": [
     "clear_write",

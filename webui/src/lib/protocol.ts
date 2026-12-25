@@ -96,6 +96,7 @@ export const protocol_methods = {
   "record.stop": "RecordControls.svelte",
   "recordings.delete": "Recordings.svelte",
   "recordings.list": "Recordings.svelte",
+  "spurious.run": "lib/session.svelte.ts",
 } satisfies Record<string, string | null>;
 
 /** The events of the protocol. */
@@ -130,7 +131,7 @@ type SettingKey =
   | "measurement.adjacent.offset"
   | "measurement.adjacent.bandwidth"
   | Below<"measurement.segments", MaskSegment>
-  | Below<"measurement.ranges", SpurRange>
+  | Below<"measurement.ranges", Pick<SpurRange, "start" | "stop" | "limit">>
   | Below<"limits", LimitSetting>
   | Below<"limits.points", LimitPoint>
   | Below<"ripple", RippleTableSetting>

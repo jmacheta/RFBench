@@ -150,3 +150,64 @@ test("phase noise, the emission mask and the spurious search show their results"
   await page.screenshot({ path: "test-results/spurious-1920x1080.png" });
   expect(problems).toEqual([]);
 });
+
+test("the spurious ranges run one after another with their own settings", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  await openSim(page);
+  const device = /#\/device\/([^/?]+)/.exec(page.url())![1];
+  await writeSettings(server, device, [["sweep.start", 90e6], ["sweep.stop", 110e6]]);
+  await openGroup(page, "Measure", card(page, address));
+  await page.getByLabel("Measurement", { exact: true }).selectOption("spurious");
+  // The sim's one tone is the carrier: nothing around it is left out.
+  await setField(page, "Exclude ± of the measurement", "0");
+  await page.getByRole("button", { name: "Edit ranges…" }).click();
+  const dialog = page.getByRole("dialog");
+  // The sim has an RBW and a reference level to set and no attenuation.
+  await expect(dialog.getByRole("columnheader", { name: "RBW" })).toBeVisible();
+  await expect(dialog.getByRole("columnheader", { name: "Ref level" })).toBeVisible();
+  await expect(dialog.getByRole("columnheader", { name: "Attenuation" })).toHaveCount(0);
+  await setField(page, "Range 1 limit", "-60");
+  await setField(page, "Range 1 RBW", "10k");
+  await dialog.getByRole("button", { name: "+ Add range" }).click();
+  await setField(page, "Range 2 to", "250M");
+  await setField(page, "Range 2 from", "150M");
+  await setField(page, "Range 2 limit", "-40");
+  await setField(page, "Range 2 RBW", "");
+
+  const run = dialog.getByRole("button", { name: "Run over all ranges" });
+  const verdict = dialog.getByTestId("spurious-verdict");
+  const rows = dialog.getByTestId("spurious-range");
+  await run.click();
+  await expect(verdict).toHaveText("FAIL");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("10 kHz");
+  await expect(rows.first()).toContainText("FAIL");
+  await expect(rows.nth(1)).toContainText("PASS");
+  await expect(dialog.getByTestId("spur").first()).toContainText("100");
+  await page.screenshot({ path: "test-results/spurious-run.png" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.screenshot({ path: "test-results/spurious-run-dark.png" });
+  await page.emulateMedia({ colorScheme: "light" });
+
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Export result CSV" }).click();
+  const csv = readFileSync(await (await download).path(), "utf8");
+  expect(csv).toContain("# verdict=FAIL");
+  expect(csv).toMatch(/^1,90000000,110000000,-60,10000,,[^,]+,FAIL,1000?\d*/m);
+
+  await setField(page, "Range 1 limit", "-20");
+  await run.click();
+  await expect(verdict).toHaveText("PASS");
+
+  // A slow range: the run is cancelled.
+  await setField(page, "Range 1 from", "99M");
+  await setField(page, "Range 1 to", "101M");
+  await setField(page, "Range 1 RBW", "1k");
+  await run.click();
+  await expect(dialog.getByRole("progressbar", { name: "Spurious search progress" })).toBeVisible();
+  await expect(run).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("the spurious search was cancelled", { timeout: 30_000 });
+  expect(problems).toEqual([]);
+});

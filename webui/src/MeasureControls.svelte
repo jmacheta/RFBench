@@ -575,6 +575,8 @@
       serverError={measure.error}
       onchange={(next) => void measure.update(stream, { measurement: next })}
       {results}
+      {session}
+      {stream}
     />
   {/if}
   <div class="sect" data-testid="limit-lines">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { maskText, nextRow, parseMask, tableRows, withRows } from "./mask";
+import { maskText, nextRow, parseMask, spurCsv, tableRows, withRows } from "./mask";
 import { defaultMeasurement, limitLines, measurementArt, measurementHeadline, measurementRows, noiseLimitLine, type MaskSegment, type MeasurementReadout } from "./measure";
 
 const mask: MaskSegment[] = [
@@ -113,5 +113,37 @@ describe("transmitter measurements", () => {
     expect(nextRow({ id: "phase_noise", offsets: [2e3] })).toEqual({ offset: 2e4 });
     expect(nextRow({ id: "sem", segments: [{ start: 1, stop: 3, dbc: -30 }] })).toEqual({ start: 3, stop: 5, dbc: -30 });
     expect(nextRow({ id: "spurious", ranges: [{ start: 1, stop: 3, limit: -40 }] })).toEqual({ start: 1, stop: 3, limit: -40 });
+  });
+});
+
+describe("the CSV of a spurious run", () => {
+  it("names each spur with its range's settings and a range without spurs once", () => {
+    const csv = spurCsv(
+      {
+        passed: false,
+        unit: "dBm",
+        carrier: 100e6,
+        found: 1,
+        warnings: ["range 2: input overload, the ADC clipped"],
+        ranges: [
+          { start: 1e6, stop: 2e6, limit: -40, rbw: 1e3, passed: false, found: 1, sweeps: 1 },
+          { start: 3e6, stop: 4e6, limit: -60, passed: null, found: 0, sweeps: 1 },
+        ],
+        spurs: [{ x: 1.5e6, level: -30, limit: -40, margin: -10, range: 1, harmonic: 2 }],
+      },
+      "sim",
+      "2026-01-02T03:04:05Z",
+    );
+    expect(csv.split("\n")).toEqual([
+      "# device=sim",
+      "# time=2026-01-02T03:04:05Z",
+      "# unit=dBm",
+      "# verdict=FAIL",
+      "# warning=range 2: input overload, the ADC clipped",
+      "range,start_Hz,stop_Hz,limit,rbw_Hz,attenuation_dB,ref_level,verdict,spur_Hz,level,margin_dB,harmonic",
+      "1,1000000,2000000,-40,1000,,,FAIL,1500000,-30,-10,2",
+      "2,3000000,4000000,-60,,,,no verdict,,,,",
+      "",
+    ]);
   });
 });

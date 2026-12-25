@@ -269,6 +269,9 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
   if(entry.recording && frame->stream == entry.recorder->stream()) {
     entry.recorder->push(frame, entry.cache.schema_of_iq); // the recording takes the stream whatever the clients watch
   }
+  if(entry.calibrating != nullptr && entry.calibrating->corrected && frame->stream == entry.calibrating->stream) {
+    entry.calibrating->queue(frame);
+  }
   if(entry.watchers.empty()) {
     return;
   }

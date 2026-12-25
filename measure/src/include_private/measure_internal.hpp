@@ -524,20 +524,6 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
 [[nodiscard]] std::optional<std::string> check_measurement(MeasurementSpec const &spec);
 
 /**
- * The measurement's result on one frame: the ten kinds read the processed frame's first channel, before the trace math.
- *
- * @param frame the (processed) frame
- * @param schema the device's schema, for the tags of the provenance
- * @param spec the measurement, already checked
- * @param mode the layer-2 trace mode of the trace whose channel is the frame's first
- * @param excursion the stream's peak excursion, dB, for the peak table
- *
- * @return the result, carrying the warnings when the frame gives none
- */
-[[nodiscard]] MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schema const &schema, MeasurementSpec const &spec,
-                                                     TraceMode mode, double excursion);
-
-/**
  * The time domain of one frame's complex channels: the low-pass or band-pass transform for the header's `time_domain`,
  * and — when the gate is on — the gated response transformed back to frequency. The gated S of each complex channel, in
  * the frame's channel order, replaces the channel's data for every later step; a channel the gate leaves holds nullopt.

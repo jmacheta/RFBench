@@ -149,6 +149,20 @@ struct InputWarning {
  *
  * @return why they are refused, or nullopt when they are valid
  */
+/**
+ * The measurement's result on one frame: the ten kinds read the processed frame's first channel, before the trace math.
+ *
+ * @param frame the (processed) frame
+ * @param schema the device's schema, for the tags of the provenance
+ * @param spec the measurement, already checked
+ * @param mode the layer-2 trace mode of the trace whose channel is the frame's first
+ * @param excursion the stream's peak excursion, dB, for the peak table
+ *
+ * @return the result, carrying the warnings when the frame gives none
+ */
+[[nodiscard]] MeasurementResult evaluate_measurement(device::Frame const &frame, device::Schema const &schema, MeasurementSpec const &spec,
+                                                     TraceMode mode, double excursion);
+
 [[nodiscard]] std::optional<std::string> check(Settings const &settings, std::vector<device::Id> const &channels,
                                                std::optional<std::pair<double, double>> const &window = std::nullopt);
 

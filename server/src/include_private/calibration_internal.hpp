@@ -172,7 +172,7 @@ protected:
       return Error{.code = Code::disconnected, .message = run->lost + " was lost", .id = ""};
     }
     if(run->cancelled) {
-      return Error{.code = Code::cancelled, .message = "the calibration was cancelled", .id = ""};
+      return Error{.code = Code::cancelled, .message = "the " + run->kind + " was cancelled", .id = ""};
     }
     return std::nullopt;
   }
@@ -180,6 +180,15 @@ protected:
   [[nodiscard]] std::optional<Error> stopped() const {
     std::scoped_lock const lock{run->mutex};
     return stopped_locked();
+  }
+
+  // What a call may wait beyond its own time: some analyzers answer nothing until the sweep they are in has ended, and
+  // the time they state for one is short of what it takes. The mutex is held.
+  static std::chrono::steady_clock::duration running_sweep(DeviceEntry const &entry) {
+    auto const *const sweep_time = device::find_tagged(entry.cache.schema.parameters, "spectrum.sweep_time");
+    auto const *const value = sweep_time == nullptr ? nullptr : device::find_value(entry.cache.values, sweep_time->id);
+    double const seconds = value == nullptr ? 0 : device::as_number(*value).value_or(0);
+    return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(2 * seconds));
   }
 
   // Queues one call on a device's runner and waits for its result.
@@ -190,11 +199,13 @@ protected:
       }
     }
     auto const held = std::make_shared<std::optional<Result<T>>>();
+    std::chrono::steady_clock::duration patience = call_timeout;
     {
       std::scoped_lock const lock{manager.mutex};
       if(!entry->ready()) {
         return failed(Code::disconnected, entry->id + " was lost");
       }
+      patience += running_sweep(*entry);
       enqueue(*entry->runner, [held, run = run](Result<T> result) {
         std::scoped_lock const guard{run->mutex};
         *held = std::move(result);
@@ -202,7 +213,7 @@ protected:
       });
     }
     std::unique_lock lock{run->mutex};
-    bool const ended = run->changed.wait_for(lock, call_timeout, [&] { return held->has_value() || (!restoring && stopped_locked().has_value()); });
+    bool const ended = run->changed.wait_for(lock, patience, [&] { return held->has_value() || (!restoring && stopped_locked().has_value()); });
     // A lost device's runner answers what it still held as cancelled: the loss is what to report.
     if(auto &result = *held; result.has_value() && (restoring || run->lost.empty())) {
       return std::move(*result);
@@ -230,6 +241,75 @@ protected:
       }
     }
     return {};
+  }
+
+  // A write the device may coerce, but must not reject; `report` takes what it answered.
+  Result<void> apply(Entry const &entry, Values changes, bool restoring = false, device::WriteReport *report = nullptr) {
+    auto answered = call<device::WriteReport>(entry, restoring,
+                                              [&](device::DeviceRunner &runner, auto done) { runner.write(std::move(changes), std::move(done)); });
+    if(!answered) {
+      return std::unexpected(answered.error());
+    }
+    for(auto const &result : answered->results) {
+      if(result.outcome == device::Outcome::rejected) {
+        return failed(Code::device_error, entry->id + " did not take " + result.id + ": " + result.message);
+      }
+    }
+    if(report != nullptr) {
+      *report = std::move(*answered);
+    }
+    return {};
+  }
+
+  // The frames queued since the last call, at least one: waits until the deadline. `what` names what did not come.
+  Result<std::deque<std::shared_ptr<device::Frame const>>> take_frames(std::chrono::steady_clock::time_point deadline, std::string const &what) {
+    std::unique_lock lock{run->mutex};
+    if(!run->changed.wait_until(lock, deadline, [&] { return !run->frames.empty() || stopped_locked().has_value(); })) {
+      return failed(Code::timeout, what);
+    }
+    if(auto error = stopped_locked(); error.has_value()) {
+      return std::unexpected(std::move(*error));
+    }
+    return std::exchange(run->frames, {});
+  }
+
+  // Sends the client that started the run an event.
+  void tell_client(EventName name, nlohmann::json params) {
+    std::scoped_lock const lock{manager.mutex};
+    if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
+      client->second->queue->push_text(event(name, std::move(params)));
+    }
+  }
+
+  // The end of a run whose devices are restored: they are free again and `operation.done` goes out.
+  void finish(Result<nlohmann::json> result, std::string const &restore_problem, std::initializer_list<Entry> entries) {
+    nlohmann::json done{{"operation", run->operation}};
+    logging::server_log(result ? device::Level::info : device::Level::warning,
+                        run->kind + " " + run->operation + ": " + (result ? "done" : result.error().message));
+    if(result) {
+      done["result"] = std::move(*result);
+    } else {
+      done["error"] = device::to_json(result.error());
+    }
+    if(!restore_problem.empty()) {
+      done["restore_problem"] = restore_problem;
+    }
+    {
+      std::scoped_lock const lock{manager.mutex};
+      for(auto const &entry : entries) {
+        if(entry != nullptr && entry->calibrating == run) {
+          entry->calibrating.reset();
+        }
+      }
+      if(auto const &first = *entries.begin(); first->runner != nullptr && !first->dead) {
+        first->runner->unwatch();
+      }
+      manager.operations.erase(run->operation);
+      if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
+        client->second->queue->push_text(event("operation.done", std::move(done)));
+      }
+    }
+    run->finished = true;
   }
 
   DeviceManager::Impl &manager; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): it joins the threads

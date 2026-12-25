@@ -427,6 +427,15 @@ is only partly in the span can fail but not pass. The mask passes when every seg
 `exclude` from the carrier. `harmonic` is n when it is within max(`window`, RBW) of n times the carrier. `found` counts
 all; the first `peaks` are listed. A range not fully in the span leaves no `pass`.
 
+**Spurious over several ranges** (`spurious.run`, [protocol](protocol.md#spurious-runs)). The ranges are swept one after
+another and each is searched by the rule above. A range takes the RBW, attenuation and reference level it names, else
+what the device had before the run (an automatic RBW follows the range). Where the points are farther apart than the RBW
+the run asks for more points, and where the device has too few, sweeps the range in parts with the RBW held (up to 1000);
+a spur on a seam is listed once. Without `carrier` the carrier is the highest point of all ranges. Transducers and the
+excursion are those of the client's stream settings; trace modes, averaging and markers of layer 2 do not apply.
+`passed` is false with any spur over its limit, true when every range passed, else absent: a range passes when it was
+swept completely without one.
+
 ## Limit lines
 
 Up to 8 per stream, evaluated on every used frame: `id` (unique), `name`, `kind` `upper`/`lower`, at least 2 `(x, y)`

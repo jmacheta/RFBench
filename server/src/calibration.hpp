@@ -23,9 +23,11 @@ namespace rfbench::server {
 
 // One running calibration or port detection. The manager's mutex may be held while `mutex` is taken, never the other way.
 struct CalibrationRun {
-  std::string client;    // who started it
-  std::string vna;       // the device id whose frames it collects
-  std::string operation; // oN
+  std::string client;               // who started it
+  std::string vna;                  // the device id whose frames it collects
+  std::string operation;            // oN
+  std::string kind = "calibration"; // what runs, as the messages name it
+  bool corrected = false;           // the run takes the frames as the clients get them, corrected, not the raw ones
 
   std::mutex mutex;
   std::condition_variable changed; // a call of the run finished, a frame came, or one of the flags below was set
@@ -40,6 +42,17 @@ struct CalibrationRun {
   std::deque<std::shared_ptr<device::Frame const>> frames;
   bool prompting = false;
   std::optional<double> answered_level_dbm; // what the operator set, when it is not the level asked for
+
+  // Queues a frame for a run that reads `frames`, the oldest dropped when it falls behind.
+  void queue(std::shared_ptr<device::Frame const> const &frame_in) {
+    constexpr std::size_t held_frames = 256;
+    std::scoped_lock const lock{mutex};
+    frames.push_back(frame_in);
+    if(frames.size() > held_frames) {
+      frames.pop_front();
+    }
+    changed.notify_all();
+  }
 
   void cancel() {
     std::scoped_lock const lock{mutex};

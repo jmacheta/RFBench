@@ -25,6 +25,7 @@ the `ecal` option is listed with that VNA's serial. Address options:
 | `clock_offset` | `sim:vna` only: seconds added to the frame times, as of a machine whose clock is off | 0 |
 | `unstable` | `sim:ecal` only, 1: `temperature.stable` is false | 0 |
 | `fail_write` | `sim:ecal` only: this write (from 1) answers `io_error` | 0 (never) |
+| `reject_write` | `sim:analyzer` only: every entry of this write (from 1) is rejected | 0 (never) |
 
 An option that is not in the table, a `speed` that is not above 0, an `rx_channels` that is not 1 or 2, a `seed` or `disconnect_after` that is not a whole number and a `fail_open` or
 `calibrated` other than 0 or 1 make `open` fail with `Error{Code::invalid_argument}`.

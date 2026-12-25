@@ -42,6 +42,7 @@ connection; any other before it gets `bad_request`.
 | `device.write` | `{"device", "changes": [[id, value], ...]}` | `{"results": [{"id", "outcome", "value", "message"}], "changed": {id: value}, "settings_sequence": n}` |
 | `device.run` | `{"device", "action", "arguments": {id: value}}` | `{"operation": "<id>"}` |
 | `operation.cancel` | `{"operation"}` | `{}`; any client may cancel an operation |
+| `spurious.run` | `{"device", "stream", "ranges", "margin", "carrier", "exclude", "peaks"}` ([Spurious runs](#spurious-runs)) | `{"operation": "<id>"}` |
 | `calibration.detect` | `{"device", "ecal", "ports", "stimulus_dbm", "allow_unstable"}` (all but `device` and `ecal` optional; [Calibration](#calibration)) | `{"operation": "<id>"}` |
 | `calibration.run` | as `calibration.detect`, and `"set"` | `{"operation": "<id>"}` |
 | `calibration.clear` | `{"device"}` | `{}`; the VNA's frames are raw again |
@@ -98,7 +99,7 @@ s ends the connection too. A client that reads slowly stays connected while it t
   exit.
 - There is no owner: every client may write, run, record, calibrate and close an open device. Writes run one after
   another, the last one wins, and every watcher gets the changes. One operation or calibration runs at a time (`busy`).
-- A `calibration.level.run` makes both devices `busy` for everyone.
+- A `calibration.level.run` makes both devices `busy` for everyone, a `spurious.run` its device.
 - `operation.progress` and `operation.done` go to the client that started the operation. Operation ids (`o1`, `o2`, ...)
   are unique per server.
 
@@ -127,6 +128,7 @@ opening) is `no_such_device`.
 | `calibration.kit.save`, `delete` | `bad_request` for a kit that is malformed or (delete) unknown; `io_error` when the kits file is damaged or cannot be written |
 | `device.write` | `busy` for a setting a manual calibration holds |
 | `calibration.level.*` | `unsupported` when `device` is no such receiver or `generator` no generator; `busy` while a calibration uses a device; `bad_request` for a malformed field, no loss, a level above the limit, an unknown or damaged file, a `continue` nothing waits for |
+| `spurious.run` | `unsupported` when the device has no swept spectrum stream with a settable start and stop; `busy` while it is in use by a calibration or run, or records; `bad_request` for a `stream` that is no trace stream, a malformed field, or a range naming a setting the device cannot write |
 | `calibration.save` | `bad_request` without a calibration; `io_error` when the server cannot keep its copy |
 | `calibration.load` | `bad_request` when there is no saved calibration, or the file is above 16 MiB, no calibration, damaged, without solution, or of another VNA without `force` |
 | `device.write`, `device.run`, `device.close` | `busy` while a calibration uses the device |
@@ -321,6 +323,36 @@ receiver, antenna and gains the device is set to; it does not activate it. `cali
 `{device, calibration: <summary> | null, streams: {"<stream>": [{"channel", "covered", "offset_db"?, "why"?}]}}` is sent
 when the calibration or a channel's state changes and to a client that starts watching. `offset_db` is K at the middle
 of the frame: a reference level in dBFS shows at `ref_level + offset_db` dBm.
+
+## Spurious runs
+
+`spurious.run` searches a swept analyzer for spurs over several ranges, each with its own settings
+([measurement](measurement.md#spurious)). `ranges` holds 1–16 `{"start", "stop", "limit", "rbw"?, "attenuation"?,
+"ref_level"?}`; `margin`, `carrier`, `exclude` and `peaks` are those of the [`spurious`](#measurements) measurement, whose
+`measure.set` ignores the three settings. They are found by the tags `spectrum.rbw`, `spectrum.attenuation` and
+`spectrum.ref_level`. The run sweeps continuously, the device takes no write, action or close (`busy`), and it has its
+former settings back before `operation.done`, also after an error, `operation.cancel` or the client's disconnect (that
+of a lost device excepted; `restore_problem` as for a calibration). An analyzer that answers nothing during a sweep
+ends the one it is in first, so a cancel can take that long.
+
+```json
+{"method": "spurious.run", "params": {"device": "sim_1", "stream": "spectrum", "margin": 6, "ranges": [
+  {"start": 90e6, "stop": 110e6, "limit": -60, "rbw": 1000},
+  {"start": 150e6, "stop": 250e6, "limit": -40}]}}
+{"event": "operation.done", "params": {"operation": "o1", "result": {
+  "passed": false, "unit": "dBm", "carrier": 100e6, "found": 1,
+  "ranges": [
+    {"start": 90e6, "stop": 110e6, "limit": -60, "rbw": 1000, "ref_level": -20, "passed": false, "found": 1, "sweeps": 3},
+    {"start": 150e6, "stop": 250e6, "limit": -40, "rbw": 300000, "ref_level": -20, "passed": true, "found": 0, "sweeps": 1}],
+  "spurs": [{"x": 100e6, "level": -40, "limit": -60, "margin": -20, "range": 1, "harmonic": 0}],
+  "warnings": []}}}
+```
+
+A range's `rbw`, `attenuation` and `ref_level` are what the device read back (absent where it has none), `sweeps` the
+parts it was swept in. `spurs` holds the smallest margins first, `found` counts all. `passed` is `null` without a
+verdict. `warnings` are texts that begin with `range <n>:` (input overload or level near the maximum, an uncalibrated
+sweep, a range not swept completely, points farther apart than the RBW). `operation.progress` carries the range and
+sweep as `note`. A rejected setting, a sweep in no dB unit or no sweep in time ends the run with `error`.
 
 ## JSON encoding of model types
 

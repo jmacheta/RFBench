@@ -4037,6 +4037,205 @@ std::set<std::string> frame_header_keys() {
   return keys;
 }
 
+// spurious.run on the sim analyzer: a tone at 100 MHz, -40 dBm, over a noise floor.
+class SpurRun : public Server {
+protected:
+  static constexpr auto run_limit = std::chrono::seconds(30);
+
+  void open(std::string const &options = "speed=1000") {
+    client = hello();
+    device = open_device(client, "sim:analyzer?" + options);
+    ASSERT_FALSE(device.empty());
+    watch(client, device);
+  }
+
+  nlohmann::json call(std::string const &method, nlohmann::json params, ClientId const &who) {
+    int const id = ++next_id;
+    params["device"] = device;
+    manager->request(who, request(id, method, std::move(params)));
+    return wait_answer(*manager, who, id).value_or(nlohmann::json::object());
+  }
+
+  nlohmann::json settings() {
+    return call("device.read",
+                {{"ids", {"sweep.start", "sweep.stop", "sweep.points", "rbw", "rbw.auto", "ref_level", "continuous"}}, {"refresh", true}},
+                client)["result"]["values"];
+  }
+
+  static nlohmann::json range(double start, double stop, double limit) { return {{"start", start}, {"stop", stop}, {"limit", limit}}; }
+
+  // The answer of spurious.run.
+  nlohmann::json start(nlohmann::json ranges, nlohmann::json params = nlohmann::json::object()) {
+    params["stream"] = "spectrum";
+    params["ranges"] = std::move(ranges);
+    return call("spurious.run", std::move(params), client);
+  }
+
+  // The params of the run's operation.done.
+  nlohmann::json run(nlohmann::json ranges, nlohmann::json params = nlohmann::json::object()) {
+    auto const answer = start(std::move(ranges), std::move(params));
+    EXPECT_TRUE(answer.contains("result")) << answer.dump();
+    return wait_event(*manager, client, "operation.done", run_limit).value_or(nlohmann::json::object());
+  }
+
+  ClientId client;
+  std::string device;
+};
+
+TEST_F(SpurRun, EachRangeIsSweptWithItsSettingsAndTheDeviceIsRestored) {
+  open();
+  auto const before = settings();
+  auto narrow = range(90e6, 110e6, -20);
+  narrow["rbw"] = 30e3;
+  narrow["ref_level"] = -10.0;
+  auto const done = run(nlohmann::json::array({narrow, range(150e6, 250e6, -20)}));
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  auto const &result = done["result"];
+  ASSERT_EQ(result["ranges"].size(), 2U);
+  EXPECT_EQ(result["ranges"][0]["rbw"], 30e3);
+  EXPECT_EQ(result["ranges"][0]["ref_level"], -10.0);
+  // The second names neither: the RBW is automatic again (span / 500 on the ladder), the reference as before.
+  EXPECT_EQ(result["ranges"][1]["rbw"], 300e3);
+  EXPECT_EQ(result["ranges"][1]["ref_level"], before["ref_level"]);
+  EXPECT_EQ(result["passed"], true);
+  EXPECT_EQ(result["ranges"][0]["passed"], true);
+  EXPECT_EQ(result["ranges"][1]["passed"], true);
+  EXPECT_NEAR(result["carrier"].get<double>(), 100e6, 1e5);
+  EXPECT_EQ(result["unit"], "dBm");
+  EXPECT_FALSE(done.contains("restore_problem"));
+  EXPECT_EQ(settings(), before);
+}
+
+TEST_F(SpurRun, ALimitTheToneExceedsFailsItsRangeAndTheSpursComeWorstFirst) {
+  open();
+  // limit -60 with margin 25 lists what is above -85 dBm: the tone at -40 dBm fails range 2 by 20 dB.
+  auto const done = run(nlohmann::json::array({range(150e6, 250e6, -20), range(90e6, 110e6, -60)}), {{"margin", 25}});
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  auto const &result = done["result"];
+  EXPECT_EQ(result["passed"], false);
+  EXPECT_EQ(result["ranges"][0]["passed"], true);
+  EXPECT_EQ(result["ranges"][1]["passed"], false);
+  ASSERT_FALSE(result["spurs"].empty());
+  EXPECT_EQ(result["spurs"][0]["range"], 2);
+  EXPECT_NEAR(result["spurs"][0]["x"].get<double>(), 100e6, 1e5);
+  EXPECT_NEAR(result["spurs"][0]["margin"].get<double>(), -20, 1);
+  EXPECT_EQ(result["found"], result["ranges"][0]["found"].get<int>() + result["ranges"][1]["found"].get<int>());
+}
+
+TEST_F(SpurRun, TheCarrierIsTheHighestPointOfAllRanges) {
+  open();
+  // Noise above the limit fills the range without the tone, and all of it lies within `exclude` of the 100 MHz carrier,
+  // which only the other range holds: without it nothing would be excluded.
+  auto const done = run(nlohmann::json::array({range(150e6, 250e6, -200), range(90e6, 110e6, -20)}), {{"exclude", 200e6}});
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  EXPECT_NEAR(done["result"]["carrier"].get<double>(), 100e6, 1e5);
+  EXPECT_EQ(done["result"]["ranges"][0]["found"], 0);
+}
+
+TEST_F(SpurRun, ARangeWiderThanThePointsReachIsSplitAndItsSpurFoundOnce) {
+  open();
+  // 20 MHz at 1 kHz needs 20001 points, the sim has 10001: the points go up and the range is swept in three parts.
+  auto wide = range(90e6, 110e6, -60);
+  wide["rbw"] = 1e3;
+  auto const before = settings();
+  auto const done = run(nlohmann::json::array({wide}), {{"margin", 0}});
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  auto const &result = done["result"];
+  EXPECT_EQ(result["ranges"][0]["sweeps"], 3);
+  EXPECT_EQ(result["ranges"][0]["rbw"], 1e3);
+  EXPECT_TRUE(result["warnings"].empty()) << result["warnings"].dump();
+  ASSERT_EQ(result["spurs"].size(), 1U) << result["spurs"].dump();
+  EXPECT_NEAR(result["spurs"][0]["x"].get<double>(), 100e6, 2e3);
+  EXPECT_EQ(result["ranges"][0]["passed"], false);
+  EXPECT_EQ(settings(), before);
+}
+
+TEST_F(SpurRun, MorePointsWhereTheyAreEnough) {
+  open();
+  auto fine = range(90e6, 110e6, -20);
+  fine["rbw"] = 10e3; // 2001 points
+  auto const done = run(nlohmann::json::array({fine}));
+  ASSERT_TRUE(done.contains("result")) << done.dump();
+  EXPECT_EQ(done["result"]["ranges"][0]["sweeps"], 1);
+  EXPECT_TRUE(done["result"]["warnings"].empty()) << done["result"]["warnings"].dump();
+}
+
+TEST_F(SpurRun, ARejectedSettingEndsTheRunWithTheReasonAndTheDeviceIsRestored) {
+  // The writes of a run: the continuous run, then one per range with its window and settings. The third: range 2's.
+  open("speed=1000&reject_write=3");
+  auto const before = settings();
+  auto narrow = range(90e6, 110e6, -20);
+  narrow["rbw"] = 10e3;
+  auto const done = run(nlohmann::json::array({narrow, range(150e6, 250e6, -20)}));
+  ASSERT_TRUE(done.contains("error")) << done.dump();
+  EXPECT_NE(done["error"].value("message", std::string{}).find("rejected on request"), std::string::npos) << done.dump();
+  EXPECT_EQ(settings(), before);
+}
+
+TEST_F(SpurRun, AFailureAfterTheSweepsRestoresTheDevice) {
+  open();
+  ASSERT_TRUE(call("device.write", {{"changes", nlohmann::json::array({nlohmann::json::array({"unit.power", "V"})})}}, client).contains("result"));
+  auto const before = settings();
+  auto narrow = range(90e6, 110e6, -20);
+  narrow["rbw"] = 30e3;
+  auto const done = run(nlohmann::json::array({narrow}));
+  ASSERT_TRUE(done.contains("error")) << done.dump();
+  EXPECT_EQ(done["error"].value("message", std::string{}), "the limits need a trace in a dB unit");
+  EXPECT_EQ(settings(), before);
+}
+
+TEST_F(SpurRun, ACancelRestoresTheDeviceAndNobodyElseWritesMeanwhile) {
+  open("speed=4");
+  auto const before = settings();
+  ClientId const other = hello();
+  auto slow = range(99e6, 101e6, -20);
+  slow["rbw"] = 1e3; // 1 s per sweep
+  auto const answer = start(nlohmann::json::array({slow}));
+  ASSERT_TRUE(answer.contains("result")) << answer.dump();
+  auto const refused = call("device.write", {{"changes", nlohmann::json::array({nlohmann::json::array({"ref_level", -5.0})})}}, other);
+  EXPECT_EQ(refused["error"].value("code", std::string{}), "busy") << refused.dump();
+  EXPECT_EQ(refused["error"].value("message", std::string{}), device + " is in use by a spurious search");
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  call("operation.cancel", {{"operation", answer["result"]["operation"]}}, other);
+  auto const done = wait_event(*manager, client, "operation.done", run_limit).value_or(nlohmann::json::object());
+  EXPECT_EQ(done["error"].value("code", std::string{}), "cancelled") << done.dump();
+  EXPECT_EQ(settings(), before);
+}
+
+TEST_F(SpurRun, AClientThatLeavesEndsItsRunAndTheDeviceIsRestored) {
+  open("speed=4");
+  auto const before = settings();
+  ClientId const other = hello();
+  watch(other, device);
+  auto slow = range(99e6, 101e6, -20);
+  slow["rbw"] = 1e3;
+  ASSERT_TRUE(start(nlohmann::json::array({slow})).contains("result"));
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  manager->disconnect(client);
+  client = other;
+  nlohmann::json now;
+  auto const end = std::chrono::steady_clock::now() + run_limit;
+  while(std::chrono::steady_clock::now() < end && now != before) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    now = settings();
+  }
+  EXPECT_EQ(now, before);
+}
+
+TEST_F(SpurRun, WhatTheDeviceDoesNotOfferAndAMalformedRequestAreRefused) {
+  open();
+  auto attenuated = range(90e6, 110e6, -20);
+  attenuated["attenuation"] = 10;
+  auto const refused = start(nlohmann::json::array({range(1e6, 2e6, -20), attenuated}));
+  ASSERT_TRUE(refused.contains("error")) << refused.dump();
+  EXPECT_EQ(refused["error"].value("message", std::string{}), device + " has no attenuation to set: leave it out of range 2");
+  for(auto const &ranges : {nlohmann::json::array(), nlohmann::json::array({range(2e6, 1e6, -20)})}) {
+    EXPECT_EQ(start(ranges)["error"].value("code", std::string{}), "bad_request") << ranges.dump();
+  }
+  EXPECT_EQ(call("spurious.run", {{"stream", "nothing"}, {"ranges", nlohmann::json::array({attenuated})}}, client)["error"].value("code", ""),
+            "bad_request");
+}
+
 // The golden file of the protocol's names, which the web UI's coverage test reads: a new method, event, setting, frame or
 // result key, or enum name fails here and then there.
 TEST(ProtocolGolden, TheNamesTheServerSpeaksAreTheOnesTheWebUiKnows) {

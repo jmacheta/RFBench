@@ -80,12 +80,20 @@ export interface LevelRun {
 }
 
 /** The params of the `operation.done` event. */
-interface DoneEvent {
+export interface DoneEvent {
   operation: string;
   result?: Record<string, JsonValue>;
   error?: { code: string; message: string; target?: string };
   // A calibration that could not put the devices back, whatever its outcome.
   restore_problem?: string;
+}
+
+/** The spurious search over all ranges this window started, and its `operation.done` with the time it came. */
+export interface SpurRun {
+  operation: string | null;
+  stream: string;
+  done: DoneEvent | null;
+  ended: string; // ISO 8601, "" while it runs
 }
 
 /** The result entries of one `device.run` response. */
@@ -190,6 +198,7 @@ export class DeviceSession {
   // The level calibration of this receiver as the server tells it, and the run this window started.
   level = $state<LevelState | null>(null);
   levelRun = $state<LevelRun | null>(null);
+  spurRun = $state<SpurRun | null>(null);
   // The schema and values as the screen shows them: a calibrated receiver's reference level in dBm.
   readonly levelOffset = $derived(levelOffset(this.level));
   readonly shown = $derived(this.schema === null ? null : levelView(this.schema, this.values, this.levelOffset));
@@ -613,6 +622,12 @@ export class DeviceSession {
       this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
       return;
     }
+    if (this.spurRun?.operation === event.operation) {
+      this.spurRun.done = event;
+      this.spurRun.ended = new Date().toISOString();
+      this.operationStatus = { label: held.label, text: event.error === undefined ? "done" : text, error: event.error !== undefined };
+      return;
+    }
     if (this.manualStep !== null && this.manualStep.operation === event.operation) {
       this.manualStep.done = event;
     }
@@ -693,6 +708,25 @@ export class DeviceSession {
       this.running[operation] = { label: params.check === true ? "Connection check" : "Level calibration", fraction: null, note: "", cancellable: true };
     } catch (reason) {
       this.levelRun = null;
+      throw reason;
+    }
+  }
+
+  /**
+   * Sends `spurious.run`; its progress shows in the status strip and in the range table. A refusal rejects.
+   *
+   * @param stream the spectrum stream to search
+   * @param params the request's fields beside `device` and `stream`
+   */
+  async startSpurious(stream: string, params: Record<string, unknown>): Promise<void> {
+    this.spurRun = { operation: null, stream, done: null, ended: "" };
+    this.operationStatus = null;
+    try {
+      const { operation } = await this.client.request<RunResult>("spurious.run", { ...params, device: this.deviceId, stream });
+      this.spurRun.operation = operation;
+      this.running[operation] = { label: "Spurious search", fraction: null, note: "", cancellable: true };
+    } catch (reason) {
+      this.spurRun = null;
       throw reason;
     }
   }

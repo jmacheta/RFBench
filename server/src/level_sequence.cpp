@@ -258,7 +258,6 @@ private:
   Result<nlohmann::json> save();
   [[nodiscard]] std::string restore();
 
-  Result<void> apply(Entry const &entry, Values changes, bool restoring = false);
   Result<double> read_number(Entry const &entry, std::string const &id);
   Result<void> sleep(std::chrono::milliseconds duration);
   Result<void> tune(double freq_hz);
@@ -297,21 +296,6 @@ private:
   std::size_t steps = 1;
 };
 
-// A write the device may coerce, but must not reject.
-Result<void> DeviceManager::Impl::LevelSequence::apply(Entry const &entry, Values changes, bool restoring) {
-  auto report = call<device::WriteReport>(entry, restoring,
-                                          [&](device::DeviceRunner &runner, auto done) { runner.write(std::move(changes), std::move(done)); });
-  if(!report) {
-    return std::unexpected(report.error());
-  }
-  for(auto const &result : report->results) {
-    if(result.outcome == device::Outcome::rejected) {
-      return failed(Code::device_error, entry->id + " did not take " + result.id + ": " + result.message);
-    }
-  }
-  return {};
-}
-
 Result<double> DeviceManager::Impl::LevelSequence::read_number(Entry const &entry, std::string const &id) {
   auto const values = read(entry, {id});
   if(!values) {
@@ -340,10 +324,7 @@ void DeviceManager::Impl::LevelSequence::progress(std::string const &note, nlohm
   if(!point.is_null()) {
     params["point"] = std::move(point);
   }
-  std::scoped_lock const lock{manager.mutex};
-  if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
-    client->second->queue->push_text(event("operation.progress", std::move(params)));
-  }
+  tell_client("operation.progress", std::move(params));
 }
 
 // The generator in its generator mode, switched off, its settings remembered.
@@ -637,18 +618,11 @@ Result<DeviceManager::Impl::LevelSequence::Reading> DeviceManager::Impl::LevelSe
   auto const deadline = std::chrono::steady_clock::now() + reading_timeout;
   constexpr double window_part = 32;
   while(peaks.size() < spectra) {
-    std::deque<std::shared_ptr<device::Frame const>> blocks;
-    {
-      std::unique_lock lock{run->mutex};
-      if(!run->changed.wait_until(lock, deadline, [&] { return !run->frames.empty() || stopped_locked().has_value(); })) {
-        return failed(Code::timeout, sdr->id + " delivered no IQ samples");
-      }
-      if(auto error = stopped_locked(); error.has_value()) {
-        return std::unexpected(std::move(*error));
-      }
-      blocks.swap(run->frames);
+    auto const blocks = take_frames(deadline, sdr->id + " delivered no IQ samples");
+    if(!blocks) {
+      return std::unexpected(blocks.error());
     }
-    for(auto const &block : blocks) {
+    for(auto const &block : *blocks) {
       if(block->settings_sequence < sequence) {
         continue;
       }
@@ -1028,33 +1002,7 @@ std::string DeviceManager::Impl::LevelSequence::restore() {
 void DeviceManager::Impl::LevelSequence::operator()() {
   auto result = calibrate();
   std::string const problem = restore();
-  nlohmann::json done{{"operation", run->operation}};
-  if(result) {
-    done["result"] = std::move(*result);
-  } else {
-    done["error"] = device::to_json(result.error());
-  }
-  if(!problem.empty()) {
-    done["restore_problem"] = problem;
-  }
-  logging::server_log(result ? device::Level::info : device::Level::warning,
-                      "calibration " + run->operation + ": " + (result ? "done" : result.error().message));
-  {
-    std::scoped_lock const lock{manager.mutex};
-    for(auto const &entry : {sdr, generator}) {
-      if(entry != nullptr && entry->calibrating == run) {
-        entry->calibrating.reset();
-      }
-    }
-    if(sdr->runner != nullptr && !sdr->dead) {
-      sdr->runner->unwatch();
-    }
-    manager.operations.erase(run->operation);
-    if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
-      client->second->queue->push_text(event("operation.done", std::move(done)));
-    }
-  }
-  run->finished = true;
+  finish(std::move(result), problem, {sdr, generator});
 }
 
 // calibration.level.run: checks the request and the generator and starts the thread.

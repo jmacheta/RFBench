@@ -142,19 +142,15 @@ void DeviceManager::Impl::publish_calibration(DeviceEntry &entry) {
 
 // The frame the clients get: a running calibration collects the raw one; an active calibration corrects it.
 std::shared_ptr<device::Frame const> DeviceManager::Impl::calibrate_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
-  if(entry.calibrating != nullptr && entry.calibrating->vna == entry.id) {
-    std::scoped_lock const lock{entry.calibrating->mutex};
+  if(entry.calibrating != nullptr && entry.calibrating->vna == entry.id && !entry.calibrating->corrected) {
     if(entry.calibrating->stream.empty()) {
+      std::scoped_lock const lock{entry.calibrating->mutex};
       entry.calibrating->frame = raw;
       entry.calibrating->arrived = std::chrono::steady_clock::now();
+      entry.calibrating->changed.notify_all();
     } else if(raw->stream == entry.calibrating->stream) {
-      constexpr std::size_t held_blocks = 256;
-      entry.calibrating->frames.push_back(raw);
-      if(entry.calibrating->frames.size() > held_blocks) {
-        entry.calibrating->frames.pop_front();
-      }
+      entry.calibrating->queue(raw);
     }
-    entry.calibrating->changed.notify_all();
   }
   if(entry.calibration == nullptr || raw->channels.empty() || !std::holds_alternative<std::vector<std::complex<float>>>(raw->channels.front().data)) {
     return raw;

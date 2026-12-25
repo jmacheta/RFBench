@@ -1,28 +1,54 @@
 <script lang="ts">
   import { downloadBlob } from "./lib/download";
-  import { commaNumber, formatSI, parseQuantity } from "./lib/format";
-  import { maskText, nextRow, parseMask, tableRows, withRows, type TableRow } from "./lib/mask";
-  import type { MeasurementSetting } from "./lib/measure";
+  import { exportFileName } from "./lib/export";
+  import { commaNumber, errorMessage, formatSI, parseQuantity } from "./lib/format";
+  import { maskText, nextRow, parseMask, spurCsv, tableRows, verdictText, withRows, type TableRow } from "./lib/mask";
+  import type { MeasurementSetting, SpurRunResult } from "./lib/measure";
+  import type { DeviceSession } from "./lib/session.svelte";
 
-  // The mask segments, spurious ranges or phase noise offsets of a measurement as a table, one row each.
+  // The mask segments, spurious ranges or phase noise offsets of a measurement as a table, one row each. The spurious
+  // ranges can also be run one after another on the device, each with its own settings (`spurious.run`).
   let {
     setting,
     edgeUnit,
     levelUnit,
     serverError,
     onchange,
+    session,
+    stream,
   }: {
     setting: MeasurementSetting;
     edgeUnit: string;
     levelUnit: string;
     serverError: string | null;
     onchange: (next: MeasurementSetting) => void;
+    session: DeviceSession;
+    stream: string;
   } = $props();
 
-  type Key = "offset" | "start" | "stop" | "dbc" | "dbm" | "ibw" | "limit";
+  type Key = "offset" | "start" | "stop" | "dbc" | "dbm" | "ibw" | "limit" | "rbw" | "attenuation" | "ref_level";
   type Column = { key: Key; label: string; name: string; kind: "hz" | "db" | "level"; optional?: boolean };
 
   const what = $derived(setting.id === "sem" ? { title: "Emission mask", row: "segment" } : setting.id === "spurious" ? { title: "Spurious ranges", row: "range" } : { title: "Phase noise offsets", row: "offset" });
+  // What the run needs of the device, by tag: a sweep window it can set on a swept stream; the optional columns are the
+  // settings it can write.
+  const settable = (tag: string): boolean => (session.schema?.parameters ?? []).some((parameter) => parameter.tag === tag && parameter.access !== "read");
+  const swept = $derived(
+    setting.id === "spurious" &&
+      settable("spectrum.start") &&
+      settable("spectrum.stop") &&
+      !(session.schema?.parameters ?? []).some((parameter) => parameter.tag === "vna.parameters") &&
+      (session.schema?.streams ?? []).some((candidate) => candidate.id === stream && candidate.source === undefined),
+  );
+  const own = $derived<Column[]>(
+    !swept
+      ? []
+      : [
+          ...(settable("spectrum.rbw") ? [{ key: "rbw", label: "RBW", name: "RBW", kind: "hz", optional: true } as Column] : []),
+          ...(settable("spectrum.attenuation") ? [{ key: "attenuation", label: "Attenuation", name: "attenuation", kind: "db", optional: true } as Column] : []),
+          ...(settable("spectrum.ref_level") ? [{ key: "ref_level", label: "Ref level", name: "reference level", kind: "level", optional: true } as Column] : []),
+        ],
+  );
   const columns = $derived<Column[]>(
     setting.id === "sem"
       ? [
@@ -36,7 +62,8 @@
         ? [
             { key: "start", label: "From", name: "from", kind: "hz" },
             { key: "stop", label: "To", name: "to", kind: "hz" },
-            { key: "limit", label: "Limit", name: "limit", kind: "level" },
+            { key: "limit", label: `Limit ${levelUnit}`, name: "limit", kind: "level" },
+            ...own,
           ]
         : [
             { key: "offset", label: "Offset from the carrier", name: "", kind: "hz" },
@@ -48,6 +75,33 @@
   let dialog = $state<HTMLDialogElement | null>(null);
   let fileInput = $state<HTMLInputElement | undefined>(undefined);
   let error = $state("");
+
+  const run = $derived(session.spurRun !== null && session.spurRun.stream === stream ? session.spurRun : null);
+  const running = $derived(run !== null && run.done === null);
+  const progress = $derived(run?.operation == null ? null : (session.running[run.operation] ?? null));
+  const result = $derived(run?.done?.result as unknown as SpurRunResult | undefined);
+
+  const hz = (value: number): string => {
+    const shown = formatSI(value, "Hz");
+    return `${shown.mantissa} ${shown.unit}`;
+  };
+
+  async function start(): Promise<void> {
+    error = "";
+    const ranges = (setting.ranges ?? []).map((range) =>
+      Object.fromEntries([["start", range.start], ["stop", range.stop], ["limit", range.limit], ...own.map((column) => [column.key, range[column.key as keyof typeof range]])]),
+    );
+    const { margin, exclude, carrier, peaks } = setting;
+    try {
+      await session.startSpurious(stream, { ranges, margin, exclude, carrier, peaks });
+    } catch (reason) {
+      error = errorMessage(reason);
+    }
+  }
+
+  function exportCsv(found: SpurRunResult, ended: string): void {
+    downloadBlob(new Blob([spurCsv(found, session.deviceName, ended)], { type: "text/csv" }), exportFileName(session.deviceName, `${stream}_spurious`, ended, "csv"));
+  }
 
   export function open(): void {
     error = "";
@@ -110,7 +164,7 @@
   }
 </script>
 
-<dialog bind:this={dialog} class="calibration table" class:narrow={setting.id !== "sem"} aria-label={what.title}>
+<dialog bind:this={dialog} class="calibration table" class:narrow={setting.id !== "sem" && !swept} aria-label={what.title}>
   <h3>{what.title}</h3>
   <table>
     <thead>
@@ -144,7 +198,7 @@
                 type="text"
                 inputmode="decimal"
                 aria-label={label(index, column)}
-                placeholder={column.key === "ibw" ? "RBW" : ""}
+                placeholder={column.key === "ibw" ? "RBW" : column.optional === true && setting.id === "spurious" ? "device" : ""}
                 value={text(row, column)}
                 onchange={(event) => commit(index, column, event.currentTarget)}
               />
@@ -161,6 +215,9 @@
   {#if error !== "" || serverError !== null}
     <p role="alert">{error !== "" ? error : serverError}</p>
   {/if}
+  {#if own.length > 0}
+    <p class="note">{own.map((column) => column.label).join(", ")}: only for the run over all ranges; empty leaves the device's. The live measurement ignores them.</p>
+  {/if}
   <div class="bar">
     <button disabled={full} onclick={() => put([...rows, nextRow(setting)])}>+ Add {what.row}</button>
     {#if setting.id === "sem"}
@@ -170,8 +227,69 @@
       <input bind:this={fileInput} type="file" accept=".json,.csv" aria-label="Mask file" hidden onchange={(event) => void importMask(event.currentTarget)} />
     {/if}
     <span class="spacer"></span>
+    {#if swept}
+      <button class="primary" disabled={running} onclick={() => void start()}>Run over all ranges</button>
+    {/if}
     <button onclick={() => dialog?.close()}>Close</button>
   </div>
+  {#if swept && run !== null}
+    {#if running}
+      <div class="progress">
+        <progress value={progress?.fraction ?? undefined} max={1} aria-label="Spurious search progress"></progress>
+        <span>{progress?.note || "starting"}</span>
+        <button disabled={run.operation === null} onclick={() => session.cancelOperation(run.operation!)}>Cancel</button>
+      </div>
+    {:else if run.done?.error !== undefined}
+      <p role="alert">{run.done.error.message}</p>
+    {:else if result !== undefined}
+      <section aria-label="Spurious search result">
+        <h4>
+          Result: <span class="verdict" class:pass={result.passed === true} class:fail={result.passed === false} data-testid="spurious-verdict">{verdictText(result.passed)}</span>
+        </h4>
+        <table>
+          <thead>
+            <tr><th scope="col">#</th><th scope="col">Range</th><th scope="col">RBW</th><th scope="col">Sweeps</th><th scope="col">Spurs</th><th scope="col">Verdict</th></tr>
+          </thead>
+          <tbody>
+            {#each result.ranges as range, index (index)}
+              <tr data-testid="spurious-range">
+                <th scope="row">{index + 1}</th>
+                <td>{hz(range.start)} – {hz(range.stop)}</td>
+                <td>{range.rbw === undefined ? "–" : hz(range.rbw)}</td>
+                <td>{range.sweeps}</td>
+                <td>{range.found}</td>
+                <td class="verdict" class:pass={range.passed === true} class:fail={range.passed === false}>{verdictText(range.passed)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+        {#if result.spurs.length > 0}
+          <table aria-label="Spurs">
+            <thead>
+              <tr><th scope="col">Range</th><th scope="col">Frequency</th><th scope="col">Level {result.unit}</th><th scope="col">Margin dB</th><th scope="col">Harmonic</th></tr>
+            </thead>
+            <tbody>
+              {#each result.spurs as spur, index (index)}
+                <tr data-testid="spur" class:fail={spur.margin < 0}>
+                  <td>{spur.range}</td>
+                  <td>{hz(spur.x)}</td>
+                  <td>{commaNumber(Number(spur.level.toFixed(2)))}</td>
+                  <td>{commaNumber(Number(spur.margin.toFixed(2)))}</td>
+                  <td>{spur.harmonic === 0 ? "" : `${spur.harmonic}×`}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          {#if result.found > result.spurs.length}<p class="note">{result.spurs.length} of {result.found} spurs listed, the worst first.</p>{/if}
+        {/if}
+        {#each result.warnings as warning (warning)}<p class="warning">{warning}</p>{/each}
+        <div class="bar"><button onclick={() => exportCsv(result, run.ended)}>Export result CSV</button></div>
+      </section>
+    {/if}
+    {#if run.done?.restore_problem !== undefined}
+      <p role="alert">The device's settings were not fully restored: {run.done.restore_problem}</p>
+    {/if}
+  {/if}
 </dialog>
 
 <style>
@@ -209,7 +327,22 @@
   .actions {
     width: 1%;
   }
-  p[role="alert"] {
+  p[role="alert"],
+  .fail {
     color: var(--danger);
+  }
+  .pass {
+    color: var(--ok);
+  }
+  .verdict {
+    font-weight: 600;
+  }
+  .note {
+    color: var(--text-dim);
+    font-size: var(--t-s);
+  }
+  .warning {
+    color: var(--warn);
+    font-size: var(--t-s);
   }
 </style>

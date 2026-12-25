@@ -3,6 +3,7 @@
   import { formatSI, commaNumber } from "./lib/format";
   import { limitLines, type MeasurementReadout, type MeasurementSetting } from "./lib/measure";
   import MeasureTableDialog from "./MeasureTableDialog.svelte";
+  import type { DeviceSession } from "./lib/session.svelte";
 
   // What phase noise, the emission mask and the spurious search add to the plain fields: their table's button, one line
   // per segment, range or offset, and L(f) against the offset on a log axis.
@@ -16,6 +17,8 @@
     serverError,
     onchange,
     results,
+    session,
+    stream,
   }: {
     id: string; // the prefix of the fields' DOM ids
     setting: MeasurementSetting;
@@ -26,6 +29,8 @@
     serverError: string | null;
     onchange: (next: MeasurementSetting) => void;
     results: Snippet; // the result rows, under the lines
+    session: DeviceSession;
+    stream: string;
   } = $props();
 
   let dialog = $state<MeasureTableDialog | null>(null);
@@ -88,7 +93,7 @@
   </div>
 {/if}
 <div class="bar"><button onclick={() => dialog?.open()}>{edit}</button></div>
-<MeasureTableDialog bind:this={dialog} {setting} {edgeUnit} {levelUnit} {serverError} {onchange} />
+<MeasureTableDialog bind:this={dialog} {setting} {edgeUnit} {levelUnit} {serverError} {onchange} {session} {stream} />
 {#if lines.length > 0}
   <ul class="lines">
     {#each lines as line, index (index)}

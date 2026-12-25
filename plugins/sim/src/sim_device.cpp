@@ -83,8 +83,9 @@ Result<std::unique_ptr<Device>> SimDriver::open( // NOLINT(readability-function-
   }
   SimOptions options{};
   for(auto const &[key, value] : parsed->options) { // an unknown option is a typo, not something to open a device with
-    if(key != "speed" && key != "seed" && key != "disconnect_after" && key != "fail_open" && key != "calibrated" && key != "ecal" &&
-       key != "incomplete" && key != "unstable" && key != "fail_write" && key != "clock_offset" && key != "cable" && key != "rx_channels") {
+    if(key != "speed" && key != "seed" && key != "disconnect_after" && key != "reject_write" && key != "fail_open" && key != "calibrated" &&
+       key != "ecal" && key != "incomplete" && key != "unstable" && key != "fail_write" && key != "clock_offset" && key != "cable" &&
+       key != "rx_channels") {
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: unknown option " + key, .id = ""});
     }
     (void)value;
@@ -156,6 +157,13 @@ Result<std::unique_ptr<Device>> SimDriver::open( // NOLINT(readability-function-
       return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: fail_write must be a number", .id = ""});
     }
     options.fail_write = *parsed_value;
+  }
+  if(auto const value = find("reject_write"); value.has_value()) {
+    auto parsed_value = parse_count(*value);
+    if(!parsed_value.has_value()) {
+      return std::unexpected(Error{.code = Code::invalid_argument, .message = "sim: reject_write must be a number", .id = ""});
+    }
+    options.reject_write = *parsed_value;
   }
   if(parsed->locator == "ecal") {
     return make_sim_ecal(options);
