@@ -318,7 +318,7 @@
         aria-expanded={devPop}
         onfocus={ops.onDevices}
         onclick={() => (devPop = !devPop)}>
-        <span class="devmark" style:background={color} aria-hidden="true"></span>
+        <span class="device-mark" style:background={color} aria-hidden="true"></span>
         <span class="devname">{shortName}</span>
         <span class="devarrow" aria-hidden="true">▾</span>
       </button>
@@ -591,7 +591,7 @@
     border-color: transparent;
     font-weight: 600;
   }
-  .devmark {
+  .device-mark {
     flex: none;
     width: 9px;
     height: 9px;
