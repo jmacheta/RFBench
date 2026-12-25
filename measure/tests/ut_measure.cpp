@@ -763,6 +763,36 @@ TEST(Measure, DataMinusMemoryInDbOnARealChannel) {
   EXPECT_NEAR(plain_values[1], -1.0, 1e-5);
 }
 
+TEST(Measure, ARealMemorysOneChannelServesEveryTrace) {
+  // The memory holds one channel; trace 2's math, the memory math on both traces and a marker naming another channel all read it.
+  Memory memory;
+  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
+  Settings settings = mode(TraceMode::clear_write);
+  settings.traces[1].mode = TraceMode::max_hold;
+  settings.traces[1].math = "MEM1";
+  Processor per_trace{settings};
+  auto const mathed = per_trace.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
+  ASSERT_TRUE(mathed.has_value());
+  ASSERT_EQ(mathed->frame->channels.size(), 2U);
+  EXPECT_EQ(mathed->traces[1].math_reason, "");
+  EXPECT_EQ(std::get<std::vector<float>>(mathed->frame->channels[1].data), (std::vector<float>{10.0F, -10.0F}));
+  settings.traces[1].math = "";
+  settings.memory_math = "MEM1";
+  MarkerSpec on_memory = marker("m1", MarkerKind::peak);
+  on_memory.trace = "MEM1";
+  on_memory.channel = "no such channel";
+  settings.markers = {on_memory};
+  Processor whole{settings};
+  auto const both = whole.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
+  ASSERT_TRUE(both.has_value());
+  EXPECT_EQ(both->memory_math_reason, "");
+  for(auto const &channel : both->frame->channels) {
+    EXPECT_EQ(std::get<std::vector<float>>(channel.data), (std::vector<float>{10.0F, -10.0F}));
+  }
+  ASSERT_EQ(both->markers.size(), 1U);
+  EXPECT_TRUE(both->markers[0].found);
+}
+
 TEST(Measure, DataOverMemoryOnAComplexChannel) {
   // (1 + 1j) / (1 + 0j) is 1 + 1j; (2 + 0j) / (1 + 1j) is 1 − 1j; the result channel carries no unit.
   Memory memory;
@@ -4384,7 +4414,7 @@ TEST(Transducers, AViewFrozenBeforeTheChainKeepsItsUnitAndTheMathAgainstItIsRefu
   settings.traces[1].mode = TraceMode::blank;
   processor.configure(settings);
   auto const stored = processor.process(input, schema(), 1, &memory);
-  EXPECT_EQ(stored->traces[0].math_reason, "the memory's channels do not match the frame's");
+  EXPECT_EQ(stored->traces[0].math_reason, "the units of the two traces differ");
 }
 
 TEST(Transducers, ARippleBandOverAGapGivesNoPassAndAFailureStaysAFailure) {

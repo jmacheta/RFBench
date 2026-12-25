@@ -215,14 +215,16 @@ low-pass, 15 ms with a gate.
 Four slots, **MEM1–MEM4**, per client and stream; not persistent (save to a file to keep one across reload or restart).
 
 - **Store** (`measure.store`, `trace` 1–6, default 1): the last processed frame (after averaging or hold, before math;
-  the device's frame if none was processed) with provenance, time, the trace's mode and number. Refused for a blank
-  trace and before the first frame. Storing into the slot the math uses is allowed.
+  the device's frame if none was processed) with provenance, time, the trace's mode and number. Of a real trace the
+  slot holds the channel that trace delivers and no other; a complex frame is kept whole. Refused for a blank trace,
+  before the first frame and for a trace that delivers no channel. Storing into the slot the math uses is allowed.
 - **Clear** (`measure.clear`). Which slots are drawn is the browser's choice.
 - **Save/load**: one binary frame message ([protocol](protocol.md#binary-frames)) whose `measure` header holds
   `trace_mode`, `trace` and `delay`; the round trip is byte-exact. A file without the header loads as `clear_write`,
   trace 1. `measure.load` refuses a non-frame, another `stream`, channels that do not match the stream's (id, unit,
   complex), a 2-D frame, a mode not among `clear_write`, `average`, `max_hold`, `min_hold`, `view`, a trace not in 1–6,
-  or a `delay` that is not an object of arrays. The device id in the file is ignored.
+  or a `delay` that is not an object of arrays. The device id in the file is ignored. Of a file with several real
+  channels the first is kept: a file does not record where its trace's channel stands.
 
 ## Trace math
 
@@ -239,15 +241,16 @@ Two settings replace a displayed channel with a difference, power sum or ratio; 
 | plain | difference of the values | channel's |
 | `+T<n>` | powers added (−10 + −10 dBm = −6.99 dBm; 3 V + 4 V = 5 V) | channel's |
 
-The frame keeps the live x axis and provenance. The memory's x axis (unit, form, count, start/stop or points) and
-channels (ids in order, units, complex) must equal the frame's exactly, otherwise the math is not applied and
-`memory_math` says which; there is no interpolation. A memory stored with `generator.output` true applies only while
+The frame keeps the live x axis and provenance. The memory's x axis (unit, form, count, start/stop or points) must
+equal the frame's exactly; there is no interpolation. A real memory's one channel serves whichever trace subtracts it;
+`memory_math` applies it to every real channel of its unit. A complex memory's channels (ids in order, units) must
+equal the frame's. A math that does not apply is named in `math_reason` or `memory_math`. A memory stored with `generator.output` true applies only while
 the settings both carry are unchanged (a tracking-generator normalization: store with a through, show live − memory).
 
 ### Markers on a memory
 
 A marker's `trace` names a slot (`""`: the live trace). It is evaluated on the memory's channels with the memory's
-provenance and stored mode. An empty slot: not found. `of` must name a marker on the same trace and channel; a
+provenance and stored mode; on a real memory it reads the one channel, whatever `channel` it names. An empty slot: not found. `of` must name a marker on the same trace and channel; a
 `reference` elsewhere leaves the marker found without `dx`/`dy`.
 
 ## Markers

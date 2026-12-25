@@ -66,11 +66,13 @@ struct Memory {
   // from; a null frame is an empty slot. The delay is the server's group delay of the stored frame, which the memory
   // file's header carries beside the mode and the trace number.
   struct Slot {
+    // A stored slot of a real trace holds that trace's channel alone; a complex frame stays whole.
     std::shared_ptr<device::Frame const> frame;
     TraceMode mode = TraceMode::clear_write;
     std::uint32_t trace = 1;
-    bool processed = false;                               // last: whether its frame is one layer 2 processed, not the device's own
-    std::map<device::Id, std::vector<double>> delay = {}; // the server's group delay of the frame, for the file's header
+    bool processed = false; // last: whether its frame is one layer 2 processed, not the device's own
+    std::optional<std::array<std::optional<std::size_t>, 6>> places = std::nullopt; // last: each trace's channel, when layer 2 ran
+    std::map<device::Id, std::vector<double>> delay = {};                           // the server's group delay of the frame, for the file's header
   };
 
   std::array<Slot, slot_count> slots;
@@ -247,10 +249,17 @@ public:
    */
   [[nodiscard]] std::shared_ptr<device::Frame const> const &last_processed() const { return processed; }
 
-private:
   // The delivered channel index of each trace; nullopt: it delivers none.
   using Positions = std::array<std::optional<std::size_t>, 6>;
 
+  /**
+   * Where each trace's channel stands on the last processed frame.
+   *
+   * @return the channel index of each trace
+   */
+  [[nodiscard]] Positions const &last_places() const { return processed_places; }
+
+private:
   // The processing state of one trace.
   struct TraceState {
     std::uint64_t count = 0; // frames since the restart; 0: no frame yet
@@ -395,6 +404,7 @@ private:
   std::vector<std::optional<double>> pinned; // per marker: the x a marker that does not track stays at, once found
   std::array<TraceState, 6> states;
   std::shared_ptr<device::Frame const> processed; // the last frame delivered for the client, before the math
+  Positions processed_places;
 };
 
 } // namespace rfbench::measure

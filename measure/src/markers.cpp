@@ -568,11 +568,12 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
         continue;
       }
       target = stored.frame.get();
-      // A marker on a memory reads its `channel` on the memory's frame, the memory's first channel when none is given,
+      // A marker on a memory reads its `channel` on a complex memory's frame, the memory's first channel otherwise,
       // under the mode the memory was stored under.
       for(auto index : indices) {
         std::optional<std::size_t> channel;
-        if(!rules[index].channel.empty()) {
+        // A real memory holds one channel, which its markers read whatever channel they name.
+        if(!rules[index].channel.empty() && !target->channels.empty() && is_complex(target->channels.front())) {
           channel = first_channel(*target, rules[index].channel);
         } else if(!target->channels.empty()) {
           channel = 0;

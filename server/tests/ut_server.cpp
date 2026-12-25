@@ -2303,6 +2303,56 @@ TEST_F(Server, MeasureStoreFromATraceRecordsItsModeAndNumber) {
   EXPECT_EQ((*saved)["result"]["file"], (*stored)["result"]["file"]);
 }
 
+// The values of a frame message's channel.
+std::vector<float> channel_levels(std::string const &bytes, std::size_t channel) {
+  auto const decoded = device::decode_frame(bytes);
+  EXPECT_TRUE(decoded.has_value());
+  if(!decoded.has_value()) {
+    return {};
+  }
+  return std::get<std::vector<float>>(decoded->second.channels.at(channel).data);
+}
+
+TEST_F(Server, AStoreKeepsTheChannelOfTheNamedTraceAlone) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  nlohmann::json const traces = nlohmann::json::array({{{"id", 1}}, {{"id", 2}, {"mode", "min_hold"}}, {{"id", 3}, {"mode", "average"}}});
+  manager->request(client, request(150, "measure.set", {{"device", device}, {"stream", "spectrum"}, {"traces", traces}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 150).has_value());
+  ASSERT_TRUE(wait_frame(*manager, client, [](nlohmann::json const &head) {
+                return head.contains("measure") && head["measure"]["traces"].size() == 3 && head["measure"]["count"].get<int>() >= 1;
+              }).has_value());
+  // Stopped, so that the last frame message is the frame the store takes: under "latest" an earlier one may be dropped.
+  manager->request(
+      client, request(151, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"continuous", false})})}}));
+  std::string last;
+  while(auto const message = next_message(*manager, client, std::chrono::milliseconds(500))) {
+    if(message->frame != nullptr) {
+      last = *message->frame;
+    }
+  }
+  auto const live = device::decode_frame(last);
+  ASSERT_TRUE(live.has_value());
+  ASSERT_EQ(live->second.channels.size(), 3U);
+  EXPECT_NE(channel_levels(last, 0), channel_levels(last, 1));
+  int id = 160;
+  for(std::uint32_t const trace : {1U, 2U, 3U}) {
+    manager->request(client, request(++id, "measure.store", {{"device", device}, {"stream", "spectrum"}, {"slot", "MEM1"}, {"trace", trace}}));
+    auto const answer = wait_answer(*manager, client, id);
+    ASSERT_TRUE(answer.has_value());
+    ASSERT_TRUE(answer->contains("result")) << answer->dump();
+    auto const bytes = std::get<device::Bytes>(device::value_from_json((*answer)["result"]["file"], device::Type::bytes).value());
+    std::string const file{bytes.begin(), bytes.end()};
+    auto const stored = device::decode_frame(file);
+    ASSERT_TRUE(stored.has_value());
+    EXPECT_EQ(stored->second.sequence, live->second.sequence);
+    ASSERT_EQ(stored->second.channels.size(), 1U) << "trace " << trace;
+    EXPECT_EQ(channel_levels(file, 0), channel_levels(last, trace - 1)) << "trace " << trace;
+  }
+}
+
 TEST_F(Server, AStoredVnaMemoryCarriesTheServersDelay) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:vna?speed=1000");

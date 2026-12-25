@@ -617,8 +617,9 @@ traces](measurement.md#memory-traces)). Slots survive a `measure.set` that ends 
 unwatch or disconnect. Refusals are `bad_request` with the reason.
 
 - `store` takes the last frame layer 2 processed for the client on the stream, from `trace` (1–6, default 1), and
-  answers with the slot's file, so the client draws it without asking. Refused: a `trace` out of range, a blank trace,
-  then `no frame yet`. The slot records the trace's mode and number.
+  answers with the slot's file, so the client draws it without asking. A real trace's slot holds its channel alone, a
+  complex frame stays whole. Refused: a `trace` out of range, a blank trace, then `no frame yet`, then
+  `trace <n> delivers no channel`. The slot records the trace's mode and number.
 - `save` answers with the slot's file; an empty slot is refused.
 - A slot file is one [binary frame](#binary-frames) message of the stored frame, base64, whose `measure` header holds
   `{"trace_mode", "trace", "delay": {...}}` (the server's group delay; absent: `clear_write`, 1, none). A save → load →

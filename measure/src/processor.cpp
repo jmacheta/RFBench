@@ -236,9 +236,6 @@ std::expected<device::Frame const *, std::string> memory_frame(Memory const *mem
   if(!same_axis(stored->x, frame.x)) {
     return std::unexpected("the memory's x axis does not match the frame's");
   }
-  if(channels_signature(stored->channels) != channels_signature(frame.channels)) {
-    return std::unexpected("the memory's channels do not match the frame's");
-  }
   if(reference_outdated(stored->provenance, frame.provenance)) {
     return std::unexpected("the settings changed since the reference was stored with the output on");
   }
@@ -246,21 +243,20 @@ std::expected<device::Frame const *, std::string> memory_frame(Memory const *mem
 }
 
 /**
- * The channel a trace's math reads: the other trace's delivered channel, or the memory's channel at the trace's place.
+ * The channel a trace's math reads: the other trace's delivered channel, or the memory's (first) channel.
  *
  * @param math the trace's math, not empty and already checked
- * @param position the trace's delivered channel index
  * @param frame the processed frame, before the trace math
  * @param positions the delivered channel index of each trace
  * @param memory the client's memory of the stream, or nullptr
  *
  * @return the channel, or why the math does not apply
  */
-std::expected<device::Channel const *, std::string> math_target(std::string const &math, std::size_t position, device::Frame const &frame,
+std::expected<device::Channel const *, std::string> math_target(std::string const &math, device::Frame const &frame,
                                                                 std::array<std::optional<std::size_t>, trace_count> const &positions,
                                                                 Memory const *memory) {
   if(math.starts_with("MEM")) {
-    return memory_frame(memory, math, frame).transform([position](device::Frame const *stored) { return &stored->channels[position]; });
+    return memory_frame(memory, math, frame).transform([](device::Frame const *stored) { return &stored->channels.front(); });
   }
   auto const other = static_cast<std::size_t>(math.back() - '1');
   auto const delivered = positions[other];
@@ -450,6 +446,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
   }
   // The last frame layer 2 delivered for the client, before the trace math.
   processed = result.frame;
+  processed_places = positions;
   measure_frame(result, schema);
   apply_trace_math(result, positions, memory);
   apply_memory_math(result, memory);
@@ -606,7 +603,7 @@ void Processor::apply_trace_math(Result &result, Positions const &positions, Mem
     TraceResult &entry = result.traces[position];
     device::Channel &channel = mathed->channels[position];
     // result.frame still holds the channels before the math.
-    auto const target = math_target(spec.math, position, *result.frame, positions, memory);
+    auto const target = math_target(spec.math, *result.frame, positions, memory);
     if(!target.has_value()) {
       entry.math_reason = target.error();
     } else if(is_complex(channel)) {
@@ -630,9 +627,29 @@ void Processor::apply_memory_math(Result &result, Memory const *memory) const {
     result.memory_math_reason = stored.error();
     return;
   }
+  auto const &held = stored.value()->channels;
   auto mathed = std::make_shared<device::Frame>(*result.frame);
-  for(auto [index, channel] : enumerate(mathed->channels)) {
-    apply_memory(channel, stored.value()->channels[static_cast<std::size_t>(index)]);
+  if(!held.empty() && !is_complex(held.front())) {
+    // A real memory holds one channel, which every real channel of its unit is compared against.
+    bool applied = false;
+    for(auto &channel : mathed->channels) {
+      if(!is_complex(channel) && channel.unit == held.front().unit) {
+        apply_memory(channel, held.front());
+        applied = true;
+      }
+    }
+    if(!applied) {
+      result.memory_math_reason = "the memory's channels do not match the frame's";
+      return;
+    }
+  } else {
+    if(channels_signature(held) != channels_signature(mathed->channels)) {
+      result.memory_math_reason = "the memory's channels do not match the frame's";
+      return;
+    }
+    for(auto [index, channel] : enumerate(mathed->channels)) {
+      apply_memory(channel, held[static_cast<std::size_t>(index)]);
+    }
   }
   result.frame = std::move(mathed);
 }

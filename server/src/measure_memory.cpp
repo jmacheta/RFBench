@@ -10,6 +10,8 @@
 namespace rfbench::server {
 namespace {
 
+bool is_complex(device::Channel const &channel) { return std::holds_alternative<std::vector<std::complex<float>>>(channel.data); }
+
 // The slot a memory method names: its index 0..3 and its name for the refusals.
 struct SlotName {
   std::size_t index;
@@ -227,8 +229,28 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
   if(memory.last.frame == nullptr) {
     return std::unexpected("no frame yet");
   }
+  std::shared_ptr<device::Frame const> frame = memory.last.frame;
+  // The trace's channel: where layer 2 put it, else the channel its source names on the unprocessed frame.
+  std::optional<std::size_t> place;
+  if(memory.last.places.has_value()) {
+    place = memory.last.places.value()[trace_no - 1];
+  } else {
+    auto const source = held != entry.measures.end() ? held->second.settings().traces[trace_no - 1].source : device::Id{};
+    auto const found = source.empty() ? frame->channels.begin() : std::ranges::find(frame->channels, source, &device::Channel::id);
+    if(found != frame->channels.end()) {
+      place = static_cast<std::size_t>(found - frame->channels.begin());
+    }
+  }
+  if(!place.has_value()) {
+    return std::unexpected("trace " + std::to_string(trace_no) + " delivers no channel");
+  }
+  if(!is_complex(frame->channels[place.value()])) {
+    auto one = std::make_shared<device::Frame>(*frame);
+    one->channels = {frame->channels[place.value()]};
+    frame = std::move(one);
+  }
   // A device frame layer 2 did not process records under clear_write.
-  memory.slots[slot->index] = measure::Memory::Slot{.frame = memory.last.frame,
+  memory.slots[slot->index] = measure::Memory::Slot{.frame = std::move(frame),
                                                     .mode = memory.last.processed ? mode : measure::TraceMode::clear_write,
                                                     .trace = trace_no,
                                                     .delay = memory.last.delay};
@@ -279,6 +301,10 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
   auto delay = file_delay(text);
   if(!delay.has_value()) {
     return std::unexpected(delay.error());
+  }
+  // An older file may hold several real channels; it records no channel place, so the first one is its trace's.
+  if(decoded->second.channels.size() > 1 && std::ranges::none_of(decoded->second.channels, is_complex)) {
+    decoded->second.channels.erase(decoded->second.channels.begin() + 1, decoded->second.channels.end());
   }
   memory.slots[slot->index] = measure::Memory::Slot{
       .frame = std::make_shared<device::Frame>(std::move(decoded->second)), .mode = mode->first, .trace = mode->second, .delay = std::move(*delay)};

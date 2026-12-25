@@ -442,7 +442,8 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
   // A client whose settings are still the defaults keeps its memory unprocessed: the lazy default processor exists so
   // the header carries the group delay, not to change what a store records.
   bool const configured = !(held->second.settings() == measure::Settings{});
-  memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .processed = configured, .delay = result->delay};
+  memory.last = measure::Memory::Slot{
+      .frame = held->second.last_processed(), .processed = configured, .places = held->second.last_places(), .delay = result->delay};
   auto header = measure_header(result.value());
   if(result->corrected) {
     add_correction(held->second.settings(), result->correction_warnings, header["measure"]);
