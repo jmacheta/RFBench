@@ -375,7 +375,7 @@ test("a server restart with no device open: the route says so, the list opens it
   await expect(page).toHaveURL(/#\/$/);
   const row = page.getByRole("table").filter({ hasText: "Devices" }).first().getByRole("row").filter({ hasText: "sim:analyzer" }).first();
   await row.getByRole("button", { name: /^(Open|Show) sim:analyzer$/ }).click();
-  await expect(page).toHaveURL(/#\/device\/sim%3Aanalyzer$/);
+  await expect(page).toHaveURL(new RegExp(`#/device/${encodeURIComponent(addresses[0])}$`));
   // The stored tab shows the opened device; the second address is not open and says so, with Open.
   await expect(deviceButton(page, 1)).toHaveAttribute("data-address", addresses[0]);
   await expect(tiles(page)).toHaveCount(2);

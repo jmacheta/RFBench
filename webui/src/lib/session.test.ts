@@ -121,6 +121,25 @@ describe("SessionPool", () => {
     emit("device.values", { device: "d1", values: { run: false } });
     expect(session.continuous).toBe(false);
   });
+  it("gives a new listener the last frame of a stopped device, which sends no other", async () => {
+    const { client, emit } = fakeClient();
+    const session = new SessionPool(client).acquire("d1");
+    emit("device.schema", { device: "d1", schema: { parameters: [{ id: "run", type: "boolean", access: "read_write", tag: "spectrum.continuous" }] } });
+    emit("device.values", { device: "d1", values: { run: true } });
+    const frame = { header: { device: "d1", stream: "s", sequence: 7 }, channels: [] };
+    emit("frame", frame);
+    const running = vi.fn();
+    session.onFrame("s", running);
+    emit("device.values", { device: "d1", values: { run: false } });
+    const stopped = vi.fn();
+    const gone = vi.fn();
+    session.onFrame("s", stopped);
+    session.onFrame("s", gone)();
+    await Promise.resolve();
+    expect(stopped.mock.calls).toEqual([[frame]]);
+    expect(gone).not.toHaveBeenCalled();
+    expect(running).not.toHaveBeenCalled(); // the next sweep comes to it
+  });
   it("reports a write the plugin rejected, on Run/Stop and on every other write through the session", async () => {
     const { client, emit } = fakeClient();
     client.request = (() => Promise.resolve({ results: [{ id: "run", outcome: "rejected", message: "no sweep in this mode" }] })) as typeof client.request;

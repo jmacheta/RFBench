@@ -250,6 +250,7 @@ export class DeviceSession {
   private readonly shownComputed = new Map<string, number>(); // computed stream id → tiles showing it
   private readonly finished = new Set<string>();
   private readonly early = new Map<string, DoneEvent>();
+  private readonly lastFrames = new Map<string, DecodedFrame>();
   private readonly frameListeners = new Map<string, Set<(frame: DecodedFrame) => void>>();
   private viewers = 0; // the tiles drawing this device; without one it sends values only
   private ticker: ReturnType<typeof setInterval> | null = null;
@@ -267,7 +268,8 @@ export class DeviceSession {
   }
 
   /**
-   * Calls `listener` with every frame of a stream, as it arrives.
+   * Calls `listener` with every frame of a stream, as it arrives. A stopped device sends none, so a new listener (a
+   * tile of a changed layout) starts with the last one there was.
    *
    * @param stream the stream id
    * @param listener the callback
@@ -278,6 +280,10 @@ export class DeviceSession {
     const set = this.frameListeners.get(stream) ?? new Set();
     set.add(listener);
     this.frameListeners.set(stream, set);
+    const last = this.lastFrames.get(stream);
+    if (last !== undefined && this.continuous === false) {
+      queueMicrotask(() => set.has(listener) && this.lastFrames.get(stream) === last && listener(last));
+    }
     return () => {
       set.delete(listener);
     };
@@ -508,6 +514,7 @@ export class DeviceSession {
       const event = params as DecodedFrame;
       if (event.header.device === deviceId) {
         this.progress = null;
+        this.lastFrames.set(event.header.stream, event);
         for (const listener of this.frameListeners.get(event.header.stream) ?? []) {
           listener(event);
         }
@@ -562,6 +569,7 @@ export class DeviceSession {
     this.closed = false;
     // The device opened anew: its settings sequence starts over, and the server holds nothing of the old one.
     this.lastWriteSequence = 0;
+    this.lastFrames.clear();
     this.progress = null;
     this.recording = null;
     this.setBusy(null);
