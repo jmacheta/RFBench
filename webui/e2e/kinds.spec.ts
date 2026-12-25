@@ -66,7 +66,6 @@ test("an S-parameter stream offers no spectrum measurement, noise marker, hold o
   await openGroup(page, "Traces");
   const traces = page.getByRole("group", { name: "Traces" });
   await traces.getByRole("button", { name: "Add trace" }).click();
-  await traces.locator(".sect[data-trace] .shexpand").click();
   await expect.poll(() => options(traces.getByLabel(/^Mode of trace/))).toEqual(["Clear/write", "View"]);
   await expect(traces.getByLabel(/^Math of trace/)).toHaveCount(0);
 });

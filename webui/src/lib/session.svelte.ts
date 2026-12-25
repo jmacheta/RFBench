@@ -9,6 +9,7 @@ import { levelOffset, levelView, type LevelPoint, type LevelState } from "./leve
 import { decodeBytes } from "./measure";
 import { layer_chips } from "./rendered";
 import { formatQuantity, display_digits, errorMessage, formatValue } from "./format";
+import { runParameterOf } from "./groups";
 import { displayName } from "./name";
 import { actionModel, type ActionModel, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import type { ManualSession } from "./calibration";
@@ -217,9 +218,7 @@ export class DeviceSession {
   readonly deviceName: string;
   // The writable boolean parameter tagged `spectrum.continuous` and the action tagged `spectrum.single_sweep`; the
   // Run/Stop and Single buttons exist only for a schema that has them.
-  readonly runParameter = $derived(
-    (this.schema?.parameters ?? []).find((candidate) => candidate.tag === "spectrum.continuous" && candidate.type === "boolean" && candidate.access !== "read") ?? null,
-  );
+  readonly runParameter = $derived(runParameterOf(this.schema));
   readonly singleAction = $derived((this.schema?.actions ?? []).find((candidate) => candidate.tag === "spectrum.single_sweep") ?? null);
   // Whether the device sweeps on its own; null when the schema has no such parameter or the value is not known yet.
   readonly continuous = $derived.by(() => {
@@ -812,9 +811,12 @@ export class DeviceSession {
     }
   }
 
-  /** Runs the `single_sweep` action when the schema has one (the Single button). */
+  /** Runs the `single_sweep` action when the schema has one (the Single button); a continuous sweep stops first, so one sweep stays. */
   async runSingle(): Promise<void> {
     if (this.singleAction !== null) {
+      if (this.continuous === true) {
+        await this.setContinuous(false);
+      }
       await this.runAction(actionModel(this.singleAction));
     }
   }

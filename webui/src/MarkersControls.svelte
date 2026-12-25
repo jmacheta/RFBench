@@ -164,15 +164,6 @@
 </script>
 
 <div class="markers" role="group" aria-label="Markers">
-  {#if streams.length > 1}
-    <label>Stream
-      <select value={stream} aria-label="Markers stream" onchange={(event) => measure.pickStream(event.currentTarget.value)}>
-        {#each streams as candidate (candidate.id)}
-          <option value={candidate.id}>{candidate.label || candidate.id}</option>
-        {/each}
-      </select>
-    </label>
-  {/if}
   <div class="bar">
     <button aria-label="Add marker" title="Adds a marker at the next free peak of the trace" onclick={add}>+ Add marker</button>
     <button aria-label="Clear all markers" title="Removes every marker of the stream" disabled={settings.markers.length === 0} onclick={() => void measure.update(stream, { markers: [] })}>

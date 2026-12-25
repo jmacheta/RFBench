@@ -363,13 +363,12 @@ test("a window change restarts a max hold and two tiles show the markers", async
   // The layer-2 hold: a server trace on the device's channel in max hold.
   await openGroup(page, "Traces", card(page, address));
   await page.getByRole("group", { name: "Traces" }).getByRole("button", { name: "Add trace" }).click();
-  await page.getByRole("group", { name: "Traces" }).locator(".sect[data-trace='2'] .shexpand").click();
-  await page.getByLabel("Mode of trace 2").selectOption("max_hold");
+  await page.getByLabel("Mode of trace 3").selectOption("max_hold");
   await openGroup(page, "Markers", card(page, address));
   await page.getByRole("button", { name: "Add marker" }).click();
-  await expect(line(page)).toContainText(/T2 max hold ([6-9]|\d\d+) /);
+  await expect(line(page)).toContainText(/T3 max hold ([6-9]|\d\d+) /);
   await writeSettings(server, device, [["sweep.span", 10e6]]);
-  await expect(line(page)).toContainText(/T2 max hold [1-5] /);
+  await expect(line(page)).toContainText(/T3 max hold [1-5] /);
 
   await applyPreset(page, "2×2");
   await expect(page.locator("section.tile")).toHaveCount(4);

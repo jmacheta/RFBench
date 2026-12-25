@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, channelWindow, cornerRows, failingOf, addLimitPoint, defaultMeasurement, deleteMarker, detectorParameter, devTraces, offTraceSwitches, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, noiseDetector, sFormatUnit, frameX, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, channelWindow, cornerRows, failingOf, limitLevel, addLimitPoint, defaultMeasurement, deleteMarker, detectorParameter, devTraces, offTraceSwitches, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, noiseDetector, sFormatUnit, frameX, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -417,6 +417,57 @@ describe("MeasureState", () => {
     expect(state.shownSlots("spectrum")).toEqual([]);
     expect(session.lastWriteSequence).toBe(0); // the new run's frames are not greyed
   });
+  it("brings an earlier page's markers and traces back, without the memories the server dropped", async () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) });
+    const page = async () => {
+      const sent: Record<string, unknown>[] = [];
+      const handlers: Record<string, (params: unknown) => void> = {};
+      const client = {
+        on: (name: string, handler: (params: unknown) => void) => {
+          handlers[name] = handler;
+          return () => undefined;
+        },
+        request: (method: string, params: Record<string, unknown>) => {
+          if (method === "measure.set") {
+            sent.push(params);
+          }
+          return Promise.resolve({ devices: [{ device: "d1", address: "sim:analyzer" }] });
+        },
+      } as unknown as ProtocolClient;
+      const session = new SessionPool(client).acquire("d1");
+      const schema = (streams: string[]) => handlers["device.schema"]({ device: "d1", schema: { parameters: [], streams: streams.map((id) => ({ id, channels: ["trace[1]"] })) } });
+      schema(["spectrum"]);
+      await vi.waitFor(() => expect(session.listed).not.toBeNull());
+      return { sent, schema, state: measureOf(session) };
+    };
+    const first = await page();
+    await first.state.restore();
+    expect(first.sent).toEqual([]);
+    await first.state.update("spectrum", { markers: addMarker([], "peak"), memory_math: "MEM1" });
+    first.state.addServerTrace("spectrum");
+    await vi.waitFor(() => expect(first.sent).toHaveLength(2));
+    await Promise.resolve();
+    await first.state.update("iq", { excursion: 9 });
+
+    const second = await page();
+    await second.state.restore();
+    await second.state.restore();
+    expect(second.sent).toHaveLength(1); // once, and only the stream the device has now
+    expect(second.sent[0]).toMatchObject({ stream: "spectrum", markers: [{ id: "M1" }] });
+    expect(second.sent[0].memory_math).toBeUndefined();
+    expect((second.sent[0].traces as TraceSetting[]).filter((trace) => trace.mode !== "blank").map((trace) => trace.source)).toEqual(["trace[1]", ""]);
+    second.schema(["iq"]);
+    await second.state.restore();
+    expect(second.sent[1]).toMatchObject({ stream: "iq", excursion: 9 });
+
+    // What the user has done before the settings came back stays.
+    const third = await page();
+    await third.state.update("spectrum", { markers: [] });
+    await third.state.restore();
+    expect(third.sent).toHaveLength(1);
+    vi.unstubAllGlobals();
+  });
   it("does not switch a slot's display on when the store is refused", async () => {
     const client = { on: () => () => undefined, request: (method: string) => (method === "measure.store" ? Promise.reject(new Error("no frame yet")) : Promise.resolve({ devices: [] })) } as unknown as ProtocolClient;
     const state = measureOf(new SessionPool(client).acquire("d1"));
@@ -531,6 +582,9 @@ describe("memory traces", () => {
     expect(addServerTraceAt(held)).toEqual({ id: 2, traces: [held[0], { id: 2, source: "", mode: "clear_write", count: 10, math: "" }, ...blanks.slice(2)] });
     const full = [1, 2, 3, 4, 5, 6].map((id) => ({ id, source: "", mode: "max_hold" as const, count: 10, math: "" }));
     expect(addServerTraceAt(full)).toBeNull();
+    // T2 is the device's own trace while that is off: the server's takes the next number, and T2 only as the last one.
+    expect(addServerTraceAt(held, [2, 3])?.id).toBe(4);
+    expect(addServerTraceAt(full.map((trace) => (trace.id === 2 ? blanks[1] : trace)), [2])?.id).toBe(2);
   });
   it("sets the trace a marker sits on: the live trace or a memory slot", () => {
     const markers = [{ id: "M1", kind: "peak" as const }];
@@ -747,6 +801,10 @@ describe("measurement settings, table, corner and plot geometry", () => {
     ]);
     expect(measurementRows(readout({ id: "aclr", adjacent: [{ offset: 4, bandwidth: 2 }] }), "Hz", "dBm")[0].value).toBe("outside the span");
   });
+  it("says that a spurious search found nothing", () => {
+    expect(measurementHeadline(readout({ id: "spurious", value: undefined, passed: true }))?.value).toBe("no spurs");
+    expect(measurementHeadline(readout({ id: "spurious", value: undefined }))?.value).toBe("");
+  });
   it("heads the ACLR with its worst side", () => {
     const adjacent = [{ offset: 4, bandwidth: 2, lower_ratio: -50, upper_ratio: -42.5 }, { offset: 8, bandwidth: 2, lower_ratio: -61 }];
     expect(measurementHeadline(readout({ id: "aclr", value: -13, adjacent }))).toMatchObject({ value: "−42.5", unit: "dBc" });
@@ -837,7 +895,7 @@ describe("measurement settings, table, corner and plot geometry", () => {
     expect(measurementRows(readout({ id: "harmonics", thd_percent: 0.0740806 }), "Hz", "dBm")).toEqual([{ label: "THD", value: "0.0741 %" }]);
   });
   it("shows the headline value of the result table in the rows' forms", () => {
-    expect(measurementValue(readout({ id: "aclr", value: -37.96, unit: "dBm" }))).toBe("−38.0 dBm");
+    expect(measurementValue(readout({ id: "aclr", value: -37.96, adjacent: [{ offset: 1, bandwidth: 1, lower_ratio: -61, upper_ratio: -52.04 }] }))).toBe("−52.0 dBc");
     expect(measurementValue(readout({ id: "obw", value: 40e3, unit: "Hz" }))).toBe("40 kHz");
     // A measured value is no exact decimal of any unit; it still takes the prefix that keeps the mantissa in 1..999.
     expect(measurementValue(readout({ id: "burst", value: 0.0016406712345678, unit: "s" }))).toBe("1.64067 ms");
@@ -1023,6 +1081,11 @@ describe("limit lines", () => {
     expect(nextLimitId([{ ...limit(), id: "span" }])).toBe("L1");
   });
   it("makes a new upper line at 0 across the window", () => {
+    expect(limitLevel([-80, Number.NaN, -43.2, -71], "dBm")).toBe(-40);
+    expect(limitLevel([-40], "dBm")).toBe(-30);
+    expect(limitLevel([-3], "dBm", 0)).toBe(-5); // the reference level is the plot's upper edge
+    expect(limitLevel([0.1, 0.3], "V")).toBe(0.3);
+    expect(limitLevel([], "dBm")).toBe(0);
     expect(newLimit([limit()], 9e6, 1e7, "dBm")).toEqual({ id: "L2", kind: "upper", interp: "lin", unit: "dBm", points: [{ x: 9e6, y: 0 }, { x: 1e7, y: 0 }] });
   });
   it("summarises a line by kind, trace, unit and point count", () => {

@@ -35,7 +35,7 @@ test.afterEach(async ({ page }) => {
   await server.stop();
 });
 
-test("an IQ stream has a spectrum and a waterfall whose RBW and window the Traces chip sets", async ({ page }) => {
+test("an IQ stream has a spectrum and a waterfall whose RBW and window the Bandwidth chip sets", async ({ page }) => {
   const [device] = await server.open(address);
   await writeSettings(server, device, [["mode", "iq"], ["tone.frequency", 100.1e6]]);
   await page.goto(`/#/device/${device}`);
@@ -48,8 +48,8 @@ test("an IQ stream has a spectrum and a waterfall whose RBW and window the Trace
   await expect(full).toContainText("Window blackman_harris");
   await expect(full).toContainText("FFT size 4096");
 
-  await openGroup(page, "Traces", card(page, address));
-  const chip = page.getByRole("group", { name: "Traces" });
+  await openGroup(page, "Bandwidth", card(page, address));
+  const chip = page.getByRole("group", { name: "Spectrum from IQ" });
   await chip.getByLabel("Spectrum window").selectOption("hann");
   await expect(full).toContainText("Window hann");
   await chip.getByLabel("Spectrum RBW").fill("1 kHz");

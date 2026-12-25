@@ -16,6 +16,11 @@ export interface TileOps {
   /** Why the server closed the tile's device, "" when it did not. */
   closedReason: string;
   devices: { id: string; address: string; name: string }[];
+  /** The devices `onFind` found that are not open. */
+  found: { address: string; name: string }[];
+  onFind: () => void;
+  /** Opens a found device and shows it in the tile; a refusal is told there. */
+  onShow: (address: string) => void;
   /** Tiles of several devices are on screen, so each says which one it shows. */
   named: boolean;
   onFocus: () => void;

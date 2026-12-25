@@ -71,13 +71,14 @@ test("an added line fails under the tone, passes above it, and is drawn on the p
   const before = await seriesCount(page);
   await page.getByTestId("add-limit").click();
   await expect(sect(page, "L1")).toBeVisible();
-  // The new line spans the window at 0 dBm: everything is below it, so the badge says PASS once a frame carries it.
+  // The new line spans the window ten dB above the tone, inside the plot: everything is below it, so the badge says PASS once a frame carries it.
   await expect(badge(page)).toHaveText("PASS");
   await expect(badge(page)).toHaveAttribute("data-passed", "true");
   await expect.poll(() => seriesCount(page)).toBe(before + 1); // the line is drawn beside the trace
   await expect(page.getByTestId("limits-corner").first()).toContainText("Limits");
   // The tone (100 MHz, −40 dBm) sits above a −50 dBm line: FAIL, and the corner shows the margin.
   await sect(page, "L1").locator(".shexpand").click();
+  await expect(page.getByLabel("L1 point 1 y")).toHaveValue(/^[-−]30(\.0*)?$/);
   await setPoint(page, "L1", 1, "y", "-50");
   await setPoint(page, "L1", 2, "y", "-50");
   await expect(badge(page)).toHaveText("FAIL");

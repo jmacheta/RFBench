@@ -173,12 +173,30 @@ test("an unstable module needs the override", async ({ page }) => {
   await expect(dialog(page).getByText("Calibration done.")).toBeVisible();
 });
 
-test("without an open module the dialog says so", async ({ page }) => {
+test("where no module is found the dialog opens on the manual kit and still tells about the modules", async ({ page }) => {
+  // Discovery finds nothing, whatever is connected to this computer.
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const upstream = socket.connectToServer();
+    const asked = new Set<unknown>();
+    socket.onMessage((message) => {
+      if (String(message).includes('"devices.discover"')) {
+        asked.add(JSON.parse(String(message)).id);
+      }
+      upstream.send(message);
+    });
+    upstream.onMessage((message) => {
+      const answer = typeof message === "string" && asked.size > 0 ? JSON.parse(message) : {};
+      socket.send(asked.has(answer.id) ? JSON.stringify({ ...answer, result: { devices: [] } }) : message);
+    });
+  });
   const [vna] = await server.open("sim:vna?speed=20");
   await page.goto(`/#/device/${vna}`);
   await showRail(page);
   await card(page, "sim:vna?speed=20").getByRole("button", { name: /^Calibration:/ }).click();
-  await expect(dialog(page)).toContainText("No calibration module is open");
+  await expect(dialog(page).getByRole("radio", { name: "Manual kit" })).toBeChecked();
+  await expect(dialog(page).getByRole("button", { name: "Start manual calibration" })).toBeVisible();
+  await dialog(page).getByRole("radio", { name: "Calibration module" }).check();
+  await expect(dialog(page)).toContainText("No calibration module is open or found");
   await expect(dialog(page).getByRole("button", { name: "Start" })).toBeDisabled();
   await expect(dialog(page).getByRole("button", { name: "Clear" })).toBeDisabled();
 });

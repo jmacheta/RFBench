@@ -115,8 +115,7 @@ describe("SessionPool", () => {
     expect(session.runParameter?.id).toBe("run");
     expect(session.singleAction?.id).toBe("one");
     expect(session.continuous).toBe(true);
-    await session.setContinuous(false);
-    await session.runSingle();
+    await session.runSingle(); // stops the continuous sweep first
     expect(requests.find((request) => request.method === "device.write")?.params).toEqual({ device: "d1", changes: [["run", false]] });
     expect(requests.find((request) => request.method === "device.run")?.params).toEqual({ device: "d1", action: "one", arguments: {} });
     emit("device.values", { device: "d1", values: { run: false } });

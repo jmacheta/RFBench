@@ -72,30 +72,29 @@ test("the Traces key opens the chip: the device's trace section, the add button,
   await expect(sect(page, 1).locator(".badge")).toHaveText("device");
   await expect(sect(page, 1).locator(".st")).toContainText("Clear/write");
   await expect(traces(page).getByRole("button", { name: "Add trace" })).toBeVisible();
-  // Two server traces: T2 and T3, badge "server", a trash on them and none on the device's trace.
+  // Two server traces, T3 and T4 (T2 is the device's own, off), badge "server", a trash on them and none on the device's trace.
   await traces(page).getByRole("button", { name: "Add trace" }).click();
   await traces(page).getByRole("button", { name: "Add trace" }).click();
   await expect(traces(page).locator(".sect[data-kind='srv']")).toHaveCount(2);
-  await expect(sect(page, 2).locator(".badge")).toHaveText("server");
+  await expect(sect(page, 3).locator(".badge")).toHaveText("server");
   await expect(sect(page, 1).locator(".trash")).toHaveCount(0);
-  await expect(sect(page, 3).locator(".trash")).toHaveCount(1);
-  // The server trace's section carries its settings: mode, source and math.
-  await sect(page, 2).locator(".shexpand").click();
-  await expect(page.getByLabel("Mode of trace 2")).toBeVisible();
-  await expect(page.getByLabel("Source of trace 2")).toBeVisible();
-  await expect(page.getByLabel("Math of trace 2")).toBeVisible();
+  await expect(sect(page, 4).locator(".trash")).toHaveCount(1);
+  // A new server trace opens: its section carries its settings: mode, source and math.
+  await expect(page.getByLabel("Mode of trace 3")).toBeVisible();
+  await expect(page.getByLabel("Source of trace 3")).toBeVisible();
+  await expect(page.getByLabel("Math of trace 3")).toBeVisible();
   // The device's trace section carries the device's own parameters, not the layer-2 ones.
   await sect(page, 1).locator(".shexpand").click();
   await expect(page.getByLabel("Detector of trace 1")).toBeVisible();
   await expect(page.getByLabel("Trace mode")).toBeVisible();
-  // A server trace that processes joins the plot beside the device's: three series (T1, the averaging T2 and the
-  // still-clear T3), and the provenance line numbers it.
-  await page.getByLabel("Mode of trace 2").selectOption("average");
+  // A server trace that processes joins the plot beside the device's: three series (T1, the averaging T3 and the
+  // still-clear T4), and the provenance line numbers it.
+  await page.getByLabel("Mode of trace 3").selectOption("average");
   await expect(plot(page)).toHaveAttribute("data-series", "3");
-  await expect(line(page)).toContainText("T2 average");
+  await expect(line(page)).toContainText("T3 average");
   // The trash removes the server trace: its section and its series go.
-  await sect(page, 3).getByRole("button", { name: "Delete trace 3" }).click();
-  await expect(sect(page, 3)).toHaveCount(0);
+  await sect(page, 4).getByRole("button", { name: "Delete trace 4" }).click();
+  await expect(sect(page, 4)).toHaveCount(0);
   await expect(plot(page)).toHaveAttribute("data-series", "2");
 });
 
@@ -104,8 +103,7 @@ test("a server trace with Ta − MEM1 over a stored memory, and the reason when 
   // A server trace on the device's channel, averaging so the processor runs: the memory stored from the device's trace
   // then holds the same channels as the processed frame, and the math's channel rule fits.
   await traces(page).getByRole("button", { name: "Add trace" }).click();
-  await sect(page, 2).locator(".shexpand").click();
-  await page.getByLabel("Mode of trace 2").selectOption("average");
+  await page.getByLabel("Mode of trace 3").selectOption("average");
   // The store takes the last processed frame: wait until the plot drew one (two series), so the memory holds the same
   // channels as the frames the math runs on.
   await expect(plot(page)).toHaveAttribute("data-series", "2");
@@ -113,15 +111,15 @@ test("a server trace with Ta − MEM1 over a stored memory, and the reason when 
   await expect(mem(page, "MEM1")).toHaveCount(1);
   await expect(mem(page, "MEM1").locator(".st")).toContainText("from T1");
   // The math: Ta − MEM1. The section's summary shows the readable label and the server computes it — no reason shows.
-  await page.getByLabel("Math of trace 2").selectOption("mem");
-  await expect(page.getByLabel("Memory slot of trace 2")).toHaveValue("MEM1");
-  await expect(sect(page, 2).locator(".st")).toContainText("Ta − MEM1");
-  await expect(sect(page, 2).locator(".message")).toHaveCount(0);
+  await page.getByLabel("Math of trace 3").selectOption("mem");
+  await expect(page.getByLabel("Memory slot of trace 3")).toHaveValue("MEM1");
+  await expect(sect(page, 3).locator(".st")).toContainText("Ta − MEM1");
+  await expect(sect(page, 3).locator(".message")).toHaveCount(0);
   // Clearing the memory leaves the math without its target: the server answers with the reason, shown in the section.
   await mem(page, "MEM1").getByRole("button", { name: "Clear MEM1" }).click();
   await openMemories(page);
   await expect(mem(page, "MEM1").locator(".st")).toHaveText("MEM1 · empty", { useInnerText: false });
-  await expect(sect(page, 2)).toContainText("memory MEM1 holds no trace");
+  await expect(sect(page, 3)).toContainText("memory MEM1 holds no trace");
 });
 
 test("storing and hiding a memory: the section, the show switch and the drawn line", async ({ page }) => {
@@ -155,7 +153,6 @@ test("the device's second trace joins as a device section, its enable switch wri
   // layout stacks the shown traces with the same x window. The device holds T1 and T2, so the server trace is T3.
   await writeSettings(server, device, [["trace[2].enabled", true]]);
   await traces(page).getByRole("button", { name: "Add trace" }).click();
-  await sect(page, 3).locator(".shexpand").click();
   await page.getByLabel("Source of trace 3").selectOption("trace[2]");
   await page.getByLabel("Mode of trace 3").selectOption("max_hold");
   await expect(plot(page)).toHaveAttribute("data-series", "3");
@@ -179,12 +176,11 @@ test("the device's second trace joins as a device section, its enable switch wri
   await expect(plot(page)).toHaveCount(2);
 });
 
-test("a server trace's Source select shows the stream's first channel and Reset restarts the traces without an error", async ({ page }) => {
+test("a server trace's Source select shows the stream's first channel and Restart traces restarts the traces without an error", async ({ page }) => {
   await openTraces(page);
   await traces(page).getByRole("button", { name: "Add trace" }).click();
-  await sect(page, 2).locator(".shexpand").click();
-  await expect(page.getByLabel("Source of trace 2")).toHaveValue("trace[1]");
+  await expect(page.getByLabel("Source of trace 3")).toHaveValue("trace[1]");
   await expect(sect(page, 1).locator(".st")).toContainText("Peak");
-  await traces(page).getByRole("button", { name: "Reset" }).click();
-  await expect(page.getByLabel("Source of trace 2")).toHaveValue("trace[1]");
+  await traces(page).getByRole("button", { name: "Restart traces" }).click();
+  await expect(page.getByLabel("Source of trace 3")).toHaveValue("trace[1]");
 });

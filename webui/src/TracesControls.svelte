@@ -12,7 +12,6 @@
     type TimeDomainSetting,
     type TimeGateSetting,
     type TraceSetting,
-    type SpectrumSetting,
   } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { applies, dataKind } from "./lib/data_kind";
@@ -25,8 +24,8 @@
   import IqControls from "./IqControls.svelte";
 
   // The Traces chip of a device card: the device's own traces as sections set up by the schema's trace parameters, "+
-  // Add trace" for the server-computed traces up to T6 in total, and the memory sections under them. The stream select
-  // is shared with the Measure key. `timeTile` is the device's first Time domain tile: its Distance switch and channel
+  // Add trace" for the server-computed traces up to T6 in total, and the memory sections under them. The card
+  // picks the stream. `timeTile` is the device's first Time domain tile: its Distance switch and channel
   // decide the unit and the distance rule the time boxes follow.
   let { session, timeTile = undefined }: { session: DeviceSession; timeTile?: Tile } = $props();
 
@@ -81,6 +80,14 @@
       await session.write(parameter.id, value);
     } catch (reason) {
       writeError = reason instanceof Error ? reason.message : String(reason);
+    }
+  }
+
+  /** Adds a server trace and opens it, so its mode is at hand. */
+  function addTrace(): void {
+    const id = measure.addServerTrace(stream);
+    if (id > 0) {
+      openSects[`T${id}`] = true;
     }
   }
 
@@ -242,31 +249,6 @@
     }
     writeError = "";
     void measure.update(stream, { smoothing: parsed.value });
-  }
-
-  // The FFT settings of a spectrum the server computes from IQ; absent fields are the server's defaults.
-  const computed = $derived(stream.endsWith(".spectrum") && streams.find((candidate) => candidate.id === stream)?.source !== undefined);
-  const fft = $derived(settings.spectrum ?? {});
-
-  /** Sends the stream's spectrum settings with one of them changed. */
-  function updateSpectrum(patch: Partial<SpectrumSetting>): void {
-    void measure.update(stream, { spectrum: { ...fft, ...patch } });
-  }
-
-  /** Commits the spectrum's RBW box: a frequency with an optional SI prefix, empty or 0 for automatic. */
-  function commitRbw(input: HTMLInputElement): void {
-    if (input.value.trim() === "") {
-      writeError = "";
-      updateSpectrum({ rbw: 0 });
-      return;
-    }
-    const parsed = parseQuantity(input.value, "Hz", formatSI(fft.rbw ?? 0, "Hz").unit);
-    if (!parsed.ok) {
-      writeError = parsed.reason;
-      return;
-    }
-    writeError = "";
-    updateSpectrum({ rbw: parsed.value });
   }
 
   /** Commits the delay aperture box on Enter, in the selected unit; an Hz text may carry an SI prefix. An unparseable one shows as an alert. */
@@ -482,66 +464,6 @@
 </script>
 
 <div class="traces" role="group" aria-label="Traces">
-  {#if streams.length > 1}
-    <label>Stream
-      <select value={stream} aria-label="Traces stream" onchange={(event) => measure.pickStream(event.currentTarget.value)}>
-        {#each streams as candidate (candidate.id)}
-          <option value={candidate.id}>{candidate.label || candidate.id}</option>
-        {/each}
-      </select>
-    </label>
-  {/if}
-  <div class="bar">
-    <button aria-label="Reset" title="Restarts the average and the hold of every trace" onclick={() => void measure.reset(stream)}>Reset</button>
-  </div>
-  {#if computed}
-    <div class="sect" data-trace-spectrum>
-      <div class="shead"><span class="nm">Spectrum from IQ</span></div>
-      <div class="sbody">
-        <div class="pgrid">
-        <div class="lab"><label for={`${session.deviceId}-fft-rbw`}>RBW</label></div>
-        <input
-          class="box"
-          type="text"
-          inputmode="decimal"
-          id={`${session.deviceId}-fft-rbw`}
-          aria-label="Spectrum RBW"
-          title="Noise bandwidth of one bin; empty: 4096 points over the sample rate"
-          placeholder="Auto"
-          value={fft.rbw ? `${formatSI(fft.rbw, "Hz").mantissa} ${formatSI(fft.rbw, "Hz").unit}` : ""}
-          onchange={(event) => commitRbw(event.currentTarget)}
-        />
-        <span class="unitcol"></span>
-        <div class="lab"><label for={`${session.deviceId}-fft-window`}>Window</label></div>
-        <select
-          class="box"
-          id={`${session.deviceId}-fft-window`}
-          aria-label="Spectrum window"
-          value={fft.window ?? "blackman_harris"}
-          onchange={(event) => updateSpectrum({ window: event.currentTarget.value as SpectrumSetting["window"] })}
-        >
-          <option value="rectangle">Rectangle</option>
-          <option value="hann">Hann</option>
-          <option value="blackman_harris">Blackman-Harris</option>
-          <option value="flat_top">Flat top</option>
-        </select>
-        <span class="unitcol"></span>
-        <div class="lab"><label for={`${session.deviceId}-fft-detector`}>FFT detector</label></div>
-        <select
-          class="box"
-          id={`${session.deviceId}-fft-detector`}
-          aria-label="Spectrum detector"
-          value={fft.detector ?? "average"}
-          onchange={(event) => updateSpectrum({ detector: event.currentTarget.value as SpectrumSetting["detector"] })}
-        >
-          <option value="average">Average</option>
-          <option value="peak">Peak</option>
-        </select>
-        <span class="unitcol"></span>
-        </div>
-      </div>
-    </div>
-  {/if}
   <IqControls {session} />
   {#if applies.complex_processing.includes(kind)}
     {@const math = settings.memory_math ?? ""}
@@ -983,7 +905,7 @@
         {normalised ? "End normalising" : "Normalise"}
       </button>
     {/if}
-    <button aria-label="Add trace" title="Adds a trace computed in the server (layer 2), up to T6 in total" disabled={sections.length >= 6} onclick={() => measure.addServerTrace(stream)}>
+    <button aria-label="Add trace" title="Adds a trace computed in the server (layer 2), up to T6 in total" disabled={sections.length >= 6} onclick={addTrace}>
       + Add trace
     </button>
   </div>
@@ -1057,6 +979,9 @@
   {#if writeError !== ""}
     <p role="alert">{writeError}</p>
   {/if}
+  <div class="bar">
+    <button title="Restarts the average and the hold of every trace" onclick={() => void measure.reset(stream)}>Restart traces</button>
+  </div>
 </div>
 
 <style>

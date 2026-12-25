@@ -86,7 +86,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     rbw_auto.auto_of = "rbw";
     rbw_auto.shapes_data = true;
     add(rbw_auto);
-    Parameter enbw = grouped("enbw_ratio", "ENBW ratio", Type::real, "", "");
+    Parameter enbw = grouped("enbw_ratio", "ENBW ratio", Type::real, "", "spectrum");
     enbw.description = "Equivalent noise bandwidth divided by RBW.";
     enbw.access = Access::read;
     enbw.tag = "spectrum.enbw_ratio";

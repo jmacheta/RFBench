@@ -25,7 +25,7 @@
   let opening = $state(false);
   let discovered = $state(false);
   let picked = $state<string | null>(null);
-  let method = $state<"module" | "manual">("module");
+  let method = $state<"module" | "manual" | null>(null); // null until the user says: by hand when no module is found
   let setChoice = $state<string | null>(null);
   let portChoices = $state<string[]>([]);
   let stimulus = $state("");
@@ -56,7 +56,7 @@
       method = "manual";
     }
   });
-  const byHand = $derived(method === "manual" || session.manual !== null);
+  const byHand = $derived(session.manual !== null || (method === null ? !searching && module === null && unopened.length === 0 : method === "manual"));
   const idle = $derived(!session.calibrating);
 
   function tagged(tag: string): JsonValue | undefined {

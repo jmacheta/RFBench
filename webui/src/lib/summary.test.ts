@@ -35,7 +35,7 @@ describe("section summaries", () => {
     expect(markerSummary(settings)).toEqual(["M1"]);
     expect(markerSummary({ ...settings, markers: [] })).toEqual(["none"]);
     expect(measureSummary(settings)).toEqual(["off"]);
-    expect(measureSummary({ ...settings, measurement: { id: "channel_power" }, limits: [{} as never] })).toEqual(["channel power", "1 limit line"]);
+    expect(measureSummary({ ...settings, measurement: { id: "channel_power" }, limits: [{} as never] })).toEqual(["Channel power", "1 limit line"]);
   });
 
   it("counts every channel the plot draws, the ones no trace takes by name", () => {

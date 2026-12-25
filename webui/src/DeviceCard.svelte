@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { getContext } from "svelte";
+  import { getContext, untrack } from "svelte";
   import CalibrationDialog from "./CalibrationDialog.svelte";
   import LevelDialog from "./LevelDialog.svelte";
   import MarkersControls from "./MarkersControls.svelte";
   import MeasureControls from "./MeasureControls.svelte";
   import Panel from "./Panel.svelte";
   import RecordControls from "./RecordControls.svelte";
+  import SpectrumControls from "./SpectrumControls.svelte";
   import TracesControls from "./TracesControls.svelte";
   import { vnaPorts } from "./lib/calibration";
   import { formatQuantity } from "./lib/format";
@@ -16,7 +17,7 @@
   import { chipSummary, markerSummary, measureSummary, traceSummary } from "./lib/summary";
   import type { Tile } from "./lib/layout";
   import { stateChips } from "./lib/rail";
-  import { recordable, traceStreams } from "./lib/rendered";
+  import { computedSpectra, recordable, traceStreams } from "./lib/rendered";
   import type { SessionPool } from "./lib/session.svelte";
 
   // One card of the device rail: the device's name, Run/Stop and Single, its state chips, and one list of
@@ -29,6 +30,7 @@
     rung,
     color,
     timeTile = undefined,
+    focusedStream = "",
     collapsed = false,
     onCollapse = undefined,
   }: {
@@ -37,6 +39,7 @@
     rung: boolean;
     color: string; // marks the device here and in its tiles
     timeTile?: Tile;
+    focusedStream?: string; // what the focused tile shows of this device, "" for another's
     collapsed?: boolean;
     onCollapse?: () => void; // the card has a disclosure button when set
   } = $props();
@@ -51,6 +54,9 @@
   // The Traces, Markers and Measure chips of layer 2, for a schema with a trace stream.
   const hasTrace = $derived((session.schema?.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace"));
 
+  // The spectra the server computes from this device's IQ: their FFT is set in Bandwidth.
+  const spectra = $derived(computedSpectra(session.schema));
+
   const hasLevel = $derived(levelCalibratable(session.schema));
   let levelDialog = $state<LevelDialog | null>(null);
   // The chip row: the chips the schema fills, with the layer-2 chips in their place, in the chip order.
@@ -60,6 +66,9 @@
       if (hasTrace && !list.some((chip) => chip.id === id)) {
         list.push({ id, label, parameterIds: [], actionIds: [] });
       }
+    }
+    if (spectra.length > 0 && !list.some((chip) => chip.id === "bandwidth")) {
+      list.push({ id: "bandwidth", label: "Bandwidth", parameterIds: [], actionIds: [] });
     }
     // The level's unit and calibration are said in Amplitude, whatever else the device puts there.
     if (hasLevel && !list.some((chip) => chip.id === "amplitude")) {
@@ -74,9 +83,18 @@
     if (session.schema !== null && recordable(session.schema, session.recording?.active === true)) {
       list.push({ id: "record", label: "Record", parameterIds: [], actionIds: [] });
     }
-    return list;
+    return list.filter((chip) => chip.id !== "mode"); // drawn above the sections
   });
-  // The stream the Traces, Markers and Measure sections work on, as their controls pick it.
+  // The stream the Traces, Markers and Measure sections work on: what the focused tile shows, until another is picked here.
+  const measure = $derived(measureOf(session));
+  const streams = $derived(traceStreams(session.schema));
+  const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
+  $effect(() => {
+    if (streams.some((candidate) => candidate.id === focusedStream)) {
+      untrack(() => measure.pickStream(focusedStream));
+    }
+  });
+  const hasMode = $derived(session.schema !== null && chips(session.schema).some((chip) => chip.id === "mode"));
   function summaryOf(chip: Chip): string[] {
     const schema = session.schema;
     if (schema === null) {
@@ -87,11 +105,9 @@
       return status?.active === true ? [formatQuantity(status.seconds, "s", 3), formatQuantity(status.bytes, "B", 3)] : ["off"];
     }
     if (chip.id !== "traces" && chip.id !== "markers" && chip.id !== "measure") {
-      return chipSummary(session.shown!.schema, session.shown!.values, chip);
+      const fft = chip.id !== "bandwidth" ? [] : spectra.map((entry) => measure.of(entry.id).spectrum?.rbw ?? 0).map((rbw) => (rbw === 0 ? "RBW auto" : `RBW ${formatQuantity(rbw, "Hz", 4)}`));
+      return [...fft, ...chipSummary(session.shown!.schema, session.shown!.values, chip)];
     }
-    const measure = measureOf(session);
-    const streams = traceStreams(schema);
-    const stream = streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? "");
     const settings = measure.of(stream);
     return chip.id === "traces" ? traceSummary(settings, measure.hidden[stream] ?? [], streams.find((candidate) => candidate.id === stream)) : chip.id === "markers" ? markerSummary(settings) : measureSummary(settings);
   }
@@ -201,6 +217,9 @@
       {/if}
     </div>
   {/if}
+  {#if hasMode}
+    {@render panel("mode")}
+  {/if}
   {#if others.length > 0}
     <div class="states">
       {#each others as chip (chip.id)}
@@ -265,6 +284,15 @@
       {/if}
       {#each chipRow as chip (chip.id)}
         {@const open = session.openKeys.includes(chip.id)}
+        {#if chip.id === "traces" && streams.length > 1}
+          <label class="stream">Traces of
+            <select value={stream} aria-label="Stream of the traces, markers and measurements" onchange={(event) => measure.pickStream(event.currentTarget.value)}>
+              {#each streams as candidate (candidate.id)}
+                <option value={candidate.id}>{candidate.label || candidate.id}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
         {@render section(chip, open)}
         {#if open}
           <div class="section-body">
@@ -273,6 +301,11 @@
                 <span>Level: {levelLine(session.level, session.values)}</span>
                 <button onclick={() => levelDialog?.open()}>Calibrate…</button>
               </div>
+            {/if}
+            {#if chip.id === "bandwidth"}
+              {#each spectra as entry (entry.id)}
+                <SpectrumControls {session} stream={entry} headed={spectra.length > 1} />
+              {/each}
             {/if}
             {#if chip.id === "record"}
               <RecordControls {session} />
@@ -417,6 +450,18 @@
     margin: 0;
     border-top: var(--border-w) solid var(--border);
     font-weight: normal;
+  }
+  .stream {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: var(--gap) var(--pad);
+    border-top: var(--border-w) solid var(--border);
+    color: var(--text-dim);
+  }
+  .stream select {
+    flex: 1;
+    min-width: 0;
   }
   .section-head button {
     display: grid;

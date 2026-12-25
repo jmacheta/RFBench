@@ -5,7 +5,7 @@
 
 import { formatQuantity } from "./format";
 import { iqKind } from "./views";
-import { chips } from "./groups";
+import { chips, drawnByCard } from "./groups";
 import { devTraces, detectorParameter, offTraceSwitches } from "./measure";
 import type { JsonValue, SchemaAction, SchemaJson, SchemaParameter, SchemaStream } from "./panel";
 import { isImage } from "./spectral2d";
@@ -19,6 +19,11 @@ export function traceStreams(schema: SchemaJson | null): SchemaStream[] {
   return (schema?.streams ?? []).filter(
     (stream) => (stream.kind ?? "trace") === "trace" && (stream.channels?.length ?? 1) > 0 && !isImage(stream) && iqKind(stream) !== "constellation",
   );
+}
+
+/** The spectra the server computes from a stream's IQ, whose FFT the Bandwidth chip sets. */
+export function computedSpectra(schema: SchemaJson | null): SchemaStream[] {
+  return traceStreams(schema).filter((stream) => stream.id.endsWith(".spectrum") && stream.source !== undefined);
 }
 
 /**
@@ -89,8 +94,8 @@ export function markerArguments(action: SchemaAction, frequency: number, db: num
  * @return the component's name, or null when nothing draws it
  */
 export function renderedIn(schema: SchemaJson, id: string): "Panel" | "TracesControls" | "MarkersControls" | "DeviceCard" | null {
-  if ((schema.actions ?? []).find((action) => action.tag === "spectrum.single_sweep")?.id === id) {
-    return "DeviceCard"; // the Single button
+  if (drawnByCard(schema, id)) {
+    return "DeviceCard";
   }
   // An auto switch is drawn by its target.
   const target = (schema.parameters ?? []).find((parameter) => parameter.id === id)?.auto_of;

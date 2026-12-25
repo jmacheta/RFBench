@@ -122,11 +122,22 @@ test("the device popup closes on Escape and returns the focus to the list button
   await button.click();
   await expect(page.locator(".devpop")).toHaveCount(1);
   await page.keyboard.press("Tab"); // into the popup's options
-  await expect(page.getByRole("option").first()).toBeFocused();
+  await expect(page.locator('.devpop [role="option"]').first()).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator(".devpop")).toHaveCount(0);
   await expect(button).toBeFocused();
   await expect(alerts(page)).toHaveCount(0);
+});
+
+test("a second device comes beside the first in three clicks, though it was not open", async ({ page }) => {
+  const [id] = await server.open(addresses[0]);
+  await page.goto(`/#/device/${id}`);
+  await expect(tiles(page)).toHaveCount(1);
+  await preset(page, "2 side by side");
+  await pickTileDevice(page, 2, "sim:vna");
+  await expect(deviceButton(page, 2)).toHaveAttribute("data-address", "sim:vna");
+  await expect(tiles(page).nth(1).locator(".plot-canvas, canvas").first()).toBeVisible();
+  expect((await server.rpc("devices.list")).devices.map((entry: { address: string }) => entry.address)).toContain("sim:vna");
 });
 
 test("a write in card B reaches only device B", async ({ page }) => {
@@ -246,7 +257,7 @@ test("a device without the continuous parameter shows no Run/Stop and no Single"
   await page.goto(`/#/device/${id}`);
   await showRail(page);
   await expect(card(page, addresses[0]).getByRole("button", { name: "Stop", exact: true })).toBeVisible();
-  await openGroup(page, "Setup");
+  await openGroup(page, "Frequency");
   await page.getByLabel("Mode", { exact: true }).selectOption("iq");
   await expect(page.getByLabel("Sample rate", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);

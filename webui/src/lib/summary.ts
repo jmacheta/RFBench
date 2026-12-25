@@ -5,7 +5,7 @@
 
 import { display_digits, formatQuantity, formatValue, windowText } from "./format";
 import { chip_order, type Chip } from "./groups";
-import { shownTraces, type StreamSettings } from "./measure";
+import { measurements, shownTraces, zero_span_measurements, type StreamSettings } from "./measure";
 import { channelLabel } from "./views";
 import type { JsonValue, SchemaJson, SchemaParameter, SchemaStream } from "./panel";
 import { isFault } from "./rail";
@@ -141,7 +141,7 @@ export function markerSummary(settings: StreamSettings): string[] {
 export function measureSummary(settings: StreamSettings): string[] {
   const counted = (list: unknown[] | undefined, name: string): string => (list?.length ? `${list.length} ${name}${list.length > 1 ? "s" : ""}` : "");
   const said = [
-    settings.measurement?.id.replaceAll("_", " ") ?? "",
+    [...measurements, ...zero_span_measurements].find((entry) => entry.id === settings.measurement?.id)?.label ?? "",
     counted(settings.limits, "limit line"),
     counted(settings.ripple, "ripple table"),
     counted(settings.transducers, "transducer"),

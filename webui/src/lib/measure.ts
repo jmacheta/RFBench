@@ -748,6 +748,12 @@ function siText(value: number, unit: string, step = 0): string {
   return readoutText(value, unit, step);
 }
 
+/** The leakage of an ACLR's worst side in dBc, undefined while no side is in the sweep; the channel's own power is a row. */
+function worstRatio(readout: MeasurementReadout): number | undefined {
+  const ratios = (readout.adjacent ?? []).flatMap((band) => [band.lower_ratio, band.upper_ratio]).filter((ratio) => ratio !== undefined);
+  return ratios.length === 0 ? undefined : Math.max(...ratios);
+}
+
 /**
  * The headline value of the Measure chip's result table: an x-unit value (the OBW) in the SI form of the table's
  * rows, a level in the table's level form.
@@ -757,6 +763,10 @@ function siText(value: number, unit: string, step = 0): string {
  * @return the text, an em dash when there is no value
  */
 export function measurementValue(readout: MeasurementReadout | null, step = 0): string {
+  if (readout?.id === "aclr") {
+    const worst = worstRatio(readout);
+    return worst === undefined ? "—" : quantity(worst, "dBc");
+  }
   if (readout === null || readout.value === undefined) {
     return "—";
   }
@@ -1128,16 +1138,14 @@ export function measurementHeadline(readout: MeasurementReadout | null, step = 0
     return null;
   }
   if (readout.id === "aclr") {
-    // The leakage of the worst side; the channel's own power stands in the rows.
-    const ratios = (readout.adjacent ?? []).flatMap((band) => [band.lower_ratio, band.upper_ratio]).filter((ratio) => ratio !== undefined);
-    const worst = ratios.length === 0 ? "" : levelNumber(Math.max(...ratios), "dBc");
-    return { label: "ACLR", value: worst, unit: worst === "" ? "" : "dBc", warnings: readout.warnings.join("; ") };
+    const worst = worstRatio(readout);
+    return { label: "ACLR", value: worst === undefined ? "" : levelNumber(worst, "dBc"), unit: worst === undefined ? "" : "dBc", warnings: readout.warnings.join("; ") };
   }
   // An x-unit value reads in the SI unit that keeps the mantissa short; a level by the one rule of the read-outs.
   const parts = readout.value !== undefined && (readout.unit === "Hz" || readout.unit === "s") ? readoutParts(readout.value, readout.unit, step) : null;
   return {
     label: headline_labels[readout.id] ?? readout.id,
-    value: readout.value === undefined ? "" : parts === null ? levelNumber(readout.value, readout.unit) : parts.mantissa,
+    value: readout.value === undefined ? (readout.id === "spurious" && readout.passed === true ? "no spurs" : "") : parts === null ? levelNumber(readout.value, readout.unit) : parts.mantissa,
     unit: readout.value === undefined ? "" : parts === null ? readout.unit : parts.unit,
     warnings: readout.warnings.join("; "),
     ...(limited(readout) ? { verdict: verdictLine(readout) } : {}),
@@ -1530,16 +1538,15 @@ export const trace_modes: { id: TraceMode; label: string }[] = [
  * placeholder is replaced, never appended to, so no id goes out twice.
  *
  * @param traces the effective traces
+ * @param reserved the numbers of the device's traces that are off, used only when no other is free
  *
  * @return the new list and its new trace's number, or null when the stream holds all six
  */
-export function addServerTraceAt(traces: TraceSetting[]): { traces: TraceSetting[]; id: number } | null {
+export function addServerTraceAt(traces: TraceSetting[], reserved: number[] = []): { traces: TraceSetting[]; id: number } | null {
   const used = new Set(traces.filter((trace) => trace.mode !== "blank").map((trace) => trace.id));
-  let id = 1;
-  while (used.has(id) && id < 6) {
-    id++;
-  }
-  if (used.has(id)) {
+  const free = [1, 2, 3, 4, 5, 6].filter((candidate) => !used.has(candidate));
+  const id = free.find((candidate) => !reserved.includes(candidate)) ?? free[0];
+  if (id === undefined) {
     return null;
   }
   return { id, traces: traces.map((trace) => (trace.id === id ? { id, source: "", mode: "clear_write" as const, count: 10, math: "" } : trace)) };
@@ -1729,17 +1736,42 @@ export function nextLimitId(lines: LimitSetting[]): string {
 }
 
 /**
- * A new upper limit line at 0 across `from`…`to` (the window's ends), in `unit`.
+ * A new upper limit line across `from`…`to` (the window's ends), in `unit`.
  *
  * @param lines the stream's lines, for the id
  * @param from the window's first x, in the frame's x unit
  * @param to the window's last x, in the frame's x unit
  * @param unit the line's unit
+ * @param level the line's level
  *
  * @return the new line
  */
-export function newLimit(lines: LimitSetting[], from: number, to: number, unit: string): LimitSetting {
-  return { id: nextLimitId(lines), kind: "upper", points: [{ x: from, y: 0 }, { x: to, y: 0 }], interp: "lin", unit };
+export function newLimit(lines: LimitSetting[], from: number, to: number, unit: string, level = 0): LimitSetting {
+  return { id: nextLimitId(lines), kind: "upper", points: [{ x: from, y: level }, { x: to, y: level }], interp: "lin", unit };
+}
+
+/**
+ * Where a new limit line lies so that it is seen: the next ten dB above the trace, under the reference level when the
+ * device has one. A level in a linear unit starts at the trace's own maximum.
+ *
+ * @param values the trace
+ * @param unit its unit
+ * @param reference the reference level, undefined without one
+ *
+ * @return the level, 0 for a trace without a value
+ */
+export function limitLevel(values: Iterable<number>, unit: string, reference?: number): number {
+  let top = -Infinity;
+  for (const value of values) {
+    top = value > top ? value : top; // NaN compares false
+  }
+  if (!Number.isFinite(top)) {
+    return 0;
+  }
+  if (!unit.startsWith("dB")) {
+    return top;
+  }
+  return Math.min(Math.floor(top / 10) * 10 + 10, (reference ?? Infinity) - 5);
 }
 
 /**

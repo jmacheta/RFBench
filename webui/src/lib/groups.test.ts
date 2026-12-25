@@ -39,7 +39,7 @@ function chipOf(list: ReturnType<typeof chips>, id: string): string | undefined 
 describe("chips", () => {
   it("maps the tagged parameters onto the chips of the tag table", () => {
     const list = chips(analyzerSchema());
-    expect(list.map((chip) => chip.id)).toEqual(["frequency", "bandwidth", "amplitude", "sweep", "setup", "traces"]);
+    expect(list.map((chip) => chip.id)).toEqual(["mode", "frequency", "bandwidth", "amplitude", "sweep", "setup", "traces"]);
     expect(chipOf(list, "sweep.start")).toBe("frequency");
     expect(chipOf(list, "sweep.center")).toBe("frequency");
     expect(chipOf(list, "rbw")).toBe("bandwidth");
@@ -49,7 +49,7 @@ describe("chips", () => {
     expect(chipOf(list, "detector")).toBe("traces");
     expect(chipOf(list, "trace[2].enabled")).toBe("traces");
     expect(chipOf(list, "correction.transducer[1].state")).toBe("amplitude");
-    expect(chipOf(list, "mode")).toBe("setup");
+    expect(chipOf(list, "mode")).toBe("mode");
   });
 
   it("puts the auto switch of a parameter into the chip of its target", () => {
@@ -83,7 +83,7 @@ describe("chips", () => {
 
   it("keeps the chip order", () => {
     const order = chip_order.map((entry) => entry.id);
-    expect(order).toEqual(["frequency", "input", "bandwidth", "amplitude", "sweep", "trigger", "position", "setup", "traces", "markers", "measure", "generator"]);
+    expect(order).toEqual(["mode", "frequency", "input", "bandwidth", "amplitude", "sweep", "trigger", "position", "setup", "traces", "markers", "measure", "generator"]);
     const list = chips({
       parameters: [
         { id: "gps.receiver", group: "position" },
@@ -93,6 +93,22 @@ describe("chips", () => {
       ],
     });
     expect(list.map((chip) => chip.id)).toEqual(["frequency", "bandwidth", "position", "generator"]);
+  });
+
+  it("leaves out what the card's buttons already do", () => {
+    const parameters = [{ id: "continuous", type: "boolean", tag: "spectrum.continuous" }, { id: "sweep_time", tag: "spectrum.sweep_time" }];
+    expect(chips({ parameters }).map((chip) => chip.parameterIds)).toEqual([["sweep_time"]]);
+    // A switch that only reports has no button, so its field stays.
+    expect(chips({ parameters: [{ ...parameters[0], access: "read" }] }).map((chip) => chip.parameterIds)).toEqual([["continuous"]]);
+  });
+
+  it("puts a level without an output switch among the levels, the received band into Frequency and the ENBW last", () => {
+    const level = { id: "generator.level", tag: "generator.level", group: "generator" };
+    const chipsOf = (parameters: SchemaJson["parameters"]): Record<string, string[]> => Object.fromEntries(chips({ parameters }).map((chip) => [chip.id, chip.parameterIds]));
+    expect(chipsOf([level])).toEqual({ amplitude: ["generator.level"] });
+    expect(chipsOf([level, { id: "generator.output", tag: "generator.output" }])).toEqual({ generator: ["generator.level", "generator.output"] });
+    expect(chipsOf([{ id: "iq.center", tag: "iq.center", group: "iq" }, { id: "rate", tag: "iq.sample_rate" }])).toEqual({ frequency: ["iq.center", "rate"] });
+    expect(chipsOf([{ id: "enbw", tag: "spectrum.enbw_ratio" }, { id: "rbw", tag: "spectrum.rbw" }])).toEqual({ bandwidth: ["rbw", "enbw"] });
   });
 
   it("puts the spectrum.trigger parameters into the Trigger chip after Sweep", () => {
@@ -139,10 +155,10 @@ describe("the chips of the plugins' schemas", () => {
       "correction.transducer[2].unit",
     ]);
     // Sweep, Trigger, Setup and Position in the menu's order, the GPS receiver first.
-    expect(chip("sweep")?.parameterIds).toEqual(["sweep_time", "sweep_time.auto", "continuous"]);
+    expect(chip("sweep")?.parameterIds).toEqual(["sweep_time", "sweep_time.auto"]);
     expect(chip("sweep")?.actionIds).toEqual([]); // the card's Single runs it
     expect(chip("trigger")?.parameterIds).toEqual(["trigger.source", "trigger.level", "trigger.slope"]);
-    expect(chip("setup")?.parameterIds).toEqual(["mode", "max_input_level", "clock.source", "options", "power_source", "battery_percent"]);
+    expect(chip("setup")?.parameterIds).toEqual(["max_input_level", "clock.source", "options", "power_source", "battery_percent"]);
     expect(chip("position")?.parameterIds).toEqual(["gps.receiver", "position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites", "gps.correction"]);
     // The marker actions carry the Markers chip.
     expect(chip("markers")?.actionIds).toEqual(["frequency_counter", "noise_marker", "ndb_down"]);
@@ -154,7 +170,7 @@ describe("the chips of the plugins' schemas", () => {
     const chip = (id: string) => list.find((entry) => entry.id === id);
     expect(chip("frequency")?.parameterIds).toEqual(["sweep.start", "sweep.stop", "sweep.center", "sweep.span"]);
     expect(chip("bandwidth")?.parameterIds).toEqual(["rbw", "rbw.auto", "enbw_ratio"]);
-    expect(chip("sweep")?.parameterIds).toEqual(["sweep.points", "sweep_time", "continuous", "repeat"]);
+    expect(chip("sweep")?.parameterIds).toEqual(["sweep.points", "sweep_time", "repeat"]);
     expect(chip("sweep")?.actionIds).toEqual([]); // the card's Single runs it
     expect(chip("trigger")?.parameterIds).toEqual(["trigger.mode", "trigger.level"]);
     expect(chip("traces")).toBeUndefined(); // its calc mode carries no tag: it is not applied to the scanned levels
@@ -168,7 +184,6 @@ describe("the chips of the plugins' schemas", () => {
     ]);
     expect(chip("amplitude")?.parameterIds).toEqual(["attenuation", "attenuation.auto", "preamp", "ref_level", "display.range", "ext_gain", "lna2", "agc"]);
     expect(chip("setup")?.parameterIds).toEqual([
-      "mode",
       "measurement",
       "measurement.channel_width",
       "measurement.lower_power",

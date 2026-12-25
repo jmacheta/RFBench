@@ -17,6 +17,7 @@ import {
   encodeFile,
   memory_slots,
   newLimit,
+  offTraceSwitches,
   shownTraces,
   type AnswerMarker,
   type DevTrace,
@@ -37,6 +38,24 @@ function download(base64: string, name: string): void {
   downloadBlob(new Blob([decodeBytes(base64).buffer as ArrayBuffer]), name);
 }
 
+/** The localStorage key of the settings of one device, by its address: the server forgets them with the page. */
+const settings_key = (address: string): string => `rfb:measure:${address}`;
+
+/** The settings kept for a device, per stream; a missing or broken entry gives none. */
+function keptSettings(address: string): Record<string, StreamSettings> {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(settings_key(address)) ?? "{}");
+    return typeof kept === "object" && kept !== null ? (kept as Record<string, StreamSettings>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The settings without the maths that need a memory slot: the slots go with the page. */
+function withoutMemories({ memory_math: _, ...settings }: StreamSettings): StreamSettings {
+  return { ...settings, traces: settings.traces.map((trace) => ((trace.math ?? "").includes("MEM") ? { ...trace, math: "" } : trace)) };
+}
+
 /** The settings of a stream nobody changed yet: no server trace, the device's traces derived from the schema. */
 function emptySettings(): StreamSettings {
   return { traces: [], excursion: 6, markers: [] };
@@ -49,6 +68,7 @@ export class MeasureState {
   picked = $state<Record<string, string>>({});
   private readonly updates: Record<string, number> = {}; // the changes sent per stream
   private readonly accepted: Record<string, StreamSettings> = {}; // the settings the server last took, per stream
+  private readonly restored = new Set<string>(); // the streams whose kept settings were sent
   error = $state<string | null>(null);
   files = $state<Record<string, SlotFiles>>({}); // the slots' files, kept per session and stream
   shown = $state<Record<string, string[]>>({}); // the slots drawn beside the live trace, per stream
@@ -64,6 +84,41 @@ export class MeasureState {
     session.onRevive(() => this.forget());
   }
 
+  /** Keeps a stream's settings for the next page that opens the device. */
+  private remember(stream: string): void {
+    const address = this.session.listed?.address;
+    if (address === undefined) {
+      return;
+    }
+    try {
+      localStorage.setItem(settings_key(address), JSON.stringify({ ...keptSettings(address), [stream]: withoutMemories(this.accepted[stream]) }));
+    } catch {
+      // quota or privacy mode: the settings last as long as the page
+    }
+  }
+
+  /**
+   * Sends the settings an earlier page left for the streams the device has now, each once; one the user has already
+   * changed keeps the change. What the server refuses is dropped in silence: nobody asked for it on this page.
+   */
+  async restore(): Promise<void> {
+    const address = this.session.listed?.address;
+    if (address === undefined || this.session.schema === null) {
+      return;
+    }
+    for (const [stream, settings] of Object.entries(keptSettings(address))) {
+      if (this.restored.has(stream) || !(this.session.schema.streams ?? []).some((entry) => entry.id === stream)) {
+        continue;
+      }
+      this.restored.add(stream);
+      if (this.streams[stream] === undefined) {
+        this.streams[stream] = { ...emptySettings(), ...settings };
+        await this.update(stream, {}); // with the device's own traces
+        this.error = null;
+      }
+    }
+  }
+
   /** Forgets everything the server dropped when the device closed: the settings and the memory slots. */
   private forget(): void {
     for (const held of [this.accepted, this.streams, this.files, this.shown, this.hidden, this.hiddenLines, this.picked]) {
@@ -71,6 +126,7 @@ export class MeasureState {
         delete held[stream];
       }
     }
+    this.restored.clear();
     this.error = null;
   }
 
@@ -137,14 +193,17 @@ export class MeasureState {
   }
 
   /**
-   * Adds a server trace at the lowest free number; it stays blank-free until the user sets it.
+   * Adds a server trace at the lowest free number the device has no switched-off trace at.
    *
    * @param stream the stream id
    *
    * @return the new trace's number, or 0 when the stream holds all six
    */
   addServerTrace(stream: string): number {
-    const added = addServerTraceAt(this.of(stream).traces);
+    const schema = this.session.schema;
+    const channels = (schema?.streams ?? []).find((candidate) => candidate.id === stream)?.channels ?? [];
+    const off = offTraceSwitches(schema, channels).map((parameter) => Number(/\d+/.exec(parameter.id)));
+    const added = addServerTraceAt(this.of(stream).traces, off);
     if (added === null) {
       return 0;
     }
@@ -224,6 +283,10 @@ export class MeasureState {
     if (answer !== null && answer.markers !== undefined && this.updates[stream] === mine) {
       const held = this.streams[stream] ?? emptySettings();
       this.streams[stream] = { ...held, markers: adoptMarkers(answer.markers) };
+      this.accepted[stream] = $state.snapshot(this.streams[stream]) as StreamSettings;
+    }
+    if (answer !== null) {
+      this.remember(stream);
     }
   }
 
@@ -240,6 +303,7 @@ export class MeasureState {
     if (answer?.[key] !== undefined) {
       this.streams[stream] = { ...(this.streams[stream] ?? emptySettings()), [key]: answer[key] };
       this.accepted[stream] = this.streams[stream];
+      this.remember(stream);
     }
   }
 
@@ -334,10 +398,11 @@ export class MeasureState {
    * @param from the window's first x
    * @param to the window's last x
    * @param unit the line's unit, the channel's unit
+   * @param level the level it starts at
    */
-  addLimitLine(stream: string, from: number, to: number, unit: string): void {
+  addLimitLine(stream: string, from: number, to: number, unit: string, level: number): void {
     const lines = this.of(stream).limits ?? [];
-    void this.update(stream, { limits: [...lines, newLimit(lines, from, to, unit)] });
+    void this.update(stream, { limits: [...lines, newLimit(lines, from, to, unit, level)] });
   }
 
   /**

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { deviceLink } from "./lib/devices";
   import { errorMessage, formatQuantity, parseQuantity } from "./lib/format";
   import { recordable, recordedText } from "./lib/rendered";
   import type { Method } from "./lib/protocol";
@@ -31,6 +32,22 @@
   }
 
   const start = (): Promise<void> => ask("record.start", { device: session.deviceId, ...(unit === "s" ? { seconds: limit } : { bytes: Math.round(limit * 1e6) }) });
+  /** Opens the recording as a device and goes to its screen. */
+  async function openRecording(name: string): Promise<void> {
+    refusal = "";
+    try {
+      const { recordings } = await session.client.request<{ recordings: { name: string; address: string }[] }>("recordings.list");
+      const address = recordings.find((entry) => entry.name === name)?.address;
+      if (address === undefined) {
+        throw new Error("The recording is no longer there.");
+      }
+      await session.client.request("device.open", { address });
+      window.location.hash = deviceLink(address);
+    } catch (reason) {
+      refusal = errorMessage(reason);
+    }
+  }
+
   const stop = (): Promise<void> => ask("record.stop", { device: session.deviceId });
 </script>
 
@@ -55,6 +72,7 @@
       <button title="Record the IQ stream on the server" disabled={!(limit > 0)} onclick={start}>Record</button>
       {#if status !== null}
         <span class="ended" role="status">{status.name}: {status.reason}, {bytes(status.bytes)}{status.gaps > 0 ? `, ${status.gaps} gaps` : ""}</span>
+        <button aria-label="Open the recording {status.name}" title="Plays it back as a device" onclick={() => void openRecording(status.name)}>Open</button>
       {/if}
     {/if}
   </div>

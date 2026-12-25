@@ -5,7 +5,9 @@
   import { errorMessage, numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { addLimitPoint, distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
   import {
-    channelWindow, defaultMeasurement,
+    channelWindow,
+    defaultMeasurement,
+    limitLevel,
     limitSummary,
     measurementRows,
     measurementValue,
@@ -249,7 +251,10 @@
     const to = xs[xs.length - 1] ?? edge("stop");
     const channel = frame?.channels[0];
     const unit = channel === undefined ? "dBm" : channel.complex === true ? "dB" : channel.unit === "" ? "dBm" : channel.unit;
-    measure.addLimitLine(stream, from, to, unit);
+    const reference = session.shown?.schema.parameters?.find((parameter) => parameter.tag === "spectrum.ref_level");
+    const top = reference === undefined || reference.unit !== unit ? undefined : session.shown?.values[reference.id];
+    const level = channel === undefined || channel.complex ? 0 : limitLevel(channel.values, unit, typeof top === "number" ? top : undefined);
+    measure.addLimitLine(stream, from, to, unit, level);
   }
 
   /**
@@ -463,15 +468,6 @@
 </script>
 
 <div class="measure" role="group" aria-label="Measure">
-  {#if streams.length > 1}
-    <label>Stream
-      <select value={stream} aria-label="Measure stream" onchange={(event) => measure.pickStream(event.currentTarget.value)}>
-        {#each streams as candidate (candidate.id)}
-          <option value={candidate.id}>{candidate.label || candidate.id}</option>
-        {/each}
-      </select>
-    </label>
-  {/if}
   <div class="pgrid">
     <div class="lab"><label for={`${session.deviceId}-measure-select`}>Measurement</label></div>
     <select

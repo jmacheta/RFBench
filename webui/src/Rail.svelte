@@ -13,6 +13,7 @@
     tiles,
     devices,
     focusedAddress,
+    focusedStream,
     client,
     onOpened,
     folds,
@@ -22,6 +23,7 @@
     tiles: Tile[];
     devices: OpenDevice[];
     focusedAddress: string | null;
+    focusedStream: string;
     client: ProtocolClient;
     onOpened: () => void;
     folds: Record<string, boolean>;
@@ -71,7 +73,7 @@
         {@const folded = folds[card.address] ?? (focusedAddress !== null && focusedAddress !== card.address)}
         <!-- The key is the session id: a reopened device gets a new id and a fresh card. -->
         {#key card.id}
-          <DeviceCard deviceId={card.id} address={card.address} rung={focusedAddress === card.address} timeTile={timeTiles.get(card.address)}
+          <DeviceCard deviceId={card.id} address={card.address} rung={focusedAddress === card.address} focusedStream={focusedAddress === card.address ? focusedStream : ""} timeTile={timeTiles.get(card.address)}
             color={colorOf(card.address)} collapsed={folded} onCollapse={() => onFold(card.address, !folded)} />
         {/key}
       {:else}

@@ -202,11 +202,11 @@ test("runs self_test, shows its progress and ends it as cancelled", async ({ pag
 
 test("rebuilds the panel on a mode change and back", async ({ page }) => {
   await openSim(page);
-  // Mode carries the `device.mode` tag, which no chip names, so the Setup chip holds it.
-  await openGroup(page, "Setup");
+  // The mode stands over the sections, always in sight.
   const mode = page.getByLabel("Mode", { exact: true });
   await mode.selectOption("iq");
   // An iq-only parameter appears and an analyzer-only one disappears.
+  await openGroup(page, "Frequency");
   await expect(page.getByLabel("Sample rate", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Start", { exact: true })).toHaveCount(0);
   await mode.selectOption("analyzer");

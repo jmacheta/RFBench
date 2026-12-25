@@ -1,6 +1,6 @@
 <script lang="ts">
   import Parameter from "./Parameter.svelte";
-  import { chips, chipSections, type Section } from "./lib/groups";
+  import { chips, chipSections, underMore, type Section } from "./lib/groups";
   import { inForce } from "./lib/rendered";
   import { isFault } from "./lib/rail";
   import { statusOf } from "./lib/summary";
@@ -68,8 +68,8 @@
     (open?.parameterIds ?? []).filter((id) => models.parameters.has(id) && inForce(schemaParams.get(id), values, schema?.parameters ?? [])),
   );
   // Everyday parameters first; the expert ones under "More", which stays as the user left it.
-  const expert = $derived(drawn.filter((id) => schemaParams.get(id)?.advanced === true));
-  const everyday = $derived(drawn.filter((id) => schemaParams.get(id)?.advanced !== true));
+  const expert = $derived(schema === null || open === null ? [] : underMore(schema, open, drawn));
+  const everyday = $derived(drawn.filter((id) => !expert.includes(id)));
   const sectionsOf = (ids: string[]) => (schema === null || openGroup === null ? [] : chipSections(schema, openGroup, ids));
   const sections = $derived(sectionsOf(everyday));
   const moreSections = $derived(sectionsOf(expert));

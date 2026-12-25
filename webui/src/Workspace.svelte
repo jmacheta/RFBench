@@ -16,7 +16,8 @@
   import { loadPanelPrefs, panel_width, savePanelPrefs, type PanelPrefs } from "./lib/panel_prefs";
   import { errorMessage } from "./lib/format";
   import { chips } from "./lib/groups";
-  import { nameParts } from "./lib/name";
+  import { isModule } from "./lib/calibration";
+  import { displayName, nameParts } from "./lib/name";
   import { chipSummary } from "./lib/summary";
   import { downloadBlob } from "./lib/download";
   import { exportFileName } from "./lib/export";
@@ -287,6 +288,21 @@
     }
   }
 
+  // The devices found but not open, which a tile's device list offers too; a module without a plot and a recording stay out.
+  let found = $state<{ address: string; name: string }[]>([]);
+
+  /** Looks for more devices while a tile's device list is open. */
+  async function findDevices(): Promise<void> {
+    try {
+      const result = await client.request<{ devices: (Omit<ListedDevice, "device"> & { open: boolean; in_use: boolean; role?: string })[] }>("devices.discover");
+      found = result.devices
+        .filter((entry) => !entry.open && !entry.in_use && !isModule(entry) && !entry.address.startsWith("file:"))
+        .map((entry) => ({ address: entry.address, name: displayName(entry.label, entry.serial, entry.address) }));
+    } catch {
+      // the list keeps the open ones
+    }
+  }
+
   let opening = $state(false);
   let refusal = $state<string | null>(null);
 
@@ -397,6 +413,12 @@
       maximized: maximizedId === id,
       canClose: tiles.length > 1,
       devices,
+      found: found.filter((entry) => idOf(devices, entry.address) === null),
+      onFind: () => void findDevices(),
+      onShow: (address) => {
+        patchTile(id, { device: address, stream: "" });
+        openTileDevice(id).catch((reason: unknown) => (closedReasons[address] = errorMessage(reason)));
+      },
       named: severalDevices,
       onFocus: () => (focusId = id),
       onPatch: (patch) => patchTile(id, patch),
@@ -797,6 +819,7 @@
           {tiles}
           {devices}
           focusedAddress={focused?.device ?? null}
+          focusedStream={focused?.stream ?? ""}
           {client}
           onOpened={() => void listDevices()}
           folds={prefs.folds}

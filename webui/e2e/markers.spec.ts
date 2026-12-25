@@ -274,6 +274,18 @@ test("the keyboard moves the marker one point, a tenth of the window with Shift,
   expect(Math.abs((await numberIn(page, "M2", ".x")) - 100e6)).toBeLessThan(0.05e6); // the peak sits on the tone
 });
 
+test("a reload keeps the markers and the server's traces", async ({ page }) => {
+  await openMarkers(page);
+  await markers(page).getByRole("button", { name: "Add marker" }).click();
+  await openGroup(page, "Traces", card(page, address));
+  await page.getByRole("group", { name: "Traces" }).getByRole("button", { name: "Add trace" }).click();
+  await page.getByLabel("Mode of trace 3").selectOption("max_hold");
+  await expect(line(page)).toContainText("T3 max hold");
+  await page.reload();
+  await expect(row(page, "M1")).toBeVisible();
+  await expect(line(page)).toContainText("T3 max hold");
+});
+
 test("the noise marker reads the sim's noise density", async ({ page }) => {
   const device = await openMarkers(page);
   await writeSettings(server, device, [["detector", "sample"]]);
@@ -281,14 +293,13 @@ test("the noise marker reads the sim's noise density", async ({ page }) => {
   // no averaging domain in the provenance, which the device's own average lacks.
   await openGroup(page, "Traces", card(page, address));
   await page.getByRole("group", { name: "Traces" }).getByRole("button", { name: "Add trace" }).click();
-  await tracesSection(page, 2).locator(".shexpand").click();
-  await page.getByLabel("Mode of trace 2").selectOption("average");
+  await page.getByLabel("Mode of trace 3").selectOption("average");
   await openGroup(page, "Markers", card(page, address));
-  // A click places a fixed marker off the tone; it reads T2's averaged channel and becomes a noise marker.
+  // A click places a fixed marker off the tone; it reads T3's averaged channel and becomes a noise marker.
   await placeOnPlot(page, plot(page), 0.5);
   await showRail(page); // the plot press hid the rail
   await sect(page, "M1").locator(".shexpand").click();
-  await page.getByLabel("Trace of M1").selectOption("T2");
+  await page.getByLabel("Trace of M1").selectOption("T3");
   await page.getByLabel("Kind of M1").selectOption("noise");
   await expect(row(page, "M1").locator(".extra")).toContainText("dBm/Hz");
   await expect(page.getByTestId("readout-corner").first().locator(".warn", { hasText: "ENBW" })).toHaveCount(0); // the frame says its ratio

@@ -51,13 +51,15 @@ and Run/Stop. From top to bottom:
   which reads all values anew.
 - **Run/Stop**, the one primary button, and **Single**, where the schema has the tags `spectrum.continuous` and
   `spectrum.single_sweep` (Alt+R and Alt+S act on the focused tile's device). A device that streams by itself says that
-  there is nothing to start. A stopped device keeps its last frames.
+  there is nothing to start. Single stops a continuous sweep first. A stopped device keeps its last frames.
+- The **mode** (`device.mode`), always in sight: it decides what the sections hold.
 - State chips: output on, correction state, position fix.
 - The status strip while there is something to say: busy countdown, writes waiting over 300 ms, running operations with
   Cancel, the outcome of the last one. A `bytes` result downloads as a file.
 - **Sections**, one list in a fixed order, each with its current values in the header: Calibration (opens the
   [dialog](#calibration)), Frequency, Input, Bandwidth, Amplitude, Sweep, Trigger, Position, Setup, Traces, Markers,
-  Measure, Generator, Record. A section appears only for a schema that fills it. Any number stay open; Escape closes
+  Measure, Generator, Record. **Traces of** above Traces, on a device with several trace streams, picks the one these
+  three work on; it follows the focused tile. A section appears only for a schema that fills it. Any number stay open; Escape closes
   the one opened last.
 - The device log, when the device wrote one.
 
@@ -67,7 +69,8 @@ that the controls are in the panel.
 #### Sections
 
 - A parameter's place is its schema group when the group's id names a section, else its tag (`lib/groups.ts`); an
-  `auto_of` switch goes with its target; the rest is Setup. Actions are buttons in their section; a `prompt` is confirmed
+  `auto_of` switch goes with its target; a generator level without an output switch (a VNA's stimulus) is in Amplitude;
+  the rest is Setup. What the card's own buttons and rows do (Run/Stop, Single, Calibration) is not repeated. Actions are buttons in their section; a `prompt` is confirmed
   first.
 - A header says the values alone, the most important first ("88 – 108 MHz", "RX1, LNAP", "ref −20 dBm, att 10 dB");
   a value that does not fit is left out whole (`lib/summary.ts`). Read-only values do not fill a header, except the IQ
@@ -114,7 +117,7 @@ JSON. A tab starts with the saved default of the device's kind, else one plot fo
 Dividers drag and move with the arrows. A tile moves by dragging its bar (side: split, middle: group), or from the menu
 of its grip (Alt+G); tabs reorder the same way; Alt+M maximizes. A grid too small for its tiles scrolls.
 
-A tile has one tool row: grip, device (its colour and the list of open devices; its short name when tiles of several devices are shown), view, state badges, the view's controls,
+A tile has one tool row: grip, device (its colour and the list of open devices and of those found but not open, which picking one opens; its short name when tiles of several devices are shown), view, state badges, the view's controls,
 **Export** (CSV, Touchstone, PNG) and **⋯** (split, maximize, close, overlay or split traces, provenance). A narrow tile
 has the export entries and the Smith chart's readout choice in ⋯; from about two plots side by side the row is one line. With two or more tiles the focused one is framed. A device that is not open shows **Open**.
 
@@ -190,15 +193,17 @@ Layout presets do not put it in a tile.
 ## Layer 2
 
 Layer 2 runs in the server ([measurement](measurement.md), [protocol](protocol.md#layer-2)); the web UI sets it and shows
-its results. Settings are held per session and stream (`lib/measure.svelte.ts`) and sent whole with `measure.set`; only
-→ Center, → Ref level and the device's own trace parameters write the device.
+its results. Settings are held per session and stream (`lib/measure.svelte.ts`) and sent whole with `measure.set`; `localStorage` keeps
+them per device address, and a page that opens the device sends them again, without the memories. Only → Center, → Ref level and the device's own trace parameters write the device.
 
-- **Traces**: Reset (average and hold); for a computed spectrum RBW, window and detector; one row per trace, the
+- **Traces**: one row per trace, the
   device's (`dev`, with its mode, detector, count and enable parameters) and the server's (`srv`: mode, source, math,
-  delete), each with a show switch and **→ MEM**; **+ Add trace** up to T6; **Normalise** on a device whose generator
+  delete), each with a show switch and **→ MEM**; **+ Add trace** up to T6, open at
+  its mode, on a number no switched-off device trace has; **Restart traces** (average and hold); **Normalise** on a device whose generator
   output is on. A complex stream has **Data**: memory math, smoothing, delay aperture and the time domain (mode, window,
   start, stop, points, velocity factor, fault threshold, gate), typed in metres while the Time domain view shows
   distance. Held memories MEM1–MEM4 are rows (show, clear, save, load); the empty ones are one line.
+- A spectrum computed from IQ has its RBW, window and detector in the Bandwidth section (`src/SpectrumControls.svelte`).
 - **Markers**: **+ Add marker** (the server places it on the next free peak), Clear all, peak excursion, → Center and →
   Ref level. One row per marker with kind, frequency, level and, on S-parameters, the S-parameter they are read on, a
   **Δ** button that adds a delta marker to it, and a chevron; it opens to kind, trace or memory, position, channel,
@@ -211,7 +216,7 @@ its results. Settings are held per session and stream (`lib/measure.svelte.ts`) 
   measurement ignores those columns. The section shows one line each: a segment or range with its limit, margin and
   PASS/FAIL, worst first, and an offset with its L(f), `≤` where the noise floor is near, and, with a limit, its margin
   and PASS/FAIL or `no verdict`;
-  **Limit lines** (add, import, export, points, format, stop on fail), **Ripple**, **Transducers** and, for a VNA,
+  **Limit lines** (add, at first ten dB above the trace; import, export, points, format, stop on fail), **Ripple**, **Transducers** and, for a VNA,
   **De-embedding** with port extension. A measurement or noise marker the data no longer answers is dropped.
 
 Keys on a focused plot: arrows move the active marker (Shift: a tenth of the window), up and down to the next peak, `p`
@@ -239,8 +244,8 @@ of several reads each on its own and names it. Markers read in the tile's format
 
 The card shows type and ports of `vna.calibration` (`SOLT 1,2`, `no calibration`, `uncalibrated`), and tiles of
 uncalibrated frames carry a chip. The dialog (`src/CalibrationDialog.svelte`) calibrates with a calibration module
-(ports, coefficient set, level, temperature override, Detect ports, Start, Abort, Save, Load, Clear) or with a manual
-kit step by step (`src/ManualCalibration.svelte`, sessions kept by the server); **Edit kits…** models the standards
+(ports, coefficient set, level, temperature override, Detect ports, Start, Abort, Save, Load, Clear) or, where none is
+found or by choice, with a manual kit step by step (`src/ManualCalibration.svelte`, sessions kept by the server); **Edit kits…** models the standards
 (`src/KitEditor.svelte`).
 
 ## Level calibration

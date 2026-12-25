@@ -32,6 +32,11 @@ test("records the sim's IQ stream, lists it, plays it back and deletes it", asyn
   await expect(recording.getByRole("status")).not.toContainText(/Recording 0 B/);
   await recording.getByRole("button", { name: "Stop recording" }).click();
   await expect(recording.getByRole("status")).toContainText("stopped");
+  // The message of the end opens what was recorded.
+  await recording.getByRole("button", { name: /^Open the recording/ }).click();
+  await expect(page).toHaveURL(/#\/device\/file%3A/);
+  const played = (await server.rpc("devices.list")).devices.find((entry: { address: string }) => entry.address.startsWith("file:"));
+  await server.rpc("device.close", { device: played.device, force: true });
 
   await page.goto(`${server.base}/#/`);
   const table = page.getByRole("table").filter({ hasText: "Recordings" });

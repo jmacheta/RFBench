@@ -110,16 +110,15 @@ test("a trace math whose memory does not match the frame shows its reason under 
   // A server trace averaging on the device's channel, then the memory stored from it: both frames carry the same
   // channels, so the math's channel rule fits and only the x axis can break it.
   await traces(page).getByRole("button", { name: "Add trace" }).click();
-  await sect(page, 2).locator(".shexpand").click();
-  await page.getByLabel("Mode of trace 2").selectOption("average");
+  await page.getByLabel("Mode of trace 3").selectOption("average");
   // The store takes the last processed frame: wait until the plot drew one (two series), so the memory holds the same
   // channels as the frames the math runs on.
   await expect(plot(page)).toHaveAttribute("data-series", "2");
   await storeFrom(page, 1);
-  await page.getByLabel("Math of trace 2").selectOption("mem");
-  await expect(sect(page, 2).locator(".message")).toHaveCount(0);
+  await page.getByLabel("Math of trace 3").selectOption("mem");
+  await expect(sect(page, 3).locator(".message")).toHaveCount(0);
   await writeSettings(server, device, [["sweep.stop", 105e6]]); // the sim's window is 88–108 MHz; the memory holds 88–108
-  await expect(sect(page, 2)).toContainText("the memory's x axis does not match the frame's");
+  await expect(sect(page, 3)).toContainText("the memory's x axis does not match the frame's");
 });
 
 const tileOf = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);

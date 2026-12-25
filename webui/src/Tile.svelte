@@ -252,12 +252,19 @@
     window.addEventListener("mousedown", onDocMousedown);
     window.addEventListener("keydown", onDocKeydown);
   });
+  // The markers, traces, limits and measurement an earlier page left on this device, once its streams are known.
+  $effect(() => {
+    if (session.schema !== null && session.listed !== null) {
+      untrack(() => void measureOf(session).restore());
+    }
+  });
   // While the popup is open the other devices' sessions are held, to leave out those with nothing to plot.
   let listedSessions = $state<Record<string, DeviceSession>>({});
   $effect(() => {
     if (!devPop) {
       return;
     }
+    untrack(() => ops.onFind());
     const ids = ops.devices.map((device) => device.id);
     untrack(() => (listedSessions = Object.fromEntries(ids.map((id) => [id, pool.acquire(id)]))));
   });
@@ -338,6 +345,19 @@
                 ops.onPatch({ device: device.address, stream: "" });
               }}>
               {device.name}
+            </button>
+          {/each}
+          {#each ops.found as device (device.address)}
+            <button
+              role="option"
+              data-address={device.address}
+              aria-selected="false"
+              title="Opens {device.name} and shows it here"
+              onclick={() => {
+                devPop = false;
+                ops.onShow(device.address);
+              }}>
+              {device.name} <small>(not open)</small>
             </button>
           {/each}
           {#if !ops.devices.some((device) => device.address === tile.device)}

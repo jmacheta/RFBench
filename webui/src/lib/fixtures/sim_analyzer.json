@@ -264,7 +264,7 @@
       "choices": [],
       "columns": [],
       "description": "Equivalent noise bandwidth divided by RBW.",
-      "group": "",
+      "group": "spectrum",
       "id": "enbw_ratio",
       "label": "ENBW ratio",
       "log_scale": false,
