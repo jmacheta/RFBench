@@ -145,7 +145,7 @@ test("a click selects the whole field, the arrows and the wheel step it, a value
   await center.fill("99G");
   await expect(page.locator(".prow", { has: center }).locator(".unitcol")).toHaveText("");
   await center.press("Enter");
-  await expect(page.locator(".outcome-coerced")).toContainText(/^\s*(limited|adjusted) to 6 GHz/);
+  await expect(page.locator(".outcome-coerced")).toContainText(/^\s*adjusted to 5\.99 GHz/); // the 20 MHz span stays inside 6 GHz
   await page.getByLabel("Start", { exact: true }).fill("88M");
   await page.getByLabel("Start", { exact: true }).press("Enter");
   await page.getByLabel("Stop", { exact: true }).fill("108M");

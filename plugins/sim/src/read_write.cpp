@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -309,8 +310,7 @@ WriteResult SimDevice::write_window(Id const &id, double wanted, WindowPlan cons
     double const span = stop_hz - start_hz;
     auto const raw_start = wanted - (span / 2); // the derived window stays inside 0-6 GHz (the schema range)
     auto const raw_stop = wanted + (span / 2);
-    start_hz = std::clamp(raw_start, 0.0, max_frequency_hz);
-    stop_hz = std::clamp(raw_stop, 0.0, max_frequency_hz);
+    std::tie(start_hz, stop_hz) = window_around(wanted, span, 0.0, max_frequency_hz);
     bool const moved = start_hz != raw_start || stop_hz != raw_stop; // report the value as read back
     return WriteResult{.id = id,
                        .outcome = moved ? Outcome::coerced : Outcome::applied,

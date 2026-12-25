@@ -77,9 +77,9 @@ Band band_of(Prepared const &prepared, double edge_low, double edge_high) {
   return band;
 }
 
-/** Whether a band lies in the sweep, up to the distance of two points: a part of a band has no power to compare. */
+/** Whether a band lies in the sweep, whose points each stand for half their distance to either side: a part of a band has no power to compare. */
 bool covers(Prepared const &prepared, double edge_low, double edge_high) {
-  double const slack = (prepared.x_max - prepared.x_min) / static_cast<double>(std::max<std::size_t>(prepared.x.size() - 1, 1));
+  double const slack = (prepared.x_max - prepared.x_min) / static_cast<double>(std::max<std::size_t>(prepared.x.size() - 1, 1)) / 2;
   return edge_low >= prepared.x_min - slack && edge_high <= prepared.x_max + slack;
 }
 

@@ -1857,7 +1857,7 @@ TEST(Measure, ACnrWhoseNoiseBandHoldsNoPointsCarriesTheWarning) {
   EXPECT_FALSE(result->measurement->noise.has_value());
   EXPECT_FALSE(result->measurement->density.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
-  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "the noise band holds no points"}));
+  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "the noise band is outside the span"}));
 }
 
 TEST(Measure, TheHarmonicsReadThePeaksAndGiveTheThd) {
