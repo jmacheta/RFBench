@@ -214,11 +214,7 @@
   {#if opening !== null && openingNote !== ""}
     <p role="status">{openingNote}</p>
   {/if}
-  {#if discovered === null && openDevices.length === 0}
-    <p class="searching" role="status">Searching…</p>
-  {:else if rows.length === 0}
-    <p>No devices found.</p>
-  {:else}
+  {#if rows.length > 0}
     <table>
       <caption class="sr-only">Devices</caption>
       <thead class="sr-only">
@@ -256,8 +252,12 @@
       </tbody>
     </table>
   {/if}
-
-  {#if discovered !== null}
+  {#if discovered === null}
+    <p role="status">Searching…</p>
+  {:else}
+    {#if rows.length === 0}
+      <p>No devices found.</p>
+    {/if}
     <Recordings {client} onOpen={open} opening={opening !== null} />
   {/if}
 </div>
