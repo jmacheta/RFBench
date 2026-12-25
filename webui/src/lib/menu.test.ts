@@ -87,15 +87,15 @@ describe("plotMenu on a marker", () => {
   });
 
   it("moves this marker to the next peak, keeping its memory, and adds no other", () => {
-    const memory: MarkerSetting[] = [{ id: "M1", kind: "peak", trace: "MEM1", trace_no: 2 }];
+    const memory: MarkerSetting[] = [{ id: "M1", kind: "peak", memory: true, trace_no: 2 }];
     const held = context({ markers: memory, hit: on() });
     run(held, "Next peak right");
-    expect(held.sent[0]).toEqual([{ id: "M1", kind: "x", x: 3, trace: "MEM1", trace_no: 2 }]);
+    expect(held.sent[0]).toEqual([{ id: "M1", kind: "x", x: 3, memory: true, trace_no: 2 }]);
     run(held, "Set to peak");
     run(held, "Delta marker from this one");
     run(held, "Remove M1");
-    expect(held.sent[1]).toEqual([{ id: "M1", kind: "peak", track: true, trace: "MEM1", trace_no: 2 }]);
-    expect(held.sent[2][1]).toEqual({ id: "M2", kind: "peak", reference: "M1", trace: "MEM1", trace_no: 2 });
+    expect(held.sent[1]).toEqual([{ id: "M1", kind: "peak", track: true, memory: true, trace_no: 2 }]);
+    expect(held.sent[2][1]).toEqual({ id: "M2", kind: "peak", reference: "M1", memory: true, trace_no: 2 });
     expect(held.sent[3]).toEqual([]);
   });
 });

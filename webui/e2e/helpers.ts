@@ -130,19 +130,6 @@ export async function tileEntry(page: Page, index: number, name: string | RegExp
 }
 
 /**
- * Opens the rows of the empty memory slots in the Traces section, where the line still hides them.
- *
- * @param page the page to drive
- */
-export async function openMemories(page: Page): Promise<void> {
-  const line = page.locator("[data-memories-empty] .shexpand");
-  await expect(line.or(page.locator("[data-memory]")).first()).toBeVisible();
-  if ((await line.count()) > 0 && (await line.getAttribute("aria-expanded")) !== "true") {
-    await line.click();
-  }
-}
-
-/**
  * Shows the waterfall: the "2 stacked" preset puts the trace over its waterfall.
  *
  * @param page the page to drive

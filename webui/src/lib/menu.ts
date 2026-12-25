@@ -113,7 +113,7 @@ export function nextPeakX(trace: Levels, from: number, excursion: number, left: 
 export function deltaMarker(markers: MarkerSetting[], id: string): MarkerSetting[] {
   const source = markers.find((marker) => marker.id === id);
   const added: MarkerSetting = { id: nextMarkerId(markers), kind: "peak", reference: id };
-  for (const key of ["channel", "trace_no", "trace"] as const) {
+  for (const key of ["channel", "trace_no", "memory"] as const) {
     if (source?.[key] !== undefined) {
       Object.assign(added, { [key]: source[key] });
     }

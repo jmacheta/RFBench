@@ -3,9 +3,9 @@
   import { getContext, onMount } from "svelte";
   import uPlot from "uplot";
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
-  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, overlaySelection, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit, frameStep } from "./lib/plot";
+  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { cornerRows, measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
+  import { cornerRows, measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
   import { levelsOfChannel, type Levels } from "./lib/menu";
@@ -20,6 +20,7 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import { seriesColor, seriesName } from "./lib/plot";
+  import { drawnMemories, drawnTraces, markerTraceNo, mathApplied, nameOf, type DrawnMemory } from "./lib/traces";
   import { channelLabel } from "./lib/views";
 
   // The trace view: the overlay draws every shown trace on one plot, the split layout one plot per shown trace stacked,
@@ -57,7 +58,7 @@
   // The fixed y range from the device's display values; null when Autoscale is on or a math is applied.
   const deviceLevel = $derived(levelAxis(values, schema));
   // The shown memories named in the provenance line.
-  let memoryNotes = $state<MemoryNote[]>([]);
+  let memoryNotes = $state.raw<DrawnMemory[]>([]);
 
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
@@ -99,36 +100,14 @@
       return;
     }
     const header = measureOfFrame(current);
-    const applied = header?.memory_math != null && header.memory_math.reason === "";
-    // The shown memories drawn beside the live trace: a dashed line per memory whose x axis equals the frame's; none
-    // under an applied math, whose result the plot scales to instead.
-    const drawn: { slot: string; frame: DecodedFrame }[] = [];
-    if (!applied) {
-      for (const slot of measure.shownSlots(streamId)) {
-        const file = measure.fileOf(streamId, slot);
-        if (file !== undefined && sameAxis(file.header.x, current.header.x)) {
-          drawn.push({ slot, frame: file });
-        }
-      }
-    }
-    memoryNotes = drawn.map(({ slot, frame: file }) => ({ slot, frame: file }));
+    const drawn = drawnMemories(measure.files[streamId] ?? {}, measure.shownMemories(streamId), current, traceSettings.traces, channels);
+    memoryNotes = drawn;
     const entries = header?.traces ?? [];
     const channelIds = data.series.map((series) => series.id);
-    const shown = shownTraces(traceSettings.traces, hidden);
-    // The device's traces the tiles do not draw: their channels are not drawn raw either.
-    const hiddenDev = new Set(
-      measure.devTraces(streamId)
-        .filter((dev) => hidden.includes(dev.number))
-        .map((dev) => dev.channel),
-    );
+    const live = drawnTraces(current, traceSettings.traces, hidden, channels);
     const readouts = header?.markers ?? [];
     const markerSettings = traceSettings.markers;
     const xs = axisValues(current.header.x);
-    // The colour the appended raw channels and the memory lines start at: the one after the highest-numbered shown
-    // trace's, colour 1 when no trace is shown, wrapping within the six.
-    const highest = shown.length === 0 ? 0 : Math.max(...shown);
-    const cycleStart = highest === 0 ? 1 : (highest % 6) + 1;
-
     // The measurement's geometry on the plot: the bands, lines and marks of the frame's measurement result, in the
     // plot's x unit; a split plot draws them only on the plot of the trace the measurement reads — the lowest-numbered
     // non-blank one, the first delivered channel's trace.
@@ -161,7 +140,7 @@
         if (y === null) {
           return [];
         }
-        const onMemory = setting?.trace !== undefined && setting.trace !== "";
+        const onMemory = setting?.memory === true;
         const channelIndex = onMemory ? null : readoutChannelIndex(readout, setting, channelIds, header, traceSettings.traces, firstChannel);
         if (!keeps(readout, setting, channelIndex)) {
           return [];
@@ -171,19 +150,14 @@
       });
 
     /** A memory marker is drawn where its memory is drawn. */
-    const memoryDrawn = (readout: Readout): boolean => readout.trace === undefined || readout.trace === "" || drawn.some((memory) => memory.slot === readout.trace);
+    const memoryDrawn = (readout: Readout, setting: MarkerSetting | undefined): boolean =>
+      readout.memory !== true || (setting !== undefined && drawn.some((memory) => memory.id === markerTraceNo(setting, channels)));
 
-    /** The drawn memories as dashed series, coloured on from `cursor`. */
-    const memorySeries = (cursor: { next: number }): PlotSeries[] =>
-      drawn.flatMap((memory) => {
-        const channel = memory.frame.channels[0];
-        if (channel === undefined) {
-          return [];
-        }
-        const series: PlotSeries = { id: memory.slot, unit: channel.unit, values: channelValues(channel), dashed: true, color: cursor.next };
-        cursor.next = (cursor.next % 6) + 1;
-        return [series];
-      });
+    const liveSeries = (lines: typeof live): PlotSeries[] =>
+      lines.flatMap(({ id, name, index }) => (data.series[index] === undefined ? [] : [{ ...data.series[index], color: id, name }]));
+
+    const memorySeries = (memories: DrawnMemory[]): PlotSeries[] =>
+      memories.map(({ id, name, frame: file }) => ({ id: name, unit: file.channels[0].unit, values: channelValues(file.channels[0]), dashed: true, color: id }));
 
     /**
      * A relative line's reference offsets: the reference level's value, or the marker's x and level; null when the
@@ -202,7 +176,7 @@
         return typeof value === "number" ? { x: 0, y: value + (session.levelOffset ?? 0) } : null;
       }
       // The server skips a marker on another channel than the line's target; the drawn line follows that rule.
-      const target = line.channel ?? entries[Number(line.trace_no ?? 1) - 1]?.source ?? "";
+      const target = line.channel ?? entries.find((entry) => entry.id === (line.trace_no ?? 1))?.source ?? "";
       const readout = readouts.find((candidate) => candidate.id === line.reference && candidate.found && candidate.channel === target);
       const level = readout === undefined || readout.x === undefined ? null : plotLevel(readout.y);
       return level === null ? null : { x: readout?.x ?? 0, y: level };
@@ -228,19 +202,19 @@
       });
 
     /** The drawn memories' names at their line's last point of a unit's data; a memory without a line has none. */
-    const names = (unitData: PlotData): { slot: string; x: number; y: number }[] =>
+    const names = (unitData: PlotData): { name: string; x: number; y: number }[] =>
       drawn.flatMap((memory) => {
-        const series = unitData.series.find((candidate) => candidate.id === memory.slot);
+        const series = unitData.series.find((candidate) => candidate.id === memory.name);
         if (series === undefined) {
           return [];
         }
         const last = series.values.length - 1;
-        return [{ slot: memory.slot, x: unitData.x[last] ?? 0, y: series.values[last] ?? 0 }];
+        return [{ name: memory.name, x: unitData.x[last] ?? 0, y: series.values[last] ?? 0 }];
       });
 
     // The user's range first; else the device's level axis; else the range of the first complete sweep of what is
     // shown, held so the axis does not move from sweep to sweep. Autoscale releases it.
-    const axisFor = (key: string, unitData: PlotData): Range | null => {
+    const axisFor = (key: string, unitData: PlotData, lines: typeof live): Range | null => {
       const unit = unitData.series[0]?.unit ?? "";
       const own = axisSetting(settings, key, unit);
       if (own !== null && own !== "auto") {
@@ -253,82 +227,38 @@
         return underlay.axis;
       }
       // The device's level axis is in its own unit and level: corrected values and a math result have their own.
+      const maths = traceSettings.traces.filter((trace) => lines.some((line) => line.id === trace.id) && mathApplied(trace, header)).map((trace) => `${trace.id}${trace.math}`);
       const chain = header?.transducers ?? null;
-      if (deviceLevel !== null && chain === null && !applied) {
+      if (deviceLevel !== null && chain === null && maths.length === 0) {
         // the device's reference level is in dBFS: a calibrated trace stands `levelOffset` above it
         const moved = unit === "dBm" ? (session.levelOffset ?? 0) : 0;
         return { min: deviceLevel.min + moved, max: deviceLevel.max + moved };
       }
-      const math = applied ? JSON.stringify(traceSettings.memory_math ?? null) : "";
-      const shownWindow = [unit, unitData.xUnit, unitData.x[0], unitData.x[unitData.x.length - 1], chain?.revision, math].join(":");
+      const shownWindow = [unit, unitData.xUnit, unitData.x[0], unitData.x[unitData.x.length - 1], chain?.revision, ...maths].join(":");
       return holdRange(`${tileId}:${key}`, shownWindow, current.header.complete !== false, () => defaultLevelAxis(unitData));
     };
 
-    /** The overlay: one series per shown trace's delivered channel in its trace's colour, then the appended raw ones. */
     const overlayUnit = (): PlotUnit => {
-      const selection = overlaySelection(data, header, shown, hiddenDev, cycleStart);
-      const series = selection.series;
-      series.push(...memorySeries({ next: selection.next })); // drawn without a processed frame too: the memories need no measure header
-      series.push(...limitSeries(() => true)); // the overlay draws every shown line
-      const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series };
-      return {
-        key: "overlay",
-        data: unitData,
-        axis: axisFor("overlay", unitData),
-        markers: points((readout) => memoryDrawn(readout)),
-        art: plotArt(true),
-        memoryNames: names(unitData),
-        xs,
-        readouts,
-      };
+      const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series: [...liveSeries(live), ...memorySeries(drawn), ...limitSeries(() => true)] };
+      return { key: "overlay", data: unitData, axis: axisFor("overlay", unitData, live), markers: points(memoryDrawn), art: plotArt(true), memoryNames: names(unitData), xs, readouts };
     };
 
-    if (layout === "overlay" || shown.length === 0) {
-      // With no trace shown the split layout draws on one plot what the overlay draws.
+    if (layout === "overlay" || live.length === 0) {
       units = [overlayUnit()];
     } else {
-      // One plot per shown trace; the raw channels go on the first plot, the memories on every plot.
-      units = shown.map((id, position) => {
-        const index = entries.findIndex((entry) => entry.id === id);
-        const series: PlotSeries[] = [];
-        if (index >= 0 && data.series[index] !== undefined) {
-          series.push({ ...data.series[index], color: id });
-        }
-        const cursor = { next: cycleStart };
-        const raw = data.series.slice(entries.length);
-        if (position === 0) {
-          for (const channel of raw) {
-            if (hiddenDev.has(channel.id)) {
-              continue;
-            }
-            series.push({ ...channel, color: cursor.next });
-            cursor.next = (cursor.next % 6) + 1;
-          }
-        } else {
-          cursor.next = ((cursor.next - 1 + raw.length) % 6) + 1; // the memories keep their overlay colour on every plot
-        }
-        series.push(...memorySeries(cursor));
+      units = live.map((line) => {
         // A split plot draws the lines aimed at its trace: by trace number, or by the channel when the line names one.
-        const source = entries.find((entry) => entry.id === id)?.source ?? "";
-        series.push(...limitSeries((line) => (line.channel === undefined || line.channel === "" ? (line.trace_no ?? 1) === id : line.channel === source)));
-        const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series };
+        const limits = limitSeries((limit) => (limit.channel === undefined || limit.channel === "" ? (limit.trace_no ?? 1) === line.id : limit.channel === line.source));
+        const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series: [...liveSeries([line]), ...memorySeries(drawn.filter((memory) => memory.id === line.id)), ...limits] };
         return {
-          key: `split-${id}`,
-          trace: id,
+          key: `split-${line.id}`,
+          trace: line.id,
           data: unitData,
-          axis: axisFor(`split-${id}`, unitData),
-          markers: points((readout, _setting, channelIndex) => {
-            // A marker on a memory is drawn on every plot's memory line; a live one on the plot its channel resolves
-            // to, and the raw channels' on the first plot.
-            if (readout.trace !== undefined && readout.trace !== "") {
-              return memoryDrawn(readout);
-            }
-            if (channelIndex === null) {
-              return false;
-            }
-            return channelIndex === index || (position === 0 && channelIndex >= entries.length);
-          }),
-          art: plotArt(id === firstTrace),
+          axis: axisFor(`split-${line.id}`, unitData, [line]),
+          markers: points((readout, setting, channelIndex) =>
+            readout.memory === true ? setting !== undefined && markerTraceNo(setting, channels) === line.id && memoryDrawn(readout, setting) : channelIndex === line.index,
+          ),
+          art: plotArt(firstTrace === undefined ? line === live[0] : line.id === firstTrace),
           memoryNames: names(unitData),
           xs,
           readouts,
@@ -372,10 +302,10 @@
     if (frame === null || readout === undefined) {
       return null;
     }
-    const slot = readout.trace ?? "";
-    const source = slot === "" ? frame : measure.fileOf(streamId, slot);
     const setting = traceSettings.markers.find((candidate) => candidate.id === id);
-    const index = slot === "" ? readoutChannelIndex(readout, setting, frame.channels.map((channel) => channel.id), header, traceSettings.traces, firstChannel) : 0;
+    const stored = readout.memory === true;
+    const source = !stored ? frame : setting === undefined ? undefined : measure.fileOf(streamId, markerTraceNo(setting, channels));
+    const index = !stored ? readoutChannelIndex(readout, setting, frame.channels.map((channel) => channel.id), header, traceSettings.traces, firstChannel) : 0;
     const channel = index === null ? undefined : source?.channels[index];
     return source === undefined || channel === undefined ? null : { xs: axisValues(source.header.x), levels: levelsOfChannel(channel) };
   }
@@ -405,10 +335,7 @@
     }
     const header = measureOfFrame(current);
     const channelIds = current.channels.map((channel) => channel.id);
-    const nameOf = (index: number | null): string => {
-      const entry = index === null ? undefined : header?.traces[index];
-      return entry !== undefined ? `T${entry.id}` : index === null ? "" : channelLabel(stream, channelIds[index]);
-    };
+    const all = drawnTraces(current, traceSettings.traces, [], channels);
     // The same line on several plots is one trace of the table.
     const drawn = new Map(units.flatMap((unit) => unit.data.series.map((series, index) => [seriesName(series), { series, color: seriesColor(series, index) }] as const)));
     const readouts = header?.markers ?? [];
@@ -417,7 +344,7 @@
       frame: current,
       stream,
       parts: units.map((unit) => ({
-        caption: unit.trace === undefined ? streamLabel : `Trace ${unit.trace}`,
+        caption: unit.trace === undefined ? streamLabel : nameOf(unit.trace, traceSettings.traces, channels),
         height: units.length > 1 ? 280 : 400,
         draw: (width, height) => parts[unit.key]!.picture(width, height),
         bar: underlay?.bar,
@@ -426,19 +353,22 @@
         if (series.id.startsWith("line:")) {
           return []; // the limit table lists them
         }
-        const memory = memoryNotes.find((note) => note.slot === series.id);
+        const memory = memoryNotes.find((note) => note.name === series.id);
         if (memory !== undefined) {
           return [memoryTrace(name, memory.frame, color)];
         }
         const label = channelLabel(stream, series.id);
-        const text = channelText(current, schema, series.id);
+        const text = channelText(current, schema, series.id, series.color);
         return [{ name: series.name ?? label, color, ...text, what: series.name !== undefined && channels.length > 1 ? `${label}, ${text.what}` : text.what }];
       }),
       markers: cornerRows(readouts, frameXUnit, "", frameStep(current)).map((row, at) => {
         const readout = readouts[at];
         const setting = traceSettings.markers.find((marker) => marker.id === readout.id);
-        const slot = readout.trace ?? "";
-        return { row, on: slot !== "" ? slot : nameOf(readoutChannelIndex(readout, setting, channelIds, header, traceSettings.traces, firstChannel)) };
+        if (readout.memory === true && setting !== undefined) {
+          return { row, on: `${nameOf(markerTraceNo(setting, channels), traceSettings.traces, channels)} mem` };
+        }
+        const index = readoutChannelIndex(readout, setting, channelIds, header, traceSettings.traces, firstChannel);
+        return { row, on: all.find((trace) => trace.index === index)?.name ?? "" };
       }),
       facts: [],
     };
@@ -480,7 +410,7 @@
         sweeps
         {stale}
         streamId={stream.id}
-        label={unit.trace === undefined ? streamLabel : `${streamLabel} T${unit.trace}`}
+        label={unit.trace === undefined ? streamLabel : `${streamLabel} ${nameOf(unit.trace, traceSettings.traces, channels)}`}
         markers={traceSettings.markers}
         activeId={measure.active(streamId)}
         {frameXUnit}
@@ -501,7 +431,7 @@
     {/each}
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
-  <TraceReadout {frame} {schema} memories={memoryNotes} />
+  <TraceReadout {frame} {schema} memories={memoryNotes} name={(id) => nameOf(id, traceSettings.traces, channels)} />
   <!-- The full provenance line lives behind the caption's toggle, closed by default. -->
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>

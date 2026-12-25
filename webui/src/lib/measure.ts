@@ -13,11 +13,12 @@ export type MarkerKind = "x" | "peak" | "min" | "next_peak" | "peak_left" | "pea
 
 /** One layer-2 trace as `measure.set` takes it; its number is its id. */
 export interface TraceSetting {
-  id: number; // 1–6
-  source?: string; // the channel it processes; the stream's first when unset
+  id: number; // 1–12
+  source: string; // the channel it processes
   mode: TraceMode;
   count?: number; // the average count, 2–10000, used by `average`
-  math?: string; // "" none, "T<n>" Ta − Tb, "+T<n>" Ta + Tb in power, "MEM1"–"MEM4" Ta − MEMn
+  math?: string; // "" none, "T<n>" minus or divided by trace n, "+T<n>" plus it, "MEM" minus or divided by its own memory
+  smoothing?: number; // complex channels: the moving average's width in % of the span; 0 or unset: off
 }
 
 /** One marker as `measure.set` takes it. */
@@ -30,8 +31,8 @@ export interface MarkerSetting {
   db?: number;
   reference?: string;
   track?: boolean;
-  trace?: string; // the memory slot the marker sits on; the live trace when unset
-  trace_no?: number; // the layer-2 trace the live marker sits on, 1–6; trace 1 when unset
+  trace_no?: number; // the trace the marker sits on, 1–12; trace 1 when unset
+  memory?: boolean; // on the trace's memory instead of the live trace
   enabled?: boolean; // false: switched off — not evaluated, no readout, not drawn
 }
 
@@ -388,7 +389,7 @@ export interface LimitSetting {
   interp?: LimitInterp; // linear in x or in log x, `lin` when unset
   unit: string; // the unit of y: the format's unit on a complex channel, the channel's unit on a real one, `dB` (relative)
   channel?: string; // the channel the line applies to; the trace's channel when unset
-  trace_no?: number; // the layer-2 trace the line applies to, 1–6; trace 1 when unset
+  trace_no?: number; // the layer-2 trace the line applies to, 1–12; trace 1 when unset
   relative?: boolean; // the y values are offsets from the reference
   reference?: string; // "ref_level" or a marker's id; a relative line needs one
   format?: SFormat; // the format an absolute line on a complex channel compares in; `logmag` when unset
@@ -405,7 +406,7 @@ export interface RippleBandSetting {
 export interface RippleTableSetting {
   id: string; // R1…
   name?: string; // the display name
-  trace_no?: number; // the layer-2 trace the table reads, 1–6; trace 1 when unset
+  trace_no?: number; // the layer-2 trace the table reads, 1–12; trace 1 when unset
   format?: SFormat; // the format the bands measure in; `logmag` when unset
   bands: RippleBandSetting[]; // 1–64
 }
@@ -435,10 +436,10 @@ export function nextRippleId(tables: RippleTableSetting[]): string {
  *
  * @return the summary text
  */
-export function rippleSummary(table: RippleTableSetting): string {
+export function rippleSummary(table: RippleTableSetting, trace = `T${table.trace_no ?? 1}`): string {
   const label = s_formats.find((candidate) => candidate.id === (table.format ?? "logmag"))?.label ?? "Log mag";
   const bands = table.bands.length;
-  return [`T${table.trace_no ?? 1}`, label, `${bands} ${bands === 1 ? "band" : "bands"}`].join(" · ");
+  return [trace, label, `${bands} ${bands === 1 ? "band" : "bands"}`].join(" · ");
 }
 
 /** The time gate of a stream's time domain: a window in the time domain on the transformed response. */
@@ -465,14 +466,12 @@ export interface TimeDomainSetting {
 
 /** The settings of one stream. */
 export interface StreamSettings {
-  traces: TraceSetting[]; // the layer-2 traces 1–6
+  traces: TraceSetting[];
   excursion: number;
   markers: MarkerSetting[];
-  memory_math?: string; // the memory slot the live trace is divided by; none when unset
   measurement?: MeasurementSetting; // the measurement of the stream; none when unset
   limits?: LimitSetting[]; // the stream's limit lines; none when unset
   ripple?: RippleTableSetting[]; // the stream's ripple tables; none when unset
-  smoothing?: number; // the moving average's width in % of the span, 0–100; 0 or unset: off
   time_domain?: TimeDomainSetting; // the time domain transform; unset or mode `off`: off
   delay_aperture?: number; // the group delay aperture's value; 2 by default
   delay_aperture_unit?: "pts" | "hz"; // points either side or a frequency span; `pts` by default
@@ -612,7 +611,7 @@ export interface Readout {
   bandwidth?: number;
   noise?: number;
   warnings: string[];
-  trace?: string; // the memory slot the marker is on; the live trace when unset
+  memory?: boolean; // read on the trace's memory
 }
 
 /** One non-blank trace's entry in the `measure` header. */
@@ -1481,9 +1480,12 @@ export interface TimeDomainReadout {
   warnings: string[]; // the reasons it carried, e.g. a NaN point treated as 0
   time: (number | string)[]; // the time grid, s, one per output point
   distance: Record<string, (number | string)[]>; // the distance grid in m, keyed `reflection` and `transmission`
-  channels: Record<string, (number | string)[]>; // one response array per complex channel id
-  faults: Record<string, TimeDomainFault[]>; // the distance-to-fault list per reflection channel
+  channels: ChannelArrays; // the response of each channel of the frame, null for a real one
+  faults: TimeDomainFault[][]; // the distance-to-fault list of each channel, empty for a transmission
 }
+
+/** One array per channel of the frame, null for a real channel. */
+export type ChannelArrays = ((number | string)[] | null)[];
 
 /** The `measure` field of a processed frame's header. */
 export interface MeasureHeader {
@@ -1494,12 +1496,11 @@ export interface MeasureHeader {
   sweeps?: number;
   device_trace_mode?: string;
   markers: Readout[];
-  memory_math?: { slot: string; reason: string } | null;
   measurement?: MeasurementReadout | null;
   limits?: LimitsReport | null;
   ripple?: RippleReport | null;
-  delay?: Record<string, (number | string)[]> | null; // the group delay of every complex channel, in seconds
-  unwrap?: Record<string, (number | string)[]> | null; // the unwrapped phase of every complex channel, in °
+  delay?: ChannelArrays | null; // the group delay of each channel of the frame, in seconds
+  unwrap?: ChannelArrays | null; // the unwrapped phase likewise, in °
   time_domain?: TimeDomainReadout | null; // the time domain's result, present only when the mode is other than `off`
   time_gate?: { start: number; stop: number } | null; // the gate's interval in s, present only when the gate is on
   transducers?: { factors: { name: string; kind: TransducerKind }[]; revision?: number; warnings: string[] } | null; // present while the chain applies
@@ -1518,12 +1519,6 @@ export function timeDomainNotice(header: MeasureHeader | null | undefined): { re
   return { reason: header?.time_domain?.reason ?? "", warnings: header?.time_domain?.warnings ?? [] };
 }
 
-/** The memory slots, in their order. */
-export const memory_slots = ["MEM1", "MEM2", "MEM3", "MEM4"] as const;
-
-/** The six layer-2 traces, in their order. */
-export const trace_ids = [1, 2, 3, 4, 5, 6] as const;
-
 export const trace_modes: { id: TraceMode; label: string }[] = [
   { id: "clear_write", label: "Clear/write" },
   { id: "average", label: "Average" },
@@ -1532,37 +1527,6 @@ export const trace_modes: { id: TraceMode; label: string }[] = [
   { id: "view", label: "View" },
   { id: "blank", label: "Blank" },
 ];
-
-/**
- * The trace list with a new server trace at the lowest free number, and that number: the free number's blank
- * placeholder is replaced, never appended to, so no id goes out twice.
- *
- * @param traces the effective traces
- * @param reserved the numbers of the device's traces that are off, used only when no other is free
- *
- * @return the new list and its new trace's number, or null when the stream holds all six
- */
-export function addServerTraceAt(traces: TraceSetting[], reserved: number[] = []): { traces: TraceSetting[]; id: number } | null {
-  const used = new Set(traces.filter((trace) => trace.mode !== "blank").map((trace) => trace.id));
-  const free = [1, 2, 3, 4, 5, 6].filter((candidate) => !used.has(candidate));
-  const id = free.find((candidate) => !reserved.includes(candidate)) ?? free[0];
-  if (id === undefined) {
-    return null;
-  }
-  return { id, traces: traces.map((trace) => (trace.id === id ? { id, source: "", mode: "clear_write" as const, count: 10, math: "" } : trace)) };
-}
-
-/**
- * The trace numbers the tile draws: the non-blank ones minus the hidden.
- *
- * @param traces the settings' traces
- * @param hidden the traces the user switched off
- *
- * @return the shown trace numbers, in trace order
- */
-export function shownTraces(traces: TraceSetting[], hidden: number[]): number[] {
-  return traces.filter((trace) => trace.mode !== "blank" && !hidden.includes(trace.id)).map((trace) => trace.id);
-}
 
 /**
  * The active marker: the one the user picked while it exists, otherwise the newest.
@@ -1681,43 +1645,6 @@ export function setReference(markers: MarkerSetting[], id: string, reference: st
 }
 
 /**
- * Sets the trace a marker sits on: the live trace or a memory slot MEM1–MEM4.
- *
- * @param markers the markers
- * @param id the marker
- * @param trace a slot name, or "" for the live trace
- *
- * @return the new list
- */
-export function setMarkerTrace(markers: MarkerSetting[], id: string, trace: string): MarkerSetting[] {
-  return markers.map((marker) => (marker.id === id ? { ...marker, trace: trace === "" ? undefined : trace } : marker));
-}
-
-/**
- * Sets the layer-2 trace a live marker sits on: its readout is on that trace's result.
- *
- * @param markers the markers
- * @param id the marker
- * @param traceNo the trace number, 1–6
- *
- * @return the new list
- */
-export function setMarkerTraceNo(markers: MarkerSetting[], id: string, traceNo: number): MarkerSetting[] {
-  return markers.map((marker) => (marker.id === id ? { ...marker, trace: undefined, trace_no: traceNo } : marker));
-}
-
-/**
- * The trace a marker's row select shows: its memory slot, or its layer-2 trace as `T1`–`T6`.
- *
- * @param marker the marker
- *
- * @return the select's value
- */
-export function markerPlace(marker: MarkerSetting): string {
-  return marker.trace ?? `T${marker.trace_no ?? 1}`;
-}
-
-/**
  * The name of the next limit line: L and one more than the highest number in use.
  *
  * @param lines the limit lines
@@ -1782,8 +1709,8 @@ export function limitLevel(values: Iterable<number>, unit: string, reference?: n
  *
  * @return the summary text
  */
-export function limitSummary(line: LimitSetting): string {
-  const parts = [line.kind === "lower" ? "Lower" : "Upper", `T${line.trace_no ?? 1}`, line.unit, `${line.points.length} points`];
+export function limitSummary(line: LimitSetting, trace = `T${line.trace_no ?? 1}`): string {
+  const parts = [line.kind === "lower" ? "Lower" : "Upper", trace, line.unit, `${line.points.length} points`];
   if (line.relative === true) {
     parts.push(line.reference === "ref_level" ? "rel. ref level" : `rel. ${line.reference ?? ""}`);
   }
@@ -1959,45 +1886,6 @@ function measuredText(value: number | string | undefined, unit: string | undefin
   return ` ${numberText(value.toFixed(2))}${suffix}`;
 }
 
-/** One device trace of a stream: its layer-2 number and its channel. */
-export interface DevTrace {
-  number: number; // the layer-2 trace number, the channel's index
-  channel: string; // the stream's channel id
-}
-
-/**
- * The device's own traces of a stream: its `trace[n]` channels. Every one is drawn, so every one has a section, with or
- * without a parameter of its own.
- *
- * @param channels the stream's channel ids
- *
- * @return the device traces, in channel order
- */
-export function devTraces(channels: string[]): DevTrace[] {
-  return channels.flatMap((channel) => {
-    const match = /^trace\[(\d+)\]$/.exec(channel);
-    return match === null ? [] : [{ number: Number.parseInt(match[1], 10), channel }];
-  });
-}
-
-/**
- * The enable switches of the device traces that are off: such a trace delivers no channel, so it has no section.
- *
- * @param schema the device schema
- * @param channels the stream's channel ids
- *
- * @return the `trace[n].enabled` parameters without their channel; none for a stream without trace channels
- */
-export function offTraceSwitches(schema: SchemaJson | null, channels: string[]): SchemaParameter[] {
-  if (!channels.some((channel) => /^trace\[\d+\]$/.test(channel))) {
-    return [];
-  }
-  return (schema?.parameters ?? []).filter((parameter) => {
-    const match = /^(trace\[\d+\])\.enabled$/.exec(parameter.id);
-    return match !== null && !channels.includes(match[1]);
-  });
-}
-
 /**
  * The detector parameter of a channel: the parameter tagged `spectrum.detector` whose id is the channel's own
  * `<id>.detector`, else the stream's `detector` for `trace[1]`; undefined when the schema carries none.
@@ -2041,77 +1929,6 @@ export function noiseDetector(schema: SchemaJson | null, channel: string, values
   return { id: parameter.id, value: suited[0].id, label: suited[0].label || suited[0].id };
 }
 
-/** The label of a choice parameter's current value, or undefined when the schema carries no such parameter. */
-function choiceLabel(parameter: SchemaParameter | undefined, value: JsonValue | undefined): string | undefined {
-  if (parameter === undefined || typeof value !== "string") {
-    return undefined;
-  }
-  return parameter.choices?.find((choice) => choice.id === value)?.label ?? value;
-}
-
-/**
- * The summary line of a trace section: the readable labels of the trace — the device's mode and detector for a device
- * trace, the layer-2 mode, the average count and the math for a server trace — never a raw id.
- *
- * @param trace the trace's settings
- * @param kind "dev" for a device trace, "srv" for a server trace
- * @param schema the device schema
- * @param values the device values by id
- *
- * @return the summary text
- */
-export function traceSummary(trace: TraceSetting, kind: "dev" | "srv", schema: SchemaJson | null, values: Record<string, JsonValue>): string {
-  const parts: string[] = [];
-  if (kind === "dev") {
-    // The device's TRACE menu parameters of this trace: trace[n].mode, trace[n].detector, trace[n].average_count.
-    const mode = (schema?.parameters ?? []).find((parameter) => parameter.id === `trace[${trace.id}].mode`);
-    const modeLabel = mode === undefined ? undefined : choiceLabel(mode, values[mode.id]);
-    if (modeLabel !== undefined) {
-      parts.push(modeLabel);
-    }
-    const source = trace.source === undefined || trace.source === "" ? (schema?.streams?.[0]?.channels?.[0] ?? "") : trace.source;
-    const detector = detectorParameter(schema, source);
-    const detectorLabel = detector === undefined ? undefined : choiceLabel(detector, values[detector.id]);
-    if (detectorLabel !== undefined) {
-      parts.push(detectorLabel);
-    }
-    if (modeLabel === "Average") {
-      const count = (schema?.parameters ?? []).find((parameter) => parameter.id === `trace[${trace.id}].average_count`);
-      const value = count === undefined ? undefined : values[count.id];
-      if (typeof value === "number") {
-        parts.push(`avg ${value}`);
-      }
-    }
-    return parts.join(" · ");
-  }
-  parts.push(trace_modes.find((mode) => mode.id === trace.mode)?.label ?? trace.mode);
-  if (trace.mode === "average") {
-    parts.push(`avg ${trace.count ?? 10}`);
-  }
-  const math = trace.math ?? "";
-  if (math !== "") {
-    parts.push(mathLabel(math));
-  }
-  return parts.join(" · ");
-}
-
-/**
- * The readable label of a trace's math: `Ta − Tb`, `Ta + Tb` or `Ta − MEMn`.
- *
- * @param math the trace's math field
- *
- * @return the label
- */
-export function mathLabel(math: string): string {
-  if (math.startsWith("MEM")) {
-    return `Ta − ${math}`;
-  }
-  if (math.startsWith("+")) {
-    return `Ta + ${math.slice(1)}`;
-  }
-  return `Ta − ${math}`;
-}
-
 /** The marker kinds a marker section's kind select offers. */
 export const marker_kinds: MarkerKind[] = ["peak", "min", "next_peak", "peak_left", "peak_right", "x", "noise", "ndb"];
 
@@ -2137,17 +1954,9 @@ export function markerKindLabel(kind: MarkerKind): string {
   }
 }
 
-/**
- * The summary line of a marker section: its kind, trace and delta reference — `Next peak · T1 · Δ M1` — with "off"
- * when the marker is switched off.
- *
- * @param marker the marker
- *
- * @return the summary text
- */
-export function markerSummary(marker: MarkerSetting): string {
-  const place = markerPlace(marker);
-  const parts = [markerKindLabel(marker.kind), ...(place === "T1" ? [] : [place])];
+/** The line beside a marker's name: its kind, the trace it is on, its reference and whether it is off. */
+export function markerSummary(marker: MarkerSetting, place = ""): string {
+  const parts = [markerKindLabel(marker.kind), ...(place === "" ? [] : [place])];
   if (marker.reference !== undefined && marker.reference !== "") {
     parts.push(`Δ ${marker.reference}`);
   }
@@ -2157,24 +1966,13 @@ export function markerSummary(marker: MarkerSetting): string {
   return parts.join(" · ");
 }
 
-/** What a memory slot holds: `T1 · 12:07:10`, `S11, S21 · 12:07:10` or `empty`. */
-export function memorySummary(file: DecodedFrame | undefined): string {
-  if (file === undefined) {
-    return "empty";
-  }
-  const trace = (file.header as { measure?: { trace?: number } }).measure?.trace ?? 1;
-  // A complex frame is stored whole, a real one as the one trace.
-  const from = file.channels.some((channel) => channel.complex) ? file.channels.map((channel) => channel.id.toUpperCase()).join(", ") : `T${trace}`;
-  return [from, clockOf(file)].filter((part) => part !== "").join(" · ");
-}
-
 /** One marker of the `measure.set` answer. */
 export interface AnswerMarker {
   id: string;
   kind: MarkerKind;
   channel?: string;
-  trace?: string;
   trace_no?: number;
+  memory?: boolean;
   x?: number;
   of?: string;
   db?: number;
@@ -2197,8 +1995,8 @@ export function adoptMarkers(answer: AnswerMarker[] | undefined): MarkerSetting[
     if (marker.channel !== undefined) {
       out.channel = marker.channel;
     }
-    if (marker.trace !== undefined) {
-      out.trace = marker.trace;
+    if (marker.memory === true) {
+      out.memory = true;
     }
     if (marker.trace_no !== undefined) {
       out.trace_no = marker.trace_no;
@@ -2253,7 +2051,7 @@ export function placeMarker(markers: MarkerSetting[], activeId: string, x: numbe
     if (marker.kind === "x" || marker.kind === "noise") {
       return { ...marker, ...placed, x };
     }
-    return { id: marker.id, kind: "x", ...placed, x, reference: marker.reference, trace_no: marker.trace_no, ...(marker.trace === undefined ? {} : { trace: marker.trace }) };
+    return { id: marker.id, kind: "x", ...placed, x, reference: marker.reference, trace_no: marker.trace_no, ...(marker.memory === true ? { memory: true } : {}) };
   });
 }
 
@@ -2404,7 +2202,7 @@ export function windowCentre(schema: SchemaJson, values: Record<string, JsonValu
  *
  * @return the segments, empty when no trace processes
  */
-export function measureSegments(measure: MeasureHeader | null): string[] {
+export function measureSegments(measure: MeasureHeader | null, name = (id: number): string => `T${id}`): string[] {
   if (measure === null) {
     return [];
   }
@@ -2413,7 +2211,7 @@ export function measureSegments(measure: MeasureHeader | null): string[] {
     const missed = entry.sweeps > entry.count;
     switch (entry.mode) {
       case "average": {
-        let text = `T${entry.id} average ${Math.min(entry.count, entry.average_count)}/${entry.average_count}`;
+        let text = `${name(entry.id)} average ${Math.min(entry.count, entry.average_count)}/${entry.average_count}`;
         if (missed) {
           text += `, ${entry.sweeps - entry.count} sweeps missed`;
         }
@@ -2422,14 +2220,14 @@ export function measureSegments(measure: MeasureHeader | null): string[] {
       }
       case "max_hold":
       case "min_hold": {
-        const name = entry.mode === "max_hold" ? "max hold" : "min hold";
+        const hold = entry.mode === "max_hold" ? "max hold" : "min hold";
         segments.push(
-          missed ? `T${entry.id} ${name} ${entry.count} of ${entry.sweeps} sweeps` : `T${entry.id} ${name} ${entry.count} ${entry.count === 1 ? "sweep" : "sweeps"}`,
+          missed ? `${name(entry.id)} ${hold} ${entry.count} of ${entry.sweeps} sweeps` : `${name(entry.id)} ${hold} ${entry.count} ${entry.count === 1 ? "sweep" : "sweeps"}`,
         );
         break;
       }
       case "view":
-        segments.push(`T${entry.id} view`);
+        segments.push(`${name(entry.id)} view`);
         break;
       case "clear_write":
       case "blank":
@@ -2477,9 +2275,9 @@ export function calibrationText(frame: DecodedFrame, schema: SchemaJson): string
   return texts;
 }
 
-/** One memory the provenance line names: the slot and its stored frame. */
+/** One memory the provenance line names. */
 export interface MemoryNote {
-  slot: string;
+  name: string;
   frame: DecodedFrame;
 }
 
@@ -2490,7 +2288,7 @@ export interface MemoryNote {
  *
  * @return the clock text
  */
-function clockOf(frame: DecodedFrame): string {
+export function clockOf(frame: DecodedFrame): string {
   const time = new Date(frame.header.time);
   return Number.isNaN(time.getTime()) ? "" : time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 }
@@ -2511,17 +2309,17 @@ function rbwOfFft(frame: DecodedFrame): string {
  *
  * @param frame the shown frame
  * @param schema the device schema
- * @param memories the shown memories, in slot order
+ * @param memories the shown memories, by trace
  *
  * @return the line
  */
-export function provenanceLine(frame: DecodedFrame, schema: SchemaJson, memories: MemoryNote[] = []): string {
+export function provenanceLine(frame: DecodedFrame, schema: SchemaJson, memories: MemoryNote[] = [], name?: (id: number) => string): string {
   const sweep = frame.header.device_sweep_count ?? frame.header.sequence;
   const shown = memories.map((memory) => {
     const clock = clockOf(memory.frame);
-    return clock === "" ? memory.slot : `${memory.slot} · ${clock}`;
+    return clock === "" ? memory.name : `${memory.name} · ${clock}`;
   });
-  return [clockOf(frame), `sweep ${sweep}`, rbwOfFft(frame), ...measureSegments(measureOfFrame(frame)), ...shown, ...calibrationText(frame, schema)]
+  return [clockOf(frame), `sweep ${sweep}`, rbwOfFft(frame), ...measureSegments(measureOfFrame(frame), name), ...shown, ...calibrationText(frame, schema)]
     .filter((part) => part !== "")
     .join(" · ");
 }
@@ -2733,7 +2531,7 @@ export function readoutChannelIndex(
   traces: TraceSetting[],
   firstChannel: string,
 ): number | null {
-  if (!readout.found || (setting?.trace !== undefined && setting.trace !== "")) {
+  if (!readout.found || (setting?.memory === true)) {
     return null;
   }
   if (setting?.channel !== undefined && setting.channel !== "") {
@@ -2744,7 +2542,6 @@ export function readoutChannelIndex(
   if (entry >= 0) {
     return entry;
   }
-  const spec = traces[traceNo - 1];
-  const source = spec?.source === undefined || spec.source === "" ? firstChannel : spec.source;
+  const source = traces.find((trace) => trace.id === traceNo)?.source ?? firstChannel;
   return channelIds.includes(source) ? channelIds.indexOf(source) : null;
 }

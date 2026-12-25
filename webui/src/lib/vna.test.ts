@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { TimeDomainReadout } from "./measure";
+import type { TimeDomainReadout, ChannelArrays } from "./measure";
 import type { SchemaJson } from "./panel";
 import {
   markersOnChannel,
@@ -167,8 +167,8 @@ describe("the time domain view", () => {
     warnings: [],
     time: [0, 1e-9, 2e-9],
     distance: { reflection: [0, 0.1499, 0.2998], transmission: [0, 0.2998, 0.5996] },
-    channels: { s11: [0.1, "nan", 0], s21: [0.2, 0.4, 0.6] },
-    faults: { s11: [{ distance: 0.2998, level_db: -20 }] },
+    channels: [[0.1, "nan", 0], [0.2, 0.4, 0.6], null],
+    faults: [[{ distance: 0.2998, level_db: -20 }], [], []],
   };
 
   it("takes the x grid from the server: the seconds, or the drawn channel's own distance grid", () => {
@@ -178,8 +178,8 @@ describe("the time domain view", () => {
   });
 
   it("reads the response linear, or in dB re full reflection for a band-pass", () => {
-    expect(Array.from(timeResponse(readout, "s21", false))).toEqual([0.2, 0.4, 0.6]);
-    expect(Array.from(timeResponse(readout, "s21", true))).toEqual([
+    expect(Array.from(timeResponse(readout, 1, false))).toEqual([0.2, 0.4, 0.6]);
+    expect(Array.from(timeResponse(readout, 1, true))).toEqual([
       expect.closeTo(20 * Math.log10(0.2), 12),
       expect.closeTo(20 * Math.log10(0.4), 12),
       expect.closeTo(20 * Math.log10(0.6), 12),
@@ -187,9 +187,9 @@ describe("the time domain view", () => {
   });
 
   it("reads a NaN point as NaN and a non-positive one in dB as −∞, so neither reaches the plot as a number", () => {
-    expect(Array.from(timeResponse(readout, "s11", false))[1]).toBeNaN();
-    expect(Array.from(timeResponse(readout, "s11", true))[2]).toBe(-Infinity);
-    expect(Array.from(timeResponse(readout, "s12", false))).toEqual([]);
+    expect(Array.from(timeResponse(readout, 0, false))[1]).toBeNaN();
+    expect(Array.from(timeResponse(readout, 0, true))[2]).toBe(-Infinity);
+    expect(Array.from(timeResponse(readout, 2, false))).toEqual([]);
   });
 });
 
@@ -202,8 +202,8 @@ describe("the lines of a format", () => {
     ],
   };
   const hz = [1e6, 2e6, 3e6];
-  const lines = (format: Format, unwrapped = false, delays: Record<string, (number | string)[]> | null = null, unwraps: Record<string, (number | string)[]> | null = null) =>
-    buildLines(current, hz, format, ["s11", "power", "s21"], unwrapped, delays, unwraps);
+  const lines = (format: Format, unwrapped = false, delays: ChannelArrays | null = null, unwraps: ChannelArrays | null = null) =>
+    buildLines(current, hz, format, [{ id: 1, name: "S11", index: 0 }, { id: 2, name: "P", index: 1 }, { id: 3, name: "S21", index: 2 }], unwrapped, delays, unwraps);
   const heads = (format: Format) => lines(format).map((line) => [line.name, line.label, line.scale, line.unit]);
 
   it("names each line with its scale and unit, and skips a channel that is missing or not complex", () => {
@@ -223,9 +223,9 @@ describe("the lines of a format", () => {
 
   it("draws the frame's own unwrapped phase and group delay when it carries them, else its own", () => {
     expect([...lines("phase")[0].values]).toEqual([0, 90, 180]);
-    expect([...lines("phase", false, null, { s11: [360, "nan", 540] })[0].values]).toEqual([0, 90, 180]); // a wrapped tile
-    expect([...lines("phase", true, null, { s11: [360, "nan", 540] })[0].values]).toEqual([360, Number.NaN, 540]);
-    expect([...lines("delay", false, { s11: [1e-9, "nan", 3e-9] })[0].values]).toEqual([1, Number.NaN, 3]);
+    expect([...lines("phase", false, null, [[360, "nan", 540], null])[0].values]).toEqual([0, 90, 180]); // a wrapped tile
+    expect([...lines("phase", true, null, [[360, "nan", 540], null])[0].values]).toEqual([360, Number.NaN, 540]);
+    expect([...lines("delay", false, [[1e-9, "nan", 3e-9], null])[0].values]).toEqual([1, Number.NaN, 3]);
     // 180° over 2 MHz falling behind: a delay of -250 ns at every point
     for (const value of lines("delay")[0].values) {
       expect(value).toBeCloseTo(-250, 6);

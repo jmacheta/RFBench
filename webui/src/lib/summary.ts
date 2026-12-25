@@ -5,7 +5,8 @@
 
 import { display_digits, formatQuantity, formatValue, windowText } from "./format";
 import { chip_order, type Chip } from "./groups";
-import { measurements, shownTraces, zero_span_measurements, type StreamSettings } from "./measure";
+import { measurements, zero_span_measurements, type StreamSettings, type TraceSetting } from "./measure";
+import { isBase, isS, traceName } from "./traces";
 import { channelLabel } from "./views";
 import type { JsonValue, SchemaJson, SchemaParameter, SchemaStream } from "./panel";
 import { isFault } from "./rail";
@@ -120,20 +121,13 @@ export function chipSummary(schema: SchemaJson, values: Record<string, JsonValue
   return typeof value === "boolean" ? [value ? "continuous" : "single sweeps"] : [];
 }
 
-/**
- * The traces a header names, as the plot draws them: each shown trace with its mode, the plain clear-write left unsaid,
- * then by name every channel of the stream no trace takes — a computed spectrum's receivers, an S-parameter.
- */
-export function traceSummary(settings: StreamSettings, hidden: number[], stream?: SchemaStream): string[] {
-  const shown = shownTraces(settings.traces, hidden).map((id) => {
-    const mode = settings.traces.find((trace) => trace.id === id)?.mode ?? "clear_write";
-    return mode === "clear_write" ? `T${id}` : `T${id} ${mode.replace("_", " ")}`;
-  });
-  const channels = stream?.channels ?? [];
-  // A trace without a source takes the stream's first channel.
-  const taken = new Set(settings.traces.filter((trace) => trace.mode !== "blank").map((trace) => trace.source || channels[0]));
-  const drawn = [...shown, ...channels.filter((channel) => !taken.has(channel)).map((channel) => channelLabel(stream, channel))];
-  return drawn.length > 0 ? drawn : ["none"];
+/** The traces a header names: each shown one with its mode, the plain clear/write left unsaid. */
+export function traceSummary(settings: StreamSettings, hidden: number[], channels: string[], stream?: SchemaStream): string[] {
+  const nameOf = (trace: TraceSetting): string => (stream?.channel_labels !== undefined && isBase(trace, channels) ? channelLabel(stream, trace.source) : traceName(trace, channels));
+  const shown = settings.traces
+    .filter((trace) => trace.mode !== "blank" && !hidden.includes(trace.id))
+    .map((trace) => (trace.mode === "clear_write" || (!isBase(trace, channels) && isS(trace.source)) ? nameOf(trace) : `${nameOf(trace)} ${trace.mode.replace("_", " ")}`));
+  return shown.length > 0 ? shown : ["none"];
 }
 
 /** The markers that are on, or "none". */

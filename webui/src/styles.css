@@ -54,6 +54,12 @@
   --uplot-trace-4: #8a1a9e;
   --uplot-trace-5: #00a4bf;
   --uplot-trace-6: #8a5e00;
+  --uplot-trace-7: #d6336c;
+  --uplot-trace-8: #4b5d00;
+  --uplot-trace-9: #e06c00;
+  --uplot-trace-10: #005f73;
+  --uplot-trace-11: #6a5acd;
+  --uplot-trace-12: #6b7280;
   /* one colour per open device: its card in the panel and the mark in its tiles */
   --device-1: #0b7285;
   --device-2: #c2410c;
@@ -86,6 +92,12 @@
   --uplot-trace-4: #ee7ff8;
   --uplot-trace-5: #19e0da;
   --uplot-trace-6: #bd7e00;
+  --uplot-trace-7: #ff9ec7;
+  --uplot-trace-8: #c5d94a;
+  --uplot-trace-9: #ff9a4d;
+  --uplot-trace-10: #7fc4d6;
+  --uplot-trace-11: #a99bff;
+  --uplot-trace-12: #b4bac4;
   --device-1: #3bc9db;
   --device-2: #fb923c;
   --device-3: #b197fc;

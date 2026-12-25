@@ -1,11 +1,8 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import * as fs from "node:fs";
-import { card, writeSettings, openGroup, OwnServer, showRail, openMemories } from "./helpers";
+import { card, writeSettings, openGroup, OwnServer } from "./helpers";
 
-// The memory sections of the Traces chip: storing a trace into a memory with "→ MEM", the section with its slot, time
-// and source trace, the show switch drawing the memory beside the live trace, saving and loading a slot back, the
-// refusal of a file that is not a frame, and the reason of a trace math whose memory does not match the frame. The spec
-// runs its own server; every test fails on a console error, a page error or an error banner.
+// A trace's memory: storing, drawing, saving and loading it, a file that is no frame, and the trace shown relative to it.
+// Every test fails on a console error, a page error or an error banner.
 
 const server = new OwnServer(18750);
 const address = "sim:analyzer";
@@ -44,8 +41,8 @@ const plot = (page: Page): Locator => tile(page).locator(".plot-canvas");
 const line = (page: Page) => page.getByTestId("trace-provenance").first();
 /** One trace section of the chip, by its number. */
 const sect = (page: Page, id: number): Locator => traces(page).locator(`.sect[data-trace="${id}"]`);
-/** One memory section of the chip, by its slot. */
-const mem = (page: Page, slot: string): Locator => traces(page).locator(`.sect[data-memory="${slot}"]`);
+/** The memory row of a trace, by the trace's number. */
+const mem = (page: Page, id: number): Locator => traces(page).locator(`.sect[data-memory="${id}"]`);
 
 /** Opens the sim and the page on it, with the Traces key of its card pressed. */
 async function openTraces(page: Page): Promise<string> {
@@ -56,82 +53,65 @@ async function openTraces(page: Page): Promise<string> {
   return device;
 }
 
-/** Opens a trace section (leaving an open one open) and stores the trace into the first free memory slot. */
-async function storeFrom(page: Page, trace: number): Promise<void> {
-  const head = sect(page, trace).locator(".shexpand");
+/** Opens a trace's row and returns it. */
+async function openTrace(page: Page, id: number): Promise<Locator> {
+  const head = sect(page, id).locator(".shexpand");
   if ((await head.getAttribute("aria-expanded")) !== "true") {
     await head.click();
   }
-  await sect(page, trace).getByRole("button", { name: `Store trace ${trace} into a memory` }).click();
+  return sect(page, id);
 }
 
-test("a stored memory is drawn beside the live trace, and its show switch takes the line away", async ({ page }) => {
-  await openTraces(page);
-  await storeFrom(page, 1);
-  // The memory section: its slot, the stored time and the trace it came from.
-  await expect(mem(page, "MEM1").locator(".st")).toHaveText(/^T1 · \d\d:\d\d:\d\d$/);
-  // The show switch draws the memory beside the live trace; switching it off takes the line away.
-  await page.getByLabel("Show MEM1").check();
-  await expect(plot(page)).toHaveAttribute("data-memory", "MEM1");
-  await expect(plot(page)).toHaveAttribute("data-series", "2");
-  await expect(line(page)).toContainText("MEM1 ·");
-  await page.getByLabel("Show MEM1").uncheck();
-  await expect(plot(page)).toHaveAttribute("data-memory", "");
-});
+async function store(page: Page, id: number): Promise<void> {
+  await (await openTrace(page, id)).getByRole("button", { name: /^Store/ }).click();
+  await expect(mem(page, id)).toBeVisible();
+}
 
-test("a memory saved and loaded back keeps its place in the chip", async ({ page }) => {
+test("a stored memory is drawn beside its trace until its switch or its trash takes it away", async ({ page }) => {
   await openTraces(page);
-  await storeFrom(page, 1);
-  await mem(page, "MEM1").locator(".shexpand").click();
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save MEM1" }).click()]);
-  const path = await download.path();
-  expect(path).not.toBeNull();
-  // The trash clears the slot: it reads "empty"; the load brings the file back.
-  await mem(page, "MEM1").getByRole("button", { name: "Clear MEM1" }).click();
-  await openMemories(page);
-  await expect(mem(page, "MEM1").locator(".st")).toHaveText("empty", { useInnerText: false });
-  await page.getByLabel("Load MEM1").setInputFiles(path as string);
-  await expect(mem(page, "MEM1").locator(".st")).toContainText("T1 ·");
+  await store(page, 1);
+  await expect(mem(page, 1).locator(".nm")).toHaveText("Trace 1 mem");
+  await expect(mem(page, 1).locator(".st")).toHaveText(/^\d\d:\d\d:\d\d$/);
+  await expect(plot(page)).toHaveAttribute("data-memory", "T1 mem");
+  await expect(plot(page)).toHaveAttribute("data-series", "2");
+  await expect(line(page)).toContainText("T1 mem ·");
+  await page.getByLabel("Show the memory of Trace 1").uncheck();
+  await expect(plot(page)).toHaveAttribute("data-memory", "");
+  await page.getByLabel("Show the memory of Trace 1").check();
+  await expect(plot(page)).toHaveAttribute("data-memory", "T1 mem");
+  await mem(page, 1).getByRole("button", { name: "Clear the memory of Trace 1" }).click();
+  await expect(mem(page, 1)).toHaveCount(0);
+  await expect(plot(page)).toHaveAttribute("data-memory", "");
 });
 
 test("a load of a file that is not a frame shows the refusal", async ({ page }) => {
   await openTraces(page);
-  await storeFrom(page, 1); // MEM1 taken; the next store goes to MEM2, so the refusal clears on a store that works
-  await mem(page, "MEM1").locator(".shexpand").click();
-  await page.getByLabel("Load MEM1").setInputFiles({ name: "bad.rfb", mimeType: "application/octet-stream", buffer: Buffer.from("not a frame") });
+  await openTrace(page, 1);
+  await page.getByLabel("Load the memory of Trace 1").setInputFiles({ name: "bad.rfb", mimeType: "application/octet-stream", buffer: Buffer.from("not a frame") });
   await expect(page.locator('[role="alert"]').first()).toContainText("frame message");
   // The refusal clears on the next layer-2 request, so the spec ends without an error banner.
-  await storeFrom(page, 1);
+  await store(page, 1);
   await expect(page.locator('[role="alert"]')).toHaveCount(0);
 });
 
-test("a trace math whose memory does not match the frame shows its reason under the Math select", async ({ page }) => {
+test("a trace whose memory is on another axis shows why its math does not apply", async ({ page }) => {
   const device = await openTraces(page);
-  // A server trace averaging on the device's channel, then the memory stored from it: both frames carry the same
-  // channels, so the math's channel rule fits and only the x axis can break it.
-  await traces(page).getByRole("button", { name: "Add trace" }).click();
-  await page.getByLabel("Mode of trace 3").selectOption("average");
-  // The store takes the last processed frame: wait until the plot drew one (two series), so the memory holds the same
-  // channels as the frames the math runs on.
-  await expect(plot(page)).toHaveAttribute("data-series", "2");
-  await storeFrom(page, 1);
-  await page.getByLabel("Math of trace 3").selectOption("mem");
-  await expect(sect(page, 3).locator(".message")).toHaveCount(0);
-  await writeSettings(server, device, [["sweep.stop", 105e6]]); // the sim's window is 88–108 MHz; the memory holds 88–108
-  await expect(sect(page, 3)).toContainText("the memory's x axis does not match the frame's");
+  await store(page, 1);
+  await page.getByLabel("Math of Trace 1").selectOption("MEM");
+  await expect(sect(page, 1).locator(".st")).toContainText("− memory");
+  await expect(plot(page)).toHaveAttribute("data-y-unit", "dB");
+  await expect(sect(page, 1).locator(".message")).toHaveCount(0);
+  await writeSettings(server, device, [["sweep.stop", 105e6]]);
+  await expect(sect(page, 1).locator(".message")).toContainText("the memory's x axis does not match the frame's");
 });
 
 const tileOf = (page: Page, index: number): Locator => page.locator("section.tile").nth(index - 1);
-/** The VNA's Data section of the Traces chip, opened. */
-const dataSect = (page: Page): Locator => traces(page).locator(".sect[data-trace-data]");
 
-/** Opens the sim VNA and its Traces chip, with the Data section open. */
 async function openVnaTraces(page: Page): Promise<void> {
   const [device] = await server.open("sim:vna?speed=5");
   await page.goto(`/#/device/${device}`);
   await expect(page.locator("section.tile")).toHaveCount(4);
   await openGroup(page, "Traces", card(page, "sim:vna?speed=5"));
-  await dataSect(page).locator(".shexpand").click();
 }
 
 /** The magnitude (dB) and phase (°) of marker M1 in the third tile's corner, both cells read in one evaluate. */
@@ -143,42 +123,50 @@ async function vnaMarkerComplex(page: Page): Promise<[number, number]> {
   return [number(y), number(unit.split("∠")[1] ?? "")];
 }
 
-/** Stores the VNA data into a memory once the tiles drew a frame, and sets the stream's math to data / MEM1. */
+/** Shows S21 divided by itself, with a marker on it. */
 async function storeAndDivide(page: Page): Promise<void> {
   await expect(tileOf(page, 3).locator(".plot-canvas")).toHaveAttribute("data-x-min", /\d/);
-  await dataSect(page).getByRole("button", { name: "Store the data into a memory" }).click();
-  await expect(mem(page, "MEM1").locator(".st")).toHaveText(/^S11, S21 · \d\d:\d\d:\d\d$/);
-  await page.getByLabel("Trace math").selectOption("MEM1");
+  await store(page, 2);
+  await expect(mem(page, 2).locator(".nm")).toHaveText("S21 mem");
+  await page.getByLabel("Math of S21").selectOption("MEM");
   await openGroup(page, "Markers", card(page, "sim:vna?speed=5"));
   await page.getByRole("group", { name: "Markers" }).getByRole("button", { name: "Add marker" }).click();
+  // In the filter's passband: outside it S21 is noise.
+  await page.locator(".sect .shexpand", { hasText: "M1" }).click();
+  await page.getByLabel("Kind of M1").selectOption("x");
+  await page.getByLabel("Position of M1").fill("2.45G");
+  await page.getByLabel("Position of M1").press("Enter");
 }
 
-test("the VNA data / memory reads about 0 dB / 0°", async ({ page }) => {
+async function expectUnity(page: Page): Promise<void> {
+  await expect
+    .poll(async () => {
+      const [magnitude, phase] = await vnaMarkerComplex(page);
+      return Math.abs(magnitude) < 0.1 && Math.abs(phase) < 1;
+    })
+    .toBe(true);
+}
+
+test("S21 divided by its memory reads about 0 dB / 0°, and S11 stays as it is", async ({ page }) => {
   await openVnaTraces(page);
   await storeAndDivide(page);
-  const [magnitude, phase] = await vnaMarkerComplex(page);
-  expect(Math.abs(magnitude)).toBeLessThan(0.1);
-  expect(Math.abs(phase)).toBeLessThan(1);
+  await expectUnity(page);
+  const s11 = tileOf(page, 1).locator("[data-vna-view]");
+  expect(Number(await s11.getAttribute("data-y-max")) - Number(await s11.getAttribute("data-y-min"))).toBeGreaterThanOrEqual(40);
 });
 
-test("a VNA memory saved and loaded back still reads about 0 dB / 0°", async ({ page }) => {
+test("a memory saved and loaded back gives the same division", async ({ page }) => {
   await openVnaTraces(page);
   await storeAndDivide(page);
   await openGroup(page, "Traces", card(page, "sim:vna?speed=5"));
-  if ((await dataSect(page).locator(".shexpand").getAttribute("aria-expanded")) !== "true") {
-    await dataSect(page).locator(".shexpand").click();
-  }
-  await mem(page, "MEM1").locator(".shexpand").click();
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save MEM1" }).click()]);
-  const path = await download.path();
-  expect(path).not.toBeNull();
-  // The slot empties: the math reports it until the saved file is loaded back.
-  await mem(page, "MEM1").getByRole("button", { name: "Clear MEM1" }).click();
-  await openMemories(page);
-  await expect(dataSect(page)).toContainText("memory MEM1 holds no trace");
-  await page.getByLabel("Load MEM1").setInputFiles(path as string);
-  await expect(dataSect(page)).not.toContainText("memory MEM1 holds no trace");
-  const [magnitude, phase] = await vnaMarkerComplex(page);
-  expect(Math.abs(magnitude)).toBeLessThan(0.1);
-  expect(Math.abs(phase)).toBeLessThan(1);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save the memory of S21" }).click()]);
+  expect(download.suggestedFilename()).toBe("S21 mem.rfb");
+  // Without its memory the trace is undivided again.
+  await page.getByRole("button", { name: "Clear the memory of S21" }).click();
+  await openTrace(page, 2);
+  await expect(page.getByLabel("Math of S21")).toHaveValue("");
+  await page.getByLabel("Load the memory of S21").setInputFiles((await download.path())!);
+  await expect(mem(page, 2)).toBeVisible();
+  await page.getByLabel("Math of S21").selectOption("MEM");
+  await expectUnity(page);
 });

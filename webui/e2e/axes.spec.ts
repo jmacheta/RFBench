@@ -187,7 +187,7 @@ test("every VNA view holds its axes", async ({ page }) => {
   await showRail(page);
   const vna = card(page, "sim:vna?speed=5");
   await vna.getByRole("button", { name: "Traces", exact: true }).click();
-  await vna.locator("[data-trace-data] .shexpand").click();
+  await vna.locator("[data-time-domain] .shexpand").click();
   await vna.getByLabel("Time domain mode").selectOption("bandpass");
   await page.getByRole("button", { name: "Hide the device rail" }).click();
   await fitted(page, 4);

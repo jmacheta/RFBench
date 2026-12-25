@@ -51,7 +51,7 @@ async function rightClick(page: Page, fraction: number): Promise<void> {
   await plot(page).click({ button: "right", position: { x: box.width * fraction, y: box.height / 2 } });
 }
 
-test("an S-parameter stream offers no spectrum measurement, noise marker, hold or transducer", async ({ page }) => {
+test("an S-parameter stream offers no spectrum measurement, noise marker or transducer", async ({ page }) => {
   await open(page, "sim:vna?speed=5");
   await openGroup(page, "Measure");
   const measure = page.getByRole("group", { name: "Measure" });
@@ -66,8 +66,7 @@ test("an S-parameter stream offers no spectrum measurement, noise marker, hold o
   await openGroup(page, "Traces");
   const traces = page.getByRole("group", { name: "Traces" });
   await traces.getByRole("button", { name: "Add trace" }).click();
-  await expect.poll(() => options(traces.getByLabel(/^Mode of trace/))).toEqual(["Clear/write", "View"]);
-  await expect(traces.getByLabel(/^Math of trace/)).toHaveCount(0);
+  await expect.poll(() => options(traces.getByLabel(/^Mode of S11 /))).toContain("Average");
 });
 
 test("a change to a zero span drops the spectrum measurement", async ({ page }) => {

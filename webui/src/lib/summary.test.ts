@@ -32,21 +32,17 @@ describe("section summaries", () => {
   });
 
   it("names the traces, markers and measurements", () => {
-    const settings = { traces: [{ id: 1, mode: "max_hold" as const }, { id: 2, mode: "clear_write" as const }, { id: 3, mode: "blank" as const }], excursion: 6, markers: [{ id: "M1", kind: "peak" as const }] };
-    expect(traceSummary(settings, [])).toEqual(["T1 max hold", "T2"]);
+    const settings = { traces: [{ id: 1, source: "trace[1]", mode: "max_hold" as const }, { id: 2, source: "trace[2]", mode: "clear_write" as const }], excursion: 6, markers: [{ id: "M1", kind: "peak" as const }] };
+    const channels = ["trace[1]", "trace[2]"];
+    expect(traceSummary(settings, [], channels)).toEqual(["T1 max hold", "T2"]);
+    expect(traceSummary(settings, [1], channels)).toEqual(["T2"]);
+    expect(traceSummary(settings, [1, 2], channels)).toEqual(["none"]);
+    const s11 = (id: number, mode: "average" | "max_hold") => ({ ...settings, traces: [{ id, source: "s11", mode, count: 16 }] });
+    expect([s11(1, "max_hold"), s11(5, "max_hold"), s11(5, "average")].flatMap((held) => traceSummary(held, [], ["s11"]))).toEqual(["S11 max hold", "S11 max", "S11 avg 16"]);
     expect(markerSummary(settings)).toEqual(["M1"]);
     expect(markerSummary({ ...settings, markers: [] })).toEqual(["none"]);
     expect(measureSummary(settings)).toEqual(["off"]);
     expect(measureSummary({ ...settings, measurement: { id: "channel_power" }, limits: [{} as never] })).toEqual(["Channel power", "1 limit line"]);
-  });
-
-  it("counts every channel the plot draws, the ones no trace takes by name", () => {
-    const stream = { id: "rx.spectrum", channels: ["rx[1]", "rx[2]"], channel_labels: ["RX1", "RX2"] };
-    const none = { traces: [], excursion: 6, markers: [] };
-    expect(traceSummary(none, [], stream)).toEqual(["RX1", "RX2"]);
-    // a trace takes its source away from the raw channels, one without a source the first
-    expect(traceSummary({ ...none, traces: [{ id: 1, mode: "max_hold" as const }] }, [], stream)).toEqual(["T1 max hold", "RX2"]);
-    expect(traceSummary({ ...none, traces: [{ id: 1, mode: "clear_write" as const, source: "rx[2]" }] }, [1], stream)).toEqual(["RX1"]);
   });
 
   it("leaves out what the name of the section says, the expert settings and repeats", () => {

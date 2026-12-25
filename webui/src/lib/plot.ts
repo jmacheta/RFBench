@@ -53,8 +53,8 @@ export function cssColor(name: string, fallback: string): string {
   return value === "" ? fallback : value;
 }
 
-/** The colour a series is drawn in: its own, or its slot of the six. */
-export const seriesColor = (series: PlotSeries, index: number): string => series.stroke ?? cssColor(`--uplot-trace-${series.color ?? (index % 6) + 1}`, "#0057b8");
+/** The colour a series is drawn in: its own, or its slot. */
+export const seriesColor = (series: PlotSeries, index: number): string => series.stroke ?? cssColor(`--uplot-trace-${series.color ?? (index % 12) + 1}`, "#0057b8");
 
 /** The name of a drawn line: a limit line's id, a trace's or a memory's name, else the channel. */
 export const seriesName = (series: PlotSeries): string => series.name ?? series.id.replace(/^line:/, "");
@@ -112,7 +112,7 @@ export interface PlotSeries {
   values: Float64Array;
   raw?: boolean; // true when the values are the channel's own float32 data (a real channel); a complex channel's magnitude is computed
   dashed?: boolean;
-  color?: number; // the trace colour slot, 1–6; unset cycles the colours by position
+  color?: number; // the trace colour slot, 1–12; unset cycles the colours by position
   name?: string; // what the plot calls the line where that is not its id
   stroke?: string; // an explicit stroke colour, for the limit lines whose colour is their verdict
   failing?: Failing; // where the trace fails a limit line
@@ -150,7 +150,7 @@ export interface PlotUnit {
   axis: { min: number; max: number } | null; // the fixed level range, null to scale to the data
   markers: PlotMarker[]; // the markers drawn on it, in the plot's x unit
   art?: MeasurementArt | null; // the measurement's bands, lines and marks on it, in the plot's x unit
-  memoryNames: { slot: string; x: number; y: number }[]; // the shown memories named at their line's last point
+  memoryNames: { name: string; x: number; y: number }[]; // the shown memories named at their line's last point
   xs: number[]; // the frame's x values, one per point, in its x unit
   readouts: Readout[]; // the drawn frame's marker readouts
   logX?: boolean; // a log x axis in whole decades, its ticks in SI units: L(f) against the offset
@@ -297,54 +297,6 @@ export function frameToPlotData(frame: DecodedFrame): PlotData | null {
     xUnit: scaled.unit,
     series: frame.channels.map((channel) => ({ id: channel.id, unit: channel.unit, values: channelValues(channel), raw: !channel.complex })),
   };
-}
-
-/**
- * The overlay's series selection: every shown trace's delivered channel in trace order, then the frame's raw
- * channels — the ones the processed frame appended — minus the hidden device traces' channels. A shown trace's series
- * carries its trace number as its colour, the raw channels cycle the colours from `cycleStart`, and `next` is the
- * colour the line after them (a memory's) takes. Without a processed frame the device's channels go as they are,
- * uncoloured, and `traceIds` is empty. The overlay plot draws these series and the CSV export heads its columns with
- * them.
- *
- * @param data the frame's plot data
- * @param header the frame's measure header, or null without a processed frame
- * @param shown the shown trace numbers
- * @param hiddenDev the channels of the device traces the tiles do not draw
- * @param cycleStart the colour the appended raw channels start at
- *
- * @return the selected series, the trace numbers whose channels they are, and the next free colour
- */
-export function overlaySelection(
-  data: PlotData,
-  header: MeasureHeader | null,
-  shown: number[],
-  hiddenDev: Set<string>,
-  cycleStart: number,
-): { series: PlotSeries[]; traceIds: number[]; next: number } {
-  const series: PlotSeries[] = [];
-  const traceIds: number[] = [];
-  if (header === null) {
-    series.push(...data.series.filter((candidate) => !hiddenDev.has(candidate.id)));
-    return { series, traceIds, next: cycleStart };
-  }
-  const entries = header.traces;
-  for (const id of shown) {
-    const index = entries.findIndex((entry) => entry.id === id);
-    if (index >= 0 && data.series[index] !== undefined) {
-      series.push({ ...data.series[index], color: id, name: `T${id}` });
-      traceIds.push(id);
-    }
-  }
-  let next = cycleStart;
-  for (const raw of data.series.slice(entries.length)) {
-    if (hiddenDev.has(raw.id)) {
-      continue;
-    }
-    series.push({ ...raw, color: next });
-    next = (next % 6) + 1;
-  }
-  return { series, traceIds, next };
 }
 
 /** The distance of two points of a frame, 0 without a frame: what a read-out of its x resolves. */

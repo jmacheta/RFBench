@@ -5,16 +5,11 @@
     deleteMarker,
     markerKindLabel,
     marker_kinds,
-    markerPlace,
     markerSummary,
     measureOfFrame,
-    memory_slots,
     nextMarkerId,
-    setMarkerTrace,
-    setMarkerTraceNo,
     setReference,
     setTrack,
-    trace_ids,
     windowCentre,
     writableParameter,
     type MarkerKind,
@@ -22,11 +17,11 @@
     type MeasureHeader,
   } from "./lib/measure";
   import { deltaMarker } from "./lib/menu";
+  import { markerTraceNo, setMarkerTrace, traceName } from "./lib/traces";
   import { numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
   import { markerActions as actionsOf, markerArguments, traceStreams } from "./lib/rendered";
-  import { channelLabel } from "./lib/views";
   import { actionModel, type JsonValue, type SchemaAction, type SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
 
@@ -122,15 +117,27 @@
     }
   }
 
+  /** The places a marker can sit on: every trace, then the memories. */
+  const places = $derived([
+    ...settings.traces.map((trace) => ({ value: String(trace.id), label: traceName(trace, channels) })),
+    ...settings.traces.filter((trace) => measure.fileOf(stream, trace.id) !== undefined).map((trace) => ({ value: `${trace.id}m`, label: `${traceName(trace, channels)} mem` })),
+  ]);
+  const placeOf = (marker: MarkerSetting): string => `${markerTraceNo(marker, channels)}${marker.memory === true ? "m" : ""}`;
+
+  /** The place as a marker's summary says it, nothing where there is only one. */
+  function placeText(marker: MarkerSetting): string {
+    return places.length < 2 ? "" : (places.find((place) => place.value === placeOf(marker))?.label ?? "");
+  }
+
   /** Adds a marker of the chain: the server places it at the next free peak of the trace. */
   function add(): void {
     const markers = settings.markers;
     const held = markers.find((marker) => marker.id === active);
     const added: MarkerSetting = { id: nextMarkerId(markers), kind: "peak" };
     if (held !== undefined) {
-      added.trace_no = held.trace_no ?? 1;
-      if (held.trace !== undefined) {
-        added.trace = held.trace;
+      added.trace_no = markerTraceNo(held, channels);
+      if (held.memory === true) {
+        added.memory = true;
       }
     }
     void measure.update(stream, { markers: [...markers, added] });
@@ -215,13 +222,7 @@
         >
           <span class="chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
           <span class="nm">{marker.id}</span>
-          {#if marker.enabled !== false && readOf.has(marker.id)}
-            {@const channel = header?.markers.find((candidate) => candidate.id === marker.id)?.channel ?? ""}
-            {#if /^s\d\d$/.test(channel)}
-              <span class="at">{channel.toUpperCase()}</span>
-            {/if}
-          {/if}
-          <span class="st" title={markerSummary(marker)}>{markerSummary(marker)}</span>
+          <span class="st" title={markerSummary(marker, placeText(marker))}>{markerSummary(marker, placeText(marker))}</span>
           {#if marker.enabled !== false && readOf.get(marker.id) !== undefined}
             {@const read = readOf.get(marker.id)!}
             <span class="at">{read.x} {read.xu}</span>
@@ -260,20 +261,18 @@
               class="box wide"
               id={`${session.deviceId}-marker-${marker.id}-trace`}
               aria-label={`Trace of ${marker.id}`}
-              value={markerPlace(marker)}
+              value={placeOf(marker)}
               onchange={(event) => {
                 const place = event.currentTarget.value;
-                void measure.update(stream, {
-                  markers: place.startsWith("MEM") ? setMarkerTrace(settings.markers, marker.id, place) : setMarkerTraceNo(settings.markers, marker.id, Number.parseInt(place.slice(1), 10)),
-                });
+                void measure.update(stream, { markers: setMarkerTrace(settings.markers, marker.id, Number.parseInt(place, 10), place.endsWith("m")) });
               }}
             >
-              {#each trace_ids as id (`T${id}`)}
-                <option value={`T${id}`}>{`T${id}`}</option>
+              {#each places as place (place.value)}
+                <option value={place.value}>{place.label}</option>
               {/each}
-              {#each memory_slots as slot (slot)}
-                <option value={slot}>{slot}</option>
-              {/each}
+              {#if !places.some((place) => place.value === placeOf(marker))}
+                <option value={placeOf(marker)}>none</option>
+              {/if}
             </select>
             {#if marker.kind === "x" || marker.kind === "noise"}
               {@const unit = frameXUnit || "Hz"}
@@ -295,21 +294,6 @@
                 }}
               />
               <span class="unitcol">{at.unit}</span>
-            {/if}
-            {#if channels.length > 1}
-              <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-channel`}>Channel</label></div>
-              <select
-                class="box wide"
-                id={`${session.deviceId}-marker-${marker.id}-channel`}
-                aria-label={`Channel of ${marker.id}`}
-                value={marker.channel ?? ""}
-                onchange={(event) => patchMarker(marker.id, { channel: event.currentTarget.value === "" ? undefined : event.currentTarget.value })}
-              >
-                <option value="">The trace's</option>
-                {#each channels as channel (channel)}
-                  <option value={channel}>{channelLabel(current, channel)}</option>
-                {/each}
-              </select>
             {/if}
             {#if marker.kind === "next_peak" || marker.kind === "peak_left" || marker.kind === "peak_right" || marker.kind === "ndb"}
               <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-of`}>Searches from</label></div>

@@ -13,15 +13,17 @@
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import ZoomButtons from "./ZoomButtons.svelte";
-  import { cornerRows, failingOf, frameX, measureOfFrame, placeMarker, plotX, sampleLimitLine, sameAxis, speed_of_light, timeDomainNotice, worstLimit, writableParameter, type MeasureHeader, type TimeDomainReadout } from "./lib/measure";
+  import { cornerRows, failingOf, frameX, measureOfFrame, placeMarker, plotX, sampleLimitLine, speed_of_light, timeDomainNotice, worstLimit, writableParameter, type MeasureHeader, type Readout, type TimeDomainReadout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
+  import { levelsOfChannel } from "./lib/menu";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { plot_padding_right } from "./lib/waterfall";
   import { formatQuantity, numberText, pointSpacing, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { all_channels, buildLines, delayRange, isTransmission, magnitudeDb, roundedRange, markersOnChannel, shownChannels, timeAxis, timeResponse, type Format, type Line } from "./lib/vna";
+  import { drawnMemories, drawnTraces, markerTraceNo, nameOf, traceOfMarker } from "./lib/traces";
+  import { all_channels, buildLines, delayRange, isTransmission, magnitudeDb, memoryLines as linesOfMemory, roundedRange, markersOnChannel, shownChannels, timeAxis, timeResponse, type Format, type Line } from "./lib/vna";
 
   // The cartesian S-parameter views: log magnitude, phase, magnitude with phase on a second axis, VSWR, return loss,
   // group delay and the time domain of the tile's channel(s); the format is the view id.
@@ -55,7 +57,7 @@
   const format = $derived(view.replace(/^vna_/, "") as Format);
   /** What the y axis of a format shows, where its unit does not tell it. */
   const axis_names: Partial<Record<Format, string>> = { logmag: "Magnitude", magphase: "Magnitude", returnloss: "Return loss", vswr: "VSWR", delay: "Group delay", time: "Magnitude" };
-  const line_colors = [1, 2, 3, 4].map((index) => `--uplot-trace-${index}`);
+  const colorOf = (line: Line): string => `--uplot-trace-${line.color}`;
   const channels = $derived(stream.channels ?? []);
   // Magnitude with phase draws one channel on two axes; the other formats may draw every channel.
   const allowAll = $derived(format !== "magphase");
@@ -81,7 +83,7 @@
   let ranges: { y: { min: number; max: number } | null; y2: { min: number; max: number } | null } = { y: null, y2: null };
   let lines: Line[] = [];
   let memoryLines: Line[] = [];
-  let memoryNames: { slot: string; x: number; y: number }[] = [];
+  let memoryNames: { name: string; x: number; y: number }[] = [];
   let xValues = new Float64Array(0);
   let xUnit = "";
   // The time domain view's x axis display prefix: the ticks and label read `20 ns`, the values stay in raw s or m so
@@ -106,9 +108,8 @@
       return held;
     }
     return markersOnChannel(held, only, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {
-      const source = readout.trace === undefined || readout.trace === "" ? frame : (measure.fileOf(streamId, readout.trace) ?? null);
-      const channel = source?.channels.find((candidate) => candidate.id === only && candidate.complex);
-      return source === null || channel === undefined ? null : { xs: axisValues(source.header.x), values: channel.values, delay: measureOfFrame(source)?.delay?.[only] };
+      const index = readout.memory === true ? -1 : (frame?.channels.findIndex((candidate) => candidate.id === only && candidate.complex) ?? -1);
+      return frame === null || index < 0 ? null : { xs: axisValues(frame.header.x), values: frame.channels[index].values, delay: measureOfFrame(frame)?.delay?.[index] };
     });
   });
   const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), format).map((row, at) => (shown.length > 1 ? { ...row, extra: `${readouts[at].channel.toUpperCase()} ${row.extra}` } : row)));
@@ -209,14 +210,16 @@
   function onContextMenu(event: MouseEvent): void {
     const markable = format !== "time";
     const hit = markerAt(event);
-    // On a tile of several S-parameters a marker keeps its own; a new one takes the first.
-    const own = shown.length > 1 ? readouts.find((readout) => readout.id === hit)?.channel : undefined;
+    // A marker of one of the drawn traces stays on it; another one comes to the tile's S-parameter, as a new one does.
+    const settings = measure.of(streamId);
+    const live = traceOfMarker(frame, settings.markers.find((marker) => marker.id === hit), settings.traces, channels, shown);
     void menu?.open(event, {
       x: markable ? frameXAt(event) : null,
       hit,
       frame,
       markable,
-      channel: own ?? shown[0],
+      channel: live === undefined ? shown[0] : undefined,
+      levels: () => (frame === null || live === undefined ? null : { xs: axisValues(frame.header.x), levels: levelsOfChannel(frame.channels[live.index]) }),
       resetZoom: zoom === null ? undefined : resetZoom,
     });
   }
@@ -336,6 +339,8 @@
       return;
     }
     const header = measureOfFrame(current);
+    const traces = measure.of(streamId).traces;
+    const live = drawnTraces(current, traces, measure.hidden[streamId] ?? [], channels).filter((trace) => shown.includes(trace.source));
     const time = format === "time" ? (header?.time_domain ?? null) : null;
     if (time !== null) {
       // The time domain view draws the server's transform, not the frame's channels: its x is the server's time or
@@ -346,10 +351,8 @@
       );
       xUnit = timeDistance ? "m" : "s";
       timeAxisScale = axisScale(xValues, xUnit);
-      lines = shown.flatMap((id) =>
-        time.channels[id] === undefined
-          ? []
-          : [{ name: id.toUpperCase(), label: id.toUpperCase(), scale: "y" as const, unit: timeDb ? "dB" : "", values: timeResponse(time, id, timeDb) }],
+      lines = live.flatMap(({ id, name, index }) =>
+        time.channels[index] == null ? [] : [{ trace: id, color: id, name, label: name, scale: "y" as const, unit: timeDb ? "dB" : "", values: timeResponse(time, index, timeDb) }],
       );
       memoryLines = [];
       memoryNames = [];
@@ -357,7 +360,7 @@
       limitArt = [];
       rippleArt = [];
       gateArt = gateArtOf(header);
-      faultArt = faultArtOf(time);
+      faultArt = faultArtOf(time, live);
       el.dataset.memory = "";
       el.dataset.bands = "";
     } else {
@@ -365,43 +368,23 @@
       const scaled = scaleFrequency(hz, current.header.x.unit ?? "");
       xValues = Float64Array.from(scaled.values);
       xUnit = scaled.unit;
-      // A tile draws the markers of its channel; the table below lists all of the stream's.
-      const tile = shown[0] ?? "";
-      // The shown memories drawn beside the live trace: a dashed line at the tile's channel's format, when the memory's
-      // x axis equals the frame's; none under an applied math, which replaces the trace.
-      const applied = header?.memory_math != null && header.memory_math.reason === "";
-      const drawn: { slot: string; frame: DecodedFrame }[] = [];
-      if (!applied) {
-        for (const slot of measure.shownSlots(streamId)) {
-          const file = measure.fileOf(streamId, slot);
-          if (file !== undefined && sameAxis(file.header.x, current.header.x)) {
-            drawn.push({ slot, frame: file });
-          }
-        }
-      }
-      el.dataset.memory = drawn.map((memory) => memory.slot).join(",");
+      const drawn = drawnMemories(measure.files[streamId] ?? {}, measure.shownMemories(streamId), current, traces, channels).filter((memory) => shown.includes(memory.source));
+      el.dataset.memory = drawn.map((memory) => memory.name).join(",");
       markerPoints = (header?.markers ?? []).flatMap((readout) => {
-        if (!readout.found || readout.x === undefined || readout.channel !== tile) {
+        if (!readout.found || readout.x === undefined || !shown.includes(readout.channel)) {
           return [];
         }
-        // A marker on a memory is drawn on that memory's line when the memory is drawn.
-        if (readout.trace !== undefined && !drawn.some((memory) => memory.slot === readout.trace)) {
+        const setting = readout.memory === true ? measure.of(streamId).markers.find((marker) => marker.id === readout.id) : undefined;
+        if (readout.memory === true && !drawn.some((memory) => setting !== undefined && memory.id === markerTraceNo(setting, channels))) {
           return [];
         }
         return [{ id: readout.id, x: plotX(readout.x, xUnit) }];
       });
-      lines = buildLines(current, hz, format, shown, unwrap, header?.delay ?? null, header?.unwrap ?? null);
-      memoryLines = drawn.flatMap((memory) => {
-        const memoryHeader = measureOfFrame(memory.frame);
-        return buildLines(memory.frame, hz, format, [tile], unwrap, memoryHeader?.delay ?? null, memoryHeader?.unwrap ?? null).map((line) => ({ ...line, label: `${memory.slot} ${line.label}`, dashed: true }));
-      });
+      lines = buildLines(current, hz, format, live, unwrap, header?.delay ?? null, header?.unwrap ?? null);
+      memoryLines = drawn.flatMap((memory) => linesOfMemory(memory, hz, format, unwrap));
       memoryNames = drawn.flatMap((memory) => {
-        const line = memoryLines.find((candidate) => candidate.label.startsWith(`${memory.slot} `));
-        if (line === undefined) {
-          return [];
-        }
-        const last = line.values.length - 1;
-        return [{ slot: memory.slot, x: xValues[last] ?? 0, y: line.values[last] ?? 0 }];
+        const line = memoryLines.find((candidate) => candidate.trace === memory.id);
+        return line === undefined ? [] : [{ name: memory.name, x: xValues[line.values.length - 1] ?? 0, y: line.values[line.values.length - 1] ?? 0 }];
       });
       limitArt = limitArtOf(current);
       rippleArt = rippleArtOf(current);
@@ -411,7 +394,7 @@
       faultArt = [];
     }
     // The drawn limit lines join the ranges, so a line above the trace still shows.
-    const ranged = [...lines, ...limitArt.map((line) => ({ name: line.id, label: line.id, scale: "y" as const, unit: "", values: Float64Array.from(line.values) }))];
+    const ranged = [...lines, ...limitArt.map((line) => ({ trace: 0, color: 0, name: line.id, label: line.id, scale: "y" as const, unit: "", values: Float64Array.from(line.values) }))];
     const unitsNow = {
       y: ranged.find((line) => line.scale === "y")?.unit || (format === "time" ? (timeDb ? "dB" : "") : (ranged[0]?.unit ?? "")),
       y2: ranged.find((line) => line.scale === "y2")?.unit ?? "",
@@ -430,7 +413,7 @@
     };
     const nextY = axisRange("y");
     ranges = { y: nextY, y2: format === "magphase" ? axisRange("y2") : null };
-    const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", ...[...lines, ...memoryLines].map((line) => `${line.label}:${line.scale}`), scheme].join("|");
+    const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", ...[...lines, ...memoryLines].map((line) => `${line.label}:${line.scale}:${line.color}`), scheme].join("|");
     const data = plotData();
     const extent: [number, number] = [xValues[0], xValues[xValues.length - 1]];
     if (plot === null || key !== plotKey) {
@@ -487,17 +470,16 @@
       return null;
     }
     const drawn = [...lines, ...memoryLines];
-    const colorOf = (index: number): string => cssColor(line_colors[index % line_colors.length], "#0057b8");
     // Two axes have no free edge to name the lines at: the trace table's samples tell them.
     const edge = (): EdgeName[] =>
       format === "magphase" || drawn.length + limitArt.length < 2
         ? []
         : [
-            ...drawn.map((line, index) => ({ name: line.label.split(" ")[0], color: colorOf(index), values: line.values })),
+            ...drawn.map((line) => ({ name: line.name, color: cssColor(colorOf(line), "#0057b8"), values: line.values })),
             ...limitArt.map((line) => ({ name: line.id, color: line.color, values: line.values })),
           ];
     const names = shown.map((id) => id.toUpperCase()).join(", ");
-    const memories = measure.shownSlots(streamId);
+    const traces = measure.of(streamId).traces;
     const facts = [];
     if (format === "phase" || format === "magphase") {
       facts.push({ label: "Phase", value: unwrap ? "Unwrapped" : "Wrapped" });
@@ -516,14 +498,21 @@
       frame: current,
       stream,
       parts: [{ caption: names, height: 400, draw: (width, height) => plotPicture(plotOptions, plotData(), plot, { width, height }, edge()) }],
-      traces: drawn.map((line, index) => {
-        const slot = line.dashed === true ? memories.find((candidate) => line.label.startsWith(`${candidate} `)) : undefined;
-        const stored = slot === undefined ? undefined : measure.fileOf(streamId, slot);
-        return slot !== undefined && stored !== undefined ? memoryTrace(line.label, stored, line_colors[index % line_colors.length]) : { name: line.label, color: line_colors[index % line_colors.length], ...channelText(current, schema, line.name.toLowerCase()) };
+      traces: drawn.map((line) => {
+        const stored = line.dashed === true ? measure.fileOf(streamId, line.trace) : undefined;
+        const source = traces.find((trace) => trace.id === line.trace)?.source ?? "";
+        return stored !== undefined ? memoryTrace(line.label, stored, colorOf(line)) : { name: line.label, color: colorOf(line), ...channelText(current, schema, source, line.trace) };
       }),
-      markers: format === "time" ? [] : cornerRows(readouts, current.header.x.unit ?? "", "", frameStep(current), format).map((row, at) => ({ row, on: readouts[at].trace || readouts[at].channel.toUpperCase() })),
+      markers: format === "time" ? [] : cornerRows(readouts, current.header.x.unit ?? "", "", frameStep(current), format).map((row, at) => ({ row, on: markerPlace(readouts[at]) })),
       facts,
     };
+  }
+
+  /** The trace a marker reads, as the picture's table names it. */
+  function markerPlace(readout: Readout): string {
+    const setting = measure.of(streamId).markers.find((marker) => marker.id === readout.id);
+    const name = setting === undefined || readout.channel !== measure.of(streamId).traces.find((trace) => trace.id === markerTraceNo(setting, channels))?.source ? readout.channel.toUpperCase() : nameOf(markerTraceNo(setting, channels), measure.of(streamId).traces, channels);
+    return readout.memory === true ? `${name} mem` : name;
   }
 
   /** Stores an axis's own range, `"auto"` or, with null, drops it. */
@@ -591,21 +580,12 @@
     return { start: gate.start * distanceFactor(), stop: gate.stop * distanceFactor(), notch: timeDomain?.gate?.type === "notch" };
   }
 
-  /**
-   * The fault marks of the time domain view: every listed fault of a shown reflection channel, at its distance in the
-   * view's x unit and labelled with it.
-   *
-   * @param time the frame's time domain result
-   *
-   * @return the marks
-   */
-  function faultArtOf(time: TimeDomainReadout): FaultArt[] {
+  /** The listed faults of the drawn reflections, in the view's x unit. */
+  function faultArtOf(time: TimeDomainReadout, live: { source: string; index: number }[]): FaultArt[] {
     const marks: FaultArt[] = [];
     const vf = timeDomain?.velocity_factor ?? 1;
-    for (const [id, list] of Object.entries(time.faults)) {
-      if (!shown.includes(id)) {
-        continue;
-      }
+    for (const { source: id, index } of live) {
+      const list = time.faults[index] ?? [];
       // The server lists a reflection's fault distance as t·vf·c/2; the metre view takes it as it is, the seconds view
       // converts it back with the same rule (distanceFactor() is 1 in time mode, so it cannot serve here).
       const rule = (vf * speed_of_light) / (isTransmission(id) ? 1 : 2);
@@ -659,15 +639,20 @@
    * @return the range of each scale, null to let uPlot choose
    */
   function rangesOf(drawn: Line[], shownFormat: Format, unwrapped: boolean): typeof ranges {
+    // A drawn limit line has trace 0, so it finds none.
+    const live = frame === null ? [] : drawnTraces(frame, measure.of(streamId).traces, [], channels);
+    const magnitudesOf = (line: Line | undefined): Float64Array | null => {
+      const index = live.find((trace) => trace.id === line?.trace)?.index;
+      return frame === null || index === undefined ? null : magnitudeDb(frame.channels[index].values);
+    };
     const on = (scale: "y" | "y2"): Float64Array[] => drawn.filter((line) => line.scale === scale).map((line) => line.values);
     // An unwrapped phase walks wherever noise takes it: only the points near the channel's peak count.
     const phaseRange = (values: Float64Array[]) => (unwrapped ? atLeast(roundedRange(values.map((line, index) => overNoise(line, index)), 90), 180) : { min: -180, max: 180 });
     const overNoise = (values: Float64Array, index: number): Float64Array => {
-      const channel = frame?.channels.find((candidate) => candidate.id === shown[index]);
-      if (channel === undefined) {
+      const magnitudes = magnitudesOf(drawn.filter((line) => line.unit === "°")[index]);
+      if (magnitudes === null) {
         return values;
       }
-      const magnitudes = magnitudeDb(channel.values);
       const peak = magnitudes.reduce((top, value) => Math.max(top, value), -Infinity);
       return values.map((value, at) => (magnitudes[at] >= peak - 30 ? value : Number.NaN));
     };
@@ -689,10 +674,10 @@
         return { y: { min: 1, max: Math.min(Math.max(top, 2), 10) }, y2: null };
       }
       case "delay": {
-        const magnitudes = shown.map((id) => frame?.channels.find((candidate) => candidate.id === id)).filter((channel) => channel !== undefined);
         let range: { min: number; max: number } | null = null;
-        drawn.forEach((line, index) => {
-          const own = magnitudes[index] === undefined ? null : delayRange(line.values, magnitudeDb(magnitudes[index].values));
+        drawn.forEach((line) => {
+          const magnitudes = magnitudesOf(line);
+          const own = magnitudes === null ? null : delayRange(line.values, magnitudes);
           if (own !== null) {
             range = range === null ? own : { min: Math.min(range.min, own.min), max: Math.max(range.max, own.max) };
             return;
@@ -841,7 +826,6 @@
   function plotOptions(width: number, height: number): uPlot.Options {
     const grid = cssColor("--uplot-grid", "#c9ccd2");
     const axisColor = cssColor("--uplot-axis", "#5a6068");
-    const colors = line_colors.map((name) => cssColor(name, "#0057b8"));
     const rangeOf = (scale: "y" | "y2") => (_u: uPlot, min: number, max: number): uPlot.Range.MinMax => {
       const fixed = ranges[scale];
       return fixed === null ? [min, max] : [fixed.min, fixed.max];
@@ -872,7 +856,7 @@
       legend: { show: false },
       // A double click keeps the zoom: the plot's button ends it.
       cursor: { bind: { dblclick: () => () => null } },
-      series: [{}, ...drawn.map((line, index) => ({ label: line.label, scale: line.scale, stroke: colors[index % colors.length], width: 1.5, ...(line.dashed === true ? { dash: [4, 4] } : {}) }))],
+      series: [{}, ...drawn.map((line) => ({ label: line.label, scale: line.scale, stroke: cssColor(colorOf(line), "#0057b8"), width: 1.5, ...(line.dashed === true ? { dash: [4, 4] } : {}) }))],
       axes,
       hooks: {
         setCursor: [(u: uPlot) => (readout = readoutAt(u.cursor.idx ?? null))],
@@ -1043,13 +1027,15 @@
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     // The name of each drawn memory at its line's last point.
+    ctx.textAlign = "right";
     for (const name of memoryNames) {
       const cx = u.valToPos(name.x, "x", true);
       const cy = u.valToPos(name.y, "y", true);
       if (Number.isFinite(cx) && Number.isFinite(cy)) {
-        ctx.fillText(name.slot, cx, cy - 4 * ratio);
+        ctx.fillText(name.name, cx, Math.max(cy - 14 * ratio, u.bbox.top + 2 * ratio));
       }
     }
+    ctx.textAlign = "center";
     // A name under the readout corner moves below it, so the corner does not cover it.
     const canvas = ctx.canvas.getBoundingClientRect();
     const box = drawingPicture() ? undefined : container?.parentElement?.querySelector(".rocorner")?.getBoundingClientRect();

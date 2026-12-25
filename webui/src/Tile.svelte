@@ -131,13 +131,6 @@
   /** The CSV input of the frame on screen: the memories and the stream settings the export reads. */
   function csvInput(frame: DecodedFrame): CsvInput {
     const measure = measureOf(session);
-    const memories: { slot: string; frame: DecodedFrame }[] = [];
-    for (const slot of measure.shownSlots(tile.stream)) {
-      const file = measure.fileOf(tile.stream, slot);
-      if (file !== undefined) {
-        memories.push({ slot, frame: file });
-      }
-    }
     const settings = measure.of(tile.stream);
     return {
       frame,
@@ -145,10 +138,10 @@
       stream: tile.stream,
       view: tile.view,
       channels: stream?.channels ?? [],
-      schema: session.schema,
       traces: settings.traces,
       hidden: measure.hidden[tile.stream] ?? [],
-      memories,
+      files: measure.files[tile.stream] ?? {},
+      shownMemories: measure.shownMemories(tile.stream),
       settings: tile.settings,
       unwrap: tile.settings.unwrap === true,
       timeDb: tile.settings.time_db === true && settings.time_domain?.mode === "bandpass",
@@ -176,7 +169,7 @@
     if (frame === null || touchstone.kind === null) {
       return;
     }
-    const text = touchstoneText(frame, touchstone, session.deviceName, processingLines(measureOf(session).of(tile.stream), frame.header.provenance ?? {}));
+    const text = touchstoneText(frame, touchstone, session.deviceName, processingLines(measureOf(session).of(tile.stream), frame.header.provenance ?? {}, touchstone.kind === "s2p" ? (stream?.channels ?? []) : [touchstone.reflection]));
     downloadBlob(new Blob([text], { type: "text/plain" }), exportFileName(session.deviceName, tile.stream, frame.header.time, touchstone.kind));
   }
 

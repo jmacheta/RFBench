@@ -46,8 +46,8 @@ const real: DataKind[] = ["spectrum", "zero_span"];
 export const applies = {
   noise_marker: real,                                   // a noise density needs a power level
   marker_actions: ["spectrum"] as DataKind[],           // the device's marker functions take a frequency
-  trace_processing: real,                               // average, max and min hold, trace math: real channels only
-  complex_processing: ["sparam", "sparam_zero_span"] as DataKind[], // data math, smoothing, delay, time domain
+  trace_processing: [...real, "sparam", "sparam_zero_span"] as DataKind[], // average, max and min hold, trace math
+  complex_processing: ["sparam", "sparam_zero_span"] as DataKind[], // smoothing, delay, time domain
   transducers: real,                                    // a factor corrects a level
   limit_format: ["sparam", "sparam_zero_span"] as DataKind[], // the format a complex channel is compared in
 };

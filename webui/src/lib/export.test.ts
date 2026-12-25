@@ -47,10 +47,10 @@ function spectrumInput(frame: DecodedFrame, overrides: Partial<CsvInput> = {}): 
     stream: "spectrum",
     view: "trace",
     channels: ["trace[1]"],
-    schema: null,
-    traces: [{ id: 1, mode: "clear_write" }],
+    traces: [{ id: 1, source: "trace[1]", mode: "clear_write" }],
     hidden: [],
-    memories: [],
+    files: {},
+    shownMemories: [],
     settings: {},
     unwrap: false,
     timeDb: false,
@@ -67,10 +67,10 @@ function vnaInput(frame: DecodedFrame, overrides: Partial<CsvInput> = {}): CsvIn
     stream: "s_parameters",
     view: "vna_logmag",
     channels: [],
-    schema: null,
-    traces: [],
+    traces: [{ id: 1, source: "s11", mode: "clear_write" }],
     hidden: [],
-    memories: [],
+    files: {},
+    shownMemories: [],
     settings: {},
     unwrap: false,
     timeDb: false,
@@ -134,7 +134,7 @@ describe("tileCsvText on a spectrum tile", () => {
 
   it("heads the x column time_s in zero span", () => {
     const text = tileCsvText(spectrumInput(makeFrame({ start: 0, stop: 0.002, count: 2, unit: "s" }, [real("trace[1]", "dBm", [-40, -39])])));
-    expect(text).toContain("time_s,trace[1]_dBm");
+    expect(text).toContain("time_s,T1_dBm");
     // −40 round-trips at one significant digit and is written −40, not −4e+1.
     expect(text).toContain("0,-40");
     expect(text).toContain("0.002,-39");
@@ -153,7 +153,7 @@ describe("tileCsvText on a spectrum tile", () => {
             ],
           },
         ),
-        { channels: ["trace[1]", "trace[2]"], traces: [{ id: 1, mode: "clear_write" }, { id: 2, mode: "average" }], hidden: [1] },
+        { channels: ["trace[1]", "trace[2]"], traces: [{ id: 1, source: "trace[1]", mode: "clear_write" }, { id: 2, source: "trace[1]", mode: "average" }], hidden: [1] },
       ),
     );
     expect(text).toContain("frequency_Hz,T2_V");
@@ -173,7 +173,7 @@ describe("tileCsvText on a spectrum tile", () => {
             ],
           },
         ),
-        { channels: ["trace[1]"], traces: [{ id: 1, mode: "clear_write" }, { id: 2, mode: "max_hold" }] },
+        { channels: ["trace[1]"], traces: [{ id: 1, source: "trace[1]", mode: "clear_write" }, { id: 2, source: "trace[2]", mode: "max_hold" }] },
       ),
     );
     // The processor copies the source id to both traces' channels: the columns tell the traces apart by their numbers.
@@ -184,39 +184,35 @@ describe("tileCsvText on a spectrum tile", () => {
     ]);
   });
 
-  it("adds one column per shown memory trace and drops the ones whose x axis differs", () => {
-    const live = makeFrame(
-      { start: 0, stop: 2, count: 2, unit: "Hz" },
-      [real("trace[1]", "dBm", [-40, -41])],
-      { traces: [{ id: 1, source: "trace[1]", mode: "clear_write", average_count: 10, count: 1, sweeps: 1 }] },
-    );
-    const same = makeFrame({ start: 0, stop: 2, count: 2, unit: "Hz" }, [real("trace[1]", "dBm", [-30, -31])]);
-    const other = makeFrame({ start: 0, stop: 3, count: 2, unit: "Hz" }, [real("trace[1]", "dBm", [-20, -21])]);
-    const text = tileCsvText(spectrumInput(live, { memories: [{ slot: "MEM1", frame: same }, { slot: "MEM2", frame: other }] }));
-    expect(text).toContain("frequency_Hz,T1_dBm,MEM1_dBm");
+  const two_traces = { traces: [1, 2].map((id) => ({ id, source: `trace[${id}]`, mode: "clear_write" as const, average_count: 10, count: 1, sweeps: 1 })) };
+  const two_channels = { channels: ["trace[1]", "trace[2]"], traces: [1, 2].map((id) => ({ id, source: `trace[${id}]`, mode: "clear_write" as const, ...(id === 1 ? { math: "MEM" } : {}) })), shownMemories: [1, 2] };
+
+  it("adds a column for each shown memory, without the ones on another axis", () => {
+    const grid = { start: 0, stop: 2, count: 2, unit: "Hz" };
+    const live = makeFrame(grid, [real("trace[1]", "dBm", [-40, -41]), real("trace[2]", "dBm", [-50, -51])], two_traces);
+    const files = { 1: makeFrame({ ...grid, stop: 3 }, [real("trace[1]", "dBm", [-20, -21])]), 2: makeFrame(grid, [real("trace[2]", "dBm", [-30, -31])]) };
+    const text = tileCsvText(spectrumInput(live, { ...two_channels, files }));
+    expect(text).toContain("frequency_Hz,T1_dBm,T2_dBm,T2 mem_dBm");
     expect(dataRows(text)).toEqual([
-      ["0", "-40", "-30"],
-      ["2", "-41", "-31"],
+      ["0", "-40", "-50", "-30"],
+      ["2", "-41", "-51", "-31"],
     ]);
   });
 
-  it("draws no memory column under an applied memory math", () => {
-    const live = makeFrame(
-      { start: 0, stop: 2, count: 2, unit: "Hz" },
-      [real("trace[1]", "dBm", [-40, -41])],
-      { traces: [{ id: 1, source: "trace[1]", mode: "clear_write", average_count: 10, count: 1, sweeps: 1 }], memory_math: { slot: "MEM1", reason: "" } },
-    );
-    const same = makeFrame({ start: 0, stop: 2, count: 2, unit: "Hz" }, [real("trace[1]", "dBm", [-30, -31])]);
-    const text = tileCsvText(spectrumInput(live, { memories: [{ slot: "MEM1", frame: same }] }));
-    expect(text).toContain("frequency_Hz,T1_dBm");
-    expect(text).not.toContain("MEM1");
+  it("leaves out the memory a trace is divided by, unless the math does not apply", () => {
+    const grid = { start: 0, stop: 2, count: 2, unit: "Hz" };
+    const channels = [real("trace[1]", "dB", [0, 1]), real("trace[2]", "dBm", [-50, -51])];
+    const files = { 1: makeFrame(grid, [real("trace[1]", "dBm", [-40, -42])]) };
+    const header = (reason?: string) => ({ traces: two_traces.traces.map((entry) => (entry.id === 1 && reason !== undefined ? { ...entry, math_reason: reason } : entry)) });
+    expect(allRows(tileCsvText(spectrumInput(makeFrame(grid, channels, header()), { ...two_channels, files })))[0]).toEqual(["frequency_Hz", "T1_dB", "T2_dBm"]);
+    expect(allRows(tileCsvText(spectrumInput(makeFrame(grid, channels, header("the axes differ")), { ...two_channels, files })))[0]).toEqual(["frequency_Hz", "T1_dB", "T2_dBm", "T1 mem_dBm"]);
   });
 
   it("keeps the comment block intact when a provenance value carries a newline", () => {
     const text = tileCsvText(spectrumInput(makeFrame({ start: 0, stop: 2, count: 2, unit: "Hz" }, [real("trace[1]", "dBm", [-40, -41])], undefined, { note: "a\nb" })));
     const lines = text.split("\n");
     expect(lines).toContain("# note=a b");
-    expect(lines.find((line) => line !== "" && !line.startsWith("# "))).toBe("frequency_Hz,trace[1]_dBm");
+    expect(lines.find((line) => line !== "" && !line.startsWith("# "))).toBe("frequency_Hz,T1_dBm");
   });
 });
 
@@ -243,7 +239,7 @@ describe("tileCsvText on a VNA tile", () => {
     const wrapped = dataRows(tileCsvText(vnaInput(makeFrame(axis, channels), { view: "vna_phase", channels: ["s11"] })));
     expect(wrapped[0][1]).toBeCloseTo(90, 9);
     expect(wrapped[1][1]).toBeCloseTo(180, 9);
-    const unwrapped = dataRows(tileCsvText(vnaInput(makeFrame(axis, channels, { unwrap: { s11: [486.9, 487.2] } }), { view: "vna_phase", channels: ["s11"], unwrap: true })));
+    const unwrapped = dataRows(tileCsvText(vnaInput(makeFrame(axis, channels, { unwrap: [[486.9, 487.2]] }), { view: "vna_phase", channels: ["s11"], unwrap: true })));
     expect(unwrapped[0][1]).toBe("486.9");
     expect(unwrapped[1][1]).toBe("487.2");
   });
@@ -289,7 +285,7 @@ describe("tileCsvText on a VNA tile", () => {
   it("writes the group delay view in ns from the server's delay header", () => {
     const text = tileCsvText(
       vnaInput(
-        makeFrame({ start: 1e9, stop: 2e9, count: 2, unit: "Hz" }, [complexChannel("s11", [0, 1, 0, 1])], { delay: { s11: [1.2e-9, 2.5e-9] } }),
+        makeFrame({ start: 1e9, stop: 2e9, count: 2, unit: "Hz" }, [complexChannel("s11", [0, 1, 0, 1])], { delay: [[1.2e-9, 2.5e-9]] }),
         { view: "vna_delay", channels: ["s11"] },
       ),
     );
@@ -307,34 +303,22 @@ describe("tileCsvText on a VNA tile", () => {
     expect(Number(rows[2][1])).toBeCloseTo(-0.125, 9);
   });
 
-  it("writes no memory column on a Γ-plane chart when the first shown memory lacks the channel", () => {
+  it("writes the traces and the memory of the Γ-plane chart's S-parameter", () => {
     const axis = { start: 1e9, stop: 2e9, count: 1, unit: "Hz" };
+    const entry = (id: number, source: string, mode: "clear_write" | "average") => ({ id, source, mode, average_count: 16, count: 1, sweeps: 1 });
+    const live = makeFrame(axis, [complexChannel("s11", [1, 0]), complexChannel("s21", [0, 0]), complexChannel("s11", [0.25, 0])], { traces: [entry(1, "s11", "clear_write"), entry(2, "s21", "clear_write"), entry(5, "s11", "average")] });
     const text = tileCsvText(
-      vnaInput(makeFrame(axis, [complexChannel("s11", [1, 0])]), {
+      vnaInput(live, {
         view: "vna_smith",
         channels: ["s11", "s21"],
-        memories: [
-          { slot: "MEM1", frame: makeFrame(axis, [complexChannel("s21", [1, 0])]) },
-          { slot: "MEM2", frame: makeFrame(axis, [complexChannel("s11", [0.5, 0.5])]) },
-        ],
-      }),
-    );
-    expect(allRows(text)[0]).toEqual(["frequency_Hz", "S11_re", "S11_im"]);
-    expect(text).not.toContain("MEM");
-  });
-
-  it("writes the first shown memory's channel as the Γ-plane chart's memory columns", () => {
-    const axis = { start: 1e9, stop: 2e9, count: 1, unit: "Hz" };
-    const text = tileCsvText(
-      vnaInput(makeFrame(axis, [complexChannel("s11", [1, 0])]), {
-        view: "vna_smith",
-        channels: ["s11"],
-        memories: [{ slot: "MEM1", frame: makeFrame(axis, [complexChannel("s11", [0.5, 0.5])]) }],
+        traces: [{ id: 1, source: "s11", mode: "clear_write" }, { id: 2, source: "s21", mode: "clear_write" }, { id: 5, source: "s11", mode: "average", count: 16 }],
+        files: { 1: makeFrame(axis, [complexChannel("s11", [0.5, 0.5])]), 2: makeFrame(axis, [complexChannel("s21", [1, 0])]) },
+        shownMemories: [1, 2],
       }),
     );
     const rows = allRows(text);
-    expect(rows[0]).toEqual(["frequency_Hz", "S11_re", "S11_im", "MEM1 S11_re", "MEM1 S11_im"]);
-    expect(rows[1]).toEqual(["1000000000", "1", "0", "0.5", "0.5"]);
+    expect(rows[0]).toEqual(["frequency_Hz", "S11_re", "S11_im", "S11 avg 16_re", "S11 avg 16_im", "S11 mem_re", "S11 mem_im"]);
+    expect(rows[1]).toEqual(["1000000000", "1", "0", "0.25", "0", "0.5", "0.5"]);
   });
 
   it("writes the time domain view against the server's time grid, in s or metres", () => {
@@ -344,8 +328,8 @@ describe("tileCsvText on a VNA tile", () => {
       warnings: [],
       time: [0, 1e-9],
       distance: { reflection: [0, 0.15], transmission: [0, 0.3] },
-      channels: { s11: [0.5, 0.25] },
-      faults: {},
+      channels: [[0.5, 0.25]],
+      faults: [],
     };
     const axis = { start: 1e9, stop: 2e9, count: 2, unit: "Hz" };
     const seconds = dataRows(tileCsvText(vnaInput(makeFrame(axis, [complexChannel("s11", [1, 0, 1, 0])], { time_domain: time }), { view: "vna_time", channels: ["s11"], timeDb: true })));
@@ -365,8 +349,8 @@ describe("tileCsvText on a VNA tile", () => {
       warnings: [],
       time: [0, 1e-9],
       distance: { reflection: [0, 0.15], transmission: [0, 0.3] },
-      channels: { s11: [0.5, 0.25] },
-      faults: {},
+      channels: [[0.5, 0.25]],
+      faults: [],
     };
     const axis = { start: 1e9, stop: 2e9, count: 2, unit: "Hz" };
     const text = tileCsvText(vnaInput(makeFrame(axis, [complexChannel("s11", [1, 0, 1, 0])], { time_domain: time }), { view: "vna_time", channels: ["s11"] }));
@@ -382,21 +366,12 @@ describe("tileCsvText on a VNA tile", () => {
     const mag05 = String(10 * Math.log10(0.25));
     const live = makeFrame(axis, [complexChannel("s11", [1, 0, 0.5, 0])]);
     const memory = makeFrame(axis, [complexChannel("s11", [0.5, 0, 1, 0])]);
-    const text = tileCsvText(vnaInput(live, { channels: ["s11"], memories: [{ slot: "MEM1", frame: memory }] }));
-    expect(allRows(text)[0]).toEqual(["frequency_Hz", "S11_dB", "MEM1 S11_dB"]);
+    const text = tileCsvText(vnaInput(live, { channels: ["s11"], files: { 1: memory }, shownMemories: [1] }));
+    expect(allRows(text)[0]).toEqual(["frequency_Hz", "S11_dB", "S11 mem_dB"]);
     expect(dataRows(text)).toEqual([
       ["1000000000", "0", mag05],
       ["2000000000", mag05, "0"],
     ]);
-  });
-
-  it("draws no memory column on a VNA tile under an applied memory math", () => {
-    const axis = { start: 1e9, stop: 2e9, count: 2, unit: "Hz" };
-    const live = makeFrame(axis, [complexChannel("s11", [1, 0, 0.5, 0])], { memory_math: { slot: "MEM1", reason: "" } });
-    const memory = makeFrame(axis, [complexChannel("s11", [0.25, 0, 1, 0])]);
-    const text = tileCsvText(vnaInput(live, { channels: ["s11"], memories: [{ slot: "MEM1", frame: memory }] }));
-    expect(allRows(text)[0]).toEqual(["frequency_Hz", "S11_dB"]);
-    expect(text).not.toContain("MEM1");
   });
 });
 
@@ -454,28 +429,23 @@ describe("touchstone", () => {
 describe("the processing lines", () => {
   it("writes a line exactly when its processing is on", () => {
     expect(processingLines({})).toEqual([]);
-    expect(processingLines({ smoothing: 0 })).toEqual([]);
-    expect(processingLines({ smoothing: 20 })).toEqual(["! smoothing 20 %"]);
     expect(processingLines({ time_domain: { gate: { on: false, start: 1e-9, stop: 2e-9 } } })).toEqual([]);
     expect(processingLines({ time_domain: { gate: { on: true, start: 1e-9, stop: 2e-9 } } })).toEqual(["! time gate 1e-9..2e-9 s"]);
-    expect(processingLines({ memory_math: "" })).toEqual([]);
-    expect(processingLines({ memory_math: "MEM1" })).toEqual(["! memory math MEM1"]);
-    expect(processingLines({ traces: [{ mode: "clear_write", count: 10 }] })).toEqual([]);
-    expect(processingLines({ traces: [{ mode: "max_hold", count: 2 }] })).toEqual([]);
-    expect(processingLines({ traces: [{ mode: "average", count: 7 }] })).toEqual(["! averaging 7"]);
-    expect(processingLines({ traces: [{ mode: "average" }] })).toEqual([]);
-    expect(processingLines({ smoothing: 20, memory_math: "MEM2", traces: [{ mode: "average", count: 7 }] })).toEqual([
-      "! smoothing 20 %",
-      "! memory math MEM2",
-      "! averaging 7",
-    ]);
+    const s11 = (more: object) => processingLines({ traces: [{ id: 1, source: "s11", mode: "clear_write", count: 10, ...more }] }, {}, ["s11"]);
+    expect(s11({})).toEqual([]);
+    expect(s11({ mode: "average", count: 7 })).toEqual(["! S11 averaging 7"]);
+    expect(s11({ mode: "max_hold", math: "MEM", smoothing: 20 })).toEqual(["! S11 max_hold, math ÷ memory, smoothing 20 %"]);
+  });
+
+  it("names the exported traces only: no derived one, none of another channel", () => {
+    const traces = [{ id: 1, source: "s11", mode: "average" as const, count: 7 }, { id: 2, source: "s21", mode: "average" as const, count: 8 }, { id: 5, source: "s11", mode: "average" as const, count: 9 }];
+    expect(processingLines({ traces }, {}, ["s11"])).toEqual(["! S11 averaging 7"]);
   });
 
   it("names the port extension and the fixtures only when the frame's provenance does", () => {
-    expect(processingLines({ smoothing: 20 }, { port_extension: "port 1: 1e-10 s", fixtures: "port 1: de-embed pad\nx" })).toEqual([
+    expect(processingLines({}, { port_extension: "port 1: 1e-10 s", fixtures: "port 1: de-embed pad\nx" })).toEqual([
       "! port extension port 1: 1e-10 s",
       "! fixtures port 1: de-embed pad x",
-      "! smoothing 20 %",
     ]);
     expect(processingLines({}, { time_gate: {} })).toEqual([]);
   });
@@ -529,7 +499,7 @@ describe("views of IQ and the odd columns", () => {
 
   it("writes a float32 as its shortest text, a missing row as empty, and a header per axis unit", () => {
     const short = makeFrame({ unit: "m", start: 0, stop: 1, count: 3 }, [real("trace[1]", "", [Math.fround(0.1), Infinity])]);
-    expect(rows(spectrumInput(short))).toEqual(["distance_m,trace[1]", "0,0.1", "0.5,Infinity", "1,"]);
+    expect(rows(spectrumInput(short))).toEqual(["distance_m,T1", "0,0.1", "0.5,Infinity", "1,"]);
     expect([xHeader("Hz"), xHeader("s"), xHeader("m"), xHeader(""), xHeader("V")]).toEqual(["frequency_Hz", "time_s", "distance_m", "x", "x_V"]);
   });
 
@@ -541,11 +511,7 @@ describe("views of IQ and the odd columns", () => {
 
   it("names every kind of processing, and none that is off", () => {
     expect(processingLines({})).toEqual([]);
-    expect(processingLines({ smoothing: 0, time_domain: { gate: { on: false, start: 1, stop: 2 } }, memory_math: "", traces: [{ mode: "average" }, { mode: "max_hold", count: 3 }] })).toEqual([]);
     expect(processingLines({ time_domain: { gate: { on: true, start: 1 } } })).toEqual([]);
-    expect(processingLines({ time_domain: { gate: { on: true, start: 1, stop: 2 } }, smoothing: 2, memory_math: "MEM1", traces: [{ mode: "average", count: 4 }] }, { port_extension: "a\nb", fixtures: "f" })).toEqual([
-      "! port extension a b", "! fixtures f", "! smoothing 2 %", "! time gate 1..2 s", "! memory math MEM1", "! averaging 4",
-    ]);
   });
 
   it("writes NaN for a parameter a frame lacks and names an unusable time and name", () => {

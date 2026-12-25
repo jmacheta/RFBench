@@ -65,7 +65,7 @@ async function harmonicGrid(page: Page): Promise<void> {
 }
 
 /**
- * Opens the Traces chip's Data section and returns the card: a chip key toggles, so each is pressed only while its
+ * Opens the Traces chip's Time domain section and returns the card: a chip key toggles, so each is pressed only while its
  * `aria-expanded` is not true, and the section's own header the same way.
  *
  * @param page the page to drive
@@ -79,7 +79,7 @@ async function openData(page: Page): Promise<Locator> {
   if ((await key.getAttribute("aria-expanded")) !== "true") {
     await key.click();
   }
-  const expand = vna.locator("[data-trace-data] .shexpand");
+  const expand = vna.locator("[data-time-domain] .shexpand");
   await expand.waitFor({ state: "visible", timeout: 10_000 });
   if ((await expand.getAttribute("aria-expanded")) !== "true") {
     await expand.click();
@@ -112,8 +112,7 @@ async function centreDb(page: Page): Promise<number> {
   expect(box).not.toBeNull();
   await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
   const text = (await tile(page, 1).locator("[data-readout]").textContent()) ?? "";
-  // The readout writes a decimal comma and U+2212 for a minus.
-  const found = /([−-]?\d+(?:,\d+)?) dB/.exec(text);
+  const found = /([−-]?\d+(?:\.\d+)?) dB/.exec(text);
   return found === null ? Number.NaN : Number(found[1].replace("−", "-"));
 }
 
@@ -122,7 +121,7 @@ test("the band-pass time domain of a harmonic grid peaks at the DUT's delay and 
   await harmonicGrid(page);
   const vna = await openData(page);
   await vna.getByLabel("Time domain mode").selectOption("bandpass");
-  await expect(vna.locator("[data-trace-data] .st")).toContainText("band-pass");
+  await expect(vna.locator("[data-time-domain] .st")).toContainText("band-pass");
 
   // Tile 1 on the Time domain view of the transmission S21.
   const plot = await tileView(page, "vna_time", "s21");

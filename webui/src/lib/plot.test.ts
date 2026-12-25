@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { axisScale, failingPoints, axisValues, scaleFrequency, overlaySelection, defaultLevelAxis, drawFailing, tickTexts, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
+import { axisScale, failingPoints, axisValues, scaleFrequency, defaultLevelAxis, drawFailing, tickTexts, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
@@ -260,23 +260,6 @@ describe("the edges of the plot's numbers", () => {
     expect(scaleFrequency([1000, -2000], "Hz")).toEqual({ values: [1, -2], unit: "kHz" });
     expect(scaleFrequency([2e12], "Hz")).toEqual({ values: [2000], unit: "GHz" }); // nothing above GHz
     expect(scaleFrequency([2000], "s")).toEqual({ values: [2000], unit: "s" });
-  });
-
-  it("keeps the shown traces' colours, cycles the raw channels' and leaves hidden ones out", () => {
-    const one = (id: string) => ({ id, unit: "dBm", values: new Float64Array(1) });
-    const data: PlotData = { x: new Float64Array(1), xUnit: "Hz", series: ["t1", "t2", "a", "b", "c"].map(one) };
-    const header = { traces: [{ id: 1 }, { id: 2 }] } as never;
-    const picked = overlaySelection(data, header, [2, 3], new Set(["b"]), 6);
-    expect(picked.series.map((series) => [series.id, series.color])).toEqual([
-      ["t2", 2],
-      ["a", 6],
-      ["c", 1],
-    ]);
-    expect(picked.traceIds).toEqual([2]);
-    expect(picked.next).toBe(2);
-    const bare = overlaySelection(data, null, [1], new Set(["a"]), 3);
-    expect(bare.series.map((series) => series.id)).toEqual(["t1", "t2", "b", "c"]);
-    expect([bare.traceIds, bare.next]).toEqual([[], 3]);
   });
 
   it("starts a level axis by the values' unit", () => {

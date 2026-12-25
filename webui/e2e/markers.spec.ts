@@ -142,7 +142,7 @@ test("a marker section carries its kind, trace, delta reference, track and peak 
   // The second marker's section: its kind select shows the chain's kind, and the delta reference lists the earlier one.
   await sect(page, "M2").locator(".shexpand").click();
   await expect(page.getByLabel("Kind of M2")).toHaveValue("next_peak");
-  await expect(page.getByLabel("Trace of M2")).toHaveValue("T1");
+  await expect(page.getByLabel("Trace of M2").locator("option:checked")).toHaveText("T1");
   await expect(page.getByLabel("Delta reference of M2")).toHaveValue("");
   await page.getByLabel("Delta reference of M2").selectOption("M1");
   await expect(sect(page, "M2").locator(".st")).toContainText("Δ M1");

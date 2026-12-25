@@ -8,10 +8,11 @@ import { describe, expect, it } from "vitest";
 import { coverage_exceptions } from "./coverage_exceptions";
 import { chips, underMore } from "./groups";
 import { demod_modes, demod_results } from "./iq";
-import { devTraces, marker_kinds, measurements, trace_modes, zero_span_measurements } from "./measure";
+import { marker_kinds, measurements, trace_modes, zero_span_measurements } from "./measure";
 import type { SchemaJson } from "./panel";
 import { frame_header_keys, measure_result_keys, measure_set_keys, protocol_events, protocol_methods } from "./protocol";
 import { drawnWhileOff, markerArguments, renderedIn, traceStreams } from "./rendered";
+import { effectiveTraces } from "./traces";
 import { channelLabel } from "./views";
 
 const fixtures = new URL("./fixtures/", import.meta.url);
@@ -101,11 +102,11 @@ describe("the web UI covers the core", () => {
     }
   });
 
-  it("has a Traces section for every trace channel a stream delivers", () => {
+  it("has a row for every channel a stream delivers", () => {
     for (const { name, schema } of schemas) {
       for (const stream of traceStreams(schema)) {
-        const drawn = (stream.channels ?? []).filter((channel) => channel.startsWith("trace["));
-        expect(devTraces(stream.channels ?? []).map((trace) => trace.channel), `${name}: ${stream.id}`).toEqual(drawn);
+        const rows = effectiveTraces([], stream.channels ?? []).map((trace) => trace.source);
+        expect(rows.sort(), `${name}: ${stream.id}`).toEqual([...(stream.channels ?? [])].sort());
       }
     }
   });

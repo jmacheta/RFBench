@@ -170,7 +170,7 @@
     // The markers' drawn points in canvas pixels, for the specs that drag a marker to it.
     const drawn = plot;
     el.dataset.markerPos = unit.markers.map((marker) => `${marker.id}:${Math.round(drawn.valToPos(marker.x, "x", true))},${Math.round(drawn.valToPos(marker.y, "y", true))}`).join(";");
-    el.dataset.memory = current.memoryNames.map((memory) => memory.slot).join(",");
+    el.dataset.memory = current.memoryNames.map((memory) => memory.name).join(",");
     el.dataset.series = String(current.data.series.length);
     el.dataset.xUnit = axisScale(current.data.x, current.data.xUnit).unit; // the x axis label and its ticks' prefix
     el.dataset.yUnit = current.data.series[0]?.unit ?? ""; // the y axis label the plot shows, for the tests
@@ -433,7 +433,7 @@
       const cx = u.valToPos(name.x, "x", true);
       const cy = u.valToPos(name.y, "y", true);
       if (Number.isFinite(cx) && Number.isFinite(cy)) {
-        ctx.fillText(name.slot, cx, cy - 4 * ratio);
+        ctx.fillText(name.name, cx, Math.max(cy - 4 * ratio, u.bbox.top + 12 * ratio));
       }
     }
     ctx.textAlign = "center";

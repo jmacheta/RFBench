@@ -145,8 +145,8 @@ export function traceText(entry: TraceEntry): { what: string; sweeps: string } {
 }
 
 /** What a drawn channel holds: by its measured trace, else by the device's own trace mode. */
-export function channelText(frame: DecodedFrame, schema: SchemaJson, channel: string): { what: string; sweeps: string } {
-  const entry = measureOfFrame(frame)?.traces.find((candidate) => candidate.source === channel);
+export function channelText(frame: DecodedFrame, schema: SchemaJson, channel: string, trace?: number): { what: string; sweeps: string } {
+  const entry = measureOfFrame(frame)?.traces.find((candidate) => candidate.source === channel && (trace === undefined || candidate.id === trace));
   if (entry !== undefined) {
     return traceText(entry);
   }
@@ -156,7 +156,7 @@ export function channelText(frame: DecodedFrame, schema: SchemaJson, channel: st
 }
 
 /** A stored trace beside the live ones. */
-export const memoryTrace = (slot: string, stored: DecodedFrame, color: string): PictureTrace => ({ name: slot, color, dashed: true, what: `Stored ${pictureTimes(stored.header.time).local}`, sweeps: "" });
+export const memoryTrace = (name: string, stored: DecodedFrame, color: string): PictureTrace => ({ name, color, dashed: true, what: `Stored ${pictureTimes(stored.header.time).local}`, sweeps: "" });
 
 /** A time as the page's head shows it: the local one with its offset, and UTC. */
 export function pictureTimes(iso: string): { local: string; utc: string } {

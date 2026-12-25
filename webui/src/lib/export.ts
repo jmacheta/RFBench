@@ -3,12 +3,13 @@
  * both. Pure functions, no DOM; the picture is composed in `picture.ts`.
  */
 
-import { devTraces, measureOfFrame, sameAxis, shownTraces, type MeasureHeader, type TraceSetting } from "./measure";
+import { measureOfFrame, type TraceSetting } from "./measure";
 import { iqViewChannels } from "./iq";
-import { axisValues, channelValues, frameToPlotData, overlaySelection, type PlotSeries } from "./plot";
+import { axisValues, channelValues, frameToPlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
-import type { JsonValue, SchemaJson } from "./panel";
-import { buildLines, shownChannels, timeAxis, timeResponse, type Format } from "./vna";
+import type { JsonValue } from "./panel";
+import { drawnMemories, drawnTraces, isBase, mathLabel, nameOf, type DrawnMemory } from "./traces";
+import { buildLines, memoryLines, shownChannels, timeAxis, timeResponse, type Format } from "./vna";
 
 /** One column of an export: its header cell and its values, one per point of the frame's x axis. */
 export interface ExportColumn {
@@ -36,14 +37,13 @@ export interface CsvInput {
   view: string;
   /** The stream's channel ids. */
   channels: string[];
-  /** The device schema, for the device traces; null before the schema arrives. */
-  schema: SchemaJson | null;
   /** The layer-2 trace settings of the stream. */
   traces: TraceSetting[];
   /** The trace numbers the tiles do not draw. */
   hidden: number[];
-  /** The shown memory slots' files; the ones whose x axis equals the frame's are drawn. */
-  memories: { slot: string; frame: DecodedFrame }[];
+  /** The memories by trace, and the traces whose memory is switched on. */
+  files: Record<number, DecodedFrame | undefined>;
+  shownMemories: number[];
   /** The tile's settings; the VNA views read the channel from it. */
   settings: Record<string, JsonValue>;
   /** The tile's phase unwrap switch. */
@@ -96,7 +96,7 @@ export function factLines(frame: DecodedFrame): string[] {
   return [
     ...(frame.header.uncalibrated ? ["uncalibrated=true"] : []),
     ...(header?.traces ?? []).map((trace) => `T${trace.id}=${trace.source}, ${trace.mode}${trace.mode === "average" ? `, ${Math.min(trace.count, trace.average_count)} of ${trace.average_count} sweeps` : ""}`),
-    ...(header?.markers ?? []).map((marker) => `${marker.id}=${marker.found ? `${marker.trace || marker.channel}, x ${marker.x}, y ${point(marker.y)} ${marker.unit ?? ""}` : "not found"}`.trimEnd()),
+    ...(header?.markers ?? []).map((marker) => `${marker.id}=${marker.found ? `${marker.channel}${marker.memory === true ? " memory" : ""}, x ${marker.x}, y ${point(marker.y)} ${marker.unit ?? ""}` : "not found"}`.trimEnd()),
     ...(header?.limits?.lines ?? []).map((line) => `${line.id}=${line.name === "" ? "" : `${line.name}, `}${line.passed === undefined ? line.reason : `${line.passed ? "pass" : "fail"}, worst margin ${line.worst_margin} ${line.unit ?? ""}`}`.trimEnd()),
     ...(header?.measurement != null ? [`measurement=${header.measurement.id}${header.measurement.value === undefined ? "" : `, ${header.measurement.value} ${header.measurement.unit ?? ""}`}`.trimEnd()] : []),
   ].map(oneLine);
@@ -194,24 +194,21 @@ export function touchstonePlan(frame: DecodedFrame): TouchstonePlan {
 
 /** The layer-2 settings an export reads the active processing from: the fields of `StreamSettings` that change the data. */
 export interface ProcessingSettings {
-  smoothing?: number;
   time_domain?: { gate?: { on?: boolean; start?: number; stop?: number } };
-  memory_math?: string;
-  traces?: { mode?: string; count?: number }[];
+  traces?: TraceSetting[];
 }
 
 /**
- * The `!` header lines naming the processing active on a stream: the port extension and fixtures, the smoothing, the time gate, the memory math and the
- * averaging traces. The browser holds each frame after layer 2 — the processor's smoothing, time gate, memory math and
- * averaging may have changed the data — so a Touchstone says what went into it. A line appears exactly when its
- * processing is on.
+ * The `!` header lines naming what went into an exported frame: the port extension and fixtures, the time gate, and the
+ * mode, math and smoothing of each exported trace.
  *
  * @param settings the stream's settings, as the UI holds and shows them
  * @param provenance the exported frame's provenance
+ * @param channels the exported channels; the traces of others and the derived ones are not in the file
  *
  * @return the `!` lines, empty when nothing processes
  */
-export function processingLines(settings: ProcessingSettings, provenance: Record<string, unknown> = {}): string[] {
+export function processingLines(settings: ProcessingSettings, provenance: Record<string, unknown> = {}, channels: string[] = []): string[] {
   const lines: string[] = [];
   // The port extension and the fixtures are named by the frame: an entry is there only when it went into the data.
   if (typeof provenance.port_extension === "string") {
@@ -220,20 +217,20 @@ export function processingLines(settings: ProcessingSettings, provenance: Record
   if (typeof provenance.fixtures === "string") {
     lines.push(`! fixtures ${oneLine(provenance.fixtures)}`);
   }
-  const smoothing = settings.smoothing ?? 0;
-  if (smoothing > 0) {
-    lines.push(`! smoothing ${smoothing} %`);
-  }
   const gate = settings.time_domain?.gate;
   if (gate !== undefined && gate.on === true && typeof gate.start === "number" && typeof gate.stop === "number") {
     lines.push(`! time gate ${gate.start}..${gate.stop} s`);
   }
-  if (settings.memory_math !== undefined && settings.memory_math !== "") {
-    lines.push(`! memory math ${settings.memory_math}`);
-  }
-  for (const trace of settings.traces ?? []) {
-    if (trace.mode === "average" && typeof trace.count === "number") {
-      lines.push(`! averaging ${trace.count}`);
+  const traces = settings.traces ?? [];
+  for (const trace of traces.filter((candidate) => channels.includes(candidate.source) && isBase(candidate, channels))) {
+    const name = trace.source.toUpperCase();
+    const made = [
+      ...(trace.mode === "clear_write" ? [] : [trace.mode === "average" ? `averaging ${trace.count}` : trace.mode]),
+      ...((trace.math ?? "") === "" ? [] : [`math ${mathLabel(trace.math ?? "", true, (id) => nameOf(id, traces, channels))}`]),
+      ...((trace.smoothing ?? 0) === 0 ? [] : [`smoothing ${trace.smoothing} %`]),
+    ];
+    if (made.length > 0) {
+      lines.push(`! ${name} ${made.join(", ")}`);
     }
   }
   return lines;
@@ -331,41 +328,21 @@ export function xHeader(unit: string): string {
   return unit === "" ? "x" : `x_${unit}`;
 }
 
-/**
- * The CSV columns of a spectrum tile: one per shown trace's delivered channel, named by the trace number the UI shows,
- * then the stream's raw channels the tile draws, then one per shown memory trace named by its slot — what the overlay
- * plot draws, minus the limit lines.
- */
+/** The lines a tile draws, and the memories of its input. */
+const liveOf = (input: CsvInput, sources?: string[]) => drawnTraces(input.frame, input.traces, input.hidden, input.channels).filter((trace) => sources === undefined || sources.includes(trace.source));
+const memoriesOf = (input: CsvInput, sources?: string[]): DrawnMemory[] =>
+  drawnMemories(input.files, input.shownMemories, input.frame, input.traces, input.channels).filter((memory) => sources === undefined || sources.includes(memory.source));
+
+/** The CSV columns of a spectrum tile: a column for each line of the overlay plot, minus the limit lines. */
 function spectrumColumns(input: CsvInput): Column[] {
   const data = frameToPlotData(input.frame);
   if (data === null) {
     return []; // a 2-D frame is not plotted
   }
-  const header = measureOfFrame(input.frame);
-  const hiddenDev = new Set(
-    devTraces(input.channels)
-      .filter((dev) => input.hidden.includes(dev.number))
-      .map((dev) => dev.channel),
-  );
-  const selection = overlaySelection(data, header, shownTraces(input.traces, input.hidden), hiddenDev, 1);
-  const columns: Column[] = [];
-  // A shown trace's column carries its trace number (T1, T2 …): two traces can share one source channel, and their
-  // delivered channels then carry that channel's id alike.
-  selection.traceIds.forEach((id, index) => {
-    const series = selection.series[index];
-    columns.push({ name: `T${id}`, unit: series.unit, values: series.values, raw: series.raw });
-  });
-  const named = (series: PlotSeries): Column => ({ name: series.id, unit: series.unit, values: series.values, raw: series.raw });
-  columns.push(...selection.series.slice(selection.traceIds.length).map(named));
-  if (!mathApplied(header)) {
-    for (const memory of drawnMemories(input.frame, input.memories)) {
-      const channel = memory.frame.channels[0];
-      if (channel !== undefined) {
-        columns.push({ name: memory.slot, unit: channel.unit, values: channelValues(channel), raw: !channel.complex });
-      }
-    }
-  }
-  return columns;
+  return [
+    ...liveOf(input).map(({ name, index }) => ({ name, unit: data.series[index].unit, values: data.series[index].values, raw: data.series[index].raw })),
+    ...memoriesOf(input).map(({ name, frame }) => ({ name, unit: frame.channels[0].unit, values: channelValues(frame.channels[0]), raw: !frame.channels[0].complex })),
+  ];
 }
 
 /**
@@ -384,40 +361,19 @@ function vnaColumns(input: CsvInput): Column[] {
   }
   const shown = shownChannels(input.settings, input.channels, format === "magphase" || format === "delay", format !== "magphase");
   const hz = axisValues(input.frame.header.x);
-  const columns: Column[] = [];
-  for (const line of buildLines(input.frame, hz, format as Format, shown, input.unwrap, header?.delay ?? null, header?.unwrap ?? null)) {
-    columns.push({ name: line.name, unit: line.unit, values: line.values });
-  }
-  if (!mathApplied(header)) {
-    // The view draws the memories at its tile's channel's format only, named by their slot.
-    const tile = shown[0] ?? "";
-    for (const memory of drawnMemories(input.frame, input.memories)) {
-      const memoryHeader = measureOfFrame(memory.frame);
-      for (const line of buildLines(memory.frame, hz, format as Format, [tile], input.unwrap, memoryHeader?.delay ?? null, memoryHeader?.unwrap ?? null)) {
-        columns.push({ name: `${memory.slot} ${line.name}`, unit: line.unit, values: line.values });
-      }
-    }
-  }
-  return columns;
+  const lines = [
+    ...buildLines(input.frame, hz, format as Format, liveOf(input, shown), input.unwrap, header?.delay ?? null, header?.unwrap ?? null),
+    ...memoriesOf(input, shown).flatMap((memory) => memoryLines(memory, hz, format as Format, input.unwrap)),
+  ];
+  return lines.map((line) => ({ name: line.name, unit: line.unit, values: line.values }));
 }
 
-/** The columns of a Γ-plane chart: the raw re and im of the channel, and of the first shown memory's same channel. */
+/** The columns of a Γ-plane chart: the re and im of its traces and memories. */
 function planeColumns(input: CsvInput, channel: string): Column[] {
-  const header = measureOfFrame(input.frame);
-  const columns: Column[] = [];
-  const live = input.frame.channels.find((candidate) => candidate.id === channel && candidate.complex);
-  if (live !== undefined) {
-    columns.push(...planeColumn(live.values, channel.toUpperCase()));
-  }
-  if (!mathApplied(header)) {
-    // The chart draws its first shown memory whose axis matches — and nothing when that memory lacks the channel.
-    const memory = drawnMemories(input.frame, input.memories)[0];
-    const found = memory?.frame.channels.find((candidate) => candidate.id === channel && candidate.complex);
-    if (memory !== undefined && found !== undefined) {
-      columns.push(...planeColumn(found.values, `${memory.slot} ${channel.toUpperCase()}`));
-    }
-  }
-  return columns;
+  return [
+    ...liveOf(input, [channel]).map(({ name, index }) => ({ name, held: input.frame.channels[index] })),
+    ...memoriesOf(input, [channel]).map(({ name, frame }) => ({ name, held: frame.channels[0] })),
+  ].flatMap(({ name, held }) => (held.complex ? planeColumn(held.values, name) : []));
 }
 
 /** The re and im of a complex channel as two columns. */
@@ -441,17 +397,7 @@ function timeColumns(input: CsvInput): Column[] {
     return []; // the view draws nothing without the server's transform
   }
   const shown = shownChannels(input.settings, input.channels, false, true);
-  return shown.flatMap((id) => (time.channels[id] === undefined ? [] : [{ name: id.toUpperCase(), unit: input.timeDb ? "dB" : "", values: timeResponse(time, id, input.timeDb) }]));
-}
-
-/** Whether the frame carries an applied memory math: the plot scales to its result and draws no memory. */
-function mathApplied(header: MeasureHeader | null): boolean {
-  return header?.memory_math != null && header.memory_math.reason === "";
-}
-
-/** The shown memories whose x axis equals the frame's — the ones the plot draws beside the live trace. */
-function drawnMemories(frame: DecodedFrame, memories: { slot: string; frame: DecodedFrame }[]): { slot: string; frame: DecodedFrame }[] {
-  return memories.filter((memory) => sameAxis(memory.frame.header.x, frame.header.x));
+  return liveOf(input, shown).flatMap(({ name, index }) => (time.channels[index] == null ? [] : [{ name, unit: input.timeDb ? "dB" : "", values: timeResponse(time, index, input.timeDb) }]));
 }
 
 /** The header cell of one column: `<name>_<unit>`, the unit left out when the plot shows none; the degree sign reads as `deg`. */

@@ -76,11 +76,11 @@ test("smoothing flattens the drawn log magnitude and the axis stays", async ({ p
   await showRail(page);
   const vna = card(page, address);
   await vna.getByRole("button", { name: "Traces", exact: true }).click();
-  await vna.locator("[data-trace-data] .shexpand").click(); // the Data section opens
-  const smoothing = vna.getByLabel("Smoothing", { exact: true });
+  await vna.locator("[data-trace='1'] .shexpand").click();
+  const smoothing = vna.getByLabel("Smoothing of S11");
   await smoothing.fill("100");
   await smoothing.press("Enter");
-  await expect(vna.locator("[data-trace-data] .st")).toContainText("smooth 100%");
+  await expect(vna.locator("[data-trace='1'] .st")).toContainText("smoothed 100 %");
   await page.getByRole("button", { name: "Hide the device rail" }).click();
   await expect.poll(() => drawnSpan(page), { timeout: 20_000 }).toBeLessThan(before / 2);
   // The trace changed, the axis did not.
@@ -179,14 +179,14 @@ for (const [width, height] of [[1920, 1080], [1366, 768]] as const) {
     await expect(page.getByTestId("ripple-badge").first()).toHaveAttribute("data-passed", "false");
     await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
     await page.screenshot({ path: `${shots}/measure-${width}x${height}.png` });
-    // The Traces chip: the Data section with smoothing on; the card shows one chip at a time.
+    // The Traces chip: S11 with smoothing on; the card shows one chip at a time.
     const vna = card(page, address);
     await vna.getByRole("button", { name: "Traces", exact: true }).click();
-    await vna.locator("[data-trace-data] .shexpand").click();
-    const smoothing = vna.getByLabel("Smoothing", { exact: true });
+    await vna.locator("[data-trace='1'] .shexpand").click();
+    const smoothing = vna.getByLabel("Smoothing of S11");
     await smoothing.fill("40");
     await smoothing.press("Enter");
-    await expect(vna.locator("[data-trace-data] .st")).toContainText("smooth 40%");
+    await expect(vna.locator("[data-trace='1'] .st")).toContainText("smoothed 40 %");
     await expect(page.getByTestId("ripple-badge").first()).toHaveAttribute("data-passed", "false");
     await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
     await page.screenshot({ path: `${shots}/data-${width}x${height}.png` });

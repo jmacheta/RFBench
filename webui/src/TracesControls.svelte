@@ -1,32 +1,18 @@
 <script lang="ts">
   import { numberText, formatSI, parseQuantity } from "./lib/format";
-  import {
-    offTraceSwitches,
-    distanceOfSeconds,
-    memorySummary,
-    memory_slots,
-    secondsOfDistance,
-    trace_modes,
-    traceSummary,
-    type TimeDomainReadout,
-    type TimeDomainSetting,
-    type TimeGateSetting,
-    type TraceSetting,
-  } from "./lib/measure";
+  import { measureOfFrame, trace_modes, type TraceSetting } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { applies, dataKind } from "./lib/data_kind";
   import { deviceTraceParameters, inForce, traceStreams } from "./lib/rendered";
+  import { isBase, isS, mathLabel, memoryTime, nameOf, offTraceSwitches, traceName, traceSummary, trace_limit, unmeasured } from "./lib/traces";
   import { channelLabel } from "./lib/views";
   import type { SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import type { Tile } from "./lib/layout";
-  import { shownChannels, timeBoxRule } from "./lib/vna";
   import IqControls from "./IqControls.svelte";
+  import TimeDomainControls from "./TimeDomainControls.svelte";
 
-  // The Traces chip of a device card: the device's own traces as sections set up by the schema's trace parameters, "+
-  // Add trace" for the server-computed traces up to T6 in total, and the memory sections under them. The card
-  // picks the stream. `timeTile` is the device's first Time domain tile: its Distance switch and channel
-  // decide the unit and the distance rule the time boxes follow.
+  // One row per line on the plots. `timeTile` is the device's Time domain tile, whose unit the time boxes follow.
   let { session, timeTile = undefined }: { session: DeviceSession; timeTile?: Tile } = $props();
 
   const measure = $derived(measureOf(session));
@@ -34,204 +20,85 @@
   const streams = $derived(traceStreams(schema));
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const settings = $derived(measure.of(stream));
+  const traces = $derived(settings.traces);
   const current = $derived(streams.find((candidate) => candidate.id === stream));
   const channels = $derived(current?.channels ?? []);
-
-  /** A section's summary: the name of the channel it shows, where the schema names one, then its settings. */
-  function summary(trace: TraceSetting, kind: "dev" | "srv"): string {
-    const channel = trace.source || (channels[0] ?? "");
-    const name = current?.channel_labels === undefined ? "" : channelLabel(current, channel);
-    return [name, traceSummary(trace, kind, schema, session.values)].filter((part) => part !== "").join(" · ");
-  }
-  const dev = $derived(measure.devTraces(stream));
-  const devNumbers = $derived(new Set(dev.map((entry) => entry.number)));
-  // The sections: the device's traces first, then the server's, in trace order.
-  const sections = $derived.by(() => {
-    const out: { trace: TraceSetting; kind: "dev" | "srv" }[] = [];
-    for (const entry of dev) {
-      const trace = settings.traces.find((candidate) => candidate.id === entry.number);
-      if (trace !== undefined) {
-        out.push({ trace, kind: "dev" });
-      }
-    }
-    for (const trace of settings.traces) {
-      if (trace.mode !== "blank" && !devNumbers.has(trace.id)) {
-        out.push({ trace, kind: "srv" });
-      }
-    }
-    return out;
-  });
-  const offSwitches = $derived(offTraceSwitches(schema, channels));
-  // The memory slots, in slot order: each held one is a section, the empty ones wait behind one line.
-  const memories = $derived(memory_slots);
-  const filled = $derived(memory_slots.filter((slot) => measure.fileOf(stream, slot) !== undefined));
-  const empty = $derived(memory_slots.filter((slot) => measure.fileOf(stream, slot) === undefined));
-  // The open sections of this chip; the state lives here, not in the settings.
-  let openSects = $state<Record<string, boolean>>({});
+  const hidden = $derived(measure.hidden[stream] ?? []);
+  const off = $derived(offTraceSwitches(schema, channels));
+  const missing = $derived(unmeasured(schema, channels));
+  let openRows = $state<Record<string, boolean>>({});
   let writeError = $state("");
 
-  /** Writes one device parameter; a refusal is shown in the chip. */
-  async function write(parameter: SchemaParameter | undefined, value: unknown): Promise<void> {
-    if (parameter === undefined) {
-      return;
-    }
+  /** A row's name: "Trace 1", or the S-parameter. */
+  const rowName = (trace: TraceSetting): string => (isS(trace.source) ? traceName(trace, channels) : `Trace ${trace.id}`);
+
+  function summary(trace: TraceSetting): string {
+    const name = current?.channel_labels === undefined || isS(trace.source) ? "" : channelLabel(current, trace.source);
+    return [name, traceSummary(trace, traces, channels, schema, session.values)].filter((part) => part !== "").join(" · ");
+  }
+
+  async function write(parameter: string, value: unknown): Promise<void> {
     writeError = "";
     try {
-      await session.write(parameter.id, value);
+      await session.write(parameter, value);
     } catch (reason) {
       writeError = reason instanceof Error ? reason.message : String(reason);
     }
   }
 
-  /** Adds a server trace and opens it, so its mode is at hand. */
   function addTrace(): void {
-    const id = measure.addServerTrace(stream);
+    const id = measure.addTrace(stream);
     if (id > 0) {
-      openSects[`T${id}`] = true;
+      openRows[`T${id}`] = true;
     }
   }
 
-  /** The math options of a server trace: none, the two trace maths and the memory one. */
-  const mathOptions = [
-    { value: "", label: "None" },
-    { value: "sub", label: "Ta − Tb" },
-    { value: "add", label: "Ta + Tb (power)" },
-    { value: "mem", label: "Ta − MEM" },
-  ];
-
-  /** The math field's option value: none, sub, add or mem. */
-  function mathKind(math: string): string {
-    if (math === "") {
-      return "";
+  function commitNumber(input: HTMLInputElement, label: string, apply: (value: number) => void): void {
+    const parsed = parseQuantity(input.value, "");
+    writeError = parsed.ok ? "" : `${label} is not a number`;
+    if (parsed.ok) {
+      apply(parsed.value);
     }
-    if (math.startsWith("MEM")) {
-      return "mem";
-    }
-    return math.startsWith("+") ? "add" : "sub";
   }
 
-  /** The math field's value from its option and target. */
-  function mathValue(kind: string, target: string): string {
-    if (kind === "sub") {
-      return target;
-    }
-    if (kind === "add") {
-      return `+${target}`;
-    }
-    if (kind === "mem") {
-      return target;
-    }
-    return "";
-  }
-
-  /** The target of a math field: its trace number or slot name. */
-  function mathTarget(math: string): string {
-    if (math === "") {
-      return "";
-    }
-    return math.replace(/^\+/, "");
-  }
-
-  /** The math reasons of the newest frame's header, by trace number, shown under their Math selects. */
+  // From the newest frame: why a trace's math does not apply, and what the stream delivers.
   let reasons = $state<Record<number, string>>({});
-  // A stream of complex channels (the VNA's) takes the stream's data / memory math instead of the per-trace math; its
-  // reason comes from the same header.
-  let complex = $state(false);
   let xUnit = $state("");
-  // What the stream delivers decides the trace functions (lib/data_kind.ts); a complex channel passes trace processing.
-  const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), xUnit));
+  $effect(() => {
+    reasons = {};
+    xUnit = "";
+    if (stream === "") {
+      return;
+    }
+    return session.onFrame(stream, (frame) => {
+      reasons = Object.fromEntries((measureOfFrame(frame)?.traces ?? []).flatMap((entry) => (entry.math_reason ? [[entry.id, entry.math_reason]] : [])));
+      xUnit = frame.header.x.unit ?? "";
+    });
+  });
+  const kind = $derived(dataKind(schema, current, xUnit));
   const processing = $derived(applies.trace_processing.includes(kind));
-  // A spectrum with the generator's output on is a tracking measurement: one press takes the reference, another ends the
-  // comparison. A generator that can also send a fixed carrier says when it does not track.
+  const complex = $derived(applies.complex_processing.includes(kind));
+  const modes = $derived(trace_modes.filter((mode) => mode.id !== "blank" && (processing || mode.id === "clear_write" || mode.id === "view")));
+
+  /** The maths a trace can take: its memory, and the other traces of the same kind. */
+  function maths(trace: TraceSetting): string[] {
+    const others = traces.filter((other) => other.id !== trace.id && isS(other.source) === isS(trace.source));
+    const list = ["", "MEM", ...others.map((other) => `T${other.id}`), ...others.map((other) => `+T${other.id}`)];
+    const held = trace.math ?? "";
+    return list.includes(held) ? list : [...list, held];
+  }
+
+  // With the generator's output on, a spectrum is a tracking measurement; a generator that can also send a fixed carrier
+  // says when it does not track.
   const output = $derived(schema?.parameters?.find((parameter) => parameter.tag === "generator.output"));
-  const normalised = $derived((settings.memory_math ?? "") !== "");
+  const normalised = $derived(traces.find((trace) => trace.id === 1)?.math === "MEM");
   const normalisable = $derived(
     output !== undefined && processing && !complex && (normalised || (session.values[output.id] === true && session.values["generator.tracking"] !== false)),
   );
-  let memoryReason = $state("");
-  // The transform's time grid and the time of its highest peak, from the newest frame that computed one: the time
-  // boxes' placeholders read the grid's ends and the gate's first tick seeds around the peak.
-  let timeGrid = $state<{ lo: number; hi: number; peakTime: number } | null>(null);
-  // The stream's frequency step, so the gate's first tick has a valid seed before any frame carried a transform.
-  let freqStep = $state(0);
-  $effect(() => {
-    const current = stream;
-    if (current === "") {
-      reasons = {};
-      complex = false;
-      xUnit = "";
-      memoryReason = "";
-      timeGrid = null;
-      freqStep = 0;
-      return;
-    }
-    return session.onFrame(current, (frame) => {
-      const header = (frame.header as {
-        measure?: {
-          traces?: { id: number; math_reason?: string }[];
-          memory_math?: { reason: string };
-          time_domain?: TimeDomainReadout | null;
-        };
-      }).measure;
-      const next: Record<number, string> = {};
-      for (const entry of header?.traces ?? []) {
-        if (entry.math_reason !== undefined && entry.math_reason !== "") {
-          next[entry.id] = entry.math_reason;
-        }
-      }
-      reasons = next;
-      complex = frame.channels.some((channel) => channel.complex);
-      xUnit = frame.header.x.unit ?? "";
-      memoryReason = header?.memory_math?.reason ?? "";
-      const axis = frame.header.x;
-      freqStep =
-        axis.start !== undefined && axis.stop !== undefined && (axis.count ?? 0) >= 2
-          ? (axis.stop - axis.start) / ((axis.count ?? 0) - 1)
-          : 0;
-      const td = header?.time_domain ?? null;
-      const lo = td === null ? undefined : td.time[0];
-      const hi = td === null || td.time.length === 0 ? undefined : td.time[td.time.length - 1];
-      if (td === null || td.reason !== "" || typeof lo !== "number" || typeof hi !== "number") {
-        timeGrid = null;
-      } else {
-        // The time of the shown channel's response's highest peak, the view's own; the first channel's when the tile
-        // shows none of it.
-        const values = td.channels[shownTimeChannel] ?? Object.values(td.channels)[0] ?? [];
-        let best = -1;
-        let peakTime = lo;
-        for (const [index, value] of values.entries()) {
-          if (typeof value === "number" && Math.abs(value) > best) {
-            best = Math.abs(value);
-            const at = td.time[index];
-            peakTime = typeof at === "number" ? at : lo;
-          }
-        }
-        timeGrid = { lo, hi, peakTime };
-      }
-    });
-  });
 
-  // The Data section's smoothing and group delay aperture.
-  const smoothing = $derived(settings.smoothing ?? 0);
   const delayUnit = $derived(settings.delay_aperture_unit ?? "pts");
   const delayValue = $derived(settings.delay_aperture ?? 2);
-  // The Data section's summary: the math, then what the VNA settings depart from their defaults.
-  const dataState = $derived.by(() => {
-    const math = settings.memory_math ?? "";
-    const parts = [math === "" ? "no math" : `data / ${math}`];
-    if (smoothing > 0) {
-      parts.push(`smooth ${smoothing}%`);
-    }
-    if (delayValue !== 2 || delayUnit !== "pts") {
-      parts.push(`delay ${delayValue} ${delayUnit === "hz" ? "Hz" : "pts"}`);
-    }
-    if (time.mode !== "off") {
-      parts.push(timeState);
-    }
-    return parts.join(" · ");
-  });
 
-  /** The aperture box's text: the full SI quantity for an Hz aperture, so re-committing keeps its prefix, the decimal-comma number for points. */
   function apertureText(): string {
     if (delayUnit !== "hz") {
       return numberText(delayValue);
@@ -240,660 +107,197 @@
     return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
   }
 
-  /** Commits the smoothing box on Enter: a percentage of the span, the server refusing one outside 0–100. */
-  function commitSmoothing(input: HTMLInputElement): void {
-    const parsed = parseQuantity(input.value, "%");
-    if (!parsed.ok) {
-      writeError = "Smoothing is not a number";
-      return;
-    }
-    writeError = "";
-    void measure.update(stream, { smoothing: parsed.value });
-  }
-
-  /** Commits the delay aperture box on Enter, in the selected unit; an Hz text may carry an SI prefix. An unparseable one shows as an alert. */
   function commitDelay(input: HTMLInputElement): void {
     if (delayUnit !== "hz") {
-      const points = parseQuantity(input.value, "");
-      if (!points.ok) {
-        writeError = "Delay aperture is not a number";
-        return;
-      }
-      writeError = "";
-      void measure.update(stream, { delay_aperture: points.value, delay_aperture_unit: delayUnit });
+      commitNumber(input, "Delay aperture", (value) => void measure.update(stream, { delay_aperture: value, delay_aperture_unit: "pts" }));
       return;
     }
     const parsed = parseQuantity(input.value, "Hz", formatSI(delayValue, "Hz").unit);
-    if (!parsed.ok) {
-      writeError = parsed.reason;
-      return;
+    writeError = parsed.ok ? "" : parsed.reason;
+    if (parsed.ok) {
+      void measure.update(stream, { delay_aperture: parsed.value, delay_aperture_unit: "hz" });
     }
-    writeError = "";
-    void measure.update(stream, { delay_aperture: parsed.value, delay_aperture_unit: "hz" });
-  }
-
-  /** Switches the aperture's unit; the value stays until the user edits it. */
-  function commitDelayUnit(unit: string): void {
-    void measure.update(stream, { delay_aperture: delayValue, delay_aperture_unit: unit === "hz" ? "hz" : "pts" });
-  }
-
-  // The Data section's time domain: the stream's transform settings, every field at its default until the user changes
-  // it, and sent whole so the server's defaults and the chip's agree.
-  const time_defaults: TimeDomainSetting = {
-    mode: "off",
-    window: "rect",
-    kaiser_beta: 6,
-    points: 1001,
-    velocity_factor: 1,
-    dtf_threshold: -30,
-  };
-  const gate_defaults: TimeGateSetting = { on: false, start: 0, stop: 0, shape: "rect", type: "bandpass" };
-  const time = $derived(settings.time_domain ?? time_defaults);
-  const gate = $derived(time.gate ?? gate_defaults);
-  // The unit the group's four time boxes are typed in and the distance rule that converts it: the device's first Time
-  // domain tile's Distance switch and shown channel, the same resolution the view follows. A UI preference only — the
-  // server's time domain always takes seconds.
-  const shownTimeChannel = $derived(
-    shownChannels(timeTile === undefined ? {} : { channel: timeTile.settings.channel }, channels, false, true)[0] ?? "",
-  );
-  const boxRule = $derived(timeBoxRule(timeTile?.settings.time_distance === true, shownTimeChannel));
-
-  /**
-   * One time box's text as seconds: an SI quantity in seconds, or a distance in metres converted with the velocity
-   * factor by the shown channel's rule; an empty box reads as unset.
-   *
-   * @param input the box
-   *
-   * @return the seconds, undefined for an empty box, or why the text is no quantity
-   */
-  function parseTimeBox(input: HTMLInputElement, held: number | undefined): { ok: true; value: number | undefined } | { ok: false; reason: string } {
-    if (input.value.trim() === "") {
-      return { ok: true, value: undefined };
-    }
-    if (boxRule.unit === "s") {
-      const parsed = parseQuantity(input.value, "s", boxUnit(held) || "s");
-      return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, reason: parsed.reason };
-    }
-    const distance = parseQuantity(input.value, "m");
-    return distance.ok ? { ok: true, value: secondsOfDistance(distance.value, time.velocity_factor, boxRule.reflection) } : distance;
-  }
-
-  /** The Data section's summary of the time domain: its mode, and the gate's interval when it is on. */
-  const timeState = $derived.by(() => {
-    if (time.mode === "off") {
-      return "";
-    }
-    const parts = [time.mode === "bandpass" ? "band-pass" : `low-pass ${time.mode === "lowpass_step" ? "step" : "impulse"}`];
-    if (gate.on) {
-      parts.push(`gate ${timeText(gate.start)}–${timeText(gate.stop)}`);
-    }
-    return parts.join(" · ");
-  });
-
-  /** Sends the stream's time domain with one of its own fields changed. */
-  function commitTime(patch: Partial<TimeDomainSetting>): void {
-    writeError = "";
-    void measure.update(stream, { time_domain: { ...time, ...patch } });
-  }
-
-  /** Sends the stream's time domain with one gate field changed. */
-  function commitGate(patch: Partial<TimeGateSetting>): void {
-    commitTime({ gate: { ...gate, ...patch } });
-  }
-
-  /** A time value as the Data section's summary shows it: the full SI quantity of the seconds, or the metres of cable. */
-  function timeText(value: number): string {
-    if (boxRule.unit === "m") {
-      return `${numberText(distanceOfSeconds(value, time.velocity_factor, boxRule.reflection))} m`;
-    }
-    const parts = formatSI(value, "s");
-    return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
-  }
-
-  /** One time box's text: the SI mantissa of the seconds, or the metres of cable — the unit sits in the unit column. */
-  function boxText(value: number | undefined): string {
-    if (value === undefined) {
-      return "";
-    }
-    if (boxRule.unit === "m") {
-      return numberText(distanceOfSeconds(value, time.velocity_factor, boxRule.reflection));
-    }
-    return formatSI(value, "s").mantissa;
-  }
-
-  /** One time box's unit column: the prefixed SI unit of the seconds, or `m` for the metres. */
-  function boxUnit(value: number | undefined): string {
-    if (value === undefined) {
-      return "";
-    }
-    return boxRule.unit === "m" ? "m" : formatSI(value, "s").unit;
-  }
-
-  /** A time box's placeholder: the transform's grid end it stands for, in the group's unit, once a frame carried one. */
-  function placeholderText(value: number | undefined): string {
-    if (value === undefined) {
-      return "";
-    }
-    const unit = boxUnit(value);
-    return unit === "" ? boxText(value) : `${boxText(value)} ${unit}`;
-  }
-
-  /** Commits the time grid's start or stop box on Enter; an empty box leaves the field unset; the box shows the committed value back. */
-  function commitTimeEdge(input: HTMLInputElement, edge: "start" | "stop"): void {
-    const parsed = parseTimeBox(input, time[edge] ?? (edge === "start" ? timeGrid?.lo : timeGrid?.hi));
-    if (!parsed.ok) {
-      writeError = parsed.reason;
-      return;
-    }
-    if (parsed.value === undefined) {
-      input.value = "";
-      commitTime(edge === "start" ? { start: undefined } : { stop: undefined });
-      return;
-    }
-    input.value = boxText(parsed.value);
-    commitTime(edge === "start" ? { start: parsed.value } : { stop: parsed.value });
-  }
-
-  /** Commits a gate edge box on Enter; an empty box reads as 0; the box shows the committed value back. */
-  function commitGateEdge(input: HTMLInputElement, edge: "start" | "stop"): void {
-    const parsed = parseTimeBox(input, gate[edge]);
-    if (!parsed.ok) {
-      writeError = parsed.reason;
-      return;
-    }
-    const value = parsed.value ?? 0;
-    input.value = boxText(value);
-    commitGate(edge === "start" ? { start: value } : { stop: value });
-  }
-
-  /**
-   * Turns the gate on or off: a tick on an interval already above its start keeps it, and a tick on an invalid one
-   * seeds a valid interval around the transform's highest peak, so the first tick never sends a gate the server
-   * refuses.
-   *
-   * @param checked the box's new state
-   */
-  function commitGateOn(checked: boolean): void {
-    if (!checked) {
-      commitGate({ on: false });
-      return;
-    }
-    if (gate.stop > gate.start) {
-      commitGate({ on: true });
-      return;
-    }
-    if (timeGrid !== null && timeGrid.hi > timeGrid.lo) {
-      const span = timeGrid.hi - timeGrid.lo;
-      commitGate({ on: true, start: Math.max(timeGrid.lo, timeGrid.peakTime - span / 10), stop: Math.min(timeGrid.hi, timeGrid.peakTime + span / 10) });
-      return;
-    }
-    if (freqStep > 0) {
-      // Before a frame carried the transform, 0…1/(10Δf) is a valid seed for any grid.
-      commitGate({ on: true, start: 0, stop: 1 / (10 * freqStep) });
-      return;
-    }
-    commitGate({ on: true });
-  }
-
-  /** Commits one plain number box on Enter: a decimal-comma number, then `apply` with it; U+2212 re-commits too. */
-  function commitNumber(input: HTMLInputElement, label: string, apply: (value: number) => void): void {
-    const parsed = parseQuantity(input.value, "");
-    if (!parsed.ok) {
-      writeError = `${label} is not a number`;
-      return;
-    }
-    apply(parsed.value);
-  }
-
-  /** The four selects of the group: their text is one of the field's choices, so the cast is safe. */
-  function commitTimeMode(value: string): void {
-    commitTime({ mode: value as TimeDomainSetting["mode"] });
-  }
-
-  function commitTimeWindow(value: string): void {
-    commitTime({ window: value as TimeDomainSetting["window"] });
-  }
-
-  function commitGateShape(value: string): void {
-    commitGate({ shape: value as TimeGateSetting["shape"] });
-  }
-
-  function commitGateType(value: string): void {
-    commitGate({ type: value as TimeGateSetting["type"] });
   }
 </script>
 
+{#snippet deviceChoice(parameter: SchemaParameter, id: string, label: string)}
+  <div class="lab"><label for={id}>{parameter.label || parameter.id}</label></div>
+  <select
+    class="box wide"
+    {id}
+    aria-label={label}
+    value={(session.values[parameter.id] as string) ?? ""}
+    disabled={parameter.access === "read"}
+    onchange={(event) => void write(parameter.id, event.currentTarget.value)}
+  >
+    {#each parameter.choices ?? [] as choice (choice.id)}
+      <option value={choice.id}>{choice.label || choice.id}</option>
+    {/each}
+  </select>
+{/snippet}
+
+{#snippet number(id: string, text: string, label: string, value: number, unit: string, step: string | undefined, disabled: boolean, apply: (value: number) => void)}
+  <div class="lab"><label for={id}>{text}</label></div>
+  <input
+    class="box"
+    type="text"
+    inputmode="decimal"
+    data-step={step}
+    {id}
+    aria-label={label}
+    value={numberText(value)}
+    {disabled}
+    onchange={(event) => commitNumber(event.currentTarget, text, apply)}
+  />
+  <span class="unitcol">{unit}</span>
+{/snippet}
+
 <div class="traces" role="group" aria-label="Traces">
   <IqControls {session} />
-  {#if applies.complex_processing.includes(kind)}
-    {@const math = settings.memory_math ?? ""}
-    {@const open = openSects["data"] === true}
-    <div class="sect" data-trace-data>
+  {#each traces as trace (trace.id)}
+    {@const name = rowName(trace)}
+    {@const open = openRows[`T${trace.id}`] === true}
+    {@const base = isBase(trace, channels)}
+    {@const id = `${session.deviceId}-trace-${trace.id}`}
+    {@const memory = measure.fileOf(stream, trace.id)}
+    <div class="sect" data-trace={trace.id} data-kind={base ? "own" : "derived"}>
       <div class="shead">
-        <button class="shexpand" aria-expanded={open} onclick={() => (openSects["data"] = !open)}>
-          <span class="nm">Data</span>
-          <span class="st">{dataState}</span>
-        </button>
-      </div>
-      {#if open}
-        <div class="sbody">
-          <div class="pgrid">
-            <div class="lab"><label for={`${session.deviceId}-data-math`}>Math</label></div>
-            <select
-              class="box wide"
-              id={`${session.deviceId}-data-math`}
-              aria-label="Trace math"
-              value={math}
-              onchange={(event) => void measure.update(stream, { memory_math: event.currentTarget.value === "" ? undefined : event.currentTarget.value })}
-            >
-              <option value="">None</option>
-              {#each memories as slot (slot)}
-                <option value={slot}>Data / {slot}</option>
-              {/each}
-            </select>
-            <div class="lab"><label for={`${session.deviceId}-data-smoothing`}>Smoothing</label></div>
-            <input
-              class="box"
-              type="text"
-              inputmode="decimal"
-              id={`${session.deviceId}-data-smoothing`}
-              aria-label="Smoothing"
-              title="Share of the span; 0 = off"
-              value={numberText(smoothing)}
-              onchange={(event) => commitSmoothing(event.currentTarget)}
-            />
-            <span class="unitcol">%</span>
-            <div class="lab"><label for={`${session.deviceId}-data-delay`}>Delay</label></div>
-            <input
-              class="box"
-              type="text"
-              inputmode="decimal"
-              id={`${session.deviceId}-data-delay`}
-              aria-label="Delay aperture"
-              title="Group delay aperture"
-              value={apertureText()}
-              onchange={(event) => commitDelay(event.currentTarget)}
-            />
-            <span class="unitcol">
-              <select
-                aria-label="Delay aperture unit"
-                value={delayUnit}
-                onchange={(event) => commitDelayUnit(event.currentTarget.value)}
-              >
-                <option value="pts">pts</option>
-                <option value="hz">Hz</option>
-              </select>
-            </span>
-            <div class="lab"><label for={`${session.deviceId}-data-time-mode`}>Time domain</label></div>
-            <select
-              class="box wide"
-              id={`${session.deviceId}-data-time-mode`}
-              aria-label="Time domain mode"
-              value={time.mode}
-              onchange={(event) => commitTimeMode(event.currentTarget.value)}
-            >
-              <option value="off">Off</option>
-              <option value="lowpass_impulse">Low-pass impulse</option>
-              <option value="lowpass_step">Low-pass step</option>
-              <option value="bandpass">Band-pass</option>
-            </select>
-            {#if time.mode !== "off"}
-              <div class="lab"><label for={`${session.deviceId}-data-time-window`}>Window</label></div>
-              <select
-                class="box wide"
-                id={`${session.deviceId}-data-time-window`}
-                aria-label="Time domain window"
-                value={time.window}
-                onchange={(event) => commitTimeWindow(event.currentTarget.value)}
-              >
-                <option value="rect">Rect</option>
-                <option value="hamming">Hamming</option>
-                <option value="hann">Hann</option>
-                <option value="kaiser">Kaiser</option>
-              </select>
-              {#if time.window === "kaiser"}
-                <div class="lab"><label for={`${session.deviceId}-data-time-beta`}>Kaiser β</label></div>
-                <input
-                  class="box"
-                  type="text"
-                  inputmode="decimal"
-                  id={`${session.deviceId}-data-time-beta`}
-                  aria-label="Kaiser beta"
-                  value={numberText(time.kaiser_beta)}
-                  onchange={(event) => commitNumber(event.currentTarget, "Kaiser β", (value) => commitTime({ kaiser_beta: value }))}
-                />
-                <span class="unitcol"></span>
-              {/if}
-              <div class="lab"><label for={`${session.deviceId}-data-time-start`}>Time start</label></div>
-              <input
-                class="box"
-                type="text"
-                inputmode="decimal"
-                id={`${session.deviceId}-data-time-start`}
-                aria-label="Time domain start"
-                title="Empty = 0"
-                placeholder={placeholderText(timeGrid?.lo)}
-                value={boxText(time.start)}
-                onchange={(event) => commitTimeEdge(event.currentTarget, "start")}
-              />
-              <span class="unitcol">{boxUnit(time.start)}</span>
-              <div class="lab"><label for={`${session.deviceId}-data-time-stop`}>Time stop</label></div>
-              <input
-                class="box"
-                type="text"
-                inputmode="decimal"
-                id={`${session.deviceId}-data-time-stop`}
-                aria-label="Time domain stop"
-                title="Empty = alias-free range"
-                placeholder={placeholderText(timeGrid?.hi)}
-                value={boxText(time.stop)}
-                onchange={(event) => commitTimeEdge(event.currentTarget, "stop")}
-              />
-              <span class="unitcol">{boxUnit(time.stop)}</span>
-              <div class="lab"><label for={`${session.deviceId}-data-time-points`}>Points</label></div>
-              <input
-                class="box"
-                type="text"
-                inputmode="decimal"
-                data-step="1"
-                id={`${session.deviceId}-data-time-points`}
-                aria-label="Time domain points"
-                title="2–10001"
-                value={numberText(time.points)}
-                onchange={(event) => commitNumber(event.currentTarget, "Points", (value) => commitTime({ points: value }))}
-              />
-              <span class="unitcol"></span>
-              <div class="lab"><label for={`${session.deviceId}-data-time-vf`}>Velocity factor</label></div>
-              <input
-                class="box"
-                type="text"
-                inputmode="decimal"
-                id={`${session.deviceId}-data-time-vf`}
-                aria-label="Velocity factor"
-                title="0–1"
-                value={numberText(time.velocity_factor)}
-                onchange={(event) => commitNumber(event.currentTarget, "Velocity factor", (value) => commitTime({ velocity_factor: value }))}
-              />
-              <span class="unitcol"></span>
-              <div class="lab"><label for={`${session.deviceId}-data-time-dtf`}>DTF threshold</label></div>
-              <input
-                class="box"
-                type="text"
-                inputmode="decimal"
-                id={`${session.deviceId}-data-time-dtf`}
-                aria-label="Distance to fault threshold"
-                title="Lowest level listed as a fault, relative to full reflection"
-                value={numberText(time.dtf_threshold)}
-                onchange={(event) => commitNumber(event.currentTarget, "DTF threshold", (value) => commitTime({ dtf_threshold: value }))}
-              />
-              <span class="unitcol">dB</span>
-              <div class="lab"><label for={`${session.deviceId}-data-time-gate`}>Gate</label></div>
-              <input
-                class="box"
-                type="checkbox"
-                id={`${session.deviceId}-data-time-gate`}
-                aria-label="Time gate"
-                checked={gate.on}
-                onchange={(event) => commitGateOn(event.currentTarget.checked)}
-              />
-              <span class="unitcol"></span>
-              {#if gate.on}
-                <div class="lab"><label for={`${session.deviceId}-data-gate-start`}>Gate start</label></div>
-                <input
-                  class="box"
-                  type="text"
-                  inputmode="decimal"
-                  id={`${session.deviceId}-data-gate-start`}
-                  aria-label="Time gate start"
-                  value={boxText(gate.start)}
-                  onchange={(event) => commitGateEdge(event.currentTarget, "start")}
-                />
-                <span class="unitcol">{boxUnit(gate.start)}</span>
-                <div class="lab"><label for={`${session.deviceId}-data-gate-stop`}>Gate stop</label></div>
-                <input
-                  class="box"
-                  type="text"
-                  inputmode="decimal"
-                  id={`${session.deviceId}-data-gate-stop`}
-                  aria-label="Time gate stop"
-                  value={boxText(gate.stop)}
-                  onchange={(event) => commitGateEdge(event.currentTarget, "stop")}
-                />
-                <span class="unitcol">{boxUnit(gate.stop)}</span>
-                <div class="lab"><label for={`${session.deviceId}-data-gate-shape`}>Gate shape</label></div>
-                <select
-                  class="box wide"
-                  id={`${session.deviceId}-data-gate-shape`}
-                  aria-label="Time gate shape"
-                  value={gate.shape}
-                  onchange={(event) => commitGateShape(event.currentTarget.value)}
-                >
-                  <option value="rect">Rect</option>
-                  <option value="normal">Normal</option>
-                  <option value="wide">Wide</option>
-                </select>
-                <div class="lab"><label for={`${session.deviceId}-data-gate-type`}>Gate type</label></div>
-                <select
-                  class="box wide"
-                  id={`${session.deviceId}-data-gate-type`}
-                  aria-label="Time gate type"
-                  value={gate.type}
-                  onchange={(event) => commitGateType(event.currentTarget.value)}
-                >
-                  <option value="bandpass">Band-pass</option>
-                  <option value="notch">Notch</option>
-                </select>
-              {/if}
-            {/if}
-          </div>
-          {#if memoryReason !== ""}
-            <p class="message">{memoryReason}</p>
-          {/if}
-          <div class="bar">
-            <button aria-label="Store the data into a memory" onclick={() => void measure.storeFrom(stream, 1)}>→ MEM</button>
-          </div>
-        </div>
-      {/if}
-    </div>
-  {/if}
-  {#each sections as section (`${section.kind}-${section.trace.id}`)}
-    {@const trace = section.trace}
-    {@const open = openSects[`T${trace.id}`] === true}
-    <div class="sect" data-trace={trace.id} data-kind={section.kind}>
-      <div class="shead">
-        <button class="shexpand" aria-expanded={open} onclick={() => (openSects[`T${trace.id}`] = !open)}>
+        <button class="shexpand" aria-expanded={open} onclick={() => (openRows[`T${trace.id}`] = !open)}>
           <span class="dot" style="background: var(--uplot-trace-{trace.id})"></span>
-          <span class="nm">T{trace.id}</span>
-          <span class="badge">{section.kind === "dev" ? "device" : "server"}</span>
-          <span class="st">{summary(trace, section.kind)}</span>
+          <span class="nm">{name}</span>
+          <span class="st" title={summary(trace)}>{summary(trace)}</span>
         </button>
         <span class="sp">
-          <input
-            type="checkbox"
-            class="switch"
-            aria-label={`Show trace ${trace.id}`}
-            checked={!(measure.hidden[stream] ?? []).includes(trace.id)}
-            onchange={() => measure.toggleTrace(stream, trace.id)}
-          />
-          {#if section.kind === "srv"}
-            <button class="trash" aria-label={`Delete trace ${trace.id}`} onclick={() => measure.removeServerTrace(stream, trace.id)}></button>
+          <input type="checkbox" class="switch" aria-label={`Show ${name}`} checked={!hidden.includes(trace.id)} onchange={() => measure.toggleTrace(stream, trace.id)} />
+          {#if !base}
+            <button class="trash" aria-label={`Delete ${name}`} title={`Delete ${name}`} onclick={() => void measure.removeTrace(stream, trace.id)}></button>
           {/if}
         </span>
       </div>
       {#if open}
+        {@const own = base ? deviceTraceParameters(schema, trace.source) : {}}
+        {@const drawn = (parameter: SchemaParameter | undefined) => (inForce(parameter, session.values, schema?.parameters ?? []) ? parameter : undefined)}
+        {@const mode = drawn(own.mode)}
+        {@const detector = drawn(own.detector)}
+        {@const count = drawn(own.count)}
         <div class="sbody">
           <div class="pgrid">
-            {#if section.kind === "dev"}
-              {@const own = deviceTraceParameters(schema, trace.source ?? "")}
-              {@const mode = inForce(own.mode, session.values, schema?.parameters ?? []) ? own.mode : undefined}
-              {#if mode !== undefined}
-                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-mode`}>{mode.label || mode.id}</label></div>
-                <select
-                  class="box wide"
-                  id={`${session.deviceId}-trace-${trace.id}-mode`}
-                  aria-label={mode.label || mode.id}
-                  value={(session.values[mode.id] as string) ?? ""}
-                  disabled={mode.access === "read"}
-                  onchange={(event) => void write(mode, event.currentTarget.value)}
-                >
-                  {#each mode.choices ?? [] as choice (choice.id)}
-                    <option value={choice.id}>{choice.label || choice.id}</option>
-                  {/each}
-                </select>
-              {/if}
-              {@const detector = inForce(own.detector, session.values, schema?.parameters ?? []) ? own.detector : undefined}
-              {#if detector !== undefined}
-                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-det`}>{detector.label || detector.id}</label></div>
-                <select
-                  class="box wide"
-                  id={`${session.deviceId}-trace-${trace.id}-det`}
-                  aria-label={`Detector of trace ${trace.id}`}
-                  value={(session.values[detector.id] as string) ?? ""}
-                  disabled={detector.access === "read"}
-                  onchange={(event) => void write(detector, event.currentTarget.value)}
-                >
-                  {#each detector.choices ?? [] as choice (choice.id)}
-                    <option value={choice.id}>{choice.label || choice.id}</option>
-                  {/each}
-                </select>
-              {/if}
-              {@const count = inForce(own.count, session.values, schema?.parameters ?? []) ? own.count : undefined}
-              {#if count !== undefined}
-                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-count`}>{count.label || count.id}</label></div>
-                <input
-                  class="box"
-                  type="text"
-                  inputmode="decimal"
-                data-step="1"
-                  id={`${session.deviceId}-trace-${trace.id}-count`}
-                  aria-label={`Sweep count of trace ${trace.id}`}
-                  value={String((session.values[count.id] as number) ?? 10)}
-                  disabled={count.access === "read"}
-                  onchange={(event) => commitNumber(event.currentTarget, "Sweep count", (value) => void write(count, value))}
-                />
-                <span class="unitcol"></span>
-              {/if}
+            {#if mode !== undefined}
+              {@render deviceChoice(mode, `${id}-mode`, `Mode of ${name}`)}
+            {/if}
+            {#if detector !== undefined}
+              {@render deviceChoice(detector, `${id}-det`, `Detector of ${name}`)}
+            {/if}
+            {#if count !== undefined}
+              {@render number(`${id}-count`, count.label || count.id, `Sweep count of ${name}`, (session.values[count.id] as number) ?? 10, "", "1", count.access === "read", (value) => void write(count.id, value))}
+            {/if}
+            {#if own.enable !== undefined}
               {@const enable = own.enable}
-              {#if enable !== undefined}
-                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-enable`}>{enable.label || enable.id}</label></div>
-                <input
-                  type="checkbox"
-                  class="switch"
-                  id={`${session.deviceId}-trace-${trace.id}-enable`}
-                  aria-label={enable.label || enable.id}
-                  checked={session.values[enable.id] === true}
-                  onchange={(event) => void write(enable, event.currentTarget.checked)}
-                />
-                <span class="unitcol"></span>
-              {/if}
-            {:else}
-              <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-mode`}>Trace mode</label></div>
+              <div class="lab"><label for={`${id}-enable`}>{enable.label || enable.id}</label></div>
+              <input type="checkbox" class="switch" id={`${id}-enable`} aria-label={`Measure ${name}`} checked={session.values[enable.id] === true} onchange={(event) => void write(enable.id, event.currentTarget.checked)} />
+              <span class="unitcol"></span>
+            {/if}
+            {#if !base}
+              <div class="lab"><label for={`${id}-source`}>Source</label></div>
+              <select class="box wide" id={`${id}-source`} aria-label={`Source of ${name}`} value={trace.source} onchange={(event) => void measure.updateTrace(stream, trace.id, { source: event.currentTarget.value })}>
+                {#each channels as channel (channel)}
+                  <option value={channel}>{isS(channel) ? channel.toUpperCase() : channelLabel(current, channel)}</option>
+                {/each}
+              </select>
+            {/if}
+            {#if mode === undefined}
+              <div class="lab"><label for={`${id}-mode`}>Mode</label></div>
               <select
                 class="box wide"
-                id={`${session.deviceId}-trace-${trace.id}-mode`}
-                aria-label={`Mode of trace ${trace.id}`}
+                id={`${id}-mode`}
+                aria-label={`Mode of ${name}`}
                 value={trace.mode}
                 onchange={(event) => void measure.updateTrace(stream, trace.id, { mode: event.currentTarget.value as TraceSetting["mode"] })}
               >
-                {#each trace_modes.filter((mode) => mode.id !== "blank" && (processing || mode.id === "clear_write" || mode.id === "view")) as mode (mode.id)}
-                  <option value={mode.id}>{mode.label}</option>
+                {#each modes as entry (entry.id)}
+                  <option value={entry.id}>{entry.label}</option>
                 {/each}
               </select>
               {#if trace.mode === "average"}
-                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-count`}>Average count</label></div>
-                <input
-                  class="box"
-                  type="text"
-                  inputmode="decimal"
-                data-step="1"
-                  id={`${session.deviceId}-trace-${trace.id}-count`}
-                  aria-label={`Average count of trace ${trace.id}`}
-                  value={String(trace.count ?? 10)}
-                  onchange={(event) => commitNumber(event.currentTarget, "Average count", (value) => void measure.updateTrace(stream, trace.id, { count: Math.round(value) }))}
-                />
-                <span class="unitcol"></span>
+                {@render number(`${id}-average`, "Average count", `Average count of ${name}`, trace.count ?? 10, "", "1", false, (value) => void measure.updateTrace(stream, trace.id, { count: Math.round(value) }))}
               {/if}
-              <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-source`}>Source</label></div>
-              <select
-                class="box wide"
-                id={`${session.deviceId}-trace-${trace.id}-source`}
-                aria-label={`Source of trace ${trace.id}`}
-                value={trace.source || (channels[0] ?? "")}
-                onchange={(event) => void measure.updateTrace(stream, trace.id, { source: event.currentTarget.value })}
-              >
-                {#each channels as channel (channel)}
-                  <option value={channel}>{channelLabel(current, channel)}</option>
+            {/if}
+            {#if processing}
+              <div class="lab"><label for={`${id}-math`}>Math</label></div>
+              <select class="box wide" id={`${id}-math`} aria-label={`Math of ${name}`} value={trace.math ?? ""} onchange={(event) => void measure.updateTrace(stream, trace.id, { math: event.currentTarget.value })}>
+                {#each maths(trace) as math (math)}
+                  <option value={math}>{mathLabel(math, complex, (other) => nameOf(other, traces, channels))}</option>
                 {/each}
               </select>
-              {#if processing}
-              <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-math`}>Math</label></div>
-              <select
-                class="box wide"
-                id={`${session.deviceId}-trace-${trace.id}-math`}
-                aria-label={`Math of trace ${trace.id}`}
-                value={mathKind(trace.math ?? "")}
-                onchange={(event) => {
-                  const kind = event.currentTarget.value;
-                  const target = kind === "mem" ? "MEM1" : kind === "" ? "" : `T${trace.id === 1 ? 2 : 1}`;
-                  void measure.updateTrace(stream, trace.id, { math: mathValue(kind, target) });
-                }}
-              >
-                {#each mathOptions as option (option.value)}
-                  <option value={option.value}>{option.label}</option>
-                {/each}
-              </select>
-              {#if mathKind(trace.math ?? "") === "sub" || mathKind(trace.math ?? "") === "add"}
-                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-target`}>Target</label></div>
-                <select
-                  class="box wide"
-                  id={`${session.deviceId}-trace-${trace.id}-target`}
-                  aria-label={`Math target of trace ${trace.id}`}
-                  value={mathTarget(trace.math ?? "")}
-                  onchange={(event) => void measure.updateTrace(stream, trace.id, { math: mathValue(mathKind(trace.math ?? ""), event.currentTarget.value) })}
-                >
-                  {#each [1, 2, 3, 4, 5, 6] as id (`T${id}`)}
-                    {#if id !== trace.id}
-                      <option value={`T${id}`}>T{id}</option>
-                    {/if}
-                  {/each}
-                </select>
-              {:else if mathKind(trace.math ?? "") === "mem"}
-                <div class="lab"><label for={`${session.deviceId}-trace-${trace.id}-slot`}>Memory</label></div>
-                <select
-                  class="box wide"
-                  id={`${session.deviceId}-trace-${trace.id}-slot`}
-                  aria-label={`Memory slot of trace ${trace.id}`}
-                  value={mathTarget(trace.math ?? "")}
-                  onchange={(event) => void measure.updateTrace(stream, trace.id, { math: mathValue("mem", event.currentTarget.value) })}
-                >
-                  {#each memory_slots as slot (slot)}
-                    <option value={slot}>{slot}</option>
-                  {/each}
-                </select>
-              {/if}
-              {/if}
+            {/if}
+            {#if complex}
+              {@render number(`${id}-smoothing`, "Smoothing", `Smoothing of ${name}`, trace.smoothing ?? 0, "%", undefined, false, (value) => void measure.updateTrace(stream, trace.id, { smoothing: value }))}
             {/if}
           </div>
           {#if (reasons[trace.id] ?? "") !== ""}
             <p class="message">{reasons[trace.id]}</p>
           {/if}
           <div class="bar">
-            <button aria-label={`Store trace ${trace.id} into a memory`} onclick={() => void measure.storeFrom(stream, trace.id)}>→ MEM</button>
+            <button aria-label={`Store ${name} in its memory`} onclick={() => void measure.store(stream, trace.id)}>Store memory</button>
+            <label class="load">
+              <span>Load…</span>
+              <input
+                type="file"
+                aria-label={`Load the memory of ${name}`}
+                onchange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file !== undefined) {
+                    void measure.load(stream, trace.id, file);
+                  }
+                }}
+              />
+            </label>
           </div>
         </div>
       {/if}
     </div>
+    {#if memory !== undefined}
+      <div class="sect memory" data-memory={trace.id}>
+        <div class="shead">
+          <span class="shexpand">
+            <span class="dash" style="border-color: var(--uplot-trace-{trace.id})"></span>
+            <span class="nm">{name} mem</span>
+            <span class="st">{memoryTime(memory)}</span>
+          </span>
+          <span class="sp">
+            <button class="quiet" aria-label={`Save the memory of ${name}`} onclick={() => void measure.save(stream, trace.id, `${name} mem`)}>Save</button>
+            <input type="checkbox" class="switch" aria-label={`Show the memory of ${name}`} checked={measure.shownMemories(stream).includes(trace.id)} onchange={() => measure.toggleShow(stream, trace.id)} />
+            <button class="trash" aria-label={`Clear the memory of ${name}`} title="Clear the memory" onclick={() => void measure.clear(stream, trace.id)}></button>
+          </span>
+        </div>
+      </div>
+    {/if}
   {/each}
-  {#each offSwitches as enable (enable.id)}
-    <div class="sect">
+  {#each missing as entry (entry.channel)}
+    <div class="sect off" data-unmeasured={entry.channel}>
       <div class="shead">
         <span class="shexpand">
-          <span class="nm">T{enable.id.match(/\[(\d+)\]/)?.[1] ?? ""}</span>
-          <span class="badge">device</span>
+          <span class="dot"></span>
+          <span class="nm">{entry.channel.toUpperCase()}</span>
+          <span class="st">not measured</span>
+        </span>
+        <span class="sp">
+          <input type="checkbox" class="switch" aria-label={`Measure ${entry.channel.toUpperCase()}`} checked={false} onchange={() => void write(entry.parameter, entry.value)} />
+        </span>
+      </div>
+    </div>
+  {/each}
+  {#each off as enable (enable.id)}
+    <div class="sect off">
+      <div class="shead">
+        <span class="shexpand">
+          <span class="dot"></span>
+          <span class="nm">Trace {enable.id.match(/\[(\d+)\]/)?.[1] ?? ""}</span>
           <span class="st">off</span>
         </span>
         <span class="sp">
-          <input type="checkbox" class="switch" aria-label={enable.label || enable.id} checked={session.values[enable.id] === true} onchange={(event) => void write(enable, event.currentTarget.checked)} />
+          <input type="checkbox" class="switch" aria-label={enable.label || enable.id} checked={session.values[enable.id] === true} onchange={(event) => void write(enable.id, event.currentTarget.checked)} />
         </span>
       </div>
     </div>
@@ -904,73 +308,26 @@
         {normalised ? "End normalising" : "Normalise"}
       </button>
     {/if}
-    <button aria-label="Add trace" disabled={sections.length >= 6} onclick={addTrace}>
-      + Add trace
-    </button>
+    <button aria-label="Add trace" disabled={channels.length === 0 || traces.length >= trace_limit} onclick={addTrace}>+ Add trace</button>
+    <button title="Restart averages and holds" onclick={() => void measure.reset(stream)}>Restart traces</button>
   </div>
-  <!-- A real stream has no Data section: why its memory math does not apply shows here. -->
-  {#if !complex && memoryReason !== ""}
-    <p class="message">{memoryReason}</p>
-  {/if}
-  {#snippet memory(slot: (typeof memory_slots)[number])}
-    {@const open = openSects[slot] === true}
-    <div class="sect" data-memory={slot}>
-      <div class="shead">
-        <button class="shexpand" aria-expanded={open} onclick={() => (openSects[slot] = !open)}>
-          <span class="nm">{slot}</span>
-          <span class="st">{memorySummary(measure.fileOf(stream, slot))}</span>
-        </button>
-        <span class="sp">
-          <input
-            type="checkbox"
-            class="switch"
-            aria-label={`Show ${slot}`}
-            checked={measure.shownSlots(stream).includes(slot)}
-            onchange={() => measure.toggleShow(stream, slot)}
-          />
-          <button class="trash" aria-label={`Clear ${slot}`} title="Delete the memory" onclick={() => void measure.clear(stream, slot)}></button>
-        </span>
-      </div>
-      {#if open}
-        <div class="sbody">
-          <div class="bar">
-            <button aria-label={`Save ${slot}`} onclick={() => void measure.save(stream, slot)}>Save</button>
-            <label class="load">
-              Load
-              <input
-                type="file"
-                aria-label={`Load ${slot}`}
-                onchange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = "";
-                  if (file !== undefined) {
-                    void measure.load(stream, slot, file);
-                  }
-                }}
-              />
-            </label>
-          </div>
-        </div>
-      {/if}
+  {#if complex}
+    <div class="pgrid">
+      <div class="lab"><label for={`${session.deviceId}-delay`}>Delay aperture</label></div>
+      <input class="box" type="text" inputmode="decimal" id={`${session.deviceId}-delay`} aria-label="Delay aperture" value={apertureText()} onchange={(event) => commitDelay(event.currentTarget)} />
+      <span class="unitcol">
+        <select
+          class="aperture"
+          aria-label="Delay aperture unit"
+          value={delayUnit}
+          onchange={(event) => void measure.update(stream, { delay_aperture: delayValue, delay_aperture_unit: event.currentTarget.value === "hz" ? "hz" : "pts" })}
+        >
+          <option value="pts">pts</option>
+          <option value="hz">Hz</option>
+        </select>
+      </span>
     </div>
-  {/snippet}
-  {#each filled as slot (slot)}
-    {@render memory(slot)}
-  {/each}
-  {#if empty.length > 0}
-    <div class="sect" data-memories-empty>
-      <div class="shead">
-        <button class="shexpand" aria-expanded={openSects["empty"] === true} onclick={() => (openSects["empty"] = !openSects["empty"])}>
-          <span class="nm">{filled.length === 0 ? "Memories" : "Empty memories"}</span>
-          <span class="st">{filled.length === 0 ? "none" : empty.length}</span>
-        </button>
-      </div>
-    </div>
-    {#if openSects["empty"] === true}
-      {#each empty as slot (slot)}
-        {@render memory(slot)}
-      {/each}
-    {/if}
+    <TimeDomainControls {session} {stream} {channels} {timeTile} />
   {/if}
   {#if measure.error !== null}
     <p role="alert">{measure.error}</p>
@@ -978,9 +335,6 @@
   {#if writeError !== ""}
     <p role="alert">{writeError}</p>
   {/if}
-  <div class="bar">
-    <button title="Restart averaging and hold" onclick={() => void measure.reset(stream)}>Restart traces</button>
-  </div>
 </div>
 
 <style>
@@ -996,21 +350,47 @@
     border-radius: 50%;
     align-self: center;
   }
-  .badge {
-    font-size: var(--t-s);
+  .off .dot {
+    border: 1px solid var(--text-dim);
+  }
+  .off .nm {
     color: var(--text-dim);
+  }
+  .dash {
+    flex: none;
+    width: 0.7em;
+    align-self: center;
+    border-top: 2px dashed;
   }
   .message {
     color: var(--danger);
     margin: 0;
   }
   .load {
+    flex: 1;
     display: flex;
     align-items: center;
-    gap: 0.2rem;
+    justify-content: center;
+    min-height: var(--control-h);
+    border: var(--border-w) solid var(--border-control);
+    border-radius: var(--radius);
+    background: var(--surface);
+    cursor: pointer;
+  }
+  .load:hover {
+    background: var(--surface-2);
+  }
+  .load:focus-within {
+    outline: 2px solid var(--accent);
+  }
+  .aperture {
+    width: 100%;
+    padding: 4px;
+    background-image: none;
   }
   .load input {
-    max-width: 8em;
-    font-size: 0.8em;
+    position: absolute;
+    opacity: 0;
+    width: 1px;
   }
 </style>

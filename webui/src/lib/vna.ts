@@ -4,9 +4,10 @@
  * complex data is re and im back to back, as `DecodedChannel` holds it.
  */
 
-import type { TimeDomainReadout, PointFormats, Readout } from "./measure";
+import { measureOfFrame, type ChannelArrays, type PointFormats, type Readout, type TimeDomainReadout } from "./measure";
 import type { JsonValue, SchemaJson, SchemaStream } from "./panel";
 import type { DecodedFrame } from "./protocol";
+import type { DrawnMemory } from "./traces";
 
 /** The reference impedance the Smith chart and the impedance readout are normalised to. */
 export const z0_ohm = 50;
@@ -354,13 +355,13 @@ export function timeAxis(readout: TimeDomainReadout, id: string, distance: boole
  * a number.
  *
  * @param readout the frame's time domain result
- * @param id the channel the tile draws
+ * @param index the frame channel
  * @param db whether the response is in dB
  *
  * @return the values, one per point of the time grid
  */
-export function timeResponse(readout: TimeDomainReadout, id: string, db: boolean): Float64Array {
-  return Float64Array.from(readout.channels[id] ?? [], (value) => {
+export function timeResponse(readout: TimeDomainReadout, index: number, db: boolean): Float64Array {
+  return Float64Array.from(readout.channels[index] ?? [], (value) => {
     if (typeof value !== "number" || !Number.isFinite(value)) {
       return Number.NaN;
     }
@@ -373,16 +374,18 @@ export type Format = "logmag" | "phase" | "magphase" | "vswr" | "returnloss" | "
 
 /** One drawn line: its name and label, the uPlot scale it is drawn on, its unit and its values; a memory line is dashed. */
 export interface Line {
-  name: string; // the channel's display name (S11), what an export heads its column with
+  trace: number;
+  name: string; // the trace's name (S11), what an export heads its column with
   label: string; // the plot's legend text
   scale: "y" | "y2";
   unit: string;
   values: Float64Array;
+  color: number; // the trace colour
   dashed?: boolean;
 }
 
 /**
- * The lines of a format: one per shown channel, or for magnitude with phase the magnitude and the phase of one. The
+ * The lines of a format: one per trace, or for magnitude with phase the magnitude and the phase. The
  * unwrapped phase and the group delay take the frame's server values when it carries them; a frame without them
  * (a memory, an unprocessed frame) falls back to the browser's own unwrap and ±2-point slope. The VNA views draw them
  * and the CSV export heads its columns with their name and unit.
@@ -390,10 +393,10 @@ export interface Line {
  * @param current the frame
  * @param hz the frame's x values in Hz
  * @param shownFormat the format
- * @param ids the channels to draw
+ * @param traces the traces to draw, each with its name and frame channel
  * @param unwrapped whether the phase is unwrapped
- * @param delays the header's group delay of every complex channel, in seconds, or null
- * @param unwraps the header's unwrapped phase of every complex channel, in °, or null
+ * @param delays the header's group delay of each channel, in seconds, or null
+ * @param unwraps the header's unwrapped phase of each channel, in °, or null
  *
  * @return the lines
  */
@@ -401,48 +404,53 @@ export function buildLines(
   current: DecodedFrame,
   hz: number[],
   shownFormat: Format,
-  ids: string[],
+  traces: { id: number; name: string; index: number }[],
   unwrapped: boolean,
-  delays: Record<string, (number | string)[]> | null,
-  unwraps: Record<string, (number | string)[]> | null,
+  delays: ChannelArrays | null,
+  unwraps: ChannelArrays | null,
 ): Line[] {
   const result: Line[] = [];
-  for (const id of ids) {
-    const channel = current.channels.find((candidate) => candidate.id === id && candidate.complex);
-    if (channel === undefined) {
+  for (const { id: trace, name, index } of traces) {
+    const channel = current.channels[index];
+    if (channel === undefined || !channel.complex) {
       continue;
     }
-    const name = id.toUpperCase();
     const wrapped = shownFormat === "phase" || shownFormat === "magphase" || shownFormat === "delay" ? phaseDeg(channel.values) : null;
     const browserPhase = wrapped === null ? null : unwrapped || shownFormat === "delay" ? unwrapDeg(wrapped) : wrapped;
     // An unwrapping tile draws the server's unwrapped phase when the frame carries one.
-    const headerUnwrap = unwraps?.[id];
+    const headerUnwrap = unwraps?.[index];
     const phase =
       unwrapped && headerUnwrap !== undefined && headerUnwrap !== null
         ? Float64Array.from(headerUnwrap, (value) => (typeof value === "number" ? value : Number.NaN))
         : browserPhase;
     if (shownFormat === "logmag" || shownFormat === "magphase") {
-      result.push({ name, label: shownFormat === "magphase" ? `${name} mag` : name, scale: "y", unit: "dB", values: magnitudeDb(channel.values) });
+      result.push({ trace, color: trace, name, label: shownFormat === "magphase" ? `${name} mag` : name, scale: "y", unit: "dB", values: magnitudeDb(channel.values) });
     }
     if ((shownFormat === "phase" || shownFormat === "magphase") && phase !== null) {
-      result.push({ name, label: shownFormat === "magphase" ? `${name} phase` : name, scale: shownFormat === "magphase" ? "y2" : "y", unit: "°", values: phase });
+      result.push({ trace, color: shownFormat === "magphase" ? ((trace + 5) % 12) + 1 : trace, name, label: shownFormat === "magphase" ? `${name} phase` : name, scale: shownFormat === "magphase" ? "y2" : "y", unit: "°", values: phase });
     }
     if (shownFormat === "vswr") {
-      result.push({ name, label: name, scale: "y", unit: "", values: vswr(channel.values) });
+      result.push({ trace, color: trace, name, label: name, scale: "y", unit: "", values: vswr(channel.values) });
     }
     if (shownFormat === "returnloss") {
-      result.push({ name, label: name, scale: "y", unit: "dB", values: returnLossDb(channel.values) });
+      result.push({ trace, color: trace, name, label: name, scale: "y", unit: "dB", values: returnLossDb(channel.values) });
     }
     if (shownFormat === "delay" && browserPhase !== null) {
-      const server = delays?.[id];
+      const server = delays?.[index];
       const values =
         server === undefined || server === null
           ? Float64Array.from(groupDelay(browserPhase, hz), (seconds) => seconds * 1e9)
           : Float64Array.from(server, (value) => (typeof value === "number" ? value * 1e9 : Number.NaN));
-      result.push({ name, label: name, scale: "y", unit: "ns", values });
+      result.push({ trace, color: trace, name, label: name, scale: "y", unit: "ns", values });
     }
   }
   return result;
+}
+
+/** The dashed lines of one memory in a format. */
+export function memoryLines(memory: DrawnMemory, hz: number[], shownFormat: Format, unwrapped: boolean): Line[] {
+  const header = measureOfFrame(memory.frame);
+  return buildLines(memory.frame, hz, shownFormat, [{ id: memory.id, name: memory.name, index: 0 }], unwrapped, header?.delay ?? null, header?.unwrap ?? null).map((line) => ({ ...line, dashed: true }));
 }
 
 /** One S-parameter of a sweep as a marker is read on it: its values as re and im back to back, and its group delay. */

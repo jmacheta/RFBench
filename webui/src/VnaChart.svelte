@@ -9,13 +9,15 @@
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
-  import { cornerRows, measureOfFrame, placeMarker, sameAxis, writableParameter } from "./lib/measure";
+  import { cornerRows, measureOfFrame, placeMarker, writableParameter } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
+  import { levelsOfChannel } from "./lib/menu";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { numberText, pointSpacing, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
+  import { drawnMemories, drawnTraces, markerTraceNo, traceOfMarker } from "./lib/traces";
   import { gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, reference_impedance, resistanceCircle, shownChannels, smith_grid } from "./lib/vna";
 
   // The Smith chart and the polar view: one complex channel on the Γ plane, drawn on a canvas at the device's pixel
@@ -57,7 +59,28 @@
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
-  const values = $derived(frame?.channels.find((candidate) => candidate.id === channel && candidate.complex)?.values ?? null);
+  /** One trace or memory of the S-parameter on the chart. */
+  interface PlaneLine {
+    id: number;
+    name: string;
+    values: Float32Array;
+    stored: DecodedFrame | null; // a memory's file
+  }
+  const lines = $derived.by((): PlaneLine[] => {
+    const current = frame;
+    if (current === null) {
+      return [];
+    }
+    const traces = measure.of(streamId).traces;
+    const live = drawnTraces(current, traces, measure.hidden[streamId] ?? [], channels).filter((trace) => trace.source === channel && current.channels[trace.index].complex);
+    const stored = drawnMemories(measure.files[streamId] ?? {}, measure.shownMemories(streamId), current, traces, channels).filter((memory) => memory.source === channel);
+    return [
+      ...live.map(({ id, name, index }) => ({ id, name, values: current.channels[index].values, stored: null })),
+      ...stored.map(({ id, name, frame: file }) => ({ id, name, values: file.channels[0].values, stored: file })),
+    ];
+  });
+  // The cursor reads the first live trace.
+  const values = $derived(lines.find((line) => line.stored === null)?.values ?? null);
   const frequencies = $derived(frame === null ? [] : axisValues(frame.header.x));
   const readout = $derived(readoutAt(cursor));
 
@@ -72,17 +95,14 @@
   // The chart is of one S-parameter: every marker reads on it.
   const readouts = $derived(
     markersOnChannel(measureOfFrame(frame)?.markers ?? [], channel, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {
-      const source = readout.trace === undefined || readout.trace === "" ? frame : (measure.fileOf(streamId, readout.trace) ?? null);
-      const found = source?.channels.find((candidate) => candidate.id === channel && candidate.complex);
-      return source === null || found === undefined ? null : { xs: axisValues(source.header.x), values: found.values, delay: measureOfFrame(source)?.delay?.[channel] };
+      const index = readout.memory === true ? -1 : (frame?.channels.findIndex((candidate) => candidate.id === channel && candidate.complex) ?? -1);
+      return frame === null || index < 0 ? null : { xs: axisValues(frame.header.x), values: frame.channels[index].values, delay: measureOfFrame(frame)?.delay?.[index] };
     }),
   );
   const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), smith ? smithReadout : "polar"));
   // The full provenance of the shown frame behind its own toggle in the caption.
   let showProvenance = $state(false);
   let markerDots: { id: string; re: number; im: number }[] = [];
-  // The shown memory drawn beside the live trace.
-  let memory: { values: Float32Array | null; slot: string; frame: DecodedFrame } | null = null;
 
   // The polar view's radius: 1, the user's, or the trace's largest magnitude when Fit once or Auto ask for it.
   const radiusSetting = $derived(smith ? null : axisSetting(settings, "radius", ""));
@@ -118,22 +138,6 @@
   });
 
   $effect(() => {
-    // The shown memory drawn beside the live trace: a second dashed trace when its x axis equals the frame's; none
-    // under an applied math, which replaces the trace.
-    const header = measureOfFrame(frame);
-    const applied = header?.memory_math != null && header.memory_math.reason === "";
-    memory = null;
-    if (!applied && frame !== null) {
-      for (const slot of measure.shownSlots(streamId)) {
-        const file = measure.fileOf(streamId, slot);
-        if (file === undefined || !sameAxis(file.header.x, frame.header.x)) {
-          continue;
-        }
-        const found = file.channels.find((candidate) => candidate.id === channel && candidate.complex);
-        memory = { values: found?.values ?? null, slot, frame: file };
-        break;
-      }
-    }
     // The chart draws the markers of its channel; the table lists all of the stream's.
     markerDots = readouts.flatMap((readout) => {
       const y = readout.y;
@@ -141,20 +145,21 @@
         return [];
       }
       // A marker on a memory is drawn on that memory's trace when the memory is drawn.
-      if (readout.trace !== undefined && readout.trace !== memory?.slot) {
+      const setting = measure.of(streamId).markers.find((marker) => marker.id === readout.id);
+      if (readout.memory === true && !lines.some((line) => line.stored !== null && setting !== undefined && line.id === markerTraceNo(setting, channels))) {
         return [];
       }
       return [{ id: readout.id, re: y.re, im: y.im }];
     });
     if (canvas !== null) {
-      draw(canvas, values, size, scheme, smith, cursor, memory, full);
+      draw(canvas, lines, size, scheme, smith, cursor, full);
     }
   });
 
   /** The chart with its trace and markers, for the picture of the tile. */
   function picture(): ViewPicture | null {
     const current = frame;
-    if (current === null || values === null) {
+    if (current === null || lines.length === 0) {
       return null;
     }
     return {
@@ -167,12 +172,12 @@
           height: 520,
           draw: (width, height) => {
             const el = document.createElement("canvas");
-            draw(el, values, { width, height }, "light", smith, -1, memory, full);
+            draw(el, lines, { width, height }, "light", smith, -1, full);
             return el;
           },
         },
       ],
-      traces: [{ name: channel.toUpperCase(), color: "--uplot-trace-1", ...channelText(current, schema, channel) }, ...(memory === null ? [] : [memoryTrace(memory.slot, memory.frame, "--uplot-trace-2")])],
+      traces: lines.map(({ id, name, stored }) => (stored !== null ? memoryTrace(name, stored, `--uplot-trace-${id}`) : { name, color: `--uplot-trace-${id}`, ...channelText(current, schema, channel, id) })),
       markers: cornerRows(readouts, current.header.x.unit ?? "", "", frameStep(current), smith ? smithReadout : "polar").map((row) => ({ row, on: channel.toUpperCase() })),
       facts: smith ? [{ label: "Reference impedance", value: `${reference_impedance} Ω` }] : [],
     };
@@ -184,17 +189,16 @@
   }
 
   /**
-   * Draws the grid and the trace: the canvas holds one pixel per device pixel and draws in CSS pixels.
+   * Draws the grid and the traces: the canvas holds one pixel per device pixel and draws in CSS pixels.
    *
    * @param el the canvas to size and draw on
-   * @param trace the channel's re and im back to back, null before the first frame
+   * @param lines the traces and memories, none before the first frame
    * @param area the box size in CSS pixels
    * @param _scheme the colour scheme, so a change redraws
    * @param isSmith whether the grid is the Smith chart's or the polar one
    * @param marked the point under the cursor, −1 for none
-   * @param memory the shown memory's trace and slot, null when none is drawn
    */
-  function draw(el: HTMLCanvasElement, trace: Float32Array | null, area: { width: number; height: number }, _scheme: string, isSmith: boolean, marked: number, memory: { values: Float32Array | null; slot: string } | null, top: number): void {
+  function draw(el: HTMLCanvasElement, lines: PlaneLine[], area: { width: number; height: number }, _scheme: string, isSmith: boolean, marked: number, top: number): void {
     if (area.width === 0 || area.height === 0) {
       return;
     }
@@ -212,7 +216,6 @@
     const { cx, cy, radius } = geometry(area.width, area.height);
     const grid = cssColor("--uplot-grid", "#c9ccd2");
     const axis = cssColor("--uplot-axis", "#5a6068");
-    const trace_color = cssColor("--uplot-trace-1", "#0057b8");
     ctx.font = `11px ${plot_font}`;
     ctx.lineWidth = 1;
     const circle = (x: number, y: number, r: number): void => {
@@ -286,14 +289,18 @@
     el.dataset.points = "0";
     el.dataset.radius = String(top);
     el.dataset.clip = "";
-    if (trace === null || trace.length < 2) {
+    const trace = lines.find((line) => line.stored === null)?.values ?? new Float32Array(0);
+    const drawn = lines.filter((line) => line.values.length >= 2);
+    if (drawn.length === 0) {
       return;
     }
     // The data's Γ to pixels; what the radius cuts off is marked in the corner.
     const unit = radius / top;
     let beyond = false;
-    for (let index = 0; index + 1 < trace.length && !smith; index += 2) {
-      beyond ||= Math.hypot(trace[index], trace[index + 1]) > top * (1 + 1e-6);
+    for (const line of smith ? [] : drawn) {
+      for (let index = 0; index + 1 < line.values.length; index += 2) {
+        beyond ||= Math.hypot(line.values[index], line.values[index + 1]) > top * (1 + 1e-6);
+      }
     }
     ctx.save();
     if (beyond) {
@@ -306,45 +313,29 @@
       ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
       ctx.clip();
     }
-    ctx.strokeStyle = trace_color;
     ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    for (let index = 0; index < trace.length / 2; ++index) {
-      const x = cx + trace[2 * index] * unit;
-      const y = cy - trace[2 * index + 1] * unit;
-      if (index === 0) {
-        ctx.moveTo(x, y);
-      } else {
-        ctx.lineTo(x, y);
-      }
-    }
-    ctx.stroke();
-    ctx.fillStyle = trace_color;
-    ctx.beginPath();
-    ctx.arc(cx + trace[0] * unit, cy - trace[1] * unit, 3, 0, 2 * Math.PI);
-    ctx.fill(); // the first point of the sweep, so the direction of the trace is visible
-    // The shown memory as a second dashed trace, in its own colour with its name.
-    if (memory !== null && memory.values !== null && memory.values.length >= 2) {
-      const memory_color = cssColor("--uplot-trace-2", "#0057b8");
-      ctx.strokeStyle = memory_color;
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 4]);
+    for (const line of drawn) {
+      const [x0, y0] = [cx + line.values[0] * unit, cy - line.values[1] * unit];
+      ctx.strokeStyle = ctx.fillStyle = cssColor(`--uplot-trace-${line.id}`, "#0057b8");
+      ctx.setLineDash(line.stored === null ? [] : [4, 4]);
       ctx.beginPath();
-      for (let index = 0; index < memory.values.length / 2; ++index) {
-        const x = cx + memory.values[2 * index] * unit;
-        const y = cy - memory.values[2 * index + 1] * unit;
-        if (index === 0) {
-          ctx.moveTo(x, y);
-        } else {
-          ctx.lineTo(x, y);
-        }
+      ctx.moveTo(x0, y0);
+      for (let index = 2; index + 1 < line.values.length; index += 2) {
+        ctx.lineTo(cx + line.values[index] * unit, cy - line.values[index + 1] * unit);
       }
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = memory_color;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "bottom";
-      ctx.fillText(memory.slot, cx + memory.values[0] * unit + 4, cy - memory.values[1] * unit - 4);
+      if (line.stored === null) {
+        // The first point of the sweep shows the direction of the trace.
+        ctx.beginPath();
+        ctx.arc(x0, y0, 3, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+      if (drawn.length > 1) {
+        ctx.textAlign = "left";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(line.name, x0 + 4, y0 - 4);
+      }
     }
     if (marked >= 0 && marked < trace.length / 2) {
       ctx.strokeStyle = axis;
@@ -435,7 +426,18 @@
   function onContextMenu(event: MouseEvent): void {
     const plane = planeOf(event);
     const index = plane === null || values === null || Math.hypot(plane.re, plane.im) > 1.1 * full ? -1 : nearestPoint(values, plane.re, plane.im);
-    void menu?.open(event, { x: frequencies[index] ?? null, hit: markerAt(event), frame, markable: true, channel });
+    // A marker of one of the drawn traces stays on it.
+    const hit = markerAt(event);
+    const settings = measure.of(streamId);
+    const live = traceOfMarker(frame, settings.markers.find((marker) => marker.id === hit), settings.traces, channels, [channel]);
+    void menu?.open(event, {
+      x: frequencies[index] ?? null,
+      hit,
+      frame,
+      markable: true,
+      channel: live === undefined ? channel : undefined,
+      levels: () => (frame === null || live === undefined ? null : { xs: frequencies, levels: levelsOfChannel(frame.channels[live.index]) }),
+    });
   }
 
   function onPointerDown(event: PointerEvent): void {

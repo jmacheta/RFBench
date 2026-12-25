@@ -9,18 +9,12 @@ import { downloadBlob } from "./download";
 import { errorMessage } from "./format";
 import {
   activeMarker,
-  addServerTraceAt,
   adoptMarkers,
   decodeBytes,
   decodeFile,
-  devTraces,
   encodeFile,
-  memory_slots,
   newLimit,
-  offTraceSwitches,
-  shownTraces,
   type AnswerMarker,
-  type DevTrace,
   type LimitSetting,
   type RippleTableSetting,
   type StreamSettings,
@@ -29,10 +23,11 @@ import {
 } from "./measure";
 import type { DecodedFrame, Method } from "./protocol";
 import type { DeviceSession } from "./session.svelte";
+import { baseNumber, effectiveTraces, freeNumber, isBase, offTraceSwitches } from "./traces";
 import { measure_prefix } from "./workspace_store";
 
-/** The memory files of one stream, per slot; a slot without a file holds none. */
-type SlotFiles = Record<string, DecodedFrame | undefined>;
+/** The memories of one stream, by trace. */
+type MemoryFiles = Record<number, DecodedFrame | undefined>;
 
 // The base64 becomes a Blob; the click and the deferred revoke live in lib/download.
 function download(base64: string, name: string): void {
@@ -51,12 +46,11 @@ function keptSettings(address: string): Record<string, StreamSettings> {
   }
 }
 
-/** The settings without the maths that need a memory slot: the slots go with the page. */
-function withoutMemories({ memory_math: _, ...settings }: StreamSettings): StreamSettings {
-  return { ...settings, traces: settings.traces.map((trace) => ((trace.math ?? "").includes("MEM") ? { ...trace, math: "" } : trace)) };
+/** The settings without the maths that need a memory: the memories go with the page. */
+function withoutMemories(settings: StreamSettings): StreamSettings {
+  return { ...settings, traces: settings.traces.map((trace) => (trace.math === "MEM" ? { ...trace, math: "" } : trace)) };
 }
 
-/** The settings of a stream nobody changed yet: no server trace, the device's traces derived from the schema. */
 function emptySettings(): StreamSettings {
   return { traces: [], excursion: 6, markers: [] };
 }
@@ -68,10 +62,11 @@ export class MeasureState {
   picked = $state<Record<string, string>>({});
   private readonly updates: Record<string, number> = {}; // the changes sent per stream
   private readonly accepted: Record<string, StreamSettings> = {}; // the settings the server last took, per stream
+  private readonly sentFor: Record<string, string> = {}; // the channels the settings were last sent for
   private readonly restored = new Set<string>(); // the streams whose kept settings were sent
   error = $state<string | null>(null);
-  files = $state<Record<string, SlotFiles>>({}); // the slots' files, kept per session and stream
-  shown = $state<Record<string, string[]>>({}); // the slots drawn beside the live trace, per stream
+  files = $state<Record<string, MemoryFiles>>({}); // per stream
+  shown = $state<Record<string, number[]>>({}); // the traces whose memory is drawn, per stream
   chosen = $state(""); // the stream the keys work on, shared per session
   hidden = $state<Record<string, number[]>>({}); // the traces the tiles do not draw, per stream
   hiddenLines = $state<Record<string, string[]>>({}); // the limit lines the plots do not draw, per stream
@@ -99,12 +94,17 @@ export class MeasureState {
 
   /**
    * Sends the settings an earlier page left for the streams the device has now, each once; one the user has already
-   * changed keeps the change. What the server refuses is dropped in silence: nobody asked for it on this page.
+   * changed keeps the change. Settings in force are sent again when the stream's channels changed: the traces follow them. What the server refuses is dropped in silence: nobody asked for it on this page.
    */
   async restore(): Promise<void> {
     const address = this.session.listed?.address;
     if (address === undefined || this.session.schema === null) {
       return;
+    }
+    for (const stream of Object.keys(this.accepted)) {
+      if (this.channels(stream).length > 0 && this.sentFor[stream] !== this.channels(stream).join()) {
+        await this.update(stream, {});
+      }
     }
     for (const [stream, settings] of Object.entries(keptSettings(address))) {
       if (this.restored.has(stream) || !(this.session.schema.streams ?? []).some((entry) => entry.id === stream)) {
@@ -119,7 +119,7 @@ export class MeasureState {
     }
   }
 
-  /** Forgets everything the server dropped when the device closed: the settings and the memory slots. */
+  /** Forgets everything the server dropped when the device closed. */
   private forget(): void {
     for (const held of [this.accepted, this.streams, this.files, this.shown, this.hidden, this.hiddenLines, this.picked]) {
       for (const stream of Object.keys(held)) {
@@ -130,35 +130,15 @@ export class MeasureState {
     this.error = null;
   }
 
-  /**
-   * The device's own traces of a stream, from the schema's channels.
-   *
-   * @param stream the stream id
-   *
-   * @return the device traces, in channel order
-   */
-  devTraces(stream: string): DevTrace[] {
-    const channels = (this.session.schema?.streams ?? []).find((candidate) => candidate.id === stream)?.channels ?? [];
-    return devTraces(channels);
+  /** The channels a stream delivers now. */
+  channels(stream: string): string[] {
+    return (this.session.schema?.streams ?? []).find((candidate) => candidate.id === stream)?.channels ?? [];
   }
 
-  /**
-   * The settings of a stream: the stored server traces with the device's traces merged in at their channel numbers.
-   *
-   * @param stream the stream id
-   *
-   * @return the effective settings
-   */
+  /** The settings in force: the kept ones with the traces the stream's channels have now. */
   of(stream: string): StreamSettings {
-    const stored = this.streams[stream] ?? emptySettings();
-    const traces: TraceSetting[] = [];
-    for (let id = 1; id <= 6; id++) {
-      traces.push(stored.traces.find((trace) => trace.id === id) ?? { id, mode: "blank", count: 10 });
-    }
-    for (const dev of this.devTraces(stream)) {
-      traces[dev.number - 1] = { id: dev.number, source: dev.channel, mode: "clear_write", count: 10, math: "" };
-    }
-    return { ...stored, traces };
+    const kept = this.streams[stream] ?? emptySettings();
+    return { ...kept, traces: effectiveTraces(kept.traces, this.channels(stream)) };
   }
 
   /**
@@ -168,17 +148,6 @@ export class MeasureState {
    */
   pickStream(stream: string): void {
     this.chosen = stream;
-  }
-
-  /**
-   * The trace numbers the tile draws of a stream: the non-blank ones minus the hidden.
-   *
-   * @param stream the stream id
-   *
-   * @return the shown trace numbers
-   */
-  shownTraces(stream: string): number[] {
-    return shownTraces(this.of(stream).traces, this.hidden[stream] ?? []);
   }
 
   /**
@@ -193,47 +162,44 @@ export class MeasureState {
   }
 
   /**
-   * Adds a server trace at the lowest free number the device has no switched-off trace at.
+   * Adds a trace derived from the first channel on the plots, an average of it.
    *
-   * @param stream the stream id
-   *
-   * @return the new trace's number, or 0 when the stream holds all six
+   * @return its number, 0 when all are taken
    */
-  addServerTrace(stream: string): number {
-    const schema = this.session.schema;
-    const channels = (schema?.streams ?? []).find((candidate) => candidate.id === stream)?.channels ?? [];
-    const off = offTraceSwitches(schema, channels).map((parameter) => Number(/\d+/.exec(parameter.id)));
-    const added = addServerTraceAt(this.of(stream).traces, off);
-    if (added === null) {
+  addTrace(stream: string): number {
+    const channels = this.channels(stream);
+    const off = offTraceSwitches(this.session.schema, channels).map((parameter) => Number(/\d+/.exec(parameter.id)));
+    const traces = this.of(stream).traces;
+    const id = freeNumber(traces, channels, off);
+    const hidden = this.hidden[stream] ?? [];
+    const source = (traces.find((trace) => !hidden.includes(trace.id)) ?? traces[0])?.source;
+    if (id === null || source === undefined) {
       return 0;
     }
-    void this.update(stream, { traces: added.traces });
-    return added.id;
+    void this.update(stream, { traces: [...traces, { id, source, mode: "average", count: 10 }] });
+    return id;
   }
 
-  /**
-   * Removes a server trace: its number goes back to the pool.
-   *
-   * @param stream the stream id
-   * @param id the trace number
-   */
-  removeServerTrace(stream: string, id: number): void {
-    const traces = this.of(stream).traces.filter((trace) => trace.id !== id);
-    void this.update(stream, { traces });
+  /** Removes a derived trace with its memory; the maths and markers on it go to the plain trace. */
+  async removeTrace(stream: string, id: number): Promise<void> {
+    const { traces, markers } = this.of(stream);
+    if (this.fileOf(stream, id) !== undefined) {
+      await this.clear(stream, id);
+    }
+    const source = traces.find((trace) => trace.id === id)?.source ?? "";
+    this.hidden[stream] = (this.hidden[stream] ?? []).filter((other) => other !== id);
+    await this.update(stream, {
+      traces: traces.filter((trace) => trace.id !== id).map((trace) => (trace.math === `T${id}` || trace.math === `+T${id}` ? { ...trace, math: "" } : trace)),
+      markers: markers.map((marker) => (marker.trace_no === id ? { ...marker, trace_no: baseNumber(source, this.channels(stream)), memory: undefined } : marker)),
+    });
   }
 
-  /**
-   * Changes one trace of a stream and sends the settings.
-   *
-   * @param stream the stream id
-   * @param id the trace number
-   * @param patch the trace's fields that change
-   *
-   * @return the request's promise
-   */
-  updateTrace(stream: string, id: number, patch: Partial<TraceSetting>): Promise<void> {
-    const traces = this.of(stream).traces.map((trace) => (trace.id === id ? { ...trace, ...patch } : trace));
-    return this.update(stream, { traces });
+  /** Changes one trace; one that reads another channel loses its memory. */
+  async updateTrace(stream: string, id: number, patch: Partial<TraceSetting>): Promise<void> {
+    if (patch.source !== undefined && this.fileOf(stream, id) !== undefined) {
+      await this.clear(stream, id);
+    }
+    await this.update(stream, { traces: this.of(stream).traces.map((trace) => (trace.id === id ? { ...trace, ...patch } : trace)) });
   }
 
   /**
@@ -268,10 +234,11 @@ export class MeasureState {
    */
   async update(stream: string, patch: Partial<StreamSettings>): Promise<void> {
     const next = { ...this.of(stream), ...patch };
-    this.streams[stream] = this.storedOf(stream, next);
+    const sent = this.storedOf(stream, next);
+    this.streams[stream] = sent;
     const mine = (this.updates[stream] ?? 0) + 1;
     this.updates[stream] = mine;
-    const sent = this.storedOf(stream, next);
+    this.sentFor[stream] = this.channels(stream).join();
     const answer = await this.ask<{ markers?: AnswerMarker[] }>("measure.set", { stream, ...next });
     if (answer !== null) {
       this.accepted[stream] = sent;
@@ -307,19 +274,12 @@ export class MeasureState {
     }
   }
 
-  /**
-   * The stored settings of a stream: the server's traces only — the device's traces are derived from the schema and
-   * merged into every send.
-   *
-   * @param stream the stream id
-   * @param settings the effective settings
-   *
-   * @return the settings to keep
-   */
+  /** What is kept of the settings: the traces the user changed or added, also those whose channel is not there now. */
   private storedOf(stream: string, settings: StreamSettings): StreamSettings {
-    const devNumbers = new Set(this.devTraces(stream).map((dev) => dev.number));
-    const traces = settings.traces.filter((trace) => trace.mode !== "blank" && !devNumbers.has(trace.id));
-    return { ...settings, traces };
+    const channels = this.channels(stream);
+    const changed = settings.traces.filter((trace) => !isBase(trace, channels) || trace.mode !== "clear_write" || (trace.math ?? "") !== "" || (trace.smoothing ?? 0) > 0);
+    const away = (this.streams[stream]?.traces ?? []).filter((trace) => !channels.includes(trace.source) && !settings.traces.some((other) => other.id === trace.id));
+    return { ...settings, traces: [...changed, ...away] };
   }
 
   /**
@@ -333,38 +293,20 @@ export class MeasureState {
     return this.send("measure.reset", { stream });
   }
 
-  /**
-   * The file of a memory slot, or undefined when it holds none.
-   *
-   * @param stream the stream id
-   * @param slot the slot, MEM1–MEM4
-   *
-   * @return its file
-   */
-  fileOf(stream: string, slot: string): DecodedFrame | undefined {
-    return this.files[stream]?.[slot];
+  /** The memory of a trace, undefined when it has none. */
+  fileOf(stream: string, id: number): DecodedFrame | undefined {
+    return this.files[stream]?.[id];
   }
 
-  /**
-   * The slots a stream draws beside its live trace.
-   *
-   * @param stream the stream id
-   *
-   * @return the shown slots, in slot order
-   */
-  shownSlots(stream: string): string[] {
+  /** The traces whose memory the plots draw. */
+  shownMemories(stream: string): number[] {
     return this.shown[stream] ?? [];
   }
 
-  /**
-   * Toggles a slot's show switch: drawn beside the live trace while on.
-   *
-   * @param stream the stream id
-   * @param slot the slot
-   */
-  toggleShow(stream: string, slot: string): void {
+  /** Switches the drawing of a trace's memory. */
+  toggleShow(stream: string, id: number): void {
     const shown = this.shown[stream] ?? [];
-    this.shown[stream] = shown.includes(slot) ? shown.filter((other) => other !== slot) : [...shown, slot];
+    this.shown[stream] = shown.includes(id) ? shown.filter((other) => other !== id) : [...shown, id];
   }
 
   /**
@@ -544,110 +486,63 @@ export class MeasureState {
     }
   }
 
-  /**
-   * Stores a trace's last processed frame into the first slot that holds none, and shows it.
-   *
-   * @param stream the stream id
-   * @param trace the layer-2 trace the store is from, 1–6
-   *
-   * @return the request's promise
-   */
-  async storeFrom(stream: string, trace: number): Promise<void> {
-    const slot = memory_slots.find((candidate) => this.fileOf(stream, candidate) === undefined);
-    if (slot === undefined) {
-      this.error = "all memory slots hold a trace";
-      return;
-    }
-    await this.store(stream, slot, trace);
-    if (this.fileOf(stream, slot) !== undefined && !this.shownSlots(stream).includes(slot)) {
-      this.toggleShow(stream, slot);
-    }
-  }
-
-  /**
-   * Normalises a tracking generator's response, or ends that: trace 1 as it is now goes into MEM1 and the stream shows
-   * the difference to it, in dB; called while a memory math is set, it takes the math away.
-   *
-   * @param stream the stream id
-   *
-   * @return the requests' promise
-   */
+  /** Shows trace 1 as the difference to itself as it is now, or ends that. */
   async normalise(stream: string): Promise<void> {
-    if (this.of(stream).memory_math !== undefined) {
-      await this.update(stream, { memory_math: undefined });
+    if (this.of(stream).traces.find((trace) => trace.id === 1)?.math === "MEM") {
+      await this.updateTrace(stream, 1, { math: "" });
       return;
     }
-    await this.store(stream, "MEM1", 1);
+    await this.store(stream, 1);
     if (this.error === null) {
-      await this.update(stream, { memory_math: "MEM1" });
+      await this.updateTrace(stream, 1, { math: "MEM" });
     }
   }
 
-  /**
-   * Stores the last processed frame of a stream into a slot, from the trace it names; the answer's file is kept per
-   * session and stream.
-   *
-   * @param stream the stream id
-   * @param slot the slot
-   * @param trace the layer-2 trace the store is from, 1–6
-   *
-   * @return the request's promise
-   */
-  async store(stream: string, slot: string, trace: number): Promise<void> {
-    const answer = await this.ask<{ file?: { base64: string } }>("measure.store", { stream, slot, trace });
+  /** Stores a trace as it is now in its memory and shows it. */
+  async store(stream: string, id: number): Promise<void> {
+    if (this.accepted[stream] === undefined) {
+      await this.update(stream, {}); // the server has no traces before the first settings
+    }
+    await this.fetchMemory(stream, id, "measure.store");
+  }
+
+  /** Clears a trace's memory and the math that needs it. */
+  async clear(stream: string, id: number): Promise<void> {
+    if ((await this.ask("measure.clear", { stream, trace: id })) === null) {
+      return;
+    }
+    this.keep(stream, id, undefined);
+    if (this.of(stream).traces.some((trace) => trace.id === id && trace.math === "MEM")) {
+      await this.updateTrace(stream, id, { math: "" });
+    }
+  }
+
+  /** Downloads a trace's memory as a file. */
+  async save(stream: string, id: number, name: string): Promise<void> {
+    const answer = await this.ask<{ file?: { base64: string } }>("measure.save", { stream, trace: id });
     if (answer?.file !== undefined) {
-      this.keep(stream, slot, decodeFile(answer.file.base64));
+      download(answer.file.base64, `${name}.rfb`);
     }
   }
 
-  /**
-   * Clears a slot: the server drops it, and so does this state.
-   *
-   * @param stream the stream id
-   * @param slot the slot
-   *
-   * @return the request's promise
-   */
-  async clear(stream: string, slot: string): Promise<void> {
-    if ((await this.ask("measure.clear", { stream, slot })) !== null) {
-      this.keep(stream, slot, undefined);
-    }
+  /** Loads a file into a trace's memory and shows it. */
+  async load(stream: string, id: number, file: File): Promise<void> {
+    await this.fetchMemory(stream, id, "measure.load", { file: { base64: await encodeFile(file) } });
   }
 
-  /**
-   * Saves a slot's file: the answer's bytes download as the slot's name.
-   *
-   * @param stream the stream id
-   * @param slot the slot
-   *
-   * @return the request's promise
-   */
-  async save(stream: string, slot: string): Promise<void> {
-    const answer = await this.ask<{ file?: { base64: string } }>("measure.save", { stream, slot });
+  /** Runs a request that fills a memory and keeps what the server answers with. */
+  private async fetchMemory(stream: string, id: number, method: Method, params: Record<string, unknown> = {}): Promise<void> {
+    const answer = await this.ask<{ file?: { base64: string } }>(method, { stream, trace: id, ...params });
     if (answer?.file !== undefined) {
-      download(answer.file.base64, `${slot}.rfb`);
+      this.keep(stream, id, decodeFile(answer.file.base64));
+      if (!this.shownMemories(stream).includes(id)) {
+        this.toggleShow(stream, id);
+      }
     }
   }
 
-  /**
-   * Loads a file into a slot; a file that does not fit the stream is refused on the card.
-   *
-   * @param stream the stream id
-   * @param slot the slot
-   * @param file the file the Load input gave
-   *
-   * @return the request's promise
-   */
-  async load(stream: string, slot: string, file: File): Promise<void> {
-    const answer = await this.ask<{ file?: { base64: string } }>("measure.load", { stream, slot, file: { base64: await encodeFile(file) } });
-    if (answer?.file !== undefined) {
-      this.keep(stream, slot, decodeFile(answer.file.base64));
-    }
-  }
-
-  /** Keeps a slot's file in this state. */
-  private keep(stream: string, slot: string, frame: DecodedFrame | undefined): void {
-    this.files[stream] = { ...this.files[stream], [slot]: frame };
+  private keep(stream: string, id: number, frame: DecodedFrame | undefined): void {
+    this.files[stream] = { ...this.files[stream], [id]: frame };
   }
 
   /** Sends one layer-2 request and answers with its result; a refusal is shown on the card and answers null. */

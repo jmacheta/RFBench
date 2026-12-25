@@ -1,7 +1,7 @@
 <script lang="ts">
   import { traceStreams } from "./lib/rendered";
+  import { baseNumber, nameOf, traceName } from "./lib/traces";
   import TransmitterControls from "./TransmitterControls.svelte";
-  import { channelLabel } from "./lib/views";
   import { errorMessage, numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { addLimitPoint, distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
   import {
@@ -428,6 +428,9 @@
     openSects[id] = true;
   }
 
+  /** The trace a limit line judges; an imported one can name a channel instead. */
+  const lineTrace = (line: LimitSetting): number => (line.channel ? baseNumber(line.channel, channels) : (line.trace_no ?? 1));
+
   /** Removes a ripple table and sends the settings. */
   function removeTable(id: string): void {
     void measure.update(stream, { ripple: rippleTables.filter((table) => table.id !== id) });
@@ -625,7 +628,7 @@
             <div class="shead">
               <button class="shexpand" aria-expanded={open} onclick={() => (openSects[line.id] = !open)}>
                 <span class="nm">{line.name === undefined || line.name === "" ? line.id : line.name}</span>
-                <span class="st">{limitSummary(line)}</span>
+                <span class="st">{limitSummary(line, nameOf(lineTrace(line), settings.traces, channels))}</span>
               </button>
               <span class="sp">
                 <input
@@ -669,28 +672,13 @@
                     class="box wide"
                     id={`${session.deviceId}-limit-${line.id}-trace`}
                     aria-label={`Trace of ${line.id}`}
-                    value={String(line.trace_no ?? 1)}
-                    onchange={(event) => measure.patchLimitLine(stream, line.id, { trace_no: Number(event.currentTarget.value) })}
+                    value={String(lineTrace(line))}
+                    onchange={(event) => measure.patchLimitLine(stream, line.id, { trace_no: Number(event.currentTarget.value), channel: undefined })}
                   >
-                    {#each [1, 2, 3, 4, 5, 6] as number (number)}
-                      <option value={String(number)}>T{number}</option>
+                    {#each settings.traces as trace (trace.id)}
+                      <option value={String(trace.id)}>{traceName(trace, channels)}</option>
                     {/each}
                   </select>
-                  {#if channels.length > 1}
-                    <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-channel`}>Channel</label></div>
-                    <select
-                      class="box wide"
-                      id={`${session.deviceId}-limit-${line.id}-channel`}
-                      aria-label={`Channel of ${line.id}`}
-                      value={line.channel ?? ""}
-                      onchange={(event) => measure.patchLimitLine(stream, line.id, { channel: event.currentTarget.value === "" ? undefined : event.currentTarget.value })}
-                    >
-                      <option value="">The trace's</option>
-                      {#each channels as channel (channel)}
-                        <option value={channel}>{channelLabel(current, channel)}</option>
-                      {/each}
-                    </select>
-                  {/if}
                   <div class="lab"><label for={`${session.deviceId}-limit-${line.id}-interp`}>Interp</label></div>
                   <select
                     class="box wide"
@@ -1095,7 +1083,7 @@
             <div class="shead">
               <button class="shexpand" aria-expanded={openTable} onclick={() => (openSects[table.id] = !openTable)}>
                 <span class="nm">{table.name === undefined || table.name === "" ? table.id : table.name}</span>
-                <span class="st">{rippleSummary(table)}</span>
+                <span class="st">{rippleSummary(table, nameOf(table.trace_no ?? 1, settings.traces, channels))}</span>
               </button>
               <span class="sp">
                 <button class="trash" aria-label={`Delete ${table.id}`} title="Delete the ripple table" onclick={() => removeTable(table.id)}></button>
@@ -1124,8 +1112,8 @@
                     value={String(table.trace_no ?? 1)}
                     onchange={(event) => patchTable(table.id, { trace_no: Number(event.currentTarget.value) })}
                   >
-                    {#each [1, 2, 3, 4, 5, 6] as number (number)}
-                      <option value={String(number)}>T{number}</option>
+                    {#each settings.traces as trace (trace.id)}
+                      <option value={String(trace.id)}>{traceName(trace, channels)}</option>
                     {/each}
                   </select>
                   <div class="lab"><label for={`${session.deviceId}-ripple-${table.id}-format`}>Format</label></div>

@@ -6,9 +6,10 @@
 import { formatQuantity } from "./format";
 import { iqKind } from "./views";
 import { chips, drawnByCard } from "./groups";
-import { devTraces, detectorParameter, offTraceSwitches } from "./measure";
+import { detectorParameter } from "./measure";
 import type { JsonValue, SchemaAction, SchemaJson, SchemaParameter, SchemaStream } from "./panel";
 import { isImage } from "./spectral2d";
+import { offTraceSwitches } from "./traces";
 
 /** The chips of a card that have a component of their own instead of the panel. */
 export const layer_chips: string[] = ["measure", "traces", "markers"];
@@ -125,8 +126,8 @@ export function renderedIn(schema: SchemaJson, id: string): "Panel" | "TracesCon
         channels.push(channel);
       }
     }
-    for (const trace of devTraces(channels)) {
-      if (Object.values(deviceTraceParameters(schema, trace.channel)).some((parameter) => parameter?.id === id)) {
+    for (const trace of channels) {
+      if (Object.values(deviceTraceParameters(schema, trace)).some((parameter) => parameter?.id === id)) {
         return "TracesControls";
       }
     }
