@@ -10,6 +10,7 @@
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
+  import ZoomButtons from "./ZoomButtons.svelte";
   import { cornerRows, failingOf, frameX, measureOfFrame, placeMarker, plotX, sampleLimitLine, sameAxis, speed_of_light, timeDomainNotice, worstLimit, writableParameter, type MeasureHeader, type TimeDomainReadout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
@@ -18,7 +19,7 @@
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { all_channels, buildLines, delayRange, isTransmission, magnitudeDb, roundedRange, shownChannels, timeAxis, timeResponse, type Format, type Line } from "./lib/vna";
+  import { all_channels, buildLines, delayRange, isTransmission, magnitudeDb, roundedRange, markersOnChannel, shownChannels, timeAxis, timeResponse, type Format, type Line } from "./lib/vna";
 
   // The cartesian S-parameter views: log magnitude, phase, magnitude with phase on a second axis, VSWR, return loss,
   // group delay and the time domain of the tile's channel(s); the format is the view id.
@@ -88,12 +89,24 @@
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
 
-  // The layer-2 markers of this stream and the plot interaction: a click places the active marker, the keyboard moves
-  // it; the plot's corner lists the stream's markers beside the cursor readout, in the view's format of the server's
-  // point formats.
+  // The layer-2 markers of this stream and the plot interaction: a drag or the keyboard moves a marker. The plot's corner
+  // lists the stream's markers beside the cursor readout, in the view's format of the server's point formats.
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
-  const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId), format));
+  // A tile of one S-parameter reads every marker on it; a tile of several reads each on its own and names it.
+  const readouts = $derived.by(() => {
+    const held = measureOfFrame(frame)?.markers ?? [];
+    const only = shown.length === 1 ? shown[0] : null;
+    if (only === null) {
+      return held;
+    }
+    return markersOnChannel(held, only, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {
+      const source = readout.trace === undefined || readout.trace === "" ? frame : (measure.fileOf(streamId, readout.trace) ?? null);
+      const channel = source?.channels.find((candidate) => candidate.id === only && candidate.complex);
+      return source === null || channel === undefined ? null : { xs: axisValues(source.header.x), values: channel.values, delay: measureOfFrame(source)?.delay?.[only] };
+    });
+  });
+  const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), format).map((row, at) => (shown.length > 1 ? { ...row, extra: `${readouts[at].channel.toUpperCase()} ${row.extra}` } : row)));
   // The limit lines' verdict reaches the VNA views too: the corner's worst margin beside the markers.
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
   // The time domain view's notice: the transform's refusal as the view's empty-state text under the plot, and its
@@ -127,6 +140,22 @@
   let dragId = "";
   let downClientX = 0;
   let dragged = false;
+  // The drag-zoomed x window and the plot area's left edge, null while the whole sweep shows.
+  let zoom = $state.raw<{ min: number; max: number; left: number; hz: boolean } | null>(null);
+
+  function resetZoom(): void {
+    plot?.setScale("x", { min: xValues[0], max: xValues[xValues.length - 1] });
+  }
+
+  /** Follows the x scale: whether a drag zoomed it. */
+  function onScale(u: uPlot, key: string): void {
+    const { min, max } = u.scales.x;
+    if (key !== "x" || min === undefined || max === undefined) {
+      return;
+    }
+    const slack = 1e-9 * (xValues[xValues.length - 1] - xValues[0]);
+    zoom = min <= xValues[0] + slack && max >= xValues[xValues.length - 1] - slack ? null : { min: frameX(min, xUnit), max: frameX(max, xUnit), left: u.over.offsetLeft, hz: xUnit === "Hz" };
+  }
 
   /** The frame's x value under a pointer event, in the frame's x unit, or null outside the plot area. */
   function frameXAt(event: MouseEvent): number | null {
@@ -148,7 +177,7 @@
       return "";
     }
     const xs = frameXs();
-    const readouts = measureOfFrame(frame)?.markers ?? [];
+    const readouts = measureOfFrame(frame)?.markers ?? []; // the lines stand at every marker's x
     const x = frameXAt(event);
     if (x === null || xs.length < 2 || readouts.length === 0 || plot === null) {
       return "";
@@ -159,8 +188,7 @@
     let best = "";
     let bestDistance = hit;
     for (const readout of readouts) {
-      // Only the tile's own channel: a drag must not grab and re-channel another tile's marker.
-      if (!readout.found || readout.x === undefined || readout.channel !== shown[0]) {
+      if (!readout.found || readout.x === undefined) {
         continue;
       }
       const distance = Math.abs(readout.x - x);
@@ -175,14 +203,16 @@
   /** A right click or the context-menu key; the time domain view draws no marker and its x is no frequency. */
   function onContextMenu(event: MouseEvent): void {
     const markable = format !== "time";
+    const hit = markerAt(event);
+    // On a tile of several S-parameters a marker keeps its own; a new one takes the first.
+    const own = shown.length > 1 ? readouts.find((readout) => readout.id === hit)?.channel : undefined;
     void menu?.open(event, {
       x: markable ? frameXAt(event) : null,
-      hit: markerAt(event),
+      hit,
       frame,
       markable,
-      channel: shown[0],
-      axes: axisItems(),
-      resetZoom: () => plot?.setScale("x", { min: xValues[0], max: xValues[xValues.length - 1] }),
+      channel: own ?? shown[0],
+      resetZoom: zoom === null ? undefined : resetZoom,
     });
   }
 
@@ -225,15 +255,8 @@
     }
   }
 
-  function onPointerUp(event: PointerEvent): void {
-    // A click on a marker only picks it (on the press); a click beside the markers moves the active one there.
-    if (event.button === 0 && !dragged && dragId === "" && format !== "time") {
-      const x = frameXAt(event);
-      if (x !== null) {
-        const id = measure.active(streamId);
-        void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x, shown[0]) });
-      }
-    }
+  // A click only picks a marker (on the press); it never places or moves one.
+  function onPointerUp(): void {
     dragId = "";
     if (container !== null) {
       container.style.cursor = "";
@@ -408,6 +431,7 @@
     const extent: [number, number] = [xValues[0], xValues[xValues.length - 1]];
     if (plot === null || key !== plotKey) {
       plot?.destroy();
+      zoom = null;
       plotKey = key;
       plot = new uPlot(plotOptions(el.clientWidth, el.clientHeight), data, el);
       fittedX = extent;
@@ -470,21 +494,6 @@
       container.dataset.y2Min = String(u.scales.y2?.min ?? "");
       container.dataset.y2Max = String(u.scales.y2?.max ?? "");
     }
-  }
-
-  /** The axis entries of the context menu. */
-  function axisItems(): { label: string; run: () => void }[] {
-    const two = format === "magphase";
-    return (two ? (["y", "y2"] as const) : (["y"] as const)).flatMap((scale) => {
-      const of = two ? (scale === "y" ? "magnitude" : "phase") : "Y";
-      const auto = axisSetting(settings, scale, units[scale]) === "auto";
-      return [
-        { label: `Set ${of} range…`, run: () => void (scale === "y" ? control : control2)?.open() },
-        { label: `Fit ${of} once`, run: () => fitOnce(scale) },
-        { label: auto ? `Autoscale ${of} off` : `Autoscale ${of} on`, run: () => setRange(scale, auto ? null : "auto") },
-        { label: `Reset ${of} range`, run: () => setRange(scale, null) },
-      ];
-    });
   }
 
   /**
@@ -812,11 +821,14 @@
       scales,
       padding: [8, format === "magphase" ? 0 : plot_padding_right, 0, 0],
       legend: { show: false },
+      // A double click keeps the zoom: the plot's button ends it.
+      cursor: { bind: { dblclick: () => () => null } },
       series: [{}, ...drawn.map((line, index) => ({ label: line.label, scale: line.scale, stroke: colors[index % colors.length], width: 1, ...(line.dashed === true ? { dash: [4, 4] } : {}) }))],
       axes,
       hooks: {
         setCursor: [(u: uPlot) => (readout = readoutAt(u.cursor.idx ?? null))],
         draw: [drawLimitArt, drawTimeArt, drawMarkers, drawClip],
+        setScale: [onScale],
       },
     };
   }
@@ -989,16 +1001,21 @@
         ctx.fillText(name.slot, cx, cy - 4 * ratio);
       }
     }
+    // A name under the readout corner moves below it, so the corner does not cover it.
+    const canvas = ctx.canvas.getBoundingClientRect();
+    const box = container?.parentElement?.querySelector(".rocorner")?.getBoundingClientRect();
     for (const marker of markerPoints) {
       const cx = u.valToPos(marker.x, "x", true);
-      if (!Number.isFinite(cx)) {
+      if (!Number.isFinite(cx) || cx < u.bbox.left || cx > u.bbox.left + u.bbox.width) {
         continue;
       }
       ctx.beginPath();
-      ctx.moveTo(cx, 0);
-      ctx.lineTo(cx, u.height * ratio);
+      ctx.moveTo(cx, u.bbox.top);
+      ctx.lineTo(cx, u.bbox.top + u.bbox.height);
       ctx.stroke();
-      ctx.fillText(marker.id, cx, 2 * ratio);
+      const half = ctx.measureText(marker.id).width / 2;
+      const under = box !== undefined && cx + half > (box.left - canvas.left) * ratio && cx - half < (box.right - canvas.left) * ratio;
+      ctx.fillText(marker.id, cx, under ? (box.bottom - canvas.top + 2) * ratio : u.bbox.top + 2 * ratio);
     }
     ctx.restore();
   }
@@ -1089,6 +1106,9 @@
     <!-- The overload and input badges sit past the y axis, in the plot's top-left corner. -->
     <PlotBadges {session} streamId={stream.id} left="84px" onVisible={onBadgesVisible} />
     <ReadoutCorner rows={corner} limits={limitCorner} warnings={timeNotice.warnings} />
+    {#if zoom !== null}
+      <ZoomButtons {session} window={zoom} canSweep={format !== "time" && zoom.hz} left={zoom.left} low={badgesShown} onReset={resetZoom} />
+    {/if}
   </div>
   <!-- The cursor readout of the point under the cursor. -->
   <p class="readout" data-readout>{readout}</p>

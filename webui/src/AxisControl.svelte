@@ -1,5 +1,6 @@
 <script lang="ts">
   import { commaNumber } from "./lib/format";
+  import Menu from "./Menu.svelte";
   import { tick } from "svelte";
   import { shiftRange, zoomRange, type Range } from "./lib/axis";
 
@@ -33,6 +34,7 @@
   let low = $state("");
   let high = $state("");
   let invalid = $state(false);
+  let menu = $state<ReturnType<typeof Menu> | undefined>(undefined);
   let handle = $state<HTMLButtonElement | null>(null);
   let first = $state<HTMLInputElement | null>(null);
   let drag: { y: number; range: Range; height: number; moved: boolean } | null = null;
@@ -64,6 +66,17 @@
     }
     onSet({ min, max });
     close();
+  }
+
+  /** A right click or the context-menu key on the axis: its range entries. */
+  function onContextMenu(event: MouseEvent): void {
+    event.preventDefault();
+    const word = /^.[a-z]/.test(name) ? name.toLowerCase() : name;
+    void menu?.show({ x: event.clientX, y: event.clientY }, [
+      { label: `Set ${word} range…`, run: () => void open() },
+      { label: `Fit ${word} once`, run: onFit },
+      { label: `Reset ${word} range`, run: onReset },
+    ], handle);
   }
 
   const zoom = (range: Range, factor: number, at: number): void => onSet(zoomRange(range, factor, fromZero ? 0 : at));
@@ -154,7 +167,9 @@
   onpointercancel={() => (drag = null)}
   onclick={onClick}
   onkeydown={onKeydown}
+  oncontextmenu={onContextMenu}
 ></button>
+<Menu bind:this={menu} label="{name} axis actions" />
 {#if shown}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <form class="axis-fields {side}" style:--offset="{width}px" aria-label="{name} range" onsubmit={apply} onkeydown={onFieldsKeydown}>

@@ -15,7 +15,7 @@
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { gammaOf, impedance, nearestPoint, reactanceCircle, resistanceCircle, shownChannels, smith_grid } from "./lib/vna";
+  import { gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, resistanceCircle, shownChannels, smith_grid } from "./lib/vna";
 
   // The Smith chart and the polar view: one complex channel on the Γ plane, drawn on a canvas at the device's pixel
   // ratio, with a cursor readout of the nearest point; the format is the view id.
@@ -68,7 +68,15 @@
   // What a marker reads on the Smith chart; the tile keeps the choice.
   const smith_readouts = { smith: "R + jX", smith_z_mag: "|Z|", smith_y: "G + jB", smith_y_mag: "|Y|" };
   const smithReadout = $derived(typeof settings.readout === "string" && settings.readout in smith_readouts ? settings.readout : "smith");
-  const corner = $derived(cornerRows(measureOfFrame(frame)?.markers ?? [], frame?.header.x.unit ?? "", measure.active(streamId), smith ? smithReadout : "polar"));
+  // The chart is of one S-parameter: every marker reads on it.
+  const readouts = $derived(
+    markersOnChannel(measureOfFrame(frame)?.markers ?? [], channel, (id) => measure.of(streamId).markers.find((marker) => marker.id === id)?.reference, (readout) => {
+      const source = readout.trace === undefined || readout.trace === "" ? frame : (measure.fileOf(streamId, readout.trace) ?? null);
+      const found = source?.channels.find((candidate) => candidate.id === channel && candidate.complex);
+      return source === null || found === undefined ? null : { xs: axisValues(source.header.x), values: found.values, delay: measureOfFrame(source)?.delay?.[channel] };
+    }),
+  );
+  const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), smith ? smithReadout : "polar"));
   // The full provenance of the shown frame behind its own toggle in the caption.
   let showProvenance = $state(false);
   let markerDots: { re: number; im: number }[] = [];
@@ -124,7 +132,7 @@
       }
     }
     // The chart draws the markers of its channel; the table lists all of the stream's.
-    markerDots = (header?.markers ?? []).flatMap((readout) => {
+    markerDots = readouts.flatMap((readout) => {
       const y = readout.y;
       if (readout.channel !== channel || y === undefined || typeof y !== "object") {
         return [];
@@ -365,7 +373,7 @@
     }
     let best = "";
     let bestDistance = 10 / plane.radius;
-    for (const readout of measureOfFrame(frame)?.markers ?? []) {
+    for (const readout of readouts) {
       const y = readout.y;
       if (readout.channel !== channel || y === undefined || typeof y !== "object") {
         continue;
@@ -379,7 +387,7 @@
     return best;
   }
 
-  /** Places a marker at the trace point nearest to the pointer, on the tile's channel. */
+  /** Moves a marker to the trace point nearest to the pointer. */
   function placeAt(event: PointerEvent, id: string): void {
     const plane = planeOf(event);
     if (plane === null || values === null || Math.hypot(plane.re, plane.im) > 1.1 * full) {
@@ -389,22 +397,14 @@
     if (index < 0 || frequencies[index] === undefined) {
       return;
     }
-    void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, frequencies[index], channel) });
+    void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, frequencies[index]) });
   }
 
   /** A right click or the context-menu key: a new marker goes to the trace point nearest to the pointer. */
   function onContextMenu(event: MouseEvent): void {
     const plane = planeOf(event);
     const index = plane === null || values === null || Math.hypot(plane.re, plane.im) > 1.1 * full ? -1 : nearestPoint(values, plane.re, plane.im);
-    const axes = smith
-      ? []
-      : [
-          { label: "Set radius range…", run: () => void control?.open() },
-          { label: "Fit radius once", run: () => setRadius({ min: 0, max: fitted(values) }) },
-          { label: radiusSetting === "auto" ? "Autoscale radius off" : "Autoscale radius on", run: () => setRadius(radiusSetting === "auto" ? null : "auto") },
-          { label: "Reset radius range", run: () => setRadius(null) },
-        ];
-    void menu?.open(event, { x: frequencies[index] ?? null, hit: markerAt(event), frame, markable: true, channel, axes });
+    void menu?.open(event, { x: frequencies[index] ?? null, hit: markerAt(event), frame, markable: true, channel });
   }
 
   function onPointerDown(event: PointerEvent): void {
@@ -430,11 +430,8 @@
     }
   }
 
-  function onPointerUp(event: PointerEvent): void {
-    // A click on a marker only picks it (on the press).
-    if (event.button === 0 && !dragged && dragId === "") {
-      placeAt(event, measure.active(streamId));
-    }
+  // A click only picks a marker (on the press); it never places or moves one.
+  function onPointerUp(): void {
     dragId = "";
   }
 
@@ -532,7 +529,7 @@
 
 <figure class="chart">
   <div bind:this={box} class="chart-box" data-stale={stale ? "true" : "false"}>
-    <!-- The chart is an interactive widget: the click places a marker, the label says so. -->
+    <!-- The chart is an interactive widget: a press picks and drags a marker, the arrows move it. -->
     <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
     <canvas
       bind:this={canvas}
@@ -540,7 +537,7 @@
       data-stream={stream.id}
       data-channel={channel}
       role="application"
-      aria-label={`${view} chart; click to place the marker`}
+      aria-label={`${view} chart; the arrow keys move the marker`}
       tabindex="0"
       title={key_help}
       onpointerdown={onPointerDown}

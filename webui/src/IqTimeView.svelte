@@ -94,7 +94,6 @@
 
   const fit = (): void => setRange(unit === null ? null : stableLevelAxis(unit.data));
   const toggleAutoscale = (): void => onSettings({ autoscale: !autoscale, ranges: {} });
-  const place = (x: number): void => void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, measure.active(streamId), x, channels[0]) });
 
   const tile = getContext<TileExports | undefined>("exports");
   onMount(() =>
@@ -138,11 +137,6 @@
         frameXUnit={view === "iq_audio" ? "Hz" : "s"}
         onDown={(id) => measure.pick(streamId, id)}
         onMove={(id, x) => void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x) })}
-        onUp={(id, x, dragged) => {
-          if (!dragged && x !== null && id === "") {
-            place(x);
-          }
-        }}
         onKey={(action) => {
           if (action.type === "markers") {
             void measure.update(streamId, { markers: action.markers });
@@ -152,21 +146,7 @@
         onFit={fit}
         onAutoRange={() => onSettings({ autoscale: true, ranges: {} })}
         onResetRange={() => setRange(null)}
-        onMenu={(event, x, hit, resetZoom, openRange) =>
-          void menu?.open(event, {
-            x,
-            hit,
-            frame,
-            markable: true,
-            channel: channels[0],
-            autoscale: { on: autoscale, toggle: toggleAutoscale },
-            axes: [
-              { label: "Set Y range…", run: openRange },
-              { label: "Fit Y once", run: fit },
-              { label: "Reset Y range", run: () => setRange(null) },
-            ],
-            resetZoom,
-          })}
+        onMenu={(event, x, hit, resetZoom) => void menu?.open(event, { x, hit, frame, markable: true, channel: channels[0], resetZoom })}
       />
       {#if readout !== null}
         <ReadoutCorner rows={[]} results={readout.rows} warnings={readout.warnings} />

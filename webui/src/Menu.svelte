@@ -66,6 +66,9 @@
   <!-- svelte-ignore a11y_interactive_supports_focus -->
   <div bind:this={menu} class="menu" role="menu" aria-label={label} style:left="{position.left}px" style:top="{position.top}px" onkeydown={onKeydown} oncontextmenu={(event) => event.preventDefault()}>
     {#each items as item (item.label)}
+      {#if item.separator === true}
+        <hr />
+      {/if}
       <button role="menuitem" tabindex="-1" aria-disabled={item.reason !== undefined} title={item.reason ?? ""} onclick={() => choose(item)}>
         {item.label}
         {#if item.reason !== undefined}<small>{item.reason}</small>{/if}
@@ -100,6 +103,12 @@
     padding: 0.2rem 0.6rem;
     text-align: left;
     color: inherit;
+  }
+  .menu hr {
+    width: 100%;
+    margin: 0.2rem 0;
+    border: none;
+    border-top: var(--border-w) solid var(--border);
   }
   .menu button:hover,
   .menu button:focus-visible {

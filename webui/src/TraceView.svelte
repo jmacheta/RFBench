@@ -8,6 +8,7 @@
   import { measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
+  import { levelsOfChannel, type Levels } from "./lib/menu";
   import PlotMenu from "./PlotMenu.svelte";
   import TracePlot from "./TracePlot.svelte";
   import type { Underlay } from "./lib/spectral2d";
@@ -359,22 +360,19 @@
     }
   }
 
-  /**
-   * The click placement of one plot: the active marker keeps its channel and trace number, and a new one sits on the
-   * plot's trace in the split layout, on the stream's default trace in the overlay.
-   *
-   * @param traceNo the plot's trace, undefined in the overlay
-   *
-   * @return the plot's pointer-up handler
-   */
-  function placeAt(traceNo: number | undefined): (id: string, x: number | null, dragged: boolean) => void {
-    return (id, x, dragged) => {
-      if (dragged || x === null || id !== "") {
-        return; // a click on a marker only picks it (on the press)
-      }
-      const markerId = measure.active(streamId);
-      void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, markerId, x, undefined, traceNo) });
-    };
+  /** The trace under a marker: its delivered channel's levels, or its memory's. */
+  function levelsUnder(id: string): Levels | null {
+    const header = measureOfFrame(frame);
+    const readout = header?.markers.find((candidate) => candidate.id === id);
+    if (frame === null || readout === undefined) {
+      return null;
+    }
+    const slot = readout.trace ?? "";
+    const source = slot === "" ? frame : measure.fileOf(streamId, slot);
+    const setting = traceSettings.markers.find((candidate) => candidate.id === id);
+    const index = slot === "" ? readoutChannelIndex(readout, setting, frame.channels.map((channel) => channel.id), header, traceSettings.traces, firstChannel) : 0;
+    const channel = index === null ? undefined : source?.channels[index];
+    return source === undefined || channel === undefined ? null : { xs: axisValues(source.header.x), levels: levelsOfChannel(channel) };
   }
 
   /** The x-scale sync of the split plots: a zoom of one moves the others. */
@@ -425,6 +423,7 @@
         {unit}
         {scheme}
         {underlay}
+        sweeps
         {stale}
         streamId={stream.id}
         label={unit.trace === undefined ? streamLabel : `${streamLabel} T${unit.trace}`}
@@ -435,27 +434,12 @@
         measurement={measurementCorner}
         onDown={(id) => measure.pick(streamId, id)}
         onMove={(id, x) => void measure.update(streamId, { markers: placeMarker(measure.of(streamId).markers, id, x) })}
-        onUp={placeAt(unit.trace)}
         onKey={applyAction}
         onRange={(range) => setRange(unit.key, unit.data.series[0]?.unit ?? "", range)}
         onFit={() => setRange(unit.key, unit.data.series[0]?.unit ?? "", stableLevelAxis(unit.data))}
         onAutoRange={() => onSettings({ autoscale: true, ranges: {} })}
         onResetRange={() => setRange(unit.key, "", null)}
-        onMenu={(event, x, hit, resetZoom, openRange) =>
-          void menu?.open(event, {
-            x,
-            hit,
-            frame,
-            markable: true,
-            traceNo: unit.trace,
-            autoscale: { on: autoscale, toggle: () => onSettings({ autoscale: !autoscale, ranges: {} }) },
-            axes: [
-              { label: "Set Y range…", run: openRange },
-              { label: "Fit Y once", run: () => setRange(unit.key, unit.data.series[0]?.unit ?? "", stableLevelAxis(unit.data)) },
-              { label: "Reset Y range", run: () => setRange(unit.key, "", null) },
-            ],
-            resetZoom,
-          })}
+        onMenu={(event, x, hit, resetZoom) => void menu?.open(event, { x, hit, frame, markable: true, traceNo: unit.trace, levels: levelsUnder, resetZoom })}
         onScale={onScale}
         register={(plot) => (plots[unit.key] = plot)}
       />

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TimeDomainReadout } from "./measure";
 import type { SchemaJson } from "./panel";
 import {
+  markersOnChannel,
   buildLines,
   delayRange,
   isTransmission,
@@ -243,5 +244,27 @@ describe("the lines of a format", () => {
     const delays = (high: number) => Array.from({ length: 100 }, (_, index) => (index < 100 - high ? 10 : 1000));
     expect(delayRange(delays(2), new Array(100).fill(0))).toEqual({ min: 0, max: 11 });
     expect(delayRange(delays(3), new Array(100).fill(0))).toEqual({ min: 0, max: 1100 });
+  });
+});
+
+describe("markers on a tile of one S-parameter", () => {
+  const readouts = [
+    { id: "M1", channel: "s11", found: true, unit: "", x: 1, y: { re: 1, im: 0 }, warnings: [] },
+    { id: "M2", channel: "s11", found: true, unit: "", x: 2, y: { re: 1, im: 0 }, dx: 1, dy: 0, left: 1, right: 2, warnings: [] },
+  ];
+  const trace = { xs: [1, 2], values: [0.1, 0, 0, 0.01], delay: [1e-9, 2e-9] };
+
+  it("reads each marker and its delta on the tile's channel", () => {
+    const read = markersOnChannel(readouts, "s21", (id) => (id === "M2" ? "M1" : undefined), () => trace);
+    expect(read[0]).toMatchObject({ channel: "s21", y: { re: 0.1, im: 0 } });
+    expect(read[0].formats?.logmag).toBeCloseTo(-20);
+    expect(read[1]).toMatchObject({ dx: 1, formats: { delay: 2e-9 } });
+    expect(read[1].dy).toBeCloseTo(-20);
+    expect(read[1].left).toBeUndefined();
+  });
+
+  it("keeps the server's readout on the marker's own channel and says where the data lacks one", () => {
+    expect(markersOnChannel(readouts, "s11", () => undefined, () => trace)).toEqual(readouts);
+    expect(markersOnChannel(readouts, "s21", () => undefined, () => null)[0]).toMatchObject({ found: false, warnings: ["no S21"] });
   });
 });

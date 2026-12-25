@@ -99,7 +99,6 @@
     frameXUnit="Hz"
     onDown={nothing}
     onMove={nothing}
-    onUp={nothing}
     onKey={nothing}
     onMenu={nothing}
     onRange={setRange}

@@ -176,8 +176,11 @@ test("the keyboard moves, groups and ungroups a tile and keeps the focus on it",
   await menu.getByRole("menuitem", { name: "Move right" }).press("Enter");
   await expect(tabs(page)).toHaveCount(0);
   expect(await viewsOf(page)).toEqual(["waterfall", "trace"]);
-  // The same entries are in the plot's menu.
+  // The tile's grip holds the same entries; the plot's menu does not.
   await page.locator('[data-stream="spectrum"] .u-over').first().click({ button: "right" });
-  await page.getByRole("menu", { name: "Plot actions" }).getByRole("menuitem", { name: "Move left" }).click();
+  await expect(page.getByRole("menu", { name: "Plot actions" }).getByRole("menuitem", { name: "Move left" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.locator("section.tile").filter({ has: page.locator('[data-stream="spectrum"]') }).getByRole("button", { name: /^Move tile/ }).click();
+  await page.getByRole("menuitem", { name: "Move left" }).click();
   expect(await viewsOf(page)).toEqual(["trace", "waterfall"]);
 });

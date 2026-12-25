@@ -2181,7 +2181,7 @@ export function placeMarker(markers: MarkerSetting[], activeId: string, x: numbe
     if (marker.kind === "x" || marker.kind === "noise") {
       return { ...marker, ...placed, x };
     }
-    return { id: marker.id, kind: "x", ...placed, x, reference: marker.reference, trace_no: marker.trace_no };
+    return { id: marker.id, kind: "x", ...placed, x, reference: marker.reference, trace_no: marker.trace_no, ...(marker.trace === undefined ? {} : { trace: marker.trace }) };
   });
 }
 

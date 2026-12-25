@@ -103,11 +103,11 @@
   }
 
   function onContextMenu(event: MouseEvent): void {
-    const axes = [
+    const extra = [
       { label: "Fit colour scale once", run: () => setRange(image === null ? null : fit(image)) },
       { label: "Reset colour scale", run: () => setRange(null) },
     ];
-    void menu?.open(event, { x: null, hit: "", frame, markable: false, axes });
+    void menu?.open(event, { x: null, hit: "", frame, markable: false, extra });
   }
 </script>
 

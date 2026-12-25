@@ -20,6 +20,7 @@
     type MarkerSetting,
     type MeasureHeader,
   } from "./lib/measure";
+  import { deltaMarker } from "./lib/menu";
   import { commaNumber, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
@@ -218,7 +219,14 @@
             openSects[marker.id] = !open;
           }}
         >
+          <span class="chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
           <span class="nm">{marker.id}</span>
+          {#if marker.enabled !== false && readOf.has(marker.id)}
+            {@const channel = header?.markers.find((candidate) => candidate.id === marker.id)?.channel ?? ""}
+            {#if /^s\d\d$/.test(channel)}
+              <span class="at">{channel.toUpperCase()}</span>
+            {/if}
+          {/if}
           <span class="st" title={markerSummary(marker)}>{markerSummary(marker)}</span>
           {#if marker.enabled !== false && readOf.get(marker.id) !== undefined}
             {@const read = readOf.get(marker.id)!}
@@ -227,6 +235,7 @@
           {/if}
         </button>
         <span class="sp">
+          <button class="delta" aria-label={`Add a delta marker to ${marker.id}`} title={`Add a delta marker to ${marker.id}`} onclick={() => void measure.update(stream, { markers: deltaMarker(settings.markers, marker.id) })}>Δ</button>
           <input
             type="checkbox"
             class="switch"
@@ -417,6 +426,16 @@
     display: flex;
     flex-direction: column;
     gap: var(--gap);
+  }
+  /* The values wrap under the name rather than clip beside the row's buttons. */
+  .shexpand {
+    flex-wrap: wrap;
+  }
+  .chevron {
+    color: var(--text-dim);
+  }
+  .delta {
+    padding: 0 0.4rem;
   }
   .at {
     flex: none;

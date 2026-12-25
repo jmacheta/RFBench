@@ -84,12 +84,13 @@ async function openMarkers(page: Page): Promise<string> {
   return device;
 }
 
-/** Clicks the plot at a fraction of its width, at its middle height, once the plot is built. */
-async function clickPlot(page: Page, where: Locator, fraction: number): Promise<void> {
-  // The plot's x extent is set when its first frame is drawn; before that a click has no plot to map onto.
+/** Adds a fixed marker through the menu, at a fraction of the plot's width and its middle height, once the plot is built. */
+async function placeOnPlot(page: Page, where: Locator, fraction: number): Promise<void> {
+  // The plot's x extent is set when its first frame is drawn; before that a press has no plot to map onto.
   await expect(where).toHaveAttribute("data-x-min", /\d/);
   const box = (await where.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
-  await page.mouse.click(box.x + box.width * fraction, box.y + box.height / 2);
+  await page.mouse.click(box.x + box.width * fraction, box.y + box.height / 2, { button: "right" });
+  await page.getByRole("menuitem", { name: "Add marker here" }).click();
 }
 
 /**
@@ -167,15 +168,25 @@ test("a marker section carries its kind, trace, delta reference, track and peak 
   await expect(sect(page, "M2")).toHaveCount(0);
 });
 
-test("a click places the active marker and a drag moves it, fixed and out of window in a narrower window", async ({ page }) => {
+test("the menu places a marker, a click only picks it and a drag moves it, fixed and out of window in a narrower window", async ({ page }) => {
   const device = await openMarkers(page);
-  await clickPlot(page, plot(page), 0.35);
+  await placeOnPlot(page, plot(page), 0.35);
   await expect(row(page, "M1").locator(".u").first()).toContainText("MHz");
   const placed = await numberIn(page, "M1", ".x");
   expect(placed).toBeGreaterThan(90e6);
   expect(placed).toBeLessThan(100e6);
-  await showRail(page); // the plot click hid the rail; the marker sections live in the Markers chip
+  await showRail(page); // the plot press hid the rail; the marker sections live in the Markers chip
   await expect(sect(page, "M1").locator(".st")).toHaveText("Fixed"); // the placed marker is fixed, not a peak
+
+  // A click beside the marker neither moves it nor adds one, and a click on it leaves it where it is.
+  await showRail(page);
+  const box = (await plot(page).boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.7, box.y + box.height / 2);
+  const grab = await markerPixel(page, plot(page), "M1");
+  await page.mouse.click(grab.x + 3, grab.y);
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId("readout-corner").first().locator("[data-marker]")).toHaveCount(1);
+  expect(await numberIn(page, "M1", ".x")).toBe(placed);
 
   // A drag from the marker's own drawn point moves it right, still fixed, and leaves the x window: the zoom belongs to
   // a drag that starts away from a marker.
@@ -219,7 +230,7 @@ test("the corner lists every marker, one aligned line each, and shows nothing wi
   await openMarkers(page);
   // The corner shows nothing while no marker is on — no "no marker" box.
   await expect(page.getByTestId("readout-corner")).toHaveCount(0);
-  await clickPlot(page, plot(page), 0.35);
+  await placeOnPlot(page, plot(page), 0.35);
   await plot(page).focus();
   await page.keyboard.press("p"); // M2 at the peak
   await page.keyboard.press("n"); // M3 at the active marker
@@ -234,10 +245,10 @@ test("the corner lists every marker, one aligned line each, and shows nothing wi
 
 test("the Marker → Center write moves the sim's centre to the marker", async ({ page }) => {
   const device = await openMarkers(page);
-  await clickPlot(page, plot(page), 0.25);
+  await placeOnPlot(page, plot(page), 0.25);
   await expect(row(page, "M1").locator(".u").first()).toContainText("MHz");
   const placed = await numberIn(page, "M1", ".x");
-  await showRail(page); // the plot click hid the rail; the marker actions live in the Markers chip
+  await showRail(page); // the plot press hid the rail; the marker actions live in the Markers chip
   const center = page.getByRole("button", { name: "Write the marker to the centre" });
   await expect(center).toBeEnabled(); // the active marker's readout has arrived
   await center.click();
@@ -248,7 +259,7 @@ test("the Marker → Center write moves the sim's centre to the marker", async (
 
 test("the keyboard moves the marker one point, a tenth of the window with Shift, and p places the peak", async ({ page }) => {
   await openMarkers(page);
-  await clickPlot(page, plot(page), 0.4);
+  await placeOnPlot(page, plot(page), 0.4);
   await expect(row(page, "M1").locator(".u").first()).toContainText("MHz");
   await plot(page).focus();
   const before = await numberIn(page, "M1", ".x");
@@ -274,8 +285,8 @@ test("the noise marker reads the sim's noise density", async ({ page }) => {
   await page.getByLabel("Mode of trace 2").selectOption("average");
   await openGroup(page, "Markers", card(page, address));
   // A click places a fixed marker off the tone; it reads T2's averaged channel and becomes a noise marker.
-  await clickPlot(page, plot(page), 0.5);
-  await showRail(page); // the plot click hid the rail
+  await placeOnPlot(page, plot(page), 0.5);
+  await showRail(page); // the plot press hid the rail
   await sect(page, "M1").locator(".shexpand").click();
   await page.getByLabel("Trace of M1").selectOption("T2");
   await page.getByLabel("Kind of M1").selectOption("noise");
@@ -298,7 +309,7 @@ test("a marker on the sim VNA's S11 reads its complex value, the drag zoom survi
   await page.goto(`/#/device/${device}`);
   await expect(page.locator("section.tile")).toHaveCount(4);
   const plot = tile(page, 1).locator(".plot-canvas");
-  await clickPlot(page, plot, 0.5);
+  await placeOnPlot(page, plot, 0.5);
   const corner = tile(page, 1).getByTestId("readout-corner");
   await expect(corner.locator('[data-marker="M1"] .u').first()).toContainText("GHz");
   await expect(corner.locator('[data-marker="M1"] .u').nth(1)).toContainText("∠"); // the complex value as magnitude and phase
@@ -338,4 +349,86 @@ test("the Markers chip carries the peak excursion, sent with the settings", asyn
   await excursion.press("Enter");
   await markers(page).getByRole("button", { name: "Add marker" }).click(); // a later send carries the new value
   await expect(excursion).toHaveValue("2,5");
+});
+
+test("a zoomed plot keeps the zoom on a double click, shows Reset zoom and sweeps the zoomed range", async ({ page }) => {
+  const device = await openMarkers(page);
+  await expect(plot(page)).toHaveAttribute("data-x-min", /\d/);
+  const window_ = async (): Promise<number[]> => [Number(await plot(page).getAttribute("data-x-min")), Number(await plot(page).getAttribute("data-x-max"))];
+  const [from, to] = await window_();
+  const reset = page.getByRole("button", { name: "Reset zoom" });
+  await expect(reset).toHaveCount(0);
+  const drag = async (): Promise<void> => {
+    const box = (await plot(page).boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.4, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2, { steps: 3 });
+    await page.mouse.up();
+  };
+  await drag();
+  await expect(reset).toBeVisible();
+  const zoomed = await window_();
+  const box = (await plot(page).boundingBox())!;
+  await page.mouse.dblclick(box.x + box.width * 0.5, box.y + box.height / 2);
+  await page.waitForTimeout(300);
+  expect(await window_()).toEqual(zoomed);
+  await reset.click();
+  await expect(reset).toHaveCount(0);
+  expect(await window_()).toEqual([from, to]);
+  await drag();
+  const picked = await window_();
+  await page.getByRole("button", { name: "Sweep this range" }).click();
+  await expect
+    .poll(async () => (await server.rpc("device.read", { device, ids: ["sweep.start", "sweep.stop"], refresh: true })).values["sweep.start"])
+    .toBeGreaterThan(from * 1e6 + 1e6);
+  const values = (await server.rpc("device.read", { device, ids: ["sweep.start", "sweep.stop"], refresh: true })).values;
+  expect(values["sweep.stop"] - values["sweep.start"]).toBeCloseTo((picked[1] - picked[0]) * 1e6, -5);
+  await expect(reset).toHaveCount(0);
+});
+
+test("a row's delta button adds a delta marker to it", async ({ page }) => {
+  await openMarkers(page);
+  await markers(page).getByRole("button", { name: "Add marker" }).click();
+  await markers(page).getByRole("button", { name: "Add a delta marker to M1" }).click();
+  await expect(row(page, "M2").locator(".d")).toContainText("Δ");
+});
+
+test("a tile of S21 reads an S11 marker on S21, and the panel says which S-parameter a value is from", async ({ page }) => {
+  const [device] = await server.open("sim:vna?speed=5");
+  await page.goto(`/#/device/${device}`);
+  await expect(page.locator("section.tile")).toHaveCount(4);
+  const first = tile(page, 1).locator(".plot-canvas");
+  await placeOnPlot(page, first, 0.5);
+  const value = (index: number): Locator => tile(page, index).getByTestId("readout-corner").locator('[data-marker="M1"] .y');
+  await expect(value(1)).toHaveText(/\d/);
+  await tile(page, 3).getByRole("combobox", { name: "Channel" }).selectOption("s21");
+  await tile(page, 1).getByRole("combobox", { name: "Channel" }).selectOption("s11");
+  await expect(value(3)).toHaveText(/\d/);
+  // the sim's match reflects far less in band than it passes
+  const level = async (index: number): Promise<number> => Number((await value(index).textContent())!.replace(",", ".").replace("−", "-"));
+  await expect.poll(async () => (await level(3)) - (await level(1))).toBeGreaterThan(10);
+  await openGroup(page, "Markers", card(page, "sim:vna?speed=5"));
+  await expect(sect(page, "M1").locator(".shexpand")).toContainText("S11");
+});
+
+test("a network analyzer's marker line ends at the plot area", async ({ page }) => {
+  const [device] = await server.open("sim:vna?speed=5");
+  await page.goto(`/#/device/${device}`);
+  const first = tile(page, 1).locator(".plot-canvas");
+  await placeOnPlot(page, first, 0.3);
+  await expect(first).toHaveAttribute("data-marker-pos", /M1:/);
+  // the opaque pixels of the marker's column in the rows above the plot area, and inside it
+  const painted = (): Promise<{ above: number; inside: number }> =>
+    first.evaluate((el) => {
+      const canvas = el.querySelector("canvas")!;
+      const scale = canvas.width / canvas.getBoundingClientRect().width;
+      const top = Math.round(el.querySelector<HTMLElement>(".u-over")!.offsetTop * scale);
+      const x = Number((el.dataset.markerPos ?? "").split(":")[1].split(",")[0]);
+      const column = canvas.getContext("2d")!.getImageData(x - 1, 0, 3, canvas.height).data;
+      const count = (from: number, to: number): number => Array.from({ length: (to - from) * 3 }, (_, at) => column[(from * 3 + at) * 4 + 3]).filter((alpha) => alpha > 0).length;
+      return { above: count(0, top - 1), inside: count(top, top + 40) };
+    });
+  await page.waitForTimeout(500); // the marker's line comes with the next redraw
+  await expect.poll(async () => (await painted()).inside).toBeGreaterThan(39);
+  expect((await painted()).above).toBe(0);
 });

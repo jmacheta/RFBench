@@ -788,9 +788,18 @@ export class DeviceSession {
    * @param value the value to write
    */
   async write(id: string, value: unknown): Promise<void> {
+    await this.writeAll([[id, value]]);
+  }
+
+  /**
+   * Writes several parameters in one request, in order; the first `rejected` outcome throws as `write` does.
+   *
+   * @param changes the parameter ids and values
+   */
+  async writeAll(changes: [string, unknown][]): Promise<void> {
     const response = await this.client.request<{ results?: { outcome: string; message?: string }[] }>("device.write", {
       device: this.deviceId,
-      changes: [[id, value]],
+      changes,
     });
     const refused = response.results?.find((entry) => entry.outcome === "rejected");
     if (refused !== undefined) {

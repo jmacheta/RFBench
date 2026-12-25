@@ -54,7 +54,6 @@ export interface TileTools {
 
 /** What a tile offers its view: the export entries for the view's context menu, and room in the tool row. */
 export interface TileExports {
-  items: () => { label: string; reason?: string; run: () => void }[];
   /** Puts the view's tools into the row; returns the function that takes them out again. */
   tools: (tools: TileTools) => () => void;
 }

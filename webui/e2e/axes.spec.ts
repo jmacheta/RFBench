@@ -233,10 +233,10 @@ test("a range set on an axis stays with the tile, moves by wheel and drag and go
   const kept = await range();
   await page.reload();
   await expect.poll(range).toEqual(kept);
-  await plot.click({ button: "right", position: { x: 300, y: 80 } });
+  await handle.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Reset Y range" }).click();
   await expect.poll(async () => [await plot.getAttribute("data-y-min"), await plot.getAttribute("data-y-max")]).toEqual(held);
-  await plot.click({ button: "right", position: { x: 300, y: 80 } });
+  await handle.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Set Y range…" }).click();
   await expect(fields.getByLabel("Min")).toBeFocused();
   await page.keyboard.press("Escape");

@@ -3,6 +3,7 @@
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
   import PlotBadges from "./PlotBadges.svelte";
+  import ZoomButtons from "./ZoomButtons.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
   import { cornerRows, frameX, type LimitCorner, type MarkerSetting, type MeasurementHeadline } from "./lib/measure";
@@ -21,6 +22,7 @@
     unit,
     scheme,
     underlay = undefined,
+    sweeps = false,
     stale,
     streamId,
     label,
@@ -31,7 +33,6 @@
     measurement,
     onDown,
     onMove,
-    onUp,
     onKey,
     onMenu,
     onScale,
@@ -45,6 +46,7 @@
     unit: PlotUnit;
     scheme: "light" | "dark";
     underlay?: Underlay; // painted over the grid and under the traces
+    sweeps?: boolean; // the x axis is the frequency the device sweeps
     stale: boolean;
     streamId: string;
     label: string;
@@ -55,9 +57,8 @@
     measurement?: MeasurementHeadline | null; // the drawn frame's measurement headline for the readout corner, null when none
     onDown: (id: string) => void;
     onMove: (id: string, x: number) => void;
-    onUp: (id: string, x: number | null, dragged: boolean) => void;
     onKey: (action: NonNullable<KeyAction>) => void;
-    onMenu: (event: MouseEvent, x: number | null, hit: string, resetZoom: () => void, openRange: () => void) => void;
+    onMenu: (event: MouseEvent, x: number | null, hit: string, resetZoom: (() => void) | undefined) => void;
     onRange: (range: Range) => void;
     onFit: () => void;
     onAutoRange: () => void;
@@ -83,7 +84,9 @@
   let observer: ResizeObserver | null = null;
   // The fixed y range the plot's range function reads; null while Autoscale is on.
   let fixed: Range | null = null;
-  let axisControl = $state<AxisControl | null>(null);
+  // The drag-zoomed window in the frame's x unit and the plot area's left edge, null while the whole sweep shows.
+  let zoom = $state.raw<{ min: number; max: number; left: number } | null>(null);
+  let badgesShown = $state(false);
 
   /** The shown y range with the plot area's place, for the axis handle. */
   function shownRange(): (Range & { top: number; height: number }) | null {
@@ -129,6 +132,7 @@
     const extent: [number, number] = [xs[0], xs[xs.length - 1]];
     if (plot === null || key !== plotKey) {
       plot?.destroy();
+      zoom = null;
       plotKey = key;
       plot = new uPlot(plotOptions(current, el.clientWidth, el.clientHeight), uPlotData(current), el);
       register?.(plot);
@@ -230,27 +234,28 @@
         return `${shown.mantissa} ${shown.unit}`;
       });
     const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
-    const hooks: { drawAxes?: ((u: uPlot) => void)[]; draw?: ((u: uPlot) => void)[]; setScale?: ((u: uPlot, key: string) => void)[] } = {
+    const hooks: uPlot.Hooks.Arrays = {
       drawAxes: [(u) => underlay?.draw(u, plotXUnit)],
       draw: [drawArt, drawLimits, drawMarkers, drawClip],
-    };
-    if (onScale !== undefined) {
-      // The split plots share the x scale: a zoom of one moves the others, and the window attributes follow the zoom.
-      hooks.setScale = [(u, key) => {
+      // The window attributes and the zoom buttons follow the zoom; the split plots share the x scale.
+      setScale: [(u, key) => {
         if (key === "x") {
           if (container !== null) {
             container.dataset.xMin = String(u.scales.x.min ?? "");
             container.dataset.xMax = String(u.scales.x.max ?? "");
           }
-          onScale(u);
+          zoom = zoomOf(u);
+          onScale?.(u);
         }
-      }];
-    }
+      }],
+    };
     return {
       width,
       height,
       // uPlot's x scale is a time scale by default; a spectrum's x axis is a frequency, not a timestamp.
       scales,
+      // A double click keeps the zoom: the plot's button ends it.
+      cursor: { bind: { dblclick: () => () => null } },
       // The y axis and the right edge have fixed sizes, so a waterfall tile above or below lines up with the plot area.
       padding: [8, current.logX === true ? 4 * plot_padding_right : plot_padding_right, 0, 0], // room for the last decade's label
       // The provenance line below the plot carries the settings; the legend would only repeat the channel ids.
@@ -270,6 +275,22 @@
         { label: data.series[0]?.unit ?? "", values: ticks, size: plot_axis_size, labelSize: plot_label_size, grid: { stroke: grid }, ticks: { stroke: axis_color }, stroke: axis_color },
       ],
     };
+  }
+
+  /** The window a drag zoomed to, or null while the plot shows its whole data. */
+  function zoomOf(u: uPlot): { min: number; max: number; left: number } | null {
+    const xs = u.data[0] as ArrayLike<number>;
+    const { min, max } = u.scales.x;
+    const slack = 1e-9 * (xs[xs.length - 1] - xs[0]);
+    if (min === undefined || max === undefined || (min <= xs[0] + slack && max >= xs[xs.length - 1] - slack)) {
+      return null;
+    }
+    return { min: frameX(min, plotXUnit), max: frameX(max, plotXUnit), left: u.over.offsetLeft };
+  }
+
+  function resetZoom(): void {
+    const xs = unit.data.x;
+    plot?.setScale("x", { min: xs[0], max: xs[xs.length - 1] });
   }
 
   /** The failing parts of the drawn limit lines, over the lines themselves. */
@@ -412,6 +433,7 @@
     ctx.fillStyle = plotColor("--text", "#1b1f24");
     ctx.font = `${11 * ratio}px sans-serif`;
     ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic"; // the names stand clear above their triangles
     // The name of each drawn memory ends at its line's last point, inside the plot.
     ctx.textAlign = "right";
     for (const name of unit.memoryNames) {
@@ -446,7 +468,7 @@
       ctx.lineTo(cx + size, cy - 2 * ratio - 1.6 * size);
       ctx.closePath();
       ctx.fill();
-      ctx.fillText(marker.id, cx, cy - 4 * ratio - 1.6 * size);
+      ctx.fillText(marker.id, cx, cy - 6 * ratio - 1.6 * size);
       // A noise marker carries its density under the point.
       if (marker.noise !== undefined) {
         ctx.fillText(commaQuantity(marker.noise, `${marker.unit ?? ""}/Hz`, 4), cx, cy + 12 * ratio);
@@ -525,10 +547,7 @@
 
   /** A right click or the context-menu key. */
   function onContextMenu(event: MouseEvent): void {
-    onMenu(event, frameXAt(event), markerAt(event), () => {
-      const xs = unit.data.x;
-      plot?.setScale("x", { min: xs[0], max: xs[xs.length - 1] });
-    }, () => void axisControl?.open());
+    onMenu(event, frameXAt(event), markerAt(event), zoom === null ? undefined : resetZoom);
   }
 
   function onPointerDown(event: PointerEvent): void {
@@ -570,10 +589,7 @@
     }
   }
 
-  function onPointerUp(event: PointerEvent): void {
-    if (event.button === 0 && !dragged) {
-      onUp(dragId, frameXAt(event), false);
-    }
+  function onPointerUp(): void {
     dragId = "";
     if (container !== null) {
       container.style.cursor = "";
@@ -621,7 +637,6 @@
     oncontextmenu={onContextMenu}
   ></div>
   <AxisControl
-    bind:this={axisControl}
     name={unit.trace === undefined ? "Level" : `T${unit.trace} level`}
     unit={unit.data.series[0]?.unit ?? ""}
     read={shownRange}
@@ -631,7 +646,10 @@
     onReset={onResetRange}
   />
   <!-- The overload and input badges sit past the y axis, in the plot's top-left corner. -->
-  <PlotBadges {session} streamId={streamId} left="84px" />
+  <PlotBadges {session} streamId={streamId} left="84px" onVisible={(visible) => (badgesShown = visible)} />
+  {#if zoom !== null}
+    <ZoomButtons {session} window={zoom} canSweep={sweeps && frameXUnit === "Hz"} left={zoom.left} low={badgesShown} onReset={resetZoom} />
+  {/if}
   <ReadoutCorner rows={corner} limits={limits} measurement={measurement} />
 </div>
 

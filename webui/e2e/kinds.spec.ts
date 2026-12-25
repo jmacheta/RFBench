@@ -165,7 +165,7 @@ test("the context menu adds markers, writes the window and works from the keyboa
   await entry(page, "Add marker here").click();
   await expect(menu(page)).toHaveCount(0);
   await expect(plot(page)).toHaveAttribute("data-marker-pos", /M1:/);
-  // A second marker, then a click on the first selects it and leaves it where it is.
+  // A second marker; a click on the first selects it and leaves it where it is, and its menu is the marker's.
   await rightClick(page, 0.75);
   await entry(page, "Delta marker here from M1").click();
   await expect(plot(page)).toHaveAttribute("data-marker-pos", /M2:/);
@@ -173,9 +173,15 @@ test("the context menu adds markers, writes the window and works from the keyboa
   const before = await where("M1");
   const box = (await plot(page).boundingBox())!;
   await page.mouse.click(box.x + before + 3, box.y + box.height / 2);
-  await rightClick(page, 0.5);
-  await expect(entry(page, "Next peak left of M1")).toBeVisible();
+  await page.mouse.click(box.x + before, box.y + box.height / 2, { button: "right" });
+  await expect(entry(page, "Remove M1")).toBeVisible();
+  await expect(entry(page, "Marker → center")).toBeVisible();
+  await expect(entry(page, "Add marker here")).toHaveCount(0);
+  await expect(menu(page).getByRole("menuitem", { name: /Autoscale|Export|PNG|zoom|range/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   expect(await where("M1")).toBe(before);
+  await rightClick(page, 0.5);
+  await expect(entry(page, "Delta marker here from M1")).toBeVisible();
   // The arrows move within the menu and Escape returns the focus to the plot.
   await expect(entry(page, "Add marker here")).toBeFocused();
   await page.keyboard.press("ArrowDown");
@@ -190,7 +196,7 @@ test("the context menu adds markers, writes the window and works from the keyboa
   await showRail(page);
   await page.keyboard.press("Escape");
   const x = await plot(page).getAttribute("data-x-min");
-  await rightClick(page, 0.25);
-  await entry(page, "Centre here").click();
+  await rightClick(page, 0.15); // off the markers
+  await entry(page, "Center here").click();
   await expect(plot(page)).not.toHaveAttribute("data-x-min", x!);
 });

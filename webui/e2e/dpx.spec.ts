@@ -41,10 +41,11 @@ test("DPX mode shows the persistence with its traces and markers and the spectro
   await expect(page.locator("canvas[data-spectrogram]")).toHaveAttribute("data-rows", "20");
   await expect.poll(() => colours(page, "canvas[data-spectrogram]")).toBeGreaterThan(5);
 
-  // A click on the persistence puts a marker on the trace. Escape closes the chip, then the rail.
+  // The menu on the persistence puts a marker on the trace. Escape closes the chip, then the rail.
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
-  await first.locator(".u-over").click({ position: { x: 200, y: 50 } });
+  await first.locator(".u-over").click({ button: "right", position: { x: 200, y: 50 } });
+  await page.getByRole("menuitem", { name: "Add marker here" }).click();
   await expect(first.locator(".rocorner")).toContainText("M1");
 
   // The user's colour scale goes before the held one and stays over a reload; Auto drops it.

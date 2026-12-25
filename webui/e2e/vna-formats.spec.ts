@@ -147,7 +147,8 @@ test("the marker shows its impedance on the Smith chart", async ({ page }) => {
   await expect(smith).toHaveAttribute("data-points", "501");
   const box = await smith.boundingBox();
   expect(box).not.toBeNull();
-  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2); // Γ = 0: the in-band match near 50 Ω
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2, { button: "right" }); // Γ = 0: the in-band match near 50 Ω
+  await page.getByRole("menuitem", { name: "Add marker here" }).click();
   const corner = tile(page, 2).locator("[data-testid='readout-corner']");
   await expect(corner.locator("[data-marker='M1']")).toBeVisible();
   await expect(corner.locator("[data-marker='M1'] .num.y")).toHaveText(/\d+,\d\d [+−] j\d+,\d\d/);

@@ -4,7 +4,7 @@
  * complex data is re and im back to back, as `DecodedChannel` holds it.
  */
 
-import type { TimeDomainReadout } from "./measure";
+import type { TimeDomainReadout, PointFormats, Readout } from "./measure";
 import type { JsonValue, SchemaJson, SchemaStream } from "./panel";
 import type { DecodedFrame } from "./protocol";
 
@@ -440,4 +440,73 @@ export function buildLines(
     }
   }
   return result;
+}
+
+/** One S-parameter of a sweep as a marker is read on it: its values as re and im back to back, and its group delay. */
+export interface MarkerTrace {
+  xs: ArrayLike<number>;
+  values: ArrayLike<number>;
+  delay?: ArrayLike<number | string> | null;
+}
+
+/**
+ * The display formats of one complex point, the server's names.
+ *
+ * @param re the real part
+ * @param im the imaginary part
+ * @param delay the group delay in s, NaN for none
+ *
+ * @return the formats
+ */
+function pointFormats(re: number, im: number, delay: number): PointFormats {
+  const mag = Math.hypot(re, im);
+  const z = impedance(re, im);
+  const square = z.r * z.r + z.x * z.x;
+  const [g, b] = [z.r / square, -z.x / square];
+  const phase = (Math.atan2(im, re) * 180) / Math.PI;
+  return { logmag: 20 * Math.log10(mag), mag, phase, unwrap: phase, re, im, swr: mag < 1 ? (1 + mag) / (1 - mag) : Infinity, rl: -20 * Math.log10(mag), z_r: z.r, z_x: z.x, z_mag: Math.hypot(z.r, z.x), g, b, y_mag: Math.hypot(g, b), delay };
+}
+
+/**
+ * The markers as a tile of one S-parameter shows them: each at its frequency on the tile's S-parameter, so a marker the
+ * server evaluated on another one is read again, and its delta against its reference's reading on the same one.
+ *
+ * @param readouts the server's readouts
+ * @param channel the tile's S-parameter
+ * @param referenceOf the marker a marker is a delta to
+ * @param traceOf the tile's S-parameter in the data a readout reads: the live sweep or its memory; null when it has none
+ *
+ * @return the readouts
+ */
+export function markersOnChannel(readouts: Readout[], channel: string, referenceOf: (id: string) => string | undefined, traceOf: (readout: Readout) => MarkerTrace | null): Readout[] {
+  const at = (trace: MarkerTrace, x: number): { re: number; im: number; index: number } | null => {
+    let index = -1;
+    for (let point = 0; point < trace.xs.length; ++point) {
+      if (index < 0 || Math.abs(trace.xs[point] - x) < Math.abs(trace.xs[index] - x)) {
+        index = point;
+      }
+    }
+    return index < 0 ? null : { re: trace.values[2 * index], im: trace.values[2 * index + 1], index };
+  };
+  return readouts.map((readout) => {
+    if (readout.channel === channel || !readout.found || readout.x === undefined) {
+      return readout;
+    }
+    // what only the marker's own S-parameter has: its crossings and noise density
+    const { left: _left, right: _right, bandwidth: _bandwidth, noise: _noise, dx: _dx, dy: _dy, formats: _formats, ...rest } = readout;
+    const trace = traceOf(readout);
+    const point = trace === null ? null : at(trace, readout.x);
+    if (trace === null || point === null) {
+      return { ...rest, channel, found: false, warnings: [`no ${channel.toUpperCase()}`] };
+    }
+    const delay = trace.delay?.[point.index];
+    const read: Readout = { ...rest, channel, y: { re: point.re, im: point.im }, formats: pointFormats(point.re, point.im, typeof delay === "number" ? delay : NaN) };
+    const reference = readouts.find((candidate) => candidate.id === referenceOf(readout.id));
+    const base = reference?.x === undefined || !reference.found ? null : at(trace, reference.x);
+    if (reference?.x !== undefined && base !== null) {
+      read.dx = readout.x - reference.x;
+      read.dy = 20 * Math.log10(Math.hypot(point.re, point.im) / Math.hypot(base.re, base.im));
+    }
+    return read;
+  });
 }

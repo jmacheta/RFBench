@@ -116,15 +116,20 @@ of silence the page asks `devices.list`; 15 s later the connection counts as los
 ## Plots
 
 - One channel per line (other complex channels as magnitude in dB); frames older than the last write are greyed; a plot
-  redraws at most once per animation frame with the newest frame. A drag zooms the x axis.
+  redraws at most once per animation frame with the newest frame. A drag zooms the x axis; a zoomed plot carries
+  **Reset zoom** and, on a frequency axis of a device with a writable start and stop, **Sweep this range**, which writes
+  the zoomed range and ends the zoom. A double click does nothing.
+- **Mouse**: a click focuses the tile and, on a marker, selects it; it never places or moves one. A drag from a marker
+  moves it.
 - **Badges** (`lib/badges.ts`): `OVLD`, `INPUT` and `INPUT MAX` (held 1 s), `PASS`/`FAIL`/`NOT EVALUATED` for limit
   lines and ripple, `GATED`, `PARTIAL`, `GAP`.
 - **Value axes** (`lib/axis.ts`) do not move from sweep to sweep. `spectrum.ref_level` and `spectrum.display_range` set
   the level axis; every other one is fitted to the first complete sweep of what it shows and held. A click on an axis
-  opens Min, Max, Set, Fit once, Auto and Reset; wheel and drag zoom and move; a tile's **Autoscale** fits every sweep.
+  opens Min, Max, Set, Fit once, Auto and Reset; a right click lists Set, Fit once and Reset; wheel and drag zoom and move; a tile's **Autoscale** fits every sweep.
   Data outside is marked with a triangle. The level unit is the schema's.
 - **Waterfall** (`src/WaterfallView.svelte`): one per channel, newest row on top; levels follow the level axis or a
-  floor and ceiling, palette and row count in **Display**; the colour bar zooms and moves the scale; a readout names
+  floor and ceiling, palette and row count in **Display**; the colour bar zooms and moves the scale (a right click lists
+  its range entries); a readout names
   channel, frequency, time and level under the cursor.
 - <a id="image-views"></a>**Image views**, for a trace stream with a `y_unit`: `s` is a **Spectrogram**, any other unit a
   **Persistence** (the hit bitmap under the traces of the one-dimensional stream), each with a colour scale (Min, Max,
@@ -170,7 +175,8 @@ its results. Settings are held per session and stream (`lib/measure.svelte.ts`) 
   start, stop, points, velocity factor, fault threshold, gate), typed in metres while the Time domain view shows
   distance. Held memories MEM1–MEM4 are rows (show, clear, save, load); the empty ones are one line.
 - **Markers**: **+ Add marker** (the server places it on the next free peak), Clear all, peak excursion, → Center and →
-  Ref level. One row per marker with kind, frequency and level; it opens to kind, trace or memory, position, channel,
+  Ref level. One row per marker with kind, frequency, level and, on S-parameters, the S-parameter they are read on, a
+  **Δ** button that adds a delta marker to it, and a chevron; it opens to kind, trace or memory, position, channel,
   search base, delta reference, tracking and the peak functions. The schema's marker actions run at the marker.
 - **Measure**: the measurement of the data's kind with its settings and result rows. The emission mask's segments, the
   spurious ranges and the phase noise offsets are tables in a dialog (`src/MeasureTableDialog.svelte`; add, duplicate,
@@ -184,14 +190,25 @@ its results. Settings are held per session and stream (`lib/measure.svelte.ts`) 
   **De-embedding** with port extension. A measurement or noise marker the data no longer answers is dropped.
 
 Keys on a focused plot: arrows move the active marker (Shift: a tenth of the window), up and down to the next peak, `p`
-peak, `n` next peak, `c` to centre, Delete removes it. A context menu holds the same actions and the exports.
+peak, `n` next peak, `c` to centre, Delete removes it.
+
+A right click or the context-menu key on a plot (`lib/menu.ts`) lists what applies under the pointer, in groups; what
+has a button in the tile's tool row (Autoscale, export, moves) is not in it.
+
+- On a marker: Marker → center, Marker → reference level; Next peak left and right (this marker moves to that point and
+  stays there), Set to peak; Delta marker from this one, Clear delta; Remove.
+- Elsewhere: Add marker here, Add peak marker, Delta marker here; Center here, Set start here, Set stop here; Remove all
+  markers, Reset zoom (while zoomed). A view without markers or a frequency axis lists what is left.
+
+Menu entries act on the S-parameter or IQ channel of the tile.
 
 ## VNA views
 
 For streams with complex channels (tag `vna.parameters`): log magnitude, phase (wrapped or unwrapped), group delay,
 VSWR, return loss, magnitude and phase, Smith, polar and the time domain, each tile with a channel and a view. Smith and
-polar are canvas charts (Z0 50 Ω) with a readout of Z or |S| ∠ angle under the cursor. Markers read in the tile's
-format; shown memories and limit lines are drawn where their format matches.
+polar are canvas charts (Z0 50 Ω) with a readout of Z or |S| ∠ angle under the cursor. A tile of one S-parameter reads
+every marker, and its delta, on that S-parameter at the marker's frequency (`markersOnChannel`, `lib/vna.ts`); a tile
+of several reads each on its own and names it. Markers read in the tile's format; shown memories and limit lines are drawn where their format matches.
 
 ### Calibration
 

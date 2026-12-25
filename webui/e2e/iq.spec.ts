@@ -101,7 +101,8 @@ test("an FM tone swings around the filter's offset on an axis of half the rate, 
   await offset(page, "100 kHz");
   await (await tileEntry(page, 1, "Show provenance")).click();
   await expect(tile(page).locator("p.provenance")).toContainText("iqv.offset 100000");
-  await plot(page).click({ position: { x: 300, y: 100 } });
+  await plot(page).click({ button: "right", position: { x: 300, y: 100 } });
+  await page.getByRole("menuitem", { name: "Add marker here" }).click();
   await expect(plot(page)).toHaveAttribute("data-marker-pos", /M1:/);
   await show(page, "rx.time|iq_phase");
   await expect.poll(() => range(page)).toEqual([-180, 180]);

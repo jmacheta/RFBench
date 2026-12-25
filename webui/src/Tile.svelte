@@ -214,11 +214,6 @@
         }
       };
     },
-    items: () => [
-      ...(csvTile ? [{ label: "Export CSV", reason: csvDisabled ? csvReason : undefined, run: exportCsv }] : []),
-      { label: "Save PNG", run: () => void exportPng() },
-      ...ops.moves(),
-    ],
   });
 
   const onSettings = (patch: Record<string, JsonValue>): void => ops.onPatch({ settings: { ...tile.settings, ...patch } });

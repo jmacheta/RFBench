@@ -6,6 +6,7 @@
   import { axisValues, frameToPlotData, isStale, levelAxis, defaultLevelAxis, stableLevelAxis, type PlotSeries } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
+  import Menu from "./Menu.svelte";
   import PlotMenu from "./PlotMenu.svelte";
   import Divider from "./Divider.svelte";
   import { partSizes } from "./lib/layout";
@@ -65,6 +66,7 @@
 
   let frame = $state<DecodedFrame | null>(null);
   let menu = $state<PlotMenu | null>(null);
+  let barMenu = $state<ReturnType<typeof Menu> | undefined>(undefined);
   let stack = $state<HTMLDivElement | null>(null);
   let states: CanvasState[] = [];
   let channelIdKey = "";
@@ -281,18 +283,23 @@
     }
   }
 
-  /** A right click on a waterfall: the frequency under the pointer for the window writes, and the exports. */
+  /** A right click or the context-menu key on the colour bar, the colour axis: its range entries. */
+  function onBarMenu(event: MouseEvent): void {
+    event.preventDefault();
+    void barMenu?.show({ x: event.clientX, y: event.clientY }, [
+      { label: "Set colour scale…", run: () => (open = true) },
+      { label: "Fit colour scale once", run: fitOnce },
+      { label: "Reset colour scale", run: () => onSettings({ follow: true }) },
+    ], event.currentTarget as HTMLElement);
+  }
+
+  /** A right click on a waterfall: the frequency under the pointer for the window writes. */
   function onContextMenu(event: MouseEvent): void {
     const box = event.target instanceof Element ? event.target.closest<HTMLElement>(".canvas-box") : null;
     const rect = box?.getBoundingClientRect();
     const xs = frame === null ? [] : axisValues(frame.header.x);
     const x = rect === undefined || rect.width === 0 || xs.length < 2 ? null : xs[0] + ((event.clientX - rect.left) / rect.width) * (xs[xs.length - 1] - xs[0]);
-    const axes = [
-      { label: "Set colour scale…", run: () => (open = true) },
-      { label: "Fit colour scale once", run: fitOnce },
-      { label: "Reset colour scale", run: () => onSettings({ follow: true }) },
-    ];
-    void menu?.open(event, { x, hit: "", frame, markable: false, axes });
+    void menu?.open(event, { x, hit: "", frame, markable: false });
   }
 
   /**
@@ -457,11 +464,12 @@
     {/each}
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
+  <Menu bind:this={barMenu} label="Colour scale actions" />
   <div class="axis"><span>{xLeft}</span><span>{xRight}</span></div>
   <div class="bar" data-clip={[clipped.above ? "above" : "", clipped.below ? "below" : ""].join(" ").trim()}>
     <span title={clipped.below ? "Data below the scale" : ""}>{clipped.below ? "◂ " : ""}{commaNumber(+barMin.toFixed(1))}</span>
     <button type="button" class="ramp" aria-label="Colour scale" title="Click to set the scale, wheel to zoom, drag to move" style:background={paletteCss(display.palette)}
-      onclick={() => (open = true)} onwheel={onBarWheel} onpointerdown={onBarDown} onpointermove={onBarMove} onpointerup={() => (barDrag = null)}></button>
+      onclick={() => (open = true)} oncontextmenu={onBarMenu} onwheel={onBarWheel} onpointerdown={onBarDown} onpointermove={onBarMove} onpointerup={() => (barDrag = null)}></button>
     <span title={clipped.above ? "Data above the scale" : ""}>{commaNumber(+barMax.toFixed(1))} {frame?.channels[0]?.unit ?? ""}{clipped.above ? " ▸" : ""}</span>
   </div>
 </div>
