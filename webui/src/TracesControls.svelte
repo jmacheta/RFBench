@@ -93,7 +93,7 @@
   const output = $derived(schema?.parameters?.find((parameter) => parameter.tag === "generator.output"));
   const normalised = $derived(traces.find((trace) => trace.id === 1)?.math === "MEM");
   const normalisable = $derived(
-    output !== undefined && processing && !complex && (normalised || (session.values[output.id] === true && session.values["generator.tracking"] !== false)),
+    output !== undefined && processing && !complex && session.values[output.id] === true && session.values["generator.tracking"] !== false,
   );
 
   const delayUnit = $derived(settings.delay_aperture_unit ?? "pts");
