@@ -116,12 +116,16 @@ export async function applyPreset(page: Page, name: string): Promise<void> {
 export async function tileEntry(page: Page, index: number, name: string | RegExp): Promise<Locator> {
   const tile = page.getByRole("region", { name: `Tile ${index}`, exact: true });
   const entry = tile.getByRole("button", { name });
-  for (const menu of [`Export tile ${index}`, `More for tile ${index}`]) {
-    const key = tile.getByRole("button", { name: menu, exact: true });
-    if (!(await entry.isVisible()) && (await key.isVisible())) {
-      await key.click();
+  // An entry may come only with the device's schema or its first frame: the menus are tried until one has it.
+  await expect(async () => {
+    for (const menu of [`Export tile ${index}`, `More for tile ${index}`]) {
+      const key = tile.getByRole("button", { name: menu, exact: true });
+      if (!(await entry.isVisible()) && (await key.isVisible())) {
+        await key.click();
+      }
     }
-  }
+    expect(await entry.isVisible()).toBe(true);
+  }).toPass({ timeout: 10_000 });
   return entry;
 }
 
