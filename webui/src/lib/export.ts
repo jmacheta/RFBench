@@ -1,6 +1,6 @@
 /**
  * The tile exports: the CSV text of the frame on screen, the Touchstone text of a VNA frame and the file names of
- * both. Pure functions, no DOM; the PNG screenshot composes in `screenshot.ts`.
+ * both. Pure functions, no DOM; the picture is composed in `picture.ts`.
  */
 
 import { devTraces, measureOfFrame, sameAxis, shownTraces, type MeasureHeader, type TraceSetting } from "./measure";
@@ -70,6 +70,7 @@ export function tileCsvText(input: CsvInput): string {
   for (const [id, value] of Object.entries(input.frame.header.provenance ?? {})) {
     lines.push(`# ${oneLine(id)}=${provenanceText(value)}`);
   }
+  lines.push(...factLines(input.frame).map((line) => `# ${line}`));
   lines.push([x.header, ...columns.map(columnHeader)].join(","));
   for (let index = 0; index < x.values.length; ++index) {
     const cells = [numberText(x.values[index])];
@@ -79,6 +80,26 @@ export function tileCsvText(input: CsvInput): string {
     lines.push(cells.join(","));
   }
   return `${lines.join("\n")}\n`;
+}
+
+/**
+ * What was made of a frame, one `name=value` a line: a missing calibration, the measured traces, the markers, the limits
+ * and the measurement.
+ *
+ * @param frame the frame on screen
+ *
+ * @return the lines
+ */
+export function factLines(frame: DecodedFrame): string[] {
+  const header = measureOfFrame(frame);
+  const point = (value: unknown): string => (typeof value === "object" && value !== null ? JSON.stringify(value) : String(value));
+  return [
+    ...(frame.header.uncalibrated ? ["uncalibrated=true"] : []),
+    ...(header?.traces ?? []).map((trace) => `T${trace.id}=${trace.source}, ${trace.mode}${trace.mode === "average" ? `, ${Math.min(trace.count, trace.average_count)} of ${trace.average_count} sweeps` : ""}`),
+    ...(header?.markers ?? []).map((marker) => `${marker.id}=${marker.found ? `${marker.trace || marker.channel}, x ${marker.x}, y ${point(marker.y)} ${marker.unit ?? ""}` : "not found"}`.trimEnd()),
+    ...(header?.limits?.lines ?? []).map((line) => `${line.id}=${line.name === "" ? "" : `${line.name}, `}${line.passed === undefined ? line.reason : `${line.passed ? "pass" : "fail"}, worst margin ${line.worst_margin} ${line.unit ?? ""}`}`.trimEnd()),
+    ...(header?.measurement != null ? [`measurement=${header.measurement.id}${header.measurement.value === undefined ? "" : `, ${header.measurement.value} ${header.measurement.unit ?? ""}`}`.trimEnd()] : []),
+  ].map(oneLine);
 }
 
 /** The CSV columns of a tile's frame: the VNA views' or the spectrum overlay's. */
@@ -234,7 +255,7 @@ export function touchstoneText(frame: DecodedFrame, plan: TouchstonePlan, device
   const ids: string[] = plan.kind === "s2p" ? [...s_parameter_ids] : [plan.reflection];
   const channels = ids.map((id) => frame.channels.find((channel) => channel.id === id && channel.complex) ?? null);
   const frequencies = axisValues(frame.header.x);
-  const lines = [`! RFBench export, device ${oneLine(device)}, time ${oneLine(frame.header.time)}`, ...processing, "# Hz S RI R 50"];
+  const lines = [`! RFBench export, ${ids.map((id) => id.toUpperCase()).join(" ")}, device ${oneLine(device)}, time ${oneLine(frame.header.time)}`, ...(frame.header.uncalibrated ? ["! uncalibrated"] : []), ...processing, "# Hz S RI R 50"];
   for (let index = 0; index < frequencies.length; ++index) {
     const cells = [numberText(frequencies[index])];
     for (const channel of channels) {

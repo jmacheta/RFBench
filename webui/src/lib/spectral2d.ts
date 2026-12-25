@@ -8,12 +8,14 @@ import type { Range } from "./axis";
 import { niceRange } from "./axis";
 import type { SchemaJson, SchemaStream } from "./panel";
 import { isSParameterStream } from "./vna";
+import type { ColorBar } from "./picture";
 import { colorRow, palette_size } from "./waterfall";
 
 /** What a view paints under the traces of a trace plot, and the level axis the painting calls for. */
 export interface Underlay {
   axis: Range | null;
   draw: (u: uPlot, xUnit: string) => void;
+  bar: ColorBar; // its colour scale
 }
 
 /** Whether a stream delivers two-dimensional frames. */

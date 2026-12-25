@@ -1,7 +1,6 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { applyPreset, card, writeSettings, openGroup, OwnServer, showRail, tileEntry } from "./helpers";
-import { composeLayout } from "../src/lib/screenshot";
 
 // The tile exports: the CSV of the frame on screen, the Touchstone of a VNA frame's raw data and the tile's PNG
 // screenshot. The spec runs its own server (RFBENCH_PORT + 100, the shared e2e pattern). Every test fails on a
@@ -82,74 +81,36 @@ async function expectXRange(plot: Locator, rows: string[][]): Promise<void> {
   expect([1, 1e3, 1e6, 1e9, 1e12].some((power) => Math.abs(factor / power - 1) < 1e-6)).toBe(true);
 }
 
-/** A rectangle of the PNG in pixels: its x, its y, its width and its height. */
-interface PlotRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+/** The dark or coloured pixels of a PNG by rows of a tenth of its height, decoded in the page. */
+async function inkRows(page: Page, bytes: Buffer): Promise<{ width: number; corner: number[]; rows: number[] }> {
+  return page.evaluate(async (b64) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${b64}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d") as CanvasRenderingContext2D;
+    context.drawImage(image, 0, 0);
+    const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const rows = Array.from({ length: 10 }, () => 0);
+    for (let offset = 0; offset < data.length; offset += 4) {
+      if (Math.min(data[offset], data[offset + 1], data[offset + 2]) < 160) {
+        ++rows[Math.floor((offset / data.length) * 10)];
+      }
+    }
+    return { width: canvas.width, corner: [...data.slice(0, 3)], rows };
+  }, bytes.toString("base64"));
 }
 
-/** The ink in the PNG's plot rectangles: pixels that differ from the background — a blank plot holds none. Decoded in the page, on a canvas. */
-async function plotInk(page: Page, bytes: Buffer, rects: PlotRect[]): Promise<number> {
-  // The argument is a typed tuple: evaluate hands it to the page function as one.
-  const arg: [string, PlotRect[]] = [bytes.toString("base64"), rects];
-  return page.evaluate(
-    async ([b64, rectangles]) => {
-      const image = new Image();
-      image.src = `data:image/png;base64,${b64}`;
-      await image.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = image.naturalWidth;
-      canvas.height = image.naturalHeight;
-      const context = canvas.getContext("2d");
-      if (context === null) {
-        return -1;
-      }
-      context.drawImage(image, 0, 0);
-      const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
-      const background = [data[0], data[1], data[2]];
-      let ink = 0;
-      for (const rect of rectangles) {
-        for (let y = Math.max(0, rect.y); y < Math.min(canvas.height, rect.y + rect.h); ++y) {
-          for (let x = Math.max(0, rect.x); x < Math.min(canvas.width, rect.x + rect.w); ++x) {
-            const offset = (y * canvas.width + x) * 4;
-            const diff = Math.abs(data[offset] - background[0]) + Math.abs(data[offset + 1] - background[1]) + Math.abs(data[offset + 2] - background[2]);
-            if (diff > 12) {
-              ++ink;
-            }
-          }
-        }
-      }
-      return ink;
-    },
-    arg,
-  );
-}
-
-/**
- * The downloaded PNG: its signature, its size against the tile's canvases at the page's pixel ratio — the layout the
- * screenshot composes to — and ink in the plot rectangles: a blank plot holds none.
- */
-async function expectPng(page: Page, download: { path(): Promise<string | null> }, canvases: Locator): Promise<void> {
-  const bytes = await readFile((await download.path()) as string);
-  expect([...bytes.subarray(0, 8)].join(",")).toBe("137,80,78,71,13,10,26,10");
-  const dpr = await page.evaluate(() => window.devicePixelRatio || 1);
-  const sizes = await canvases.evaluateAll((elements) =>
-    elements
-      .filter((el) => el instanceof HTMLCanvasElement && el.width > 0 && el.height > 0)
-      .map((el) => ({ w: Math.round((el as HTMLCanvasElement).clientWidth * (window.devicePixelRatio || 1)), h: Math.round((el as HTMLCanvasElement).clientHeight * (window.devicePixelRatio || 1)) })),
-  );
-  expect(sizes.length).toBeGreaterThan(0);
-  // The width and the canvas rectangles do not depend on the text lines' count; the height does, so it only gets the floor.
-  const layout = composeLayout(sizes, dpr, 0);
-  expect(bytes.readUInt32BE(16)).toBe(layout.width);
-  expect(bytes.readUInt32BE(20)).toBeGreaterThan(sizes.reduce((sum, size) => sum + size.h, 0));
-  expect(await plotInk(page, bytes, layout.rects)).toBeGreaterThan(50);
-  // The text band under the canvases holds ink of its own: the provenance line, the waterfall's axis and colour bar,
-  // the badges and the readout corner's rows are written into the picture.
-  const last = layout.rects[layout.rects.length - 1];
-  expect(await plotInk(page, bytes, [{ x: 0, y: last.y + last.h, w: layout.width, h: layout.height }])).toBeGreaterThan(0);
+/** A picture: a PNG of the page's width on white in any colour scheme, with something drawn from its head to its foot. */
+async function expectPng(page: Page, download: { path(): Promise<string | null> }): Promise<void> {
+  const ink = await inkRows(page, await readFile((await download.path()) as string));
+  expect(ink.width).toBe(2160);
+  expect(ink.corner).toEqual([255, 255, 255]);
+  for (const row of ink.rows) {
+    expect(row).toBeGreaterThan(50);
+  }
 }
 
 /** Stops the device's sweep, so the readouts and an export read one frozen frame. */
@@ -237,8 +198,9 @@ test("a VNA tile exports the frame as CSV in the format shown and the raw data a
   expect(ts.suggestedFilename()).toMatch(/\.s1p$/);
   const lines = (await downloadText(ts)).split("\n").filter((line) => line !== "");
   expect(lines[0]).toMatch(/^! .*device/);
-  expect(lines[1]).toBe("# Hz S RI R 50");
-  const data = lines.slice(2).map((line) => line.split(" "));
+  expect(lines[1]).toBe("! uncalibrated");
+  expect(lines[2]).toBe("# Hz S RI R 50");
+  const data = lines.slice(3).map((line) => line.split(" "));
   expect(data.length).toBe(Number(points));
   expect(data.every((cells) => cells.length === 3)).toBe(true);
   // One value against the readout: the re and im at the marker's x, from its magnitude and phase.
@@ -258,20 +220,21 @@ test("the VNA tile exports s2p once all four S-parameters are measured", async (
   const [ts] = await Promise.all([page.waitForEvent("download"), button.click()]);
   expect(ts.suggestedFilename()).toMatch(/\.s2p$/);
   const lines = (await downloadText(ts)).split("\n").filter((line) => line !== "");
-  expect(lines[1]).toBe("# Hz S RI R 50");
-  const data = lines.slice(2).map((line) => line.split(" "));
+  expect(lines[1]).toBe("! uncalibrated");
+  expect(lines[2]).toBe("# Hz S RI R 50");
+  const data = lines.slice(3).map((line) => line.split(" "));
   expect(data.length).toBeGreaterThan(1);
   // One frequency and the four parameters' re and im, in the spec's order.
   expect(data.every((cells) => cells.length === 9)).toBe(true);
 });
 
-test("every tile saves its screenshot as a PNG: the canvases composed with a header line and the readout text", async ({ page }) => {
+test("a tile and a tab save their picture as a PNG page", async ({ page }) => {
   await openDevice(page, "sim:analyzer");
   const plot = tile(page, 1).locator(".plot-canvas");
   await expect(plot).toHaveAttribute("data-series", "1", { timeout: 10_000 });
   const [png] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 1, /Save PNG/)).click()]);
   expect(png.suggestedFilename()).toMatch(/^[A-Za-z0-9._-]+_spectrum_\d{8}-\d{6}\.png$/);
-  await expectPng(page, png, tile(page, 1).locator("canvas"));
+  await expectPng(page, png);
   // The waterfall tile saves its own: the "2 stacked" preset puts the trace over its waterfall.
   await applyPreset(page, "2 stacked");
   const waterfall = tile(page, 2).locator("canvas[data-waterfall]");
@@ -280,5 +243,10 @@ test("every tile saves its screenshot as a PNG: the canvases composed with a hea
     .toBeGreaterThan(0);
   const [shot] = await Promise.all([page.waitForEvent("download"), (await tileEntry(page, 2, /Save PNG/)).click()]);
   expect(shot.suggestedFilename()).toMatch(/\.png$/);
-  await expectPng(page, shot, tile(page, 2).locator("canvas"));
+  await expectPng(page, shot);
+  // The whole tab goes into one picture as well.
+  await page.getByRole("button", { name: /^Layout/ }).click();
+  const [both] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save picture of the tab" }).click()]);
+  expect(both.suggestedFilename()).toMatch(/_tab_\d{8}-\d{6}\.png$/);
+  await expectPng(page, both);
 });

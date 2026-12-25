@@ -8,7 +8,8 @@
   import { numberText } from "./lib/format";
   import { largest } from "./lib/iq";
   import { latestFrames } from "./lib/latest";
-  import { isStale, plot_font, plotProvenance } from "./lib/plot";
+  import type { ViewPicture } from "./lib/picture";
+  import { cssColor, isStale, pixelRatio, plot_font, plotProvenance } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -78,18 +79,19 @@
     };
   });
 
-  const color = (name: string, fallback: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
-
   $effect(() => {
-    const el = canvas;
-    const area = size;
-    const radius = full;
-    const current = points;
     void scheme;
-    if (el === null || area.width === 0 || area.height === 0) {
+    if (canvas !== null) {
+      draw(canvas, size, full, points);
+    }
+  });
+
+  /** Draws the axes and the points: the canvas holds one pixel per device pixel and draws in CSS pixels. */
+  function draw(el: HTMLCanvasElement, area: { width: number; height: number }, radius: number, current: ArrayLike<number> | null): void {
+    if (area.width === 0 || area.height === 0) {
       return;
     }
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = pixelRatio();
     el.width = Math.round(area.width * ratio);
     el.height = Math.round(area.height * ratio);
     el.style.width = `${area.width}px`;
@@ -105,8 +107,8 @@
     const cx = area.width / 2;
     const cy = area.height / 2;
     ctx.lineWidth = 1;
-    ctx.strokeStyle = color("--uplot-grid", "#c9ccd2");
-    ctx.fillStyle = color("--uplot-axis", "#5a6068");
+    ctx.strokeStyle = cssColor("--uplot-grid", "#c9ccd2");
+    ctx.fillStyle = cssColor("--uplot-axis", "#5a6068");
     ctx.font = `11px ${plot_font}`;
     ctx.textAlign = "center";
     for (const step of [-1, -0.5, 0, 0.5, 1]) {
@@ -129,7 +131,7 @@
     ctx.fillText(`I ${unit}`, cx + half - 12, cy - 4);
     ctx.fillText(`Q ${unit}`, cx + 14, cy - half + 12);
     let clipped = 0;
-    ctx.fillStyle = color("--uplot-trace-1", "#0057b8");
+    ctx.fillStyle = cssColor("--uplot-trace-1", "#0057b8");
     for (let index = 0; current !== null && index + 1 < current.length; index += 2) {
       const re = current[index] / radius;
       const im = current[index + 1] / radius;
@@ -140,17 +142,34 @@
       ctx.fillRect(cx + re * half - 1, cy - im * half - 1, 2, 2);
     }
     if (clipped > 0) {
-      ctx.fillStyle = color("--text", "#1b1f24");
+      ctx.fillStyle = cssColor("--text", "#1b1f24");
       ctx.fillText(`${clipped} outside`, cx, cy - half - 8);
     }
     el.dataset.radius = String(radius);
     el.dataset.points = String(current === null ? 0 : current.length / 2);
     el.dataset.clipped = String(clipped);
-  });
+  }
+
+  function picture(): ViewPicture | null {
+    if (frame === null || points === null) {
+      return null;
+    }
+    const part = {
+      caption: "Constellation",
+      height: 520,
+      draw: (width: number, height: number) => {
+        const el = document.createElement("canvas");
+        draw(el, { width, height }, full, points);
+        return el;
+      },
+    };
+    return { subject: "", frame, stream, parts: [part], traces: [], markers: [], facts: [] };
+  }
 
   const tile = getContext<TileExports | undefined>("exports");
   onMount(() =>
     tile?.tools({
+      picture,
       menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
     }),
   );

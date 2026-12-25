@@ -19,6 +19,8 @@
   import { nameParts } from "./lib/name";
   import { chipSummary } from "./lib/summary";
   import { downloadBlob } from "./lib/download";
+  import { exportFileName } from "./lib/export";
+  import { pictureBlob, type TilePicture } from "./lib/picture";
   import {
     addTab,
     applyPreset,
@@ -403,6 +405,14 @@
       onClose: () => close(id),
       onDevices: () => void listDevices(),
       onSchema: (schema) => tile !== undefined && onSchema(tile.device, schema),
+      onPicture: (picture) => {
+        pictures.set(id, picture);
+        return () => {
+          if (pictures.get(id) === picture) {
+            pictures.delete(id);
+          }
+        };
+      },
     };
   }
 
@@ -656,6 +666,21 @@
     maximizedId = null;
   }
 
+  // What each tile gives for a picture; read only when one is saved.
+  const pictures = new Map<string, () => TilePicture | null>();
+
+  /** Saves one picture of all tiles of the tab in sight. */
+  async function savePicture(): Promise<void> {
+    const read = (): TilePicture[] => placed.flatMap((tile) => pictures.get(tile.id)?.() ?? []);
+    const shown = read();
+    const blob = shown.length === 0 ? null : await pictureBlob(read, client.server);
+    if (blob === null) {
+      notice = "There is no data to save yet.";
+      return;
+    }
+    downloadBlob(blob, exportFileName(shown[0].device, "tab", shown[0].frame.header.time, "png"));
+  }
+
   /** Downloads the workspace as a layout file. */
   function exportLayout(): void {
     downloadBlob(new Blob([serialiseWorkspace(workspace)], { type: "application/json" }), "rfbench-layout.json");
@@ -759,6 +784,8 @@
         <hr />
         <button onclick={() => { close(); saveDefault(); }} disabled={!ready || kind === null} title="Keep this layout for devices of kind {kind ?? ''}">Save as default for this kind</button>
         <button onclick={() => { close(); reset(); }} disabled={!ready || kind === null} title="Back to the default of this kind">Reset</button>
+        <hr />
+        <button onclick={() => { close(); void savePicture(); }} disabled={!ready} title="All plots of this tab in one PNG, with their settings">Save picture of the tab</button>
       {/snippet}
     </Popup>
     <SettingsMenu {schemeChoice} {onScheme} onExport={exportLayout} onImport={importLayout} />

@@ -774,6 +774,8 @@ function defaultUrl(): string {
  * {@link on}. A connection that ends after `hello` without `close` is reported once as `"connection.lost"`.
  */
 export class ProtocolClient {
+  /** The server's name and version, once `hello` answered. */
+  server = "";
   #socket: ProtocolSocket | null = null;
   #nextId = 1;
   #pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
@@ -818,6 +820,7 @@ export class ProtocolClient {
       const answered = (value: unknown): void => {
         greeted = true;
         this.#watchdog = setInterval(() => this.#checkLife(ended), 1000);
+        this.server = (value as HelloResult).server;
         resolve(value as HelloResult);
       };
       this.#pending.set(id, { resolve: answered, reject });

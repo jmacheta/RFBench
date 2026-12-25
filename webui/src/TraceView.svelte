@@ -5,7 +5,7 @@
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
   import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, overlaySelection, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
+  import { cornerRows, measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { KeyAction } from "./lib/keys";
   import { levelsOfChannel, type Levels } from "./lib/menu";
@@ -18,6 +18,9 @@
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
+  import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
+  import { seriesColor, seriesName } from "./lib/plot";
+  import { channelLabel } from "./lib/views";
 
   // The trace view: the overlay draws every shown trace on one plot, the split layout one plot per shown trace stacked,
   // sharing the x scale; the session gives the frames, the schema and the values it reads the level axis from.
@@ -63,7 +66,8 @@
   const layout = $derived(settings.trace_layout === "split" ? "split" : "overlay");
   const autoscale = $derived(settings.autoscale === true);
   const streamLabel = $derived(stream.label === undefined || stream.label === "" ? stream.id : stream.label);
-  const firstChannel = $derived((stream.channels ?? [])[0] ?? "");
+  const channels = $derived(stream.channels ?? []);
+  const firstChannel = $derived(channels[0] ?? "");
 
   const tileId = getContext<string>("tileId");
   let units = $state.raw<PlotUnit[]>([]);
@@ -71,6 +75,7 @@
   let menu = $state<PlotMenu | null>(null);
   // The uPlot instances of the split plots for the x-scale sync; plain state the template never reads.
   let plots: Record<string, uPlot | null> = {};
+  let parts: Record<string, TracePlot | undefined> = {};
 
   onMount(() => {
     const off = latestFrames(session, stream.id, (next) => {
@@ -392,10 +397,58 @@
     }
   }
 
+  /** The plots with their traces and markers, for the picture of the tile. */
+  function picture(): ViewPicture | null {
+    const current = frame;
+    if (current === null || units.length === 0) {
+      return null;
+    }
+    const header = measureOfFrame(current);
+    const channelIds = current.channels.map((channel) => channel.id);
+    const nameOf = (index: number | null): string => {
+      const entry = index === null ? undefined : header?.traces[index];
+      return entry !== undefined ? `T${entry.id}` : index === null ? "" : channelLabel(stream, channelIds[index]);
+    };
+    // The same line on several plots is one trace of the table.
+    const drawn = new Map(units.flatMap((unit) => unit.data.series.map((series, index) => [seriesName(series), { series, color: seriesColor(series, index) }] as const)));
+    const readouts = header?.markers ?? [];
+    return {
+      subject: "",
+      frame: current,
+      stream,
+      parts: units.map((unit) => ({
+        caption: unit.trace === undefined ? streamLabel : `Trace ${unit.trace}`,
+        height: units.length > 1 ? 280 : 400,
+        draw: (width, height) => parts[unit.key]!.picture(width, height),
+        bar: underlay?.bar,
+      })),
+      traces: [...drawn].flatMap(([name, { series, color }]) => {
+        if (series.id.startsWith("line:")) {
+          return []; // the limit table lists them
+        }
+        const memory = memoryNotes.find((note) => note.slot === series.id);
+        if (memory !== undefined) {
+          return [memoryTrace(name, memory.frame, color)];
+        }
+        const label = channelLabel(stream, series.id);
+        const text = channelText(current, schema, series.id);
+        return [{ name: series.name ?? label, color, ...text, what: series.name !== undefined && channels.length > 1 ? `${label}, ${text.what}` : text.what }];
+      }),
+      markers: cornerRows(readouts, frameXUnit, "", frameStep(current)).map((row, at) => {
+        const readout = readouts[at];
+        const setting = traceSettings.markers.find((marker) => marker.id === readout.id);
+        const slot = readout.trace ?? "";
+        return { row, on: slot !== "" ? slot : nameOf(readoutChannelIndex(readout, setting, channelIds, header, traceSettings.traces, firstChannel)) };
+      }),
+      facts: [],
+    };
+  }
+
   const tile = getContext<TileExports | undefined>("exports");
   onMount(() =>
     tile?.tools({
       controls: viewControls,
+      picture,
       menu: () => [
         { label: layout === "split" ? "Overlay the traces" : "One plot per trace", run: () => onSettings({ trace_layout: layout === "split" ? "overlay" : "split" }) },
         { label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) },
@@ -419,6 +472,7 @@
       {/if}
       <div class="part" style:flex="{plotSizes[index]} 1 0">
       <TracePlot
+        bind:this={parts[unit.key]}
         {session}
         {unit}
         {scheme}

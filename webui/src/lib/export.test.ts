@@ -123,12 +123,13 @@ describe("tileCsvText on a spectrum tile", () => {
     expect(lines).toContain("# rbw=1000");
     expect(lines).toContain("# detector=RMS");
     // The shown trace's column carries its trace number: T1, the number the UI shows.
-    expect(lines[7]).toBe("frequency_Hz,T1_dBm");
-    expect(lines[8]).toBe("95000000,-40.5");
+    expect(lines[7]).toBe("# T1=trace[1], clear_write");
+    expect(lines[8]).toBe("frequency_Hz,T1_dBm");
+    expect(lines[9]).toBe("95000000,-40.5");
     // 0.1 as a float32: the shortest text that reads back as the same float32.
-    expect(lines[9]).toBe("100000000,0.1");
-    expect(lines[10]).toBe("105000000,12.25");
-    expect(lines[11]).toBe("");
+    expect(lines[10]).toBe("100000000,0.1");
+    expect(lines[11]).toBe("105000000,12.25");
+    expect(lines[12]).toBe("");
   });
 
   it("heads the x column time_s in zero span", () => {
@@ -409,7 +410,7 @@ describe("touchstone", () => {
     expect(plan.leftOut).toEqual(["s21"]);
     const text = touchstoneText(frame, plan, "Simulated network analyzer");
     const lines = text.split("\n");
-    expect(lines[0]).toBe("! RFBench export, device Simulated network analyzer, time 2026-12-18T10:00:01.5Z");
+    expect(lines[0]).toBe("! RFBench export, S11, device Simulated network analyzer, time 2026-12-18T10:00:01.5Z");
     expect(lines[1]).toBe("# Hz S RI R 50");
     expect(lines[2]).toBe("1000000000 0.5 0");
     expect(lines[3]).toBe("2000000000 0 0.5");
@@ -483,7 +484,7 @@ describe("the processing lines", () => {
     const frame = makeFrame({ start: 1e9, stop: 2e9, count: 1, unit: "Hz" }, [complexChannel("s11", [1, 0])]);
     const lines = touchstoneText(frame, touchstonePlan(frame), "dev\nname", ["! smoothing 20 %", "! averaging 7"]).split("\n");
     // The device name's newline reads as a space: a comment breaks at a newline.
-    expect(lines[0]).toBe("! RFBench export, device dev name, time 2026-12-18T10:00:01.5Z");
+    expect(lines[0]).toBe("! RFBench export, S11, device dev name, time 2026-12-18T10:00:01.5Z");
     expect(lines[1]).toBe("! smoothing 20 %");
     expect(lines[2]).toBe("! averaging 7");
     expect(lines[3]).toBe("# Hz S RI R 50");

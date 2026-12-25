@@ -5,6 +5,7 @@
  */
 
 import type { JsonValue } from "./panel";
+import { pixelRatio } from "./plot";
 
 export interface Range {
   min: number;
@@ -125,7 +126,7 @@ interface ClipPlot {
  * and returns which sides it marked, `above`, `below` or both, space separated.
  */
 export function drawClipSigns(u: ClipPlot, color: string): string {
-  const ratio = window.devicePixelRatio || 1;
+  const ratio = pixelRatio();
   const size = 6 * ratio;
   const sides = new Set<string>();
   const { ctx, bbox } = u;

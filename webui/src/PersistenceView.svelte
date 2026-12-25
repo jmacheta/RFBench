@@ -75,6 +75,7 @@
     const high = Math.max(ys[0], ys[ys.length - 1]);
     return {
       axis: { min: low, max: high },
+      bar: { ...scale, unit: "Hits", palette, log: true },
       draw: (u, xUnit) => {
         const left = u.valToPos(plotX(xs[0] - halfX, xUnit), "x", true);
         const right = u.valToPos(plotX(xs[xs.length - 1] + halfX, xUnit), "x", true);

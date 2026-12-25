@@ -118,6 +118,13 @@ A tile has one tool row: grip, device (its colour and the list of open devices; 
 **Export** (CSV, Touchstone, PNG) and **⋯** (split, maximize, close, overlay or split traces, provenance). A narrow tile
 has the export entries and the Smith chart's readout choice in ⋯; from about two plots side by side the row is one line. With two or more tiles the focused one is framed. A device that is not open shows **Open**.
 
+**Pictures** (`lib/picture.ts`): the PNG of a tile, or of the whole tab from the Layout menu, is a page of its own: 2160
+pixels wide, light in every scheme, with device, time, settings, named axes, traces, markers, measurement and limits. A
+view gives its part through `TileTools.picture`; it draws its plot a second time off screen (`lib/picture_plot.ts`) with
+the code that draws the screen, whose sizes follow `pixelRatio` and `pictureScale`. A new view must give one too. The
+settings are the frame's provenance through the schema, so a new parameter needs no change here. CSV and Touchstone
+(`lib/export.ts`) carry the same facts as comments.
+
 When a device's views change (a mode switch), its tiles become those arranged for that mode before, else the mode's
 start layout; other devices' tiles stay. A plot without a sweep of the current settings says why after a second.
 

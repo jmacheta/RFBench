@@ -784,8 +784,8 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
       for (const [label, value] of [
         ["Lower", readout.lower],
         ["Upper", readout.upper],
-        ["Centre", readout.centre],
-        ["Centre offset", readout.offset],
+        ["Center", readout.centre],
+        ["Center offset", readout.offset],
       ] as const) {
         if (value !== undefined) {
           rows.push({ label, value: siText(value, xUnit, step) });

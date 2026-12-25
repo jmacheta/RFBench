@@ -242,6 +242,9 @@ export function reactanceCircle(x: number): { cx: number; cy: number; radius: nu
   return { cx: 1, cy: 1 / x, radius: 1 / Math.abs(x) };
 }
 
+/** The impedance every S-parameter refers to, in Ω. */
+export const reference_impedance = 50;
+
 /** The normalised values the Smith chart's grid draws, as resistance circles and ± reactance arcs. */
 export const smith_grid = [0.2, 0.5, 1, 2, 5];
 

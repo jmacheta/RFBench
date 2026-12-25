@@ -3,8 +3,9 @@
   import { onMount, getContext } from "svelte";
   import AxisControl from "./AxisControl.svelte";
   import { axisSetting, outside, withAxis, type Range } from "./lib/axis";
-  import { axisValues, isStale, plot_font, plotProvenance, frameStep } from "./lib/plot";
+  import { axisValues, cssColor, isStale, pixelRatio, plot_font, plotProvenance, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
+  import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
@@ -15,7 +16,7 @@
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, resistanceCircle, shownChannels, smith_grid } from "./lib/vna";
+  import { gammaOf, impedance, markersOnChannel, nearestPoint, reactanceCircle, reference_impedance, resistanceCircle, shownChannels, smith_grid } from "./lib/vna";
 
   // The Smith chart and the polar view: one complex channel on the Γ plane, drawn on a canvas at the device's pixel
   // ratio, with a cursor readout of the nearest point; the format is the view id.
@@ -79,7 +80,9 @@
   const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), smith ? smithReadout : "polar"));
   // The full provenance of the shown frame behind its own toggle in the caption.
   let showProvenance = $state(false);
-  let markerDots: { re: number; im: number }[] = [];
+  let markerDots: { id: string; re: number; im: number }[] = [];
+  // The shown memory drawn beside the live trace.
+  let memory: { values: Float32Array | null; slot: string; frame: DecodedFrame } | null = null;
 
   // The polar view's radius: 1, the user's, or the trace's largest magnitude when Fit once or Auto ask for it.
   const radiusSetting = $derived(smith ? null : axisSetting(settings, "radius", ""));
@@ -119,7 +122,7 @@
     // under an applied math, which replaces the trace.
     const header = measureOfFrame(frame);
     const applied = header?.memory_math != null && header.memory_math.reason === "";
-    let memory: { values: Float32Array | null; slot: string } | null = null;
+    memory = null;
     if (!applied && frame !== null) {
       for (const slot of measure.shownSlots(streamId)) {
         const file = measure.fileOf(streamId, slot);
@@ -127,7 +130,7 @@
           continue;
         }
         const found = file.channels.find((candidate) => candidate.id === channel && candidate.complex);
-        memory = { values: found?.values ?? null, slot };
+        memory = { values: found?.values ?? null, slot, frame: file };
         break;
       }
     }
@@ -141,25 +144,49 @@
       if (readout.trace !== undefined && readout.trace !== memory?.slot) {
         return [];
       }
-      return [{ re: y.re, im: y.im }];
+      return [{ id: readout.id, re: y.re, im: y.im }];
     });
-    draw(values, size, scheme, smith, cursor, memory, full);
+    if (canvas !== null) {
+      draw(canvas, values, size, scheme, smith, cursor, memory, full);
+    }
   });
+
+  /** The chart with its trace and markers, for the picture of the tile. */
+  function picture(): ViewPicture | null {
+    const current = frame;
+    if (current === null || values === null) {
+      return null;
+    }
+    return {
+      subject: channel.toUpperCase(),
+      frame: current,
+      stream,
+      parts: [
+        {
+          caption: `${channel.toUpperCase()} ${smith ? "Smith chart" : "polar"}`,
+          height: 520,
+          draw: (width, height) => {
+            const el = document.createElement("canvas");
+            draw(el, values, { width, height }, "light", smith, -1, memory, full);
+            return el;
+          },
+        },
+      ],
+      traces: [{ name: channel.toUpperCase(), color: "--uplot-trace-1", ...channelText(current, schema, channel) }, ...(memory === null ? [] : [memoryTrace(memory.slot, memory.frame, "--uplot-trace-2")])],
+      markers: cornerRows(readouts, current.header.x.unit ?? "", "", frameStep(current), smith ? smithReadout : "polar").map((row) => ({ row, on: channel.toUpperCase() })),
+      facts: smith ? [{ label: "Reference impedance", value: `${reference_impedance} Ω` }] : [],
+    };
+  }
 
   /** The centre and the radius of the unit circle in CSS pixels. */
   function geometry(width: number, height: number): { cx: number; cy: number; radius: number } {
     return { cx: width / 2, cy: height / 2, radius: Math.max(10, Math.min(width, height) / 2 - label_margin) };
   }
 
-  /** Reads one colour from the CSS custom properties of the current scheme (src/styles.css). */
-  function cssColor(name: string, fallback: string): string {
-    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return value === "" ? fallback : value;
-  }
-
   /**
    * Draws the grid and the trace: the canvas holds one pixel per device pixel and draws in CSS pixels.
    *
+   * @param el the canvas to size and draw on
    * @param trace the channel's re and im back to back, null before the first frame
    * @param area the box size in CSS pixels
    * @param _scheme the colour scheme, so a change redraws
@@ -167,12 +194,11 @@
    * @param marked the point under the cursor, −1 for none
    * @param memory the shown memory's trace and slot, null when none is drawn
    */
-  function draw(trace: Float32Array | null, area: { width: number; height: number }, _scheme: string, isSmith: boolean, marked: number, memory: { values: Float32Array | null; slot: string } | null, top: number): void {
-    const el = canvas;
-    if (el === null || area.width === 0 || area.height === 0) {
+  function draw(el: HTMLCanvasElement, trace: Float32Array | null, area: { width: number; height: number }, _scheme: string, isSmith: boolean, marked: number, memory: { values: Float32Array | null; slot: string } | null, top: number): void {
+    if (area.width === 0 || area.height === 0) {
       return;
     }
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = pixelRatio();
     el.width = Math.round(area.width * ratio);
     el.height = Math.round(area.height * ratio);
     el.style.width = `${area.width}px`;
@@ -236,13 +262,13 @@
       ctx.textBaseline = "bottom";
       for (const r of [0, ...smith_grid]) {
         const g = gammaOf(r, 0);
-        ctx.fillText(String(r), cx + g.re * radius + (r === 0 ? 8 : 0), cy - 2);
+        ctx.fillText(String(r * reference_impedance), cx + g.re * radius + (r === 0 ? 8 : 0), cy - 2);
       }
       ctx.textBaseline = "middle";
       for (const x of smith_grid.flatMap((entry) => [entry, -entry])) {
         const g = gammaOf(0, x);
         ctx.textAlign = g.re > 0.1 ? "left" : g.re < -0.1 ? "right" : "center";
-        ctx.fillText(`${x > 0 ? "+" : "−"}j${Math.abs(x)}`, cx + g.re * (radius + 6), cy - g.im * (radius + 8));
+        ctx.fillText(`${x > 0 ? "+" : "−"}j${Math.abs(x) * reference_impedance}`, cx + g.re * (radius + 6), cy - g.im * (radius + 8));
       }
     } else {
       ctx.textAlign = "center";
@@ -328,7 +354,12 @@
     ctx.strokeStyle = cssColor("--accent", "#0057b8");
     ctx.lineWidth = 1.5;
     for (const dot of markerDots) {
-      circle(cx + dot.re * unit, cy - dot.im * unit, 4);
+      const [x, y] = [cx + dot.re * unit, cy - dot.im * unit];
+      circle(x, y, 4);
+      ctx.fillStyle = cssColor("--text", "#1b1f24");
+      ctx.textAlign = "left";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(dot.id, x + 6, y - 3);
     }
     ctx.restore();
     el.dataset.points = String(trace.length / 2);
@@ -502,6 +533,7 @@
   onMount(() =>
     tile?.tools({
       controls: viewControls,
+      picture,
       extra: smithControls,
       menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
     }),
@@ -518,7 +550,7 @@
 
 {#snippet smithControls()}
     {#if smith}
-      <span class="note">Z0 50 Ω</span>
+      <span class="note">Z0 {reference_impedance} Ω</span>
       <select aria-label="Marker readout" title="What a marker reads on this chart" value={smithReadout} onchange={(event) => onSettings({ readout: event.currentTarget.value })}>
         {#each Object.entries(smith_readouts) as [id, label] (id)}
           <option value={id}>{label}</option>

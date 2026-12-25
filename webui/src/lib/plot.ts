@@ -14,6 +14,51 @@ import { plot_axis_size, plot_label_size } from "./waterfall";
 /** The family of every text drawn on a canvas, which reads no custom property: the UI's own. */
 export const plot_font = '"RFBench Sans", system-ui, sans-serif';
 
+// The pixels a unit of the plot takes while a picture is drawn; null while the page draws itself.
+let picture_ratio: number | null = null;
+
+/** Whether a picture is being drawn, not the page. */
+export const drawingPicture = (): boolean => picture_ratio !== null;
+
+/** The canvas pixels one CSS pixel takes: the display's, or the picture's while one is drawn. */
+export const pixelRatio = (): number => picture_ratio ?? (window.devicePixelRatio || 1);
+
+/** How much larger than on screen uPlot, which knows only the display's ratio, has to be told to draw. */
+export const pictureScale = (): number => pixelRatio() / (window.devicePixelRatio || 1);
+
+/**
+ * Draws a picture for a file with the code that draws the screen: in the light colours and at a pixel ratio of its own.
+ *
+ * @param ratio the pixels of a unit
+ * @param draw draws the picture; it must not wait for anything, so that the page is never painted in between
+ *
+ * @return what `draw` gives
+ */
+export function inPicture<T>(ratio: number, draw: () => T): T {
+  const root = document.documentElement;
+  const scheme = root.dataset.scheme;
+  picture_ratio = ratio;
+  root.dataset.scheme = "light";
+  try {
+    return draw();
+  } finally {
+    picture_ratio = null;
+    root.dataset.scheme = scheme;
+  }
+}
+
+/** One colour of the scheme in force (src/styles.css), or `fallback` while the property is not set. */
+export function cssColor(name: string, fallback: string): string {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value === "" ? fallback : value;
+}
+
+/** The colour a series is drawn in: its own, or its slot of the six. */
+export const seriesColor = (series: PlotSeries, index: number): string => series.stroke ?? cssColor(`--uplot-trace-${series.color ?? (index % 6) + 1}`, "#0057b8");
+
+/** The name of a drawn line: a limit line's id, a trace's or a memory's name, else the channel. */
+export const seriesName = (series: PlotSeries): string => series.name ?? series.id.replace(/^line:/, "");
+
 /** What an axis shows, by its unit. */
 const quantity_names: [RegExp, string][] = [
   [/^[kMG]?Hz$/, "Frequency"],
@@ -45,13 +90,17 @@ export function axisTitle(unit: string, name = quantity_names.find(([pattern]) =
  * @return the options
  */
 export function axisStyle(side: "x" | "y", grid: string | null, color: string) {
+  const k = pictureScale();
+  const font = `${Math.round(12 * k)}px ${plot_font}`;
   return {
-    font: `12px ${plot_font}`,
-    labelFont: `600 12px ${plot_font}`,
-    space: side === "x" ? 60 : 44,
-    ...(side === "x" ? { size: 28, labelSize: 20 } : { size: plot_axis_size, labelSize: plot_label_size }),
-    grid: grid === null ? { show: false } : { stroke: grid, width: 1 },
-    ticks: { stroke: color, size: 5, width: 1 },
+    font,
+    labelFont: `600 ${font}`,
+    space: (side === "x" ? 60 : 44) * k,
+    gap: 5 * k,
+    size: (side === "x" ? 28 : plot_axis_size) * k,
+    labelSize: (side === "x" ? 20 : plot_label_size) * k,
+    grid: grid === null ? { show: false } : { stroke: grid, width: k },
+    ticks: { stroke: color, size: 5 * k, width: k },
     stroke: color,
   };
 }
@@ -64,6 +113,7 @@ export interface PlotSeries {
   raw?: boolean; // true when the values are the channel's own float32 data (a real channel); a complex channel's magnitude is computed
   dashed?: boolean;
   color?: number; // the trace colour slot, 1–6; unset cycles the colours by position
+  name?: string; // what the plot calls the line where that is not its id
   stroke?: string; // an explicit stroke colour, for the limit lines whose colour is their verdict
   failing?: Failing; // where the trace fails a limit line
 }
@@ -282,7 +332,7 @@ export function overlaySelection(
   for (const id of shown) {
     const index = entries.findIndex((entry) => entry.id === id);
     if (index >= 0 && data.series[index] !== undefined) {
-      series.push({ ...data.series[index], color: id });
+      series.push({ ...data.series[index], color: id, name: `T${id}` });
       traceIds.push(id);
     }
   }
@@ -303,7 +353,7 @@ export function frameStep(frame: DecodedFrame | null): number {
 }
 
 /** The labels and units of the entries the server adds to a spectrum it computes from IQ; no parameter carries them. */
-const computed: Record<string, { label: string; unit?: string }> = {
+export const computed: Record<string, { label: string; unit?: string }> = {
   "fft.rbw": { label: "RBW", unit: "Hz" },
   "fft.enbw_ratio": { label: "ENBW ratio" },
   "fft.detector": { label: "FFT detector" },

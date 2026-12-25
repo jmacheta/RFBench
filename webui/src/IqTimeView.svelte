@@ -2,13 +2,16 @@
   import type { TileExports } from "./tile_ops";
   import { getContext, onMount } from "svelte";
   import TracePlot from "./TracePlot.svelte";
+  import type { ViewPicture } from "./lib/picture";
+  import { seriesColor, frameStep } from "./lib/plot";
+  import { channelLabel } from "./lib/views";
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import TraceReadout from "./TraceReadout.svelte";
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
   import { demodReadout, iqRange, iqViewChannels } from "./lib/iq";
   import { latestFrames } from "./lib/latest";
-  import { measureOfFrame, placeMarker, plotLevel, plotX, type Readout } from "./lib/measure";
+  import { cornerRows, measureOfFrame, placeMarker, plotLevel, plotX, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { defaultLevelAxis, frameToPlotData, isStale, plotProvenance, stableLevelAxis, type PlotData, type PlotUnit } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";
@@ -95,10 +98,28 @@
   const fit = (): void => setRange(unit === null ? null : stableLevelAxis(unit.data));
   const toggleAutoscale = (): void => onSettings({ autoscale: !autoscale, ranges: {} });
 
+  let plot = $state<TracePlot | undefined>(undefined);
+
+  function picture(): ViewPicture | null {
+    if (off || frame === null || unit === null) {
+      return null;
+    }
+    return {
+      subject: "",
+      frame,
+      stream,
+      parts: [{ caption: label, height: 400, draw: (width, height) => plot!.picture(width, height) }],
+      traces: unit.data.series.map((series, index) => ({ name: channelLabel(stream, series.id), color: seriesColor(series, index), what: "One capture", sweeps: "" })),
+      markers: cornerRows(unit.readouts, frame.header.x.unit ?? "", "", frameStep(frame)).map((row, at) => ({ row, on: channelLabel(stream, unit.readouts[at].channel ?? "") })),
+      facts: (readout?.rows ?? []).map((row) => ({ label: row.label, value: row.value })),
+    };
+  }
+
   const tile = getContext<TileExports | undefined>("exports");
   onMount(() =>
     tile?.tools({
       controls: viewControls,
+      picture,
       menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
     }),
   );
@@ -126,6 +147,7 @@
       <p class="message">Demodulation is off: choose AM, FM or PM under IQ views in the Traces chip.</p>
     {:else if unit !== null}
       <TracePlot
+        bind:this={plot}
         {session}
         {unit}
         {scheme}

@@ -750,8 +750,8 @@ describe("measurement settings, table, corner and plot geometry", () => {
     expect(measurementRows(readout({ id: "obw", value: 2, unit: "Hz", lower: 99.9e6, upper: 100.1e6, centre: 100e6, offset: 0 }), "Hz", "dBm")).toEqual([
       { label: "Lower", value: "99.9 MHz" },
       { label: "Upper", value: "100.1 MHz" },
-      { label: "Centre", value: "100 MHz" },
-      { label: "Centre offset", value: "0 Hz" },
+      { label: "Center", value: "100 MHz" },
+      { label: "Center offset", value: "0 Hz" },
     ]);
   });
   it("shows the CNR's carrier, noise, density and C/N0 in the result table", () => {
@@ -1280,7 +1280,7 @@ describe("the result table, field by field", () => {
       ["A1 lower", "−60.0 dBm"], ["A1 lower rel", "−40.0 dBc"], ["A1 upper", "no points"],
       ["A2 lower", "no points"], ["A2 upper", "−50.0 dBm"],
     ]);
-    expect(rows({ id: "obw", lower: 1e6, upper: 2e6, centre: 1.5e6, offset: 0 })).toEqual([["Lower", "1 MHz"], ["Upper", "2 MHz"], ["Centre", "1.5 MHz"], ["Centre offset", "0 Hz"]]);
+    expect(rows({ id: "obw", lower: 1e6, upper: 2e6, centre: 1.5e6, offset: 0 })).toEqual([["Lower", "1 MHz"], ["Upper", "2 MHz"], ["Center", "1.5 MHz"], ["Center offset", "0 Hz"]]);
     expect(rows({ id: "cnr", carrier: -10, noise: -70, density: -130, cn0: 120 })).toEqual([["Carrier", "−10.0 dBm"], ["Noise power", "−70.0 dBm"], ["Noise density", "−130.0 dBm/Hz"], ["C/N0", "120.00 dB"]]);
   });
   it("shows harmonics, the two tones and the peaks", () => {

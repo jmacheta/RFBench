@@ -3,6 +3,7 @@ import type { Attachment } from "svelte/attachments";
 import type { Direction, Tile } from "./lib/layout";
 import type { MenuItem } from "./lib/menu";
 import type { SchemaJson } from "./lib/panel";
+import type { TilePicture, ViewPicture } from "./lib/picture";
 
 /** What the workspace lets a tile do and show; the tree hands it down to every tile. */
 export interface TileOps {
@@ -31,6 +32,8 @@ export interface TileOps {
   onOpen: () => Promise<void>;
   /** Tells the workspace what the tile's device offers; true when it laid the tab out anew. */
   onSchema: (schema: SchemaJson) => boolean;
+  /** Gives the workspace what the picture of the whole tab takes from the tile; returns the function that takes it back. */
+  onPicture: (picture: () => TilePicture | null) => () => void;
 }
 
 /** What the workspace lets the places of the tree do. */
@@ -52,6 +55,8 @@ export interface TileTools {
   extra?: Snippet;
   /** The view's entries of the tile's "more" menu. */
   menu: () => MenuItem[];
+  /** What the view draws and reads, for the picture of the tile; null while it has no data. */
+  picture: () => ViewPicture | null;
 }
 
 /** What a tile offers its view: the export entries for the view's context menu, and room in the tool row. */

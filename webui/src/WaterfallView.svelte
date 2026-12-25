@@ -13,6 +13,9 @@
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
+  import type { TileExports } from "./tile_ops";
+  import type { ViewPicture } from "./lib/picture";
+  import { imagePicture } from "./lib/picture_plot";
   import { numberText, parseQuantity, pointSpacing, windowText } from "./lib/format";
   import {
     colorRow,
@@ -248,6 +251,29 @@
     el.dataset.rows = String(state.history.length);
     perfDone(counter, begin);
   }
+
+  /** The waterfalls with their times and the colour scale, for the picture of the tile. */
+  function picture(): ViewPicture | null {
+    const data = plot;
+    if (frame === null || data === null) {
+      return null;
+    }
+    const parts = states.flatMap((state, index) => {
+      const el = state.el;
+      if (el === null || state.history.length === 0) {
+        return [];
+      }
+      const newest = Date.parse(state.history[0].time);
+      const ages = state.history.map((row) => (newest - Date.parse(row.time)) / 1000);
+      const rows = { image: el, from: data.x[0], to: data.x[data.x.length - 1], xUnit: data.xUnit, ages };
+      const bar = { min: barMin, max: barMax, unit: state.history[0].unit, palette: display.palette };
+      return [{ caption: channelLabel(stream, channels[index]), height: multi ? 280 : 400, draw: (width: number, height: number) => imagePicture(rows, { width, height }), bar }];
+    });
+    const rows = states[0]?.history.length ?? 0;
+    return parts.length === 0 ? null : { subject: "", frame, stream, parts, traces: [], markers: [], facts: [{ label: "Rows", value: `${rows} sweeps` }] };
+  }
+  const tile = getContext<TileExports | undefined>("exports");
+  onMount(() => tile?.tools({ menu: () => [], picture }));
 
   /** The colour scale as the user's own floor and ceiling. */
   function setScale(range: Range): void {

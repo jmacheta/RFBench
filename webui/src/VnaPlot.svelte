@@ -5,8 +5,10 @@
   import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { axisScale, axisStyle, axisTitle, axisValues, drawFailing, failingPoints, isStale, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, frameStep } from "./lib/plot";
+  import { axisScale, axisStyle, axisTitle, axisValues, cssColor, drawFailing, drawingPicture, failingPoints, isStale, pixelRatio, plot_font, plotProvenance, scaleFrequency, tickTexts, type Failing, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
+  import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
+  import { plotPicture, type EdgeName } from "./lib/picture_plot";
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
   import ReadoutCorner from "./ReadoutCorner.svelte";
@@ -53,6 +55,7 @@
   const format = $derived(view.replace(/^vna_/, "") as Format);
   /** What the y axis of a format shows, where its unit does not tell it. */
   const axis_names: Partial<Record<Format, string>> = { logmag: "Magnitude", magphase: "Magnitude", returnloss: "Return loss", vswr: "VSWR", delay: "Group delay", time: "Magnitude" };
+  const line_colors = [1, 2, 3, 4].map((index) => `--uplot-trace-${index}`);
   const channels = $derived(stream.channels ?? []);
   // Magnitude with phase draws one channel on two axes; the other formats may draw every channel.
   const allowAll = $derived(format !== "magphase");
@@ -407,7 +410,6 @@
       gateArt = null;
       faultArt = [];
     }
-    const drawnLines = [...lines, ...memoryLines];
     // The drawn limit lines join the ranges, so a line above the trace still shows.
     const ranged = [...lines, ...limitArt.map((line) => ({ name: line.id, label: line.id, scale: "y" as const, unit: "", values: Float64Array.from(line.values) }))];
     const unitsNow = {
@@ -428,8 +430,8 @@
     };
     const nextY = axisRange("y");
     ranges = { y: nextY, y2: format === "magphase" ? axisRange("y2") : null };
-    const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", ...drawnLines.map((line) => `${line.label}:${line.scale}`), scheme].join("|");
-    const data: uPlot.AlignedData = [xValues, ...drawnLines.map((line) => Array.from(line.values, (value) => (Number.isFinite(value) ? value : null)))];
+    const key = [format, xUnit, format === "time" ? timeAxisScale.unit : "", ...[...lines, ...memoryLines].map((line) => `${line.label}:${line.scale}`), scheme].join("|");
+    const data = plotData();
     const extent: [number, number] = [xValues[0], xValues[xValues.length - 1]];
     if (plot === null || key !== plotKey) {
       plot?.destroy();
@@ -472,6 +474,57 @@
     el.dataset.peak = format === "time" ? String(peakOf(lines, xValues)) : "";
     el.dataset.faults = format === "time" ? faultArt.map((mark) => `${mark.x}|${mark.label}`).join(";") : "";
   });
+
+  /** The data uPlot takes: x, then every line; it skips null only. */
+  function plotData(): uPlot.AlignedData {
+    return [xValues, ...[...lines, ...memoryLines].map((line) => Array.from(line.values, (value) => (Number.isFinite(value) ? value : null)))];
+  }
+
+  /** The plot with its lines and markers, for the picture of the tile. */
+  function picture(): ViewPicture | null {
+    const current = frame;
+    if (current === null || lines.length === 0) {
+      return null;
+    }
+    const drawn = [...lines, ...memoryLines];
+    const colorOf = (index: number): string => cssColor(line_colors[index % line_colors.length], "#0057b8");
+    // Two axes have no free edge to name the lines at: the trace table's samples tell them.
+    const edge = (): EdgeName[] =>
+      format === "magphase" || drawn.length + limitArt.length < 2
+        ? []
+        : [
+            ...drawn.map((line, index) => ({ name: line.label.split(" ")[0], color: colorOf(index), values: line.values })),
+            ...limitArt.map((line) => ({ name: line.id, color: line.color, values: line.values })),
+          ];
+    const names = shown.map((id) => id.toUpperCase()).join(", ");
+    const memories = measure.shownSlots(streamId);
+    const facts = [];
+    if (format === "phase" || format === "magphase") {
+      facts.push({ label: "Phase", value: unwrap ? "Unwrapped" : "Wrapped" });
+    }
+    if (format === "time" && timeDomain !== undefined) {
+      facts.push({ label: "Transform", value: timeDomain.mode === "bandpass" ? "Band-pass" : "Low-pass" });
+      if (timeDistance) {
+        facts.push({ label: "Velocity factor", value: numberText(timeDomain.velocity_factor ?? 1) });
+      }
+      if (gateArt !== null) {
+        facts.push({ label: gateArt.notch ? "Gate (notch)" : "Gate", value: `${formatQuantity(gateArt.start, xUnit, 4)} – ${formatQuantity(gateArt.stop, xUnit, 4)}` });
+      }
+    }
+    return {
+      subject: names,
+      frame: current,
+      stream,
+      parts: [{ caption: names, height: 400, draw: (width, height) => plotPicture(plotOptions, plotData(), plot, { width, height }, edge()) }],
+      traces: drawn.map((line, index) => {
+        const slot = line.dashed === true ? memories.find((candidate) => line.label.startsWith(`${candidate} `)) : undefined;
+        const stored = slot === undefined ? undefined : measure.fileOf(streamId, slot);
+        return slot !== undefined && stored !== undefined ? memoryTrace(line.label, stored, line_colors[index % line_colors.length]) : { name: line.label, color: line_colors[index % line_colors.length], ...channelText(current, schema, line.name.toLowerCase()) };
+      }),
+      markers: format === "time" ? [] : cornerRows(readouts, current.header.x.unit ?? "", "", frameStep(current), format).map((row, at) => ({ row, on: readouts[at].trace || readouts[at].channel.toUpperCase() })),
+      facts,
+    };
+  }
 
   /** Stores an axis's own range, `"auto"` or, with null, drops it. */
   function setRange(scale: "y" | "y2", range: Range | "auto" | null): void {
@@ -764,12 +817,6 @@
     });
   }
 
-  /** Reads one colour from the CSS custom properties of the current scheme (src/styles.css). */
-  function cssColor(name: string, fallback: string): string {
-    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return value === "" ? fallback : value;
-  }
-
   /**
    * The uPlot options: the x axis in the scaled frequency unit, the y axis in the format's unit and, for magnitude with
    * phase, the phase on a right axis; the ranges come from `ranges` on every redraw.
@@ -794,7 +841,7 @@
   function plotOptions(width: number, height: number): uPlot.Options {
     const grid = cssColor("--uplot-grid", "#c9ccd2");
     const axisColor = cssColor("--uplot-axis", "#5a6068");
-    const colors = [1, 2, 3, 4].map((index) => cssColor(`--uplot-trace-${index}`, "#0057b8"));
+    const colors = line_colors.map((name) => cssColor(name, "#0057b8"));
     const rangeOf = (scale: "y" | "y2") => (_u: uPlot, min: number, max: number): uPlot.Range.MinMax => {
       const fixed = ranges[scale];
       return fixed === null ? [min, max] : [fixed.min, fixed.max];
@@ -843,7 +890,7 @@
    */
   function drawLimitArt(u: uPlot): void {
     const ctx = u.ctx;
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = pixelRatio();
     const colorOf = (passed: boolean | null): string => (passed === true ? "#2f9e44" : passed === false ? "#e03131" : "#5a6068");
     ctx.save();
     ctx.beginPath();
@@ -875,7 +922,7 @@
       }
     }
     ctx.setLineDash([4 * ratio, 4 * ratio]);
-    ctx.lineWidth = 1;
+    ctx.lineWidth = drawingPicture() ? ratio : 1;
     for (const line of limitArt) {
       ctx.strokeStyle = line.color;
       ctx.beginPath();
@@ -915,7 +962,7 @@
       return;
     }
     const ctx = u.ctx;
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = pixelRatio();
     ctx.save();
     ctx.beginPath();
     ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
@@ -988,7 +1035,7 @@
    */
   function drawMarkers(u: uPlot): void {
     const ctx = u.ctx;
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = pixelRatio();
     ctx.save();
     ctx.strokeStyle = cssColor("--uplot-axis", "#5a6068");
     ctx.fillStyle = cssColor("--text", "#1b1f24");
@@ -1005,7 +1052,7 @@
     }
     // A name under the readout corner moves below it, so the corner does not cover it.
     const canvas = ctx.canvas.getBoundingClientRect();
-    const box = container?.parentElement?.querySelector(".rocorner")?.getBoundingClientRect();
+    const box = drawingPicture() ? undefined : container?.parentElement?.querySelector(".rocorner")?.getBoundingClientRect();
     for (const marker of markerPoints) {
       const cx = u.valToPos(marker.x, "x", true);
       if (!Number.isFinite(cx) || cx < u.bbox.left || cx > u.bbox.left + u.bbox.width) {
@@ -1047,6 +1094,7 @@
   onMount(() =>
     tile?.tools({
       controls: viewControls,
+      picture,
       menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
     }),
   );

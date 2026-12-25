@@ -17,7 +17,7 @@
   import { dataKind } from "./lib/data_kind";
   import { csvPlan, exportFileName, processingLines, tileCsvText, touchstonePlan, touchstoneText, type CsvInput, type TouchstonePlan } from "./lib/export";
   import { downloadBlob } from "./lib/download";
-  import { tilePngBlob } from "./lib/screenshot";
+  import { pictureBlob, type TilePicture } from "./lib/picture";
 
   // One tile of the workspace: a header with its controls, and the tile's view of the tile's stream. It holds a share
   // of its device's session for as long as it lives.
@@ -128,9 +128,6 @@
         : `Export Touchstone (.${touchstone.kind === "s2p" ? "s2p" : "s1p"})`,
   );
 
-  // The tile's element, for the screenshot's canvases.
-  let tileEl = $state<HTMLElement | null>(null);
-
   /** The CSV input of the frame on screen: the memories and the stream settings the export reads. */
   function csvInput(frame: DecodedFrame): CsvInput {
     const measure = measureOf(session);
@@ -183,14 +180,23 @@
     downloadBlob(new Blob([text], { type: "text/plain" }), exportFileName(session.deviceName, tile.stream, frame.header.time, touchstone.kind));
   }
 
-  /** The tile's screenshot: its plot canvases with a header line and the readout corner's text, as a PNG. */
-  async function exportPng(): Promise<void> {
-    if (tileEl === null) {
-      return;
+  /** What the tile shows, for a picture of it; null while it has no data. */
+  function picture(): TilePicture | null {
+    const drawn = viewTools?.picture() ?? null;
+    if (drawn === null || schema === null) {
+      return null;
     }
-    const time = frame?.header.time ?? new Date().toISOString();
-    const blob = await tilePngBlob(tileEl, { device: session.deviceName, stream: tile.stream, time });
-    if (blob !== null) {
+    const view = views.find((candidate) => candidate.id === tile.view)?.label ?? tile.view;
+    return { ...drawn, title: `${drawn.subject} ${view}`.trim(), device: session.deviceName, schema, values: session.values };
+  }
+  // svelte-ignore state_referenced_locally
+  onDestroy(ops.onPicture(picture));
+
+  /** The picture of the tile as a PNG, everything that was measured in it. */
+  async function exportPng(): Promise<void> {
+    const time = picture()?.frame.header.time;
+    const blob = time === undefined ? null : await pictureBlob(() => [picture()!], session.client.server);
+    if (time !== undefined && blob !== null) {
       downloadBlob(blob, exportFileName(session.deviceName, tile.stream, time, "png"));
     }
   }
@@ -292,10 +298,10 @@
       </button>
     </span>
   {/if}
-  <button data-offline aria-label={`Save PNG of tile ${ops.index}`} onclick={() => { close(); void exportPng(); }}>PNG picture</button>
+  <button data-offline aria-label={`Save PNG of tile ${ops.index}`} disabled={frame === null} title={frame === null ? "No data yet" : undefined} onclick={() => { close(); void exportPng(); }}>PNG picture</button>
 {/snippet}
 
-<section bind:this={tileEl} class="tile" class:focused={ops.focused} class:many={ops.canClose} data-tile-id={tile.id} data-focused={ops.focused ? "true" : "false"} aria-label="Tile {ops.index}" onpointerdown={focus} onfocusin={focus}>
+<section class="tile" class:focused={ops.focused} class:many={ops.canClose} data-tile-id={tile.id} data-focused={ops.focused ? "true" : "false"} aria-label="Tile {ops.index}" onpointerdown={focus} onfocusin={focus}>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <header class="thead" onpointerdown={ops.onDrag} oncontextmenu={(event) => handle?.open(event)}>
     <TileHandle bind:this={handle} {ops} />

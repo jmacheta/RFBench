@@ -10,6 +10,9 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
+  import type { TileExports } from "./tile_ops";
+  import type { ViewPicture } from "./lib/picture";
+  import { imagePicture } from "./lib/picture_plot";
   import { colorLevels } from "./lib/spectral2d";
   import { palettes, plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
 
@@ -97,6 +100,28 @@
     const level = shown.levels[row * shown.xs.length + column];
     hover = { x: px, y: py, flipX: px * 2 > box.width, flipY: py * 2 > box.height, text: `${readoutText(shown.xs[column], shown.xUnit, pointSpacing(shown.xs))} · ${age(row)} ago · ${levelText(level, shown.unit)}` };
   }
+
+  function picture(): ViewPicture | null {
+    const shown = image;
+    const scale = range;
+    const source = canvas;
+    if (frame === null || shown === null || scale === null || source === null) {
+      return null;
+    }
+    const half = (shown.xs[1] - shown.xs[0]) / 2 || 0;
+    const rows = { image: source, from: shown.xs[0] - half, to: shown.xs[shown.xs.length - 1] + half, xUnit: shown.xUnit, ages: shown.times.map((time) => Math.abs(time)) };
+    return {
+      subject: "",
+      frame,
+      stream,
+      parts: [{ caption: stream.label || stream.id, height: 400, draw: (width, height) => imagePicture(rows, { width, height }), bar: { ...scale, unit: shown.unit, palette } }],
+      traces: [],
+      markers: [],
+      facts: [],
+    };
+  }
+  const tile = getContext<TileExports | undefined>("exports");
+  onMount(() => tile?.tools({ menu: () => [], picture }));
 
   function setRange(next: Range | null): void {
     onSettings({ ranges: withAxis(settings, "colour", next, image?.unit ?? "") });

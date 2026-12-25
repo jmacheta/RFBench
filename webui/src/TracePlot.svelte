@@ -9,7 +9,8 @@
   import { cornerRows, frameX, type LimitCorner, type MarkerSetting, type MeasurementHeadline } from "./lib/measure";
   import { formatSI, levelText, pointSpacing } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
-  import { axisScale, axisStyle, axisTitle, drawFailing, failingPoints, plot_font, tickTexts, type PlotUnit } from "./lib/plot";
+  import { axisScale, axisStyle, axisTitle, cssColor, drawFailing, failingPoints, pixelRatio, plot_font, seriesColor, seriesName, tickTexts, type PlotUnit } from "./lib/plot";
+  import { plotPicture } from "./lib/picture_plot";
   import type { DeviceSession } from "./lib/session.svelte";
   import AxisControl from "./AxisControl.svelte";
   import type { Underlay } from "./lib/spectral2d";
@@ -92,6 +93,12 @@
   function shownRange(): (Range & { top: number; height: number }) | null {
     const { min, max } = plot?.scales.y ?? {};
     return plot === null || min === undefined || max === undefined ? null : { min, max, top: plot.over.offsetTop, height: plot.over.clientHeight };
+  }
+
+  /** The plot for a picture, its lines named at their right ends. */
+  export function picture(width: number, height: number): HTMLCanvasElement {
+    const names = unit.data.series.map((series, index) => ({ name: seriesName(series), color: seriesColor(series, index), values: series.values }));
+    return plotPicture((w, h) => plotOptions(unit, w, h), uPlotData(unit), plot, { width, height }, unit.data.series.length > 1 ? names : []);
   }
 
   onMount(() => {
@@ -177,20 +184,6 @@
   });
 
   /**
-   * Reads one colour from the CSS custom properties of the current scheme (src/styles.css), so the plot follows the
-   * scheme; a property that is not set falls back to `fallback`.
-   *
-   * @param name the custom property to read
-   * @param fallback the colour to use when the property is unset
-   *
-   * @return the colour
-   */
-  function plotColor(name: string, fallback: string): string {
-    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return value === "" ? fallback : value;
-  }
-
-  /**
    * The uPlot options of one unit: the x axis with the scaled unit as its label, the y axis with the channel unit and,
    * when the level axis holds one, the fixed display range, and one series per channel in its colour slot. The grid,
    * axis and trace colours come from the CSS custom properties of the current scheme.
@@ -219,8 +212,8 @@
     if (current.axis !== null) {
       scales.y = { range: (_u, min, max) => (fixed === null ? [min, max] : [fixed.min, fixed.max]) };
     }
-    const grid = plotColor("--uplot-grid", "#c9ccd2");
-    const axis_color = plotColor("--uplot-axis", "#5a6068");
+    const grid = cssColor("--uplot-grid", "#c9ccd2");
+    const axis_color = cssColor("--uplot-axis", "#5a6068");
     // a time axis reads in ms or µs by its span; the values stay in s
     const time = axisScale(data.x, data.xUnit);
     const x_ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] =>
@@ -265,7 +258,7 @@
         {},
         ...data.series.map((series, index) => ({
           label: series.id,
-          stroke: series.stroke ?? plotColor(`--uplot-trace-${series.color ?? (index % 6) + 1}`, "#0057b8"),
+          stroke: seriesColor(series, index),
           width: 1,
           ...(series.dashed === true ? { dash: [4, 4] } : {}),
         })),
@@ -306,7 +299,7 @@
     ctx.clip();
     for (const series of failed) {
       const at = (index: number): [number, number] => [u.valToPos(unit.data.x[index], "x", true), u.valToPos(series.values[index], "y", true)];
-      drawFailing(ctx, at, failingPoints(unit.data.x, series.values, series.failing!), window.devicePixelRatio || 1);
+      drawFailing(ctx, at, failingPoints(unit.data.x, series.values, series.failing!), pixelRatio());
     }
     ctx.restore();
   }
@@ -324,9 +317,9 @@
       return;
     }
     const ctx = u.ctx;
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = pixelRatio();
     ctx.save();
-    const trace = plotColor("--uplot-trace-1", "#0057b8");
+    const trace = cssColor("--uplot-trace-1", "#0057b8");
     ctx.globalAlpha = 0.12;
     ctx.fillStyle = trace;
     for (const band of art.bands) {
@@ -338,7 +331,7 @@
       ctx.fillRect(Math.min(from, to), u.bbox.top, Math.abs(to - from), u.bbox.height);
     }
     ctx.globalAlpha = 1;
-    ctx.strokeStyle = plotColor("--uplot-axis", "#5a6068");
+    ctx.strokeStyle = cssColor("--uplot-axis", "#5a6068");
     ctx.lineWidth = ratio;
     for (const line of art.lines) {
       const x = u.valToPos(line.x, "x", true);
@@ -364,7 +357,7 @@
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    ctx.strokeStyle = plotColor("--uplot-trace-2", "#c2410c");
+    ctx.strokeStyle = cssColor("--uplot-trace-2", "#c2410c");
     ctx.lineWidth = 2 * ratio;
     // A line past the plot's edge is cut at it.
     ctx.save();
@@ -387,7 +380,7 @@
       if (segment.label !== undefined) {
         ctx.font = `${11 * ratio}px ${plot_font}`;
         ctx.textAlign = "right";
-        ctx.fillStyle = plotColor("--text", "#1b1f24");
+        ctx.fillStyle = cssColor("--text", "#1b1f24");
         ctx.fillText(segment.label, Math.min(to, u.bbox.left + u.bbox.width) - 2 * ratio, end + 13 * ratio);
       }
     }
@@ -412,9 +405,9 @@
       ctx.fillStyle = trace;
       ctx.fill();
       // The name sits above the diamond in the text colour on a halo of the plot's background, so the trace line does not cross it.
-      ctx.strokeStyle = plotColor("--bg", "#ffffff");
+      ctx.strokeStyle = cssColor("--bg", "#ffffff");
       ctx.strokeText(mark.label, x, y - 6 * ratio - size);
-      ctx.fillStyle = plotColor("--text", "#1b1f24");
+      ctx.fillStyle = cssColor("--text", "#1b1f24");
       ctx.fillText(mark.label, x, y - 6 * ratio - size);
     }
     ctx.restore();
@@ -428,9 +421,9 @@
    */
   function drawMarkers(u: uPlot): void {
     const ctx = u.ctx;
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = pixelRatio();
     ctx.save();
-    ctx.fillStyle = plotColor("--text", "#1b1f24");
+    ctx.fillStyle = cssColor("--text", "#1b1f24");
     ctx.font = `${11 * ratio}px ${plot_font}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic"; // the names stand clear above their triangles
@@ -480,7 +473,7 @@
   /** The sign of data outside the y axis; the sides stand in `data-clip`. */
   function drawClip(u: uPlot): void {
     if (container !== null) {
-      container.dataset.clip = drawClipSigns(u, plotColor("--text", "#1b1f24"));
+      container.dataset.clip = drawClipSigns(u, cssColor("--text", "#1b1f24"));
       container.dataset.yMin = String(u.scales.y.min ?? "");
       container.dataset.yMax = String(u.scales.y.max ?? "");
     }

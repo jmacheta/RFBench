@@ -56,7 +56,7 @@ test("phase noise, the emission mask and the spurious search show their results"
   // RBW = span / 500 = 30 kHz on the 1-3-10 ladder: 10 kHz is too near the carrier, the far offsets sit on the floor.
   await expect(lines).toHaveCount(3);
   await expect(lines.filter({ hasText: "below 3 RBW" })).toHaveCount(1);
-  await expect(lines.filter({ hasText: /≤ −\d+\.\d\d dBc\/Hz/ }).first()).toBeVisible();
+  await expect(lines.filter({ hasText: /≤ −\d+\.\d+ dBc\/Hz/ }).first()).toBeVisible();
   await expect(page.getByRole("img", { name: "Phase noise against offset" })).toBeVisible();
   await expect(value).toContainText("dBc/Hz");
 
@@ -145,7 +145,7 @@ test("phase noise, the emission mask and the spurious search show their results"
   await setField(page, "Range 1 limit", "-60");
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(rows.first()).toHaveText("FAIL");
-  await expect(rows.filter({ hasText: "100 MHz" })).toHaveCount(1);
+  await expect(rows.filter({ hasText: /\b100(\.0+)? MHz/ })).toHaveCount(1);
   await expect(lines).toHaveText([/90–110 MHz\s*−60 dBm\s*margin −\d+\.\d\d dB\s*FAIL/]);
   await page.screenshot({ path: "test-results/spurious-1920x1080.png" });
   expect(problems).toEqual([]);

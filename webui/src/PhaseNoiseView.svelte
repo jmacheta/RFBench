@@ -10,6 +10,7 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import type { TileExports } from "./tile_ops";
   import TracePlot from "./TracePlot.svelte";
+  import type { ViewPicture } from "./lib/picture";
 
   // L(f) of the stream's phase noise measurement: dBc/Hz against the offset from the carrier on a log axis, the
   // measured offsets marked.
@@ -72,7 +73,10 @@
   }
 
   const tile = getContext<TileExports | undefined>("exports");
-  onMount(() => tile?.tools({ controls: viewControls, menu: () => [] }));
+  let plot = $state<TracePlot | undefined>(undefined);
+  const picture = (): ViewPicture | null =>
+    frame === null || unit === null ? null : { subject: "", frame, stream, parts: [{ caption: "Phase noise", height: 400, draw: (width, height) => plot!.picture(width, height) }], traces: [], markers: [], facts: [] };
+  onMount(() => tile?.tools({ controls: viewControls, menu: () => [], picture }));
   const nothing = (): void => {};
 </script>
 
@@ -87,6 +91,7 @@
   <p class="note">{note}</p>
 {:else}
   <TracePlot
+    bind:this={plot}
     {session}
     {unit}
     {scheme}
