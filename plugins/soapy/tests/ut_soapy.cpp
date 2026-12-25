@@ -945,6 +945,26 @@ TEST_F(Soapy, ASoapyReportsAReceiveStreamThatDeliversNothing) {
   EXPECT_EQ(result.error().code, Code::timeout);
 }
 
+// An unplugged LimeSDR gives no error, only silence, and its handle stays dead when it is plugged in again.
+TEST_F(Soapy, ASoapyStreamThatStaysDeadIsALostDeviceAndOneThatComesBackIsNot) {
+  open();
+  auto const code_of_run = [&] {
+    auto const run = dev().acquire(probe);
+    return run.has_value() ? std::optional<Code>{} : run.error().code;
+  };
+  constexpr long stream_error = -2;
+  fake::fake().read_error = stream_error;
+  auto const first = code_of_run();
+  ASSERT_TRUE(first.has_value());
+  EXPECT_NE(first, Code::disconnected) << "one failure is tried again";
+  fake::fake().read_error = 0;
+  acquire_until(1);
+  probe.clear_stop();
+  fake::fake().read_error = stream_error;
+  EXPECT_EQ(code_of_run(), first) << "samples came in between";
+  EXPECT_EQ(code_of_run(), Code::disconnected);
+}
+
 TEST_F(Soapy, ASoapyARefusedDerivationLeavesTheAutosAsTheyWere) {
   open();
   // the window of the whole frequency range leaves no place for the LO, so the whole write derives nothing

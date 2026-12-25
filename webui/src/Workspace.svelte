@@ -17,6 +17,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import type { Attachment } from "svelte/attachments";
   import Rail from "./Rail.svelte";
+  import { deviceColor } from "./lib/rail";
   import Tree from "./Tree.svelte";
   import Tile from "./Tile.svelte";
   import TileClosed from "./TileClosed.svelte";
@@ -796,7 +797,7 @@
                   {#if ops.sessionId === null}
                     <TileClosed {tile} {ops} />
                   {:else}
-                    <Tile {tile} {scheme} {ops} sessionId={ops.sessionId} />
+                    <Tile {tile} {scheme} {ops} sessionId={ops.sessionId} color={deviceColor(devices, tile.device)} />
                   {/if}
                 </div>
               </div>

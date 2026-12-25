@@ -589,6 +589,8 @@ private:
   // The stream and its buffers, reused across frames
   void *stream = nullptr;
   bool stream_active = false;
+  bool stream_died = false;                      // the last read failed or stalled, and no sample came since
+  int dead_runs = 0;                             // the acquire calls that failed since then
   bool mimo = false;                             // the stream runs on both RX channels {0, 1} as one stream
   std::size_t read_block = 0;                    // samples read per read_stream call, == fft_size
   std::vector<std::complex<float>> read_buffer;  // the first stream channel's block

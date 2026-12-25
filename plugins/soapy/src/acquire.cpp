@@ -346,16 +346,20 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
     }
     if(read.result == 0 || read.result == soapysdr_timeout || read.result == soapysdr_overflow) {
       if(std::chrono::steady_clock::now() - progressed >= stall_limit) {
+        stream_died = true;
         return std::unexpected{stalled_receiver()};
       }
       continue; // no data yet: retry within the stop slices
     }
     if(read.result < 0) {
+      stream_died = true;
       // Map the SoapySDR error code: stream/corruption are I/O, not-supported is unsupported, the rest device errors
       return std::unexpected{
           Error{.code = error_code_of(read.result), .message = "soapy: readStream failed with code " + std::to_string(read.result), .id = ""}};
     }
     progressed = std::chrono::steady_clock::now();
+    stream_died = false;
+    dead_runs = 0;
     bool const stale = stale_before_ns != 0 && read.time_ns > 0 && read.time_ns < stale_before_ns;
     if(stale) {
       filled = 0; // this block still carries the settings before the write
@@ -670,6 +674,12 @@ Result<void> SoapyDevice::acquire(Sink &sink) {
     // NOLINTNEXTLINE(bugprone-unused-return-value): a failed or lost receiver switches the output off too; the receiver's error is reported
     (void)generator->off();
   }
+  // A driver reports an unplugged radio as a stream without samples, and its handle stays dead when the radio is back:
+  // a stream that dies and does not come back with the next run is a lost device.
+  constexpr int lost_after = 2;
+  if(!run.has_value() && run.error().code != Code::cancelled && stream_died && ++dead_runs >= lost_after) {
+    return std::unexpected(Error{.code = Code::disconnected, .message = run.error().message + ": unplugged or hung", .id = ""});
+  }
   return run;
 }
 
@@ -740,17 +750,21 @@ Result<void> SoapyDevice::acquire_run(Sink &sink) {
     }
     if(read.result == 0 || read.result == soapysdr_timeout || read.result == soapysdr_overflow) {
       if(std::chrono::steady_clock::now() - progressed >= stall_limit) {
+        stream_died = true;
         return std::unexpected{stalled_receiver()};
       }
       continue; // no data yet; retry within the stop slices
     }
     if(read.result < 0) {
+      stream_died = true;
       // Map the SoapySDR error code: stream/corruption are I/O, not-supported is unsupported, the rest device errors
       return std::unexpected{
           Error{.code = error_code_of(read.result), .message = "soapy: readStream failed with code " + std::to_string(read.result), .id = ""}};
     }
     deliver_block(sink, read);
     progressed = std::chrono::steady_clock::now(); // after the delivery: a slow sink is no stall of the stream
+    stream_died = false;
+    dead_runs = 0;
   }
 }
 

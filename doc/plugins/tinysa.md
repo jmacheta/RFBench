@@ -133,6 +133,9 @@ Presets and SD card files are not offered: they write into the instrument.
 - **Deaf during a scan**: at low RBW and wide span a scan takes minutes.
 - **No overload flag**: the shell reports none, so frames never carry `overload`. `max_input_level` (+6 dBm Ultra and Ultra+,
   +10 dBm Basic, the absolute maximum at 0 dB attenuation) is shown at every attenuation.
+- **Peaks of its own making**: the Ultra shows spurs (seen: one point at 533.9 MHz, -70 dBm, RBW 850 kHz) that `scanraw` prints
+  while the screen, which avoids them, does not. Almost every setting written brings them or takes them away. A 10 dB higher
+  `attenuation` tells them apart: a spur's level rises by 10 dB, a signal at the input keeps its level.
 - `sweep` can print a window that differs from what `frequencies` lists; the plugin uses its own. The window survives close and
   reopen.
 - The RBW filter shape is undocumented; `spectrum.enbw_ratio` is 1.065 (assumed Gaussian).

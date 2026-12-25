@@ -307,7 +307,7 @@ void SoapyDevice::build_schema() {
       param.choices.push_back(Choice{.id = "rx" + number, .label = "RX" + number, .tag_value = ""});
     }
     if(offers_mimo()) {
-      param.choices.push_back(Choice{.id = "both", .label = "RX1 + RX2", .tag_value = ""});
+      param.choices.push_back(Choice{.id = "both", .label = "RX1 + RX2 (MIMO)", .tag_value = ""});
     }
     list.push_back(std::move(param));
   }

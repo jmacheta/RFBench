@@ -450,7 +450,8 @@ frame's span). A band passes when the peak-to-peak of the format values inside [
 
 For a device with the read-only `max_input_level` (tag `device.max_input_level`, dBm, the damage level), the server
 takes the highest value of the **raw** frame's real `dBm` channels and adds `input_warning` `{state, level, max}` to the
-header: `over` at or above the maximum, `near` within 10 dB below. Signals outside the sweep window are not seen.
+header: `over` at or above the maximum, `near` within 10 dB below. Points within 1.5 RBW of 0 Hz do not count: an analyzer
+shows its own oscillator there. Signals outside the sweep window are not seen.
 
 ## Level calibration
 

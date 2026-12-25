@@ -12,6 +12,8 @@
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/measure.hpp"
 
+#include "measure_internal.hpp"
+
 namespace rfbench::measure {
 namespace {
 
@@ -20,6 +22,18 @@ constexpr double near_band_db = 10.0;
 
 // The tag of the schema parameter that carries the device's maximum safe input.
 constexpr std::string_view max_input_tag = "device.max_input_level";
+
+// A swept analyzer shows its own oscillator at 0 Hz, often above the maximum: this many RBW from there say nothing of
+// the input.
+constexpr double zero_leakage_rbws = 1.5;
+
+// The frequency up to which the frame shows the leakage at 0 Hz, below 0 without an RBW.
+double leakage_end(device::Frame const &frame, device::Schema const &schema) {
+  auto const *const parameter = frame.x.unit == "Hz" ? device::find_tagged(schema.parameters, "spectrum.rbw") : nullptr;
+  auto const *const value = parameter == nullptr ? nullptr : device::find_value(frame.provenance, parameter->id);
+  auto const rbw = value == nullptr ? std::nullopt : device::as_number(*value);
+  return rbw.has_value() ? *rbw * zero_leakage_rbws : -1;
+}
 
 } // namespace
 
@@ -38,14 +52,16 @@ std::optional<InputWarning> input_warning(device::Frame const &frame, device::Sc
   }
   // The frame's highest level: the maximum of its `dBm` real channels, as the device reports them; a complex or
   // another-unit channel takes no part.
+  double const leaks_to = leakage_end(frame, schema);
   std::optional<double> level;
   for(auto const &channel : frame.channels) {
     if(channel.unit != "dBm") {
       continue;
     }
     if(auto const *samples = std::get_if<std::vector<float>>(&channel.data)) {
-      for(float const sample : *samples) {
-        if(!level.has_value() || sample > *level) {
+      auto const coords = x_values(frame.x, samples->size());
+      for(auto const [sample, at_x] : std::views::zip(*samples, coords)) {
+        if(std::abs(at_x) > leaks_to && (!level.has_value() || sample > *level)) {
           level = sample;
         }
       }

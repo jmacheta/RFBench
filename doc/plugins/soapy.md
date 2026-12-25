@@ -112,7 +112,9 @@ nothing). Rate and oversampling writes restart the stream themselves.
 (SoapyLMS7 drops old packets silently, the timestamp is the only sign); without `time_ns` (plutosdr), delivered time
 falling over 0.25 s behind the host clock (accounting restarts every 60 s, so losses under ~0.4 % are not seen).
 
-Other stream errors map to `device::Error`; no sample for 2 s ends `acquire` with `timeout`. `close` returns at once,
+Other stream errors map to `device::Error`; no sample for 2 s ends `acquire` with `timeout`. When the next `acquire`
+brings no sample either, the device is lost (`disconnected`): an unplugged LimeSDR is only silent, and its handle stays dead
+when it is back. `close` returns at once,
 `pause` leaves the stream, `idle` deactivates it until the next `acquire`. A write changing a `shapes_data` value raises
 the settings sequence once. `acquire` reads sensors at most once per second and reports changes.
 

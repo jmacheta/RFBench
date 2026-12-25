@@ -40,6 +40,13 @@
   --uplot-trace-4: #8a3ffc;
   --uplot-trace-5: #08bdba;
   --uplot-trace-6: #b28600;
+  /* one colour per open device: its card in the panel and the mark in its tiles */
+  --device-1: #0b7285;
+  --device-2: #c2410c;
+  --device-3: #7c3aed;
+  --device-4: #4d7c0f;
+  --device-5: #be185d;
+  --device-6: #475569;
 }
 
 :root[data-scheme="dark"] {
@@ -65,6 +72,12 @@
   --uplot-trace-4: #be95ff;
   --uplot-trace-5: #3ddbd9;
   --uplot-trace-6: #f1c21b;
+  --device-1: #3bc9db;
+  --device-2: #fb923c;
+  --device-3: #b197fc;
+  --device-4: #a3e635;
+  --device-5: #f472b6;
+  --device-6: #94a3b8;
 }
 
 /* ---------- Base over the properties: the app shell, the shared elements, uPlot ---------- */

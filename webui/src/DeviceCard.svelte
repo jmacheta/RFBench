@@ -27,6 +27,7 @@
     deviceId,
     address,
     rung,
+    color,
     timeTile = undefined,
     collapsed = false,
     onCollapse = undefined,
@@ -34,6 +35,7 @@
     deviceId: string;
     address: string;
     rung: boolean;
+    color: string; // marks the device here and in its tiles
     timeTile?: Tile;
     collapsed?: boolean;
     onCollapse?: () => void; // the card has a disclosure button when set
@@ -167,7 +169,7 @@
   </h3>
 {/snippet}
 
-<section class="card" class:rung class:folded={collapsed} bind:this={cardEl} data-device={session.deviceId} data-address={address} aria-label="Device {session.deviceName}">
+<section class="card" class:rung class:folded={collapsed} style:--device={color} bind:this={cardEl} data-device={session.deviceId} data-address={address} aria-label="Device {session.deviceName}">
   <header class="cardhead">
     {#if onCollapse !== undefined}
       <button class="quiet disclose" aria-expanded={!collapsed} aria-label="{collapsed ? "Expand" : "Collapse"} {session.deviceName}" onclick={onCollapse}>{collapsed ? "▸" : "▾"}</button>
@@ -308,17 +310,23 @@
     flex: none;
     background: var(--surface);
     padding: var(--pad) var(--pad) var(--pad) 9px;
-    border-left: 3px solid transparent;
+    border-left: 4px solid var(--device);
     border-bottom: var(--border-w) solid var(--border);
   }
-  .card.rung {
-    border-left-color: var(--accent);
-  }
   .cardhead {
+    margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) 0 -9px;
+    padding: 6px var(--pad) 6px 9px;
+    background: color-mix(in srgb, var(--device) 10%, var(--surface));
     display: flex;
     align-items: center;
     gap: 6px;
     min-height: 26px;
+  }
+  .card.rung .cardhead {
+    background: color-mix(in srgb, var(--device) 24%, var(--surface));
+  }
+  .card.folded .cardhead {
+    margin-bottom: calc(-1 * var(--pad));
   }
   .cardhead h2 {
     flex: 1;

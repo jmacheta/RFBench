@@ -43,6 +43,21 @@ export function railCards(tiles: Tile[], devices: OpenDevice[]): RailCard[] {
   return [...open, ...closed];
 }
 
+const device_colors = 6;
+
+/**
+ * The colour that marks a device in the panel and in its tiles, by its place in the server's list.
+ *
+ * @param devices the open devices of this server run
+ * @param address the device's address
+ *
+ * @return a CSS colour, the dim text colour for a device that is not open
+ */
+export function deviceColor(devices: OpenDevice[], address: string): string {
+  const index = devices.findIndex((device) => device.address === address);
+  return index < 0 ? "var(--text-dim)" : `var(--device-${(index % device_colors) + 1})`;
+}
+
 /** One state chip of a card: its id, the text and whether it is a correction chip (the accent colour). */
 export interface StateChip {
   id: string;

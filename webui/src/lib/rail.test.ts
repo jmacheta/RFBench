@@ -1,10 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { makeTile } from "./layout";
-import { railCards, stateChips } from "./rail";
+import { deviceColor, railCards, stateChips } from "./rail";
 import type { SchemaJson } from "./panel";
 
 /** An open device as `devices.list` carries it. */
 const device = (id: string, address: string) => ({ id, address, name: address });
+
+describe("deviceColor", () => {
+  it("gives neighbours different colours, starts over after six and dims a closed device", () => {
+    const devices = ["a", "b", "c", "d", "e", "f", "g"].map((address) => device(address, address));
+    expect(deviceColor(devices, "a")).toBe("var(--device-1)");
+    expect(deviceColor(devices, "b")).toBe("var(--device-2)");
+    expect(deviceColor(devices, "g")).toBe("var(--device-1)");
+    expect(deviceColor(devices, "gone")).toBe("var(--text-dim)");
+  });
+});
 
 describe("railCards", () => {
   it("gives a card to every open device, also one without a tile, in the server's order, then the closed ones", () => {

@@ -3,7 +3,7 @@
   import { errorMessage } from "./lib/format";
   import type { OpenDevice } from "./lib/devices";
   import type { Tile } from "./lib/layout";
-  import { railCards } from "./lib/rail";
+  import { deviceColor, railCards } from "./lib/rail";
   import type { ProtocolClient } from "./lib/protocol";
 
   // The device panel: one card per open device, the focused one unfolded and the others a line each, then the "not open"
@@ -71,7 +71,7 @@
         <!-- The key is the session id: a reopened device gets a new id and a fresh card. -->
         {#key card.id}
           <DeviceCard deviceId={card.id} address={card.address} rung={focusedAddress === card.address} timeTile={timeTiles.get(card.address)}
-            collapsed={folded} onCollapse={() => onFold(card.address, !folded)} />
+            color={deviceColor(devices, card.address)} collapsed={folded} onCollapse={() => onFold(card.address, !folded)} />
         {/key}
       {:else}
         <section class="card closed" class:rung={focusedAddress === card.address} data-address={card.address} aria-label="Device {card.name}">
@@ -118,10 +118,13 @@
     overflow-y: auto;
     display: flex;
     flex-direction: column;
+    gap: var(--pad);
+    background: var(--bg);
   }
   .card {
+    background: var(--surface);
     border-bottom: var(--border-w) solid var(--border);
-    border-left: 3px solid transparent;
+    border-left: 4px solid var(--border-control);
     padding: var(--pad) var(--pad) var(--pad) 9px;
     flex: none;
   }

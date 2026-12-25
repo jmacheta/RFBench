@@ -2565,6 +2565,19 @@ TEST(Measure, TheInputWarningReadsTheHighestOfEveryDbmChannel) {
   EXPECT_DOUBLE_EQ(warning->level, 25.0);
 }
 
+TEST(Measure, TheInputWarningIgnoresTheAnalyzersOwnLeakageAtZeroHertz) {
+  auto limits = max_schema();
+  device::Parameter rbw;
+  rbw.id = "rbw";
+  rbw.type = device::Type::real;
+  rbw.tag = "spectrum.rbw";
+  limits.parameters.push_back(rbw);
+  device::Values const swept{{"rbw", device::Value{1.0}}};
+  // points at 0, 1, 2 and 3 Hz with an RBW of 1 Hz
+  EXPECT_FALSE(rfbench::measure::input_warning(*frame({25.0F, 22.0F, -40.0F, -40.0F}, "dBm", 1, 0, 0, swept), limits, max_values()).has_value());
+  EXPECT_TRUE(rfbench::measure::input_warning(*frame({25.0F, 22.0F, 21.0F, -40.0F}, "dBm", 1, 0, 0, swept), limits, max_values()).has_value());
+}
+
 TEST(Measure, TheInputWarningIsNoneWithoutAMaximumOrADbmChannel) {
   // No maximum known: the schema carries no tag, or the value has not arrived or is no number; and the level is
   // compared only in `dBm` — another unit is skipped, not converted.

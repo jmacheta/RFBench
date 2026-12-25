@@ -26,11 +26,13 @@
     scheme,
     ops,
     sessionId,
+    color,
   }: {
     tile: Tile;
     scheme: "light" | "dark";
     ops: TileOps;
     sessionId: string;
+    color: string; // the device's, as on its card in the panel
   } = $props();
 
   const pool = getContext<SessionPool>("pool");
@@ -316,6 +318,7 @@
         aria-expanded={devPop}
         onfocus={ops.onDevices}
         onclick={() => (devPop = !devPop)}>
+        <span class="devmark" style:background={color} aria-hidden="true"></span>
         <span class="devname">{shortName}</span>
         <span class="devarrow" aria-hidden="true">▾</span>
       </button>
@@ -587,6 +590,13 @@
     background: none;
     border-color: transparent;
     font-weight: 600;
+  }
+  .devmark {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    margin-right: 3px;
+    border-radius: 2px;
   }
   .devname {
     overflow: hidden;
