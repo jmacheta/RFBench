@@ -53,8 +53,8 @@ const tracesSection = (page: Page, id: number): Locator => page.getByRole("group
 const si_units: Record<string, number> = { "": 1, ns: 1e-9, µs: 1e-6, ms: 1e-3, s: 1, kHz: 1e3, MHz: 1e6, GHz: 1e9, THz: 1e12 };
 
 /**
- * The number a corner cell stands for. The x cell splits into a mantissa and a unit column (`96,5` + `MHz`); the other
- * cells carry the whole number (`−163,7 dBm/Hz`). The decimal comma and the minus sign of the UI's readouts go first;
+ * The number a corner cell stands for. The x cell splits into a mantissa and a unit column (`96.5` + `MHz`); the other
+ * cells carry the whole number (`−163.7 dBm/Hz`). The minus sign of the UI's readouts goes first;
  * both cells are read in one evaluate, so a frame between the reads cannot mix them.
  */
 const numberIn = async (page: Page, id: string, cell: string): Promise<number> => {
@@ -348,7 +348,7 @@ test("the Markers chip carries the peak excursion, sent with the settings", asyn
   await excursion.fill("2,5");
   await excursion.press("Enter");
   await markers(page).getByRole("button", { name: "Add marker" }).click(); // a later send carries the new value
-  await expect(excursion).toHaveValue("2,5");
+  await expect(excursion).toHaveValue("2.5");
 });
 
 test("a zoomed plot keeps the zoom on a double click, shows Reset zoom and sweeps the zoomed range", async ({ page }) => {

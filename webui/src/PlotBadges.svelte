@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { BadgeHold, no_badges, type BadgeState } from "./lib/badges";
-  import { commaQuantity } from "./lib/format";
+  import { formatQuantity } from "./lib/format";
   import { limitTooltip, rippleTooltip } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -64,7 +64,7 @@
         class:over={badges.input.state === "over"}
         data-testid="input-badge"
         data-state={badges.input.state}
-        title={`Input ${commaQuantity(badges.input.level, "dBm", 4)}, maximum ${commaQuantity(badges.input.max, "dBm", 4)}`}
+        title={`Input ${formatQuantity(badges.input.level, "dBm", 4)}, maximum ${formatQuantity(badges.input.max, "dBm", 4)}`}
       >
         {badges.input.state === "over" ? "INPUT MAX" : "INPUT"}
       </span>
@@ -99,7 +99,7 @@
         data-testid="gated-badge"
         data-start={badges.gated.start}
         data-stop={badges.gated.stop}
-        title={`Time gate on, ${commaQuantity(badges.gated.start, "s", 4)} to ${commaQuantity(badges.gated.stop, "s", 4)}`}
+        title={`Time gate on, ${formatQuantity(badges.gated.start, "s", 4)} to ${formatQuantity(badges.gated.stop, "s", 4)}`}
       >
         GATED
       </span>

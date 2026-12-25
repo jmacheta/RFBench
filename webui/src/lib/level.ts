@@ -4,7 +4,7 @@
  * result. Pure functions, no Svelte.
  */
 
-import { commaNumber, commaQuantity } from "./format";
+import { numberText, formatQuantity } from "./format";
 import type { JsonValue, SchemaJson, SchemaParameter } from "./panel";
 
 /** One curve of a calibration as the server lists it. */
@@ -113,7 +113,7 @@ export function rangeText(summary: LevelSummary, receiver?: JsonValue, antenna?:
   if (list.length === 0) {
     return "";
   }
-  return `${commaQuantity(Math.min(...list.map((curve) => curve.start_hz)), "Hz", 4)} – ${commaQuantity(Math.max(...list.map((curve) => curve.stop_hz)), "Hz", 4)}`;
+  return `${formatQuantity(Math.min(...list.map((curve) => curve.start_hz)), "Hz", 4)} – ${formatQuantity(Math.max(...list.map((curve) => curve.stop_hz)), "Hz", 4)}`;
 }
 
 /** The line of the Amplitude section: the unit the levels are in, and why. */
@@ -123,15 +123,10 @@ export function levelLine(state: LevelState | null, values: Record<string, JsonV
   }
   const uncovered = channels(state).find((channel) => !channel.covered);
   if (uncovered !== undefined) {
-    return `dBFS: ${commaNumbers(uncovered.why ?? "not calibrated here")}`;
+    return `dBFS: ${uncovered.why ?? "not calibrated here"}`;
   }
   const range = rangeText(state.calibration, values.receiver, values.antenna);
   return `dBm, calibration ${state.calibration.name}${range === "" ? "" : ` (${range})`}`;
-}
-
-/** A server text with decimal commas in its numbers. */
-function commaNumbers(text: string): string {
-  return text.replace(/(\d)\.(?=\d)/g, "$1,");
 }
 
 /**
@@ -209,7 +204,7 @@ export function flaggedLines(points: LevelPoint[], skipped: { hz: number; why: s
     const step = why.endsWith(" gain step");
     const reason = skip_words[step ? why.slice(0, -" gain step".length) : why] ?? why;
     const sorted = [...list].sort((a, b) => a - b);
-    const at = sorted.length > 6 ? `${sorted.length} frequencies from ${commaQuantity(sorted[0], "Hz", 3)} to ${commaQuantity(sorted.at(-1)!, "Hz", 3)}` : sorted.map((hz) => commaQuantity(hz, "Hz", 3)).join(", ");
+    const at = sorted.length > 6 ? `${sorted.length} frequencies from ${formatQuantity(sorted[0], "Hz", 3)} to ${formatQuantity(sorted.at(-1)!, "Hz", 3)}` : sorted.map((hz) => formatQuantity(hz, "Hz", 3)).join(", ");
     return `${step ? "Some gains not measured" : "Not used"} at ${at}: ${reason}.`;
   });
 }
@@ -220,5 +215,5 @@ export function timeLeft(fraction: number | null, elapsed_s: number): string {
     return "";
   }
   const left = (elapsed_s * (1 - fraction)) / fraction;
-  return left < 90 ? `about ${commaNumber(Math.max(1, Math.round(left)))} s left` : `about ${commaNumber(Math.round(left / 60))} min left`;
+  return left < 90 ? `about ${numberText(Math.max(1, Math.round(left)))} s left` : `about ${numberText(Math.round(left / 60))} min left`;
 }

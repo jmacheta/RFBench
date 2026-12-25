@@ -39,6 +39,8 @@
   let openDevices = $state<OpenDevice[]>([]);
   // A refused open or close; it stays until the next open or close, unlike the error of a discovery round.
   let error = $state<string | null>(null);
+  // The address form's own refusal, told beside its field.
+  let addressError = $state<string | null>(null);
   let discoveryError = $state<string | null>(null);
   let busy = $state(false);
   // An open request in flight; the Open buttons stay disabled until it answers so a double click sends one open.
@@ -72,16 +74,20 @@
   };
 
   /** Opens a device and goes to its screen; an address that is open returns its id. */
-  const open = async (address: string): Promise<void> => {
+  const open = async (address: string, typed = false): Promise<void> => {
     opening = true;
     openingNote = "";
-    error = null;
+    error = addressError = null;
     try {
       const result = await client.request<{ device: string }>("device.open", { address });
       delete others[result.device];
       window.location.hash = `#/device/${result.device}`;
     } catch (reason) {
-      error = errorMessage(reason);
+      if (typed) {
+        addressError = errorMessage(reason);
+      } else {
+        error = errorMessage(reason);
+      }
     } finally {
       opening = false;
     }
@@ -234,17 +240,20 @@
     onsubmit={(event) => {
       event.preventDefault();
       if (address.trim() !== "") {
-        void open(address.trim());
+        void open(address.trim(), true);
       }
     }}
   >
     <label for="device-address">Address</label>
-    <input id="device-address" type="text" bind:value={address} placeholder="plugin:address" />
+    <input id="device-address" type="text" bind:value={address} placeholder="plugin:address" aria-invalid={addressError !== null} aria-describedby={addressError === null ? undefined : "address-error"} oninput={() => (addressError = null)} />
     <button type="submit" disabled={opening || address.trim() === ""}>Open address</button>
     {#if opening}
       <span class="opening" role="status">Opening… {openingNote}</span>
     {/if}
   </form>
+  {#if addressError !== null}
+    <p id="address-error" class="address-error" role="alert">Cannot open this address: {addressError}</p>
+  {/if}
 
   <p class="hint">A device that is not listed, a LAN instrument for one, is opened by its address: the plugin's name, a colon and where it is, such as <code>fsh:192.168.1.20</code>.</p>
 
@@ -285,6 +294,10 @@
   .who {
     width: 100%;
     max-width: 0;
+  }
+  .address-error {
+    margin: 4px 0;
+    color: var(--danger);
   }
   .kind,
   .state {

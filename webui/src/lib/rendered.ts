@@ -3,7 +3,7 @@
  * coverage test sees what they do. Pure functions, no Svelte.
  */
 
-import { commaQuantity } from "./format";
+import { formatQuantity } from "./format";
 import { iqKind } from "./views";
 import { chips } from "./groups";
 import { devTraces, detectorParameter, offTraceSwitches } from "./measure";
@@ -154,6 +154,6 @@ export function recordedText(schema: SchemaJson | null, values: Record<string, J
   if (typeof rate !== "number") {
     return count;
   }
-  const each = commaQuantity(rate, "S/s", 4);
-  return `${count}, ${channels > 1 ? `${channels} x ` : ""}${each}, ${commaQuantity(rate * channels * recorded_sample_bytes, "B/s", 4)}`;
+  const each = formatQuantity(rate, "S/s", 4);
+  return `${count}, ${channels > 1 ? `${channels} x ` : ""}${each}, ${formatQuantity(rate * channels * recorded_sample_bytes, "B/s", 4)}`;
 }

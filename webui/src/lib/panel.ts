@@ -3,7 +3,7 @@
  * plus the text → value conversion of an edited field. Pure functions, no Svelte.
  */
 
-import { commaQuantity, formatQuantity, parseQuantity } from "./format";
+import { formatQuantity, parseQuantity } from "./format";
 
 /** A JSON value as the protocol encodes a device value. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -168,6 +168,7 @@ export interface ParameterModel {
   slider: SliderModel | null;
   options: OptionModel[];
   allowed: number[]; // the parameter's own `allowed` list; a committed value snaps to its nearest entry
+  ranges: SchemaRange[];
   auto: ParameterModel | null;
   readOnly: boolean;
   columns: string[]; // a table's column ids
@@ -255,9 +256,9 @@ export function rangeText(parameter: SchemaParameter): string {
     return "";
   }
   if ((parameter.allowed ?? []).length > 1) {
-    return (parameter.allowed ?? []).map((value) => commaQuantity(value, unit)).join(", ");
+    return (parameter.allowed ?? []).map((value) => formatQuantity(value, unit)).join(", ");
   }
-  return (parameter.ranges ?? []).map((range) => `${commaQuantity(range.min ?? 0, unit)} to ${commaQuantity(range.max ?? 0, unit)}`).join(", ");
+  return (parameter.ranges ?? []).map((range) => `${formatQuantity(range.min ?? 0, unit)} to ${formatQuantity(range.max ?? 0, unit)}`).join(", ");
 }
 
 /**
@@ -280,6 +281,7 @@ function parameterModel(parameter: SchemaParameter): ParameterModel {
     slider: null,
     options: [],
     allowed: [...(parameter.allowed ?? [])],
+    ranges: parameter.ranges ?? [],
     auto: null,
     readOnly: parameter.access === "read",
     columns: parameter.columns ?? [],

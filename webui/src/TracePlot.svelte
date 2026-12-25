@@ -7,7 +7,7 @@
   import ReadoutCorner from "./ReadoutCorner.svelte";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
   import { cornerRows, frameX, type LimitCorner, type MarkerSetting, type MeasurementHeadline } from "./lib/measure";
-  import { commaQuantity, formatSI } from "./lib/format";
+  import { formatSI, levelText, pointSpacing } from "./lib/format";
   import { keyAction, key_help, type KeyAction, type KeyContext } from "./lib/keys";
   import { axisScale, drawFailing, failingPoints, tickTexts, type PlotUnit } from "./lib/plot";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -68,7 +68,7 @@
   } = $props();
 
   // The readout corner: every marker of the stream, one aligned line each.
-  const corner = $derived(cornerRows(unit.readouts, frameXUnit, activeId));
+  const corner = $derived(cornerRows(unit.readouts, frameXUnit, activeId, pointSpacing(unit.xs)));
 
   let container = $state<HTMLDivElement | null>(null);
   // The uPlot instance and the key it was built with (units, level axis and colour scheme): any change rebuilds it.
@@ -471,7 +471,7 @@
       ctx.fillText(marker.id, cx, cy - 6 * ratio - 1.6 * size);
       // A noise marker carries its density under the point.
       if (marker.noise !== undefined) {
-        ctx.fillText(commaQuantity(marker.noise, `${marker.unit ?? ""}/Hz`, 4), cx, cy + 12 * ratio);
+        ctx.fillText(levelText(marker.noise, `${marker.unit ?? ""}/Hz`), cx, cy + 12 * ratio);
       }
     }
     ctx.restore();

@@ -96,7 +96,7 @@ test("a unit write moves the reference level unit and the y axis label with it",
   // level, and the next frame carries dBµV on the y axis.
   await expect
     .poll(async () => boxOf(page, "Reference level"), { timeout: 10_000 })
-    .toEqual({ value: "86,99", unit: "dBµV" });
+    .toEqual({ value: "86.99", unit: "dBµV" });
   await expect(plot).toHaveAttribute("data-y-unit", "dBµV", { timeout: 10_000 });
   await unit.selectOption("dBm");
   await expect

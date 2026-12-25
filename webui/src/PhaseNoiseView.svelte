@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getContext, onMount } from "svelte";
   import { axisSetting, holdRange, levelRange, withAxis, type Range } from "./lib/axis";
-  import { commaNumber, formatParts } from "./lib/format";
+  import { numberText, formatParts } from "./lib/format";
   import { latestFrames } from "./lib/latest";
   import { measureOfFrame, measurementHeadline, noiseLimitLine } from "./lib/measure";
   import { isStale, stableLevelAxis, type PlotData, type PlotUnit } from "./lib/plot";
@@ -62,7 +62,7 @@
         return [];
       }
       const offset = formatParts(point.offset, "Hz");
-      return [{ x: point.offset, y: point.level, label: `${offset.mantissa} ${offset.unit}: ${point.at_most ? "≤ " : ""}${commaNumber(point.level.toFixed(1))}${point.passed === false ? " FAIL" : ""}` }];
+      return [{ x: point.offset, y: point.level, label: `${offset.mantissa} ${offset.unit}: ${point.at_most ? "≤ " : ""}${numberText(point.level.toFixed(1))}${point.passed === false ? " FAIL" : ""}` }];
     });
     return { key: "phase_noise", data, axis, markers: [], art: { bands: [], lines: [], segments: limits, marks }, memoryNames: [], xs: [], readouts: [], logX: true };
   });

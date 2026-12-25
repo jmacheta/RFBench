@@ -61,16 +61,16 @@ test("a run detects the ports, calibrates, and the chip says so until the sweep 
   const { vnaCard, chip } = await openDialog(page);
   await expect(chip).toHaveText("no calibration");
   await expect(dialog(page).getByTestId("cal-temperature")).toHaveText("Stable");
-  await expect(dialog(page).getByTestId("cal-sweep")).toContainText("1,5 GHz – 3,5 GHz, 501 points");
+  await expect(dialog(page).getByTestId("cal-sweep")).toContainText("1.5 GHz – 3.5 GHz, 501 points");
   await dialog(page).getByRole("button", { name: "Start" }).click();
   await expect(dialog(page).getByText("Calibration done.")).toBeVisible();
   await expect(dialog(page).getByRole("listitem")).toHaveText(["VNA port 1: module port 1", "VNA port 2: module port 2"]);
-  await expect(dialog(page).locator(".current")).toHaveText("SOLT 1,2 · 1,5 GHz–3,5 GHz");
+  await expect(dialog(page).locator(".current")).toHaveText("SOLT 1,2 · 1.5 GHz–3.5 GHz");
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toBeHidden();
   await expect(page.locator(".rail")).toBeVisible(); // Escape closed the dialog only
   await expect(chip).toHaveText("SOLT 1,2");
-  await expect(vnaCard.getByRole("button", { name: /^Calibration:/ })).toHaveAttribute("title", "SOLT 1,2 · 1,5 GHz–3,5 GHz");
+  await expect(vnaCard.getByRole("button", { name: /^Calibration:/ })).toHaveAttribute("title", "SOLT 1,2 · 1.5 GHz–3.5 GHz");
   await openGroup(page, "Frequency", vnaCard);
   const stop = vnaCard.getByLabel("Stop", { exact: true });
   await stop.fill("5G");
@@ -160,7 +160,7 @@ test("a module that does not take its ports back is an alert beside the result",
   await openDialog(page, "sim:vna?ecal=12&speed=20", "sim:ecal?fail_write=12");
   await dialog(page).getByRole("button", { name: "Start" }).click();
   await expect(dialog(page).getByRole("alert")).toContainText("The calibration is done, but the devices were not put back");
-  await expect(dialog(page).locator(".current")).toHaveText("SOLT 1,2 · 1,5 GHz–3,5 GHz");
+  await expect(dialog(page).locator(".current")).toHaveText("SOLT 1,2 · 1.5 GHz–3.5 GHz");
 });
 
 test("an unstable module needs the override", async ({ page }) => {
@@ -241,7 +241,7 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
   }
   await measure("Open on port 1", "Repeat");
   await solve.click();
-  await expect(dialog(page).locator(".current")).toHaveText("SOLT 1,2 · 1,5 GHz–3,5 GHz");
+  await expect(dialog(page).locator(".current")).toHaveText("SOLT 1,2 · 1.5 GHz–3.5 GHz");
   await expect(dialog(page).getByRole("button", { name: "Start manual calibration" })).toBeVisible();
 });
 

@@ -2,7 +2,7 @@
   import { traceStreams } from "./lib/rendered";
   import TransmitterControls from "./TransmitterControls.svelte";
   import { channelLabel } from "./lib/views";
-  import { commaNumber, formatParts, formatSI, parseQuantity } from "./lib/format";
+  import { errorMessage, numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { addLimitPoint, distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
   import {
     defaultMeasurement,
@@ -25,9 +25,10 @@
     type MeasureHeader,
     type RippleTableSetting,
     type SFormat,
+    noiseDetector,
   } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
-  import { axisValues } from "./lib/plot";
+  import { axisValues, frameStep } from "./lib/plot";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
   import { applies, dataKind } from "./lib/data_kind";
@@ -77,7 +78,7 @@
   const transmitter = $derived(["phase_noise", "sem", "spurious"].includes(chosen?.id ?? ""));
   // The OBW's mode select and the result table's rows.
   const obwMode = $derived(settings.measurement?.mode ?? "percent");
-  const rows = $derived(measurementRows(result, pointUnit, frame?.channels[0]?.unit ?? ""));
+  const rows = $derived(measurementRows(result, pointUnit, frame?.channels[0]?.unit ?? "", frameStep(frame)));
   // The threshold's unit column: the newest frame's channel unit, dBm until a frame arrives.
   const levelUnit = $derived(frame?.channels[0]?.unit || "dBm");
 
@@ -118,13 +119,25 @@
     return field.unit === "m" ? "m" : edgeUnit;
   }
 
+  /** The detector a noise density needs, where the device has it and another is set. */
+  const detector = $derived(noiseDetector(schema, frame?.channels[0]?.id ?? "", session.values));
+
+  async function setDetector(): Promise<void> {
+    fieldError = "";
+    try {
+      await session.write(detector!.id, detector!.value);
+    } catch (reason) {
+      fieldError = errorMessage(reason);
+    }
+  }
+
   /** One settings field's box text: the SI mantissa for an Hz, s or m field, the plain number for the rest. */
   function fieldText(field: MeasurementField): string {
     const value = fieldValue(field);
     if (value === undefined) {
       return "";
     }
-    return field.unit === "hz" || field.unit === "s" ? formatSI(value, fieldSiUnit(field)).mantissa : commaNumber(value);
+    return field.unit === "hz" || field.unit === "s" ? formatSI(value, fieldSiUnit(field)).mantissa : numberText(value);
   }
 
   /** One settings field's unit column: the SI unit of its value, or its kind's unit. */
@@ -337,7 +350,7 @@
   function extensionText(port: 1 | 2, key: (typeof extension_fields)[number]["key"], unit: string): string {
     const value = extension.ports[port - 1][key] ?? (key === "loss_hz" ? 1e9 : 0);
     if (unit === "dB") {
-      return `${commaNumber(value)} dB`;
+      return `${numberText(value)} dB`;
     }
     const parts = formatSI(value, unit);
     return `${parts.mantissa} ${parts.unit}`;
@@ -554,9 +567,12 @@
   {#snippet results()}
     {#if chosen !== null}
       <div class="lab"><span>{chosen.label}</span></div>
-      <span class="box roval rowval" data-testid="measurement-value">{result === null ? "waiting for a sweep" : measurementValue(result)}</span>
+      <span class="box roval rowval" data-testid="measurement-value">{result === null ? "waiting for a sweep" : measurementValue(result, frameStep(frame))}</span>
       {#if result !== null && result.warnings.length > 0}
         <span class="message">{result.warnings.join("; ")}</span>
+        {#if result.warnings.some((warning) => warning.includes("detector")) && detector !== null}
+          <button class="message-act" onclick={() => void setDetector()}>Set the detector to {detector.label}</button>
+        {/if}
       {/if}
       {#each rows as row, index (index)}
         <div class="lab"><span>{row.label}</span></div>
@@ -844,7 +860,7 @@
                 inputmode="decimal"
                 id={`${session.deviceId}-ext-${port}-length`}
                 aria-label={`Port ${port} length`}
-                value={commaNumber(Number(distanceOfSeconds(delay, vf, false).toPrecision(6)))}
+                value={numberText(Number(distanceOfSeconds(delay, vf, false).toPrecision(6)))}
                 onchange={(event) => commitLength(port, event.currentTarget.value, String(vf))}
               />
               <div class="lab"><label for={`${session.deviceId}-ext-${port}-vf`}>P{port} vel. factor</label></div>
@@ -854,7 +870,7 @@
                 inputmode="decimal"
                 id={`${session.deviceId}-ext-${port}-vf`}
                 aria-label={`Port ${port} velocity factor`}
-                value={commaNumber(vf)}
+                value={numberText(vf)}
                 onchange={(event) => {
                   const next = Number(event.currentTarget.value.replace(",", "."));
                   if (next > 0 && next <= 1) {
@@ -1239,6 +1255,10 @@
     color: #b28600;
     font-size: 0.8em;
     margin: 0;
+  }
+  .message-act {
+    grid-column: 2 / 4;
+    justify-self: start;
   }
   p.message {
     color: var(--danger);

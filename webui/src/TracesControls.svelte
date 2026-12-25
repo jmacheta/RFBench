@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { commaNumber, formatSI, parseQuantity } from "./lib/format";
+  import { numberText, formatSI, parseQuantity } from "./lib/format";
   import {
     offTraceSwitches,
     distanceOfSeconds,
@@ -227,13 +227,13 @@
   /** The aperture box's text: the full SI quantity for an Hz aperture, so re-committing keeps its prefix, the decimal-comma number for points. */
   function apertureText(): string {
     if (delayUnit !== "hz") {
-      return commaNumber(delayValue);
+      return numberText(delayValue);
     }
     const parts = formatSI(delayValue, "Hz");
     return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
   }
 
-  /** Commits the smoothing box on Enter: a percentage of the span with a decimal comma, the server refusing one outside 0–100. */
+  /** Commits the smoothing box on Enter: a percentage of the span, the server refusing one outside 0–100. */
   function commitSmoothing(input: HTMLInputElement): void {
     const parsed = parseQuantity(input.value, "%");
     if (!parsed.ok) {
@@ -362,7 +362,7 @@
   /** A time value as the Data section's summary shows it: the full SI quantity of the seconds, or the metres of cable. */
   function timeText(value: number): string {
     if (boxRule.unit === "m") {
-      return `${commaNumber(distanceOfSeconds(value, time.velocity_factor, boxRule.reflection))} m`;
+      return `${numberText(distanceOfSeconds(value, time.velocity_factor, boxRule.reflection))} m`;
     }
     const parts = formatSI(value, "s");
     return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
@@ -374,7 +374,7 @@
       return "";
     }
     if (boxRule.unit === "m") {
-      return commaNumber(distanceOfSeconds(value, time.velocity_factor, boxRule.reflection));
+      return numberText(distanceOfSeconds(value, time.velocity_factor, boxRule.reflection));
     }
     return formatSI(value, "s").mantissa;
   }
@@ -577,7 +577,7 @@
               id={`${session.deviceId}-data-smoothing`}
               aria-label="Smoothing"
               title="Moving average over this share of the span; 0 switches it off"
-              value={commaNumber(smoothing)}
+              value={numberText(smoothing)}
               onchange={(event) => commitSmoothing(event.currentTarget)}
             />
             <span class="unitcol">%</span>
@@ -638,7 +638,7 @@
                   inputmode="decimal"
                   id={`${session.deviceId}-data-time-beta`}
                   aria-label="Kaiser beta"
-                  value={commaNumber(time.kaiser_beta)}
+                  value={numberText(time.kaiser_beta)}
                   onchange={(event) => commitNumber(event.currentTarget, "Kaiser β", (value) => commitTime({ kaiser_beta: value }))}
                 />
                 <span class="unitcol"></span>
@@ -674,10 +674,11 @@
                 class="box"
                 type="text"
                 inputmode="decimal"
+                data-step="1"
                 id={`${session.deviceId}-data-time-points`}
                 aria-label="Time domain points"
                 title="The time grid's point count, 2–10001"
-                value={commaNumber(time.points)}
+                value={numberText(time.points)}
                 onchange={(event) => commitNumber(event.currentTarget, "Points", (value) => commitTime({ points: value }))}
               />
               <span class="unitcol"></span>
@@ -689,7 +690,7 @@
                 id={`${session.deviceId}-data-time-vf`}
                 aria-label="Velocity factor"
                 title="The cable's velocity factor, above 0 and at most 1, for the distance"
-                value={commaNumber(time.velocity_factor)}
+                value={numberText(time.velocity_factor)}
                 onchange={(event) => commitNumber(event.currentTarget, "Velocity factor", (value) => commitTime({ velocity_factor: value }))}
               />
               <span class="unitcol"></span>
@@ -701,7 +702,7 @@
                 id={`${session.deviceId}-data-time-dtf`}
                 aria-label="Distance to fault threshold"
                 title="A band-pass peak above this level, dB re full reflection, is listed as a fault"
-                value={commaNumber(time.dtf_threshold)}
+                value={numberText(time.dtf_threshold)}
                 onchange={(event) => commitNumber(event.currentTarget, "DTF threshold", (value) => commitTime({ dtf_threshold: value }))}
               />
               <span class="unitcol">dB</span>
@@ -842,6 +843,7 @@
                   class="box"
                   type="text"
                   inputmode="decimal"
+                data-step="1"
                   id={`${session.deviceId}-trace-${trace.id}-count`}
                   aria-label={`Sweep count of trace ${trace.id}`}
                   value={String((session.values[count.id] as number) ?? 10)}
@@ -882,6 +884,7 @@
                   class="box"
                   type="text"
                   inputmode="decimal"
+                data-step="1"
                   id={`${session.deviceId}-trace-${trace.id}-count`}
                   aria-label={`Average count of trace ${trace.id}`}
                   value={String(trace.count ?? 10)}

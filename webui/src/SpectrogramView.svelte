@@ -4,7 +4,7 @@
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
-  import { commaQuantity } from "./lib/format";
+  import { formatQuantity, levelText, pointSpacing, readoutText, windowText } from "./lib/format";
   import { latestFrames } from "./lib/latest";
   import { axisValues, isStale, levelAxis, stableLevelAxis } from "./lib/plot";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
@@ -82,7 +82,7 @@
   });
 
   /** The age of a row, as a positive number of seconds back from the newest. */
-  const age = (row: number): string => commaQuantity(Math.abs(image?.times[row] ?? 0), "s");
+  const age = (row: number): string => formatQuantity(Math.abs(image?.times[row] ?? 0), "s", 4);
 
   function onMove(event: PointerEvent): void {
     const shown = image;
@@ -95,7 +95,7 @@
     const column = Math.min(shown.xs.length - 1, Math.max(0, Math.floor((px / box.width) * shown.xs.length)));
     const row = Math.min(shown.times.length - 1, Math.max(0, Math.floor((py / box.height) * shown.times.length)));
     const level = shown.levels[row * shown.xs.length + column];
-    hover = { x: px, y: py, flipX: px * 2 > box.width, flipY: py * 2 > box.height, text: `${commaQuantity(shown.xs[column], shown.xUnit)} · ${age(row)} ago · ${commaQuantity(level, shown.unit)}` };
+    hover = { x: px, y: py, flipX: px * 2 > box.width, flipY: py * 2 > box.height, text: `${readoutText(shown.xs[column], shown.xUnit, pointSpacing(shown.xs))} · ${age(row)} ago · ${levelText(level, shown.unit)}` };
   }
 
   function setRange(next: Range | null): void {
@@ -132,7 +132,7 @@
   </div>
   <div class="axis">
     {#if image !== null}
-      <span>{commaQuantity(image.xs[0], image.xUnit)}</span><span>{commaQuantity(image.xs[image.xs.length - 1], image.xUnit)}</span>
+      <span>{windowText(image.xs[0], image.xUnit, image.xs[image.xs.length - 1] - image.xs[0])}</span><span>{windowText(image.xs[image.xs.length - 1], image.xUnit, image.xs[image.xs.length - 1] - image.xs[0])}</span>
     {/if}
   </div>
   <ColorScale {range} unit={image?.unit ?? ""} manual={manual !== null} {palette} onRange={setRange} onPalette={(next) => onSettings({ palette: next })} />

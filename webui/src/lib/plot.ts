@@ -5,7 +5,7 @@
  */
 
 import { levelRange, niceRange, type Range } from "./axis";
-import { commaNumber, formatQuantity, formatValue } from "./format";
+import { formatQuantity, formatValue, numberText, pointSpacing } from "./format";
 import type { MeasureHeader, MeasurementArt, Readout } from "./measure";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
@@ -251,6 +251,11 @@ export function overlaySelection(
   return { series, traceIds, next };
 }
 
+/** The distance of two points of a frame, 0 without a frame: what a read-out of its x resolves. */
+export function frameStep(frame: DecodedFrame | null): number {
+  return frame === null ? 0 : pointSpacing(axisValues(frame.header.x));
+}
+
 /** The labels and units of the entries the server adds to a spectrum it computes from IQ; no parameter carries them. */
 const computed: Record<string, { label: string; unit?: string }> = {
   "fft.rbw": { label: "RBW", unit: "Hz" },
@@ -452,7 +457,7 @@ export function drawFailing(ctx: CanvasRenderingContext2D, at: (index: number) =
  * @param splits the tick values
  * @param step the distance between two ticks
  *
- * @return the labels, with the decimal comma
+ * @return the labels
  */
 export function tickTexts(splits: number[], step: number): string[] {
   let decimals = 0;
@@ -460,5 +465,5 @@ export function tickTexts(splits: number[], step: number): string[] {
   while (decimals < 12 && Math.abs(step * 10 ** decimals - Math.round(step * 10 ** decimals)) > 1e-6) {
     ++decimals;
   }
-  return splits.map((value) => commaNumber(value.toFixed(decimals)));
+  return splits.map((value) => numberText(value.toFixed(decimals)));
 }

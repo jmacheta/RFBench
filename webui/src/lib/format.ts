@@ -36,14 +36,14 @@ const display_prefixes: { symbol: string; factor: number }[] = [
   { symbol: "p", factor: 1e-12 },
 ];
 
-/**
- * The significant digits a read-only display shows, after the SI prefix choice: the settings line and the read-only
- * value fields round to 4.
- */
+/** The significant digits of a read-only value, after the SI prefix choice. */
 export const display_digits = 4;
 
-/** The significant digits the field's own text shows, after the SI prefix choice. */
-export const field_digits = 6;
+/** The significant digits a field shows: 6, and never fewer than the integer part has, so 2.412345678 GHz keeps its hertz. */
+function fieldDigits(value: number): number {
+  const magnitude = Math.abs(value);
+  return Math.min(15, Math.max(6, magnitude >= 1 ? Math.floor(Math.log10(magnitude)) + 1 : 0));
+}
 
 /** The number part of a quantity: a sign, digits, at most one point and an optional exponent. */
 const quantity_number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/;
@@ -64,7 +64,7 @@ export type QuantityResult = { ok: true; value: number } | { ok: false; reason: 
  * @return the value, or the reason the text is no quantity of this unit
  */
 export function parseQuantity(text: string, unit: string, shown = unit): QuantityResult {
-  // U+2212 as well: the UI renders a minus as U+2212 (commaNumber), so a rendered value re-commits.
+  // U+2212 as well: the UI renders a minus as U+2212 (numberText), so a rendered value re-commits.
   const trimmed = text.trim().replaceAll(",", ".").replaceAll("−", "-");
   const match = quantity_number.exec(trimmed);
   if (match === null) {
@@ -92,6 +92,33 @@ export function parseQuantity(text: string, unit: string, shown = unit): Quantit
   return Number.isFinite(result) ? { ok: true, value: result } : { ok: false, reason: "not a number" };
 }
 
+/** Whether a text begins with a number, as far as {@link parseQuantity} reads one. */
+export function isQuantityText(text: string): boolean {
+  return quantity_number.test(text.trim().replaceAll(",", ".").replaceAll("−", "-"));
+}
+
+/**
+ * The text of a number field one step up or down: the second significant digit of the shown number moves by one (100 to
+ * 110, 88 to 89, 2.4 to 2.5), whatever stands after the number stays.
+ *
+ * @param text the field's text
+ * @param up true for a larger value
+ * @param coarse ten times the step
+ * @param fixed the step to take instead, 0 for none
+ *
+ * @return the new text, or null when the text is no number
+ */
+export function stepText(text: string, up: boolean, coarse: boolean, fixed = 0): string | null {
+  const plain = text.trim().replaceAll(",", ".").replaceAll("−", "-");
+  const match = quantity_number.exec(plain);
+  if (match === null) {
+    return null;
+  }
+  const value = Number(match[0]);
+  const step = (fixed > 0 ? fixed : value === 0 ? 1 : 10 ** (Math.floor(Math.log10(Math.abs(value))) - 1)) * (coarse ? 10 : 1);
+  return numberText(Number((value + (up ? step : -step)).toPrecision(12))) + plain.slice(match[0].length);
+}
+
 /**
  * A number with up to `digits` significant digits, no exponent for the ranges the UI shows, and trailing zeros dropped.
  *
@@ -104,11 +131,7 @@ function significant(value: number, digits = 9): string {
   if (!Number.isFinite(value) || value === 0) {
     return String(value);
   }
-  let text = String(Number(value.toPrecision(digits)));
-  if (text.includes(".")) {
-    text = text.replace(/0+$/, "").replace(/\.$/, "");
-  }
-  return text;
+  return String(Number(value.toPrecision(digits)));
 }
 
 /**
@@ -117,12 +140,16 @@ function significant(value: number, digits = 9): string {
  *
  * @param value the number
  * @param unit the parameter's unit
- * @param digits the significant digits after the prefix choice, 9 by default; a read-only display passes
+ * @param digits the significant digits after the prefix choice, a field's by default; a read-only display passes
  * {@link display_digits}
  *
  * @return the text, the unit appended with a space when it is not empty
  */
-export function formatQuantity(value: number, unit: string, digits = 9): string {
+export function formatQuantity(value: number, unit: string, digits = fieldDigits(value)): string {
+  return numberText(plainQuantity(value, unit, digits));
+}
+
+function plainQuantity(value: number, unit: string, digits: number): string {
   const suffix = unit === "" ? "" : ` ${unit}`;
   const plain = unit.toLowerCase().includes("db") || (unit === "" && Number.isInteger(value));
   if (!Number.isFinite(value) || value === 0 || plain) {
@@ -154,17 +181,7 @@ export function formatQuantity(value: number, unit: string, digits = 9): string 
  * @return the text
  */
 export function formatReadonly(value: unknown, unit: string): string {
-  return typeof value === "number" ? commaQuantity(value, unit, display_digits) : formatValue(value);
-}
-
-/** A text from the server, such as a calibration's label, with decimal commas in its numbers. */
-export function commaDecimals(text: string): string {
-  return text.replace(/(\d)\.(?=\d)/g, "$1,");
-}
-
-/** {@link formatQuantity} with the decimal comma of the readouts. */
-export function commaQuantity(value: number, unit: string, digits?: number): string {
-  return commaNumber(formatQuantity(value, unit, digits));
+  return typeof value === "number" ? formatQuantity(value, unit, display_digits) : formatValue(value);
 }
 
 /** A number as the chip grid shows it: the mantissa in the value box, the unit in the unit column. */
@@ -173,16 +190,76 @@ export interface ValueParts {
   unit: string;
 }
 
+/** A number, or its text, with a decimal point and U+2212 for a leading minus sign. */
+export function numberText(value: number | string): string {
+  return String(value).replace(/^-/, "−");
+}
+
+/** The decimals of a level read-out: 2 for a ratio in dB, 1 for an absolute level such as dBm. */
+function levelDecimals(unit: string): number {
+  return /^dB(\/|$)/i.test(unit) ? 2 : 1;
+}
+
+/** A measured level without its unit, rounded by the one rule of {@link levelDecimals}. */
+export function levelNumber(value: number, unit: string): string {
+  return numberText(value.toFixed(levelDecimals(unit)));
+}
+
+/** A measured value with its unit: a level by {@link levelNumber}, anything else with 4 digits after the prefix choice. */
+export function levelText(value: number, unit: string): string {
+  return unit.toLowerCase().includes("db") && Number.isFinite(value) ? `${levelNumber(value, unit)} ${unit}` : formatQuantity(value, unit, display_digits);
+}
+
+/** The decimal exponent of a resolution: 20 kHz resolves to 10 kHz, which is 4. */
+const decade = (step: number): number => Math.floor(Math.log10(step) + 1e-9);
+
 /**
- * The text of a number with a decimal comma and U+2212 for a minus sign, as the chip grid and the readout corner show
- * it; an already-formatted text passes through the same two replacements.
+ * A measured x as a read-out shows it: with the decimals the resolution carries and no more, always as many, so that a
+ * moving marker does not change its width.
  *
- * @param value the number, or its text
+ * @param value the value in the base unit
+ * @param unit the base unit
+ * @param spacing the distance of two points of the measurement; 0 or less when unknown: 6 significant digits
  *
- * @return its text with the comma decimal
+ * @return the mantissa and the unit
  */
-export function commaNumber(value: number | string): string {
-  return String(value).replace(".", ",").replace("-", "−");
+export function readoutParts(value: number, unit: string, spacing: number): ValueParts {
+  const step = Math.min(spacing, Math.abs(value) / 10); // a value below the spacing keeps two digits
+  const rounded = roundTo(value, step);
+  const parts = formatParts(rounded, unit, 15);
+  if (!(step > 0) || !Number.isFinite(value) || value === 0) {
+    return formatParts(value, unit);
+  }
+  const factor = display_prefixes.find((prefix) => prefix.symbol + unit === parts.unit)?.factor ?? 1;
+  const decimals = Math.min(12, Math.max(0, Math.round(Math.log10(factor)) - decade(step)));
+  return { mantissa: numberText((rounded / factor).toFixed(decimals)), unit: parts.unit };
+}
+
+/** {@link readoutParts} as one text. */
+export function readoutText(value: number, unit: string, step: number): string {
+  const parts = readoutParts(value, unit, step);
+  return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
+}
+
+/** A value rounded to the decade of a resolution; unchanged when the resolution is 0 or less. */
+export function roundTo(value: number, step: number): number {
+  if (!(step > 0) || !Number.isFinite(value)) {
+    return value;
+  }
+  const exponent = decade(step);
+  // A power of ten below 1 is no exact number: dividing by its reciprocal keeps the decimal.
+  const rounded = exponent >= 0 ? Math.round(value / 10 ** exponent) * 10 ** exponent : Math.round(value * 10 ** -exponent) / 10 ** -exponent;
+  return Number(rounded.toPrecision(15));
+}
+
+/** An end or the center of a window: with 4 digits, or as many as tell a thousandth of its span apart. */
+export function windowText(value: number, unit: string, span: number): string {
+  return formatQuantity(roundTo(value, Math.min(span, Math.abs(value)) / 1000), unit, 15);
+}
+
+/** The distance of two points of an x axis, 0 when it has fewer than two. */
+export function pointSpacing(xs: ArrayLike<number>): number {
+  return xs.length < 2 ? 0 : Math.abs(xs[xs.length - 1] - xs[0]) / (xs.length - 1);
 }
 
 // The SI tables of the Hz and s fields: the unit and its factor, largest last.
@@ -202,19 +279,20 @@ const si_s: { unit: string; factor: number }[] = [
 
 /**
  * Shows a value of an `Hz` or `s` field: the unit with the shortest exact representation, a mantissa of at least 1
- * and below 10 000 preferred, the larger unit on a tie, and a decimal comma (`868` Hz, `8,68` kHz, `1101` MHz, `1,1` GHz, `120` ms). A
+ * and below 10 000 preferred, the larger unit on a tie (`868` Hz, `8.68` kHz, `1101` MHz, `1.1` GHz, `120` ms). A
  * value no unit represents exactly stays plain.
  *
- * @param value the value in the parameter's unit
+ * @param exact the value in the parameter's unit
  * @param unit the parameter's unit, `Hz` or `s`
- * @param digits the significant digits of the plain fallback
+ * @param digits the significant digits
  *
  * @return the mantissa and the unit as separate texts
  */
-export function formatSI(value: number, unit: string, digits = field_digits): ValueParts {
+export function formatSI(exact: number, unit: string, digits = fieldDigits(exact)): ValueParts {
+  const value = Number.isFinite(exact) ? Number(exact.toPrecision(digits)) : exact;
   const table = unit === "s" ? si_s : si_hz;
   if (!Number.isFinite(value) || value === 0) {
-    return { mantissa: commaNumber(value), unit };
+    return { mantissa: numberText(value), unit };
   }
   let best: ValueParts | null = null;
   let bestGe1: ValueParts | null = null;
@@ -224,8 +302,8 @@ export function formatSI(value: number, unit: string, digits = field_digits): Va
     if (Math.abs(mantissa * 1e9 - rounded) > 1e-2 || !Number.isSafeInteger(rounded)) {
       continue; // not an exact decimal of this unit
     }
-    const parts = { mantissa: commaNumber(significant(mantissa, digits)), unit: name };
-    // A mantissa of five digits or more reads worse than the fraction of the next unit (502,326 MHz, not 502326 kHz).
+    const parts = { mantissa: numberText(significant(mantissa, 15)), unit: name };
+    // A mantissa of five digits or more reads worse than the fraction of the next unit (502.326 MHz, not 502326 kHz).
     if (mantissa >= 1 && mantissa < 1e4 && (bestGe1 === null || parts.mantissa.length <= bestGe1.mantissa.length)) {
       bestGe1 = parts; // `<=` sends a tie to the larger unit, the table's order
     }
@@ -234,13 +312,12 @@ export function formatSI(value: number, unit: string, digits = field_digits): Va
     }
   }
   const chosen = bestGe1 ?? best;
-  return chosen ?? { mantissa: commaNumber(significant(value, digits)), unit };
+  return chosen ?? { mantissa: numberText(significant(value, digits)), unit };
 }
 
 /**
  * Shows a value of any other numeric field as {@link formatQuantity} does — the prefix that keeps the mantissa in
- * 1..999 — but with the mantissa and the unit split for the chip grid's columns, and the decimal comma of
- * {@link formatSI}.
+ * 1..999 — but with the mantissa and the unit split for the chip grid's columns.
  *
  * @param value the value in the parameter's unit
  * @param unit the parameter's unit
@@ -248,43 +325,54 @@ export function formatSI(value: number, unit: string, digits = field_digits): Va
  *
  * @return the mantissa and the unit as separate texts
  */
-export function formatParts(value: number, unit: string, digits = field_digits): ValueParts {
+export function formatParts(value: number, unit: string, digits = fieldDigits(value)): ValueParts {
   const text = formatQuantity(value, unit, digits);
   const split = text.lastIndexOf(" ");
   if (split > 0) {
     // The scaled unit sits after the space (`300 mV`, `1 kHz`, `1.5005 k` for an empty unit).
-    return { mantissa: commaNumber(text.slice(0, split)), unit: text.slice(split + 1) };
+    return { mantissa: numberText(text.slice(0, split)), unit: text.slice(split + 1) };
   }
-  return { mantissa: commaNumber(text), unit };
+  return { mantissa: numberText(text), unit };
 }
 
 /** A value as a number field shows it: SI form for `Hz` and `s`, else the display prefix rule. */
-export function fieldParts(value: number, unit: string, digits = field_digits): ValueParts {
+export function fieldParts(value: number, unit: string, digits = fieldDigits(value)): ValueParts {
   return unit === "Hz" || unit === "s" ? formatSI(value, unit, digits) : formatParts(value, unit, digits);
 }
 
 /** Whether a field shows two values as the same text, so that telling one was turned into the other says nothing. */
-export function readAlike(a: number, b: number, unit: string, digits = field_digits): boolean {
+export function readAlike(a: number, b: number, unit: string, digits = fieldDigits(a)): boolean {
   const [left, right] = [fieldParts(a, unit, digits), fieldParts(b, unit, digits)];
   return left.mantissa === right.mantissa && left.unit === right.unit;
 }
 
 /**
- * The text of a write outcome beside its field: a `coerced` outcome shows the value the device applied in the settings
- * line's form, a `rejected` one the plugin's message.
+ * The text of a write outcome beside its field: what the device made of a `coerced` value, and which limit it met, or
+ * why it refused one.
  *
  * @param outcome the outcome name, `coerced` or `rejected`
  * @param value the result's value as read back
  * @param message the plugin's message
  * @param unit the parameter's unit
+ * @param ranges the parameter's ranges
  *
  * @return the text to show
  */
-export function outcomeText(outcome: string, value: unknown, message: string, unit: string): string {
-  if (outcome === "coerced" && typeof value === "number") {
-    return `coerced to ${commaQuantity(value, unit, display_digits)}`;
+export function outcomeText(outcome: string, value: unknown, message: string, unit: string, ranges: { min?: number; max?: number }[] = []): string {
+  if (outcome !== "coerced") {
+    return message === "" ? "not accepted" : `not accepted: ${message}`;
   }
-  return message === "" ? outcome : `${outcome}: ${message}`;
+  if (typeof value !== "number") {
+    return message === "" ? "adjusted" : `adjusted: ${message}`;
+  }
+  const parts = fieldParts(value, unit);
+  const text = parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
+  const lowest = Math.min(...ranges.map((range) => range.min ?? -Infinity));
+  const highest = Math.max(...ranges.map((range) => range.max ?? Infinity));
+  if (ranges.length > 0 && (value === lowest || value === highest)) {
+    return `limited to ${text} (${value === highest ? "maximum" : "minimum"})`;
+  }
+  return `adjusted to ${text}`;
 }
 
 /**

@@ -41,10 +41,10 @@ describe("railCards", () => {
 });
 
 describe("stateChips", () => {
-  it("shows continuous and armed from the spectrum.continuous value", () => {
+  it("shows continuous and stopped from the spectrum.continuous value", () => {
     const schema: SchemaJson = { parameters: [{ id: "continuous", tag: "spectrum.continuous" }] };
     expect(stateChips(schema, { continuous: true })).toEqual([{ id: "state", label: "continuous", cal: false }]);
-    expect(stateChips(schema, { continuous: false })).toEqual([{ id: "state", label: "armed", cal: false }]);
+    expect(stateChips(schema, { continuous: false })).toEqual([{ id: "state", label: "stopped", cal: false }]);
     expect(stateChips(schema, {})).toEqual([]);
   });
   it("shows streaming for a device that carries only iq streams", () => {
@@ -106,7 +106,7 @@ describe("what a chip says", () => {
       { out: true, cal: "SOLT 1-2 · 1.5 GHz", "gps.fix": "3d", "gps.satellites": 9 },
     );
     expect([output.label, output.warn, output.title]).toEqual(["output on", true, "The generator output is on"]);
-    expect([correction.label, correction.title]).toEqual(["SOLT 1-2", "SOLT 1-2 · 1,5 GHz"]);
+    expect([correction.label, correction.title]).toEqual(["SOLT 1-2", "SOLT 1-2 · 1.5 GHz"]);
     expect(position.label).toBe("3D fix · 9");
     expect(chips([{ id: "cal", tag: "vna.calibration" }], { cal: "None" })[0].title).toBe("No calibration");
     expect(chips([{ id: "gps.fix", tag: "device.position" }], { "gps.fix": "2d" })[0].label).toBe("2d");

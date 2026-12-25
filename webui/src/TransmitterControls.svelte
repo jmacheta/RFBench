@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { formatSI, commaNumber } from "./lib/format";
+  import { formatSI, numberText } from "./lib/format";
   import { limitLines, type MeasurementReadout, type MeasurementSetting } from "./lib/measure";
   import MeasureTableDialog from "./MeasureTableDialog.svelte";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -57,7 +57,7 @@
     }
     const levels = [];
     for (let level = bottom; level <= top; level += 20) {
-      levels.push({ y: y(level), label: commaNumber(level) });
+      levels.push({ y: y(level), label: numberText(level) });
     }
     return { points: curve.map((point) => `${x(point.x).toFixed(1)},${y(point.y).toFixed(1)}`).join(" "), decades, levels };
   });

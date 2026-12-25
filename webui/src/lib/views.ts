@@ -168,5 +168,13 @@ export function noDataText(shown: boolean, continuous: boolean | null, progress:
 
 /** What a channel of a stream is called: the schema's label of it, else its id. */
 export function channelLabel(stream: SchemaStream | undefined, channel: string): string {
-  return stream?.channel_labels?.[(stream.channels ?? []).indexOf(channel)] ?? channel;
+  const own = stream?.channel_labels?.[(stream.channels ?? []).indexOf(channel)];
+  if (own !== undefined) {
+    return own;
+  }
+  const [, word, number] = /^([a-z]+)\[(\d+)\]$/.exec(channel) ?? [];
+  if (word !== undefined) {
+    return word.length > 2 ? `${word[0].toUpperCase()}${word.slice(1)} ${number}` : `${word.toUpperCase()}${number}`; // trace[1], rx[1]
+  }
+  return /^s\d\d$/.test(channel) ? channel.toUpperCase() : channel;
 }

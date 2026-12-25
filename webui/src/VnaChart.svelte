@@ -3,7 +3,7 @@
   import { onMount, getContext } from "svelte";
   import AxisControl from "./AxisControl.svelte";
   import { axisSetting, outside, withAxis, type Range } from "./lib/axis";
-  import { axisValues, isStale, plotProvenance } from "./lib/plot";
+  import { axisValues, isStale, plotProvenance, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
@@ -11,7 +11,7 @@
   import { cornerRows, measureOfFrame, placeMarker, sameAxis, writableParameter } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
-  import { commaNumber, commaQuantity } from "./lib/format";
+  import { numberText, pointSpacing, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -76,7 +76,7 @@
       return source === null || found === undefined ? null : { xs: axisValues(source.header.x), values: found.values, delay: measureOfFrame(source)?.delay?.[channel] };
     }),
   );
-  const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), smith ? smithReadout : "polar"));
+  const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), smith ? smithReadout : "polar"));
   // The full provenance of the shown frame behind its own toggle in the caption.
   let showProvenance = $state(false);
   let markerDots: { re: number; im: number }[] = [];
@@ -248,7 +248,7 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
       for (const r of [0.2, 0.4, 0.6, 0.8]) {
-        ctx.fillText(commaNumber(+(r * top).toPrecision(3)), cx + r * radius - 8, cy - 2);
+        ctx.fillText(numberText(+(r * top).toPrecision(3)), cx + r * radius - 8, cy - 2);
       }
       ctx.textBaseline = "middle";
       for (let angle = -150; angle <= 180; angle += 30) {
@@ -490,12 +490,12 @@
     }
     const re = values[2 * index];
     const im = values[2 * index + 1];
-    const frequency = frequencies[index] === undefined ? "" : commaQuantity(frequencies[index], frame?.header.x.unit ?? "", 6);
+    const frequency = frequencies[index] === undefined ? "" : readoutText(frequencies[index], frame?.header.x.unit ?? "", pointSpacing(frequencies));
     if (smith) {
       const z = impedance(re, im);
-      return `${frequency}  Z ${commaNumber(z.r.toFixed(2))} ${z.x < 0 ? "−" : "+"} j${commaNumber(Math.abs(z.x).toFixed(2))} Ω`;
+      return `${frequency}  Z ${numberText(z.r.toFixed(2))} ${z.x < 0 ? "−" : "+"} j${numberText(Math.abs(z.x).toFixed(2))} Ω`;
     }
-    return `${frequency}  |${channel.toUpperCase()}| ${commaNumber(Math.hypot(re, im).toFixed(4))} ∠ ${commaNumber(((Math.atan2(im, re) * 180) / Math.PI).toFixed(1))}°`;
+    return `${frequency}  |${channel.toUpperCase()}| ${numberText(Math.hypot(re, im).toFixed(4))} ∠ ${numberText(((Math.atan2(im, re) * 180) / Math.PI).toFixed(1))}°`;
   }
 
   const tile = getContext<TileExports | undefined>("exports");

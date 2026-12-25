@@ -68,7 +68,7 @@
     {#if limits !== null}
       <div class="r" data-testid="limits-corner">
         <span class="nm">Limits</span>
-        <span class="num" class:fail={!limits.passed}>{cornerNumber(limits.worst, 1)}</span>
+        <span class="num" class:fail={!limits.passed}>{cornerNumber(limits.worst)}</span>
         <span class="u">{limits.unit}</span>
       </div>
     {/if}

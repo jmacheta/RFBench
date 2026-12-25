@@ -3,7 +3,7 @@
  * calibration state and the run state). Pure functions, no Svelte.
  */
 
-import { commaDecimals } from "./format";
+
 import type { OpenDevice } from "./devices";
 import type { Tile } from "./layout";
 import { calibrationChipText } from "./calibration";
@@ -88,7 +88,7 @@ export function isFault(value: JsonValue | undefined): boolean {
 
 /**
  * The state chips of a card, from the schema and the values alone: the correction or calibration state when the schema
- * carries `vna.calibration` or a `correction.transducer` state, and the run state — continuous or armed, or streaming
+ * carries `vna.calibration` or a `correction.transducer` state, and the run state — continuous or stopped, or streaming
  * for a device that only has iq streams.
  *
  * @param schema the schema as `device.schema` carries it
@@ -118,7 +118,7 @@ export function stateChips(schema: SchemaJson | null, values: Record<string, Jso
   if (calibration !== undefined) {
     const value = values[calibration.id];
     const { text, active } = calibrationChipText(value, uncalibrated);
-    chips.push({ id: "correction", label: text, cal: active, title: typeof value === "string" && value !== "None" ? commaDecimals(value) : "No calibration" });
+    chips.push({ id: "correction", label: text, cal: active, title: typeof value === "string" && value !== "None" ? value : "No calibration" });
   } else if (transducerState !== undefined) {
     const on = parameters.some((parameter: SchemaParameter) => parameter.tag === "correction.transducer" && parameter.id.endsWith(".state") && values[parameter.id] === true);
     chips.push({ id: "correction", label: on ? "correction on" : "no correction", cal: on });
@@ -126,7 +126,7 @@ export function stateChips(schema: SchemaJson | null, values: Record<string, Jso
   const continuous = parameters.find((parameter: SchemaParameter) => parameter.tag === "spectrum.continuous");
   const runValue = continuous === undefined ? undefined : values[continuous.id];
   if (typeof runValue === "boolean") {
-    chips.push({ id: "state", label: runValue ? "continuous" : "armed", cal: false });
+    chips.push({ id: "state", label: runValue ? "continuous" : "stopped", cal: false });
   } else if ((schema.streams ?? []).some((stream) => stream.kind === "iq")) {
     chips.push({ id: "state", label: "streaming", cal: false });
   }

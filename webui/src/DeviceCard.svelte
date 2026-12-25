@@ -8,7 +8,7 @@
   import RecordControls from "./RecordControls.svelte";
   import TracesControls from "./TracesControls.svelte";
   import { vnaPorts } from "./lib/calibration";
-  import { commaQuantity } from "./lib/format";
+  import { formatQuantity } from "./lib/format";
   import { nameParts } from "./lib/name";
   import { chip_order, chips, type Chip } from "./lib/groups";
   import { levelCalibratable, levelLine } from "./lib/level";
@@ -84,7 +84,7 @@
     }
     if (chip.id === "record") {
       const status = session.recording;
-      return status?.active === true ? [commaQuantity(status.seconds, "s", 3), commaQuantity(status.bytes, "B", 3)] : ["off"];
+      return status?.active === true ? [formatQuantity(status.seconds, "s", 3), formatQuantity(status.bytes, "B", 3)] : ["off"];
     }
     if (chip.id !== "traces" && chip.id !== "markers" && chip.id !== "measure") {
       return chipSummary(session.shown!.schema, session.shown!.values, chip);

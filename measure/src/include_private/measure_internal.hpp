@@ -481,7 +481,7 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
     return std::nullopt;
   }
   if(prov.detector != "sample" && prov.detector != "rms") {
-    warnings.emplace_back("detector " + (prov.detector.empty() ? std::string{"unknown"} : prov.detector) + " has no noise correction");
+    warnings.emplace_back("a noise density needs the RMS or sample detector" + (prov.detector.empty() ? std::string{} : ", not " + prov.detector));
     return std::nullopt;
   }
   if(prov.device_trace_mode == "average") {

@@ -3,7 +3,7 @@
   import { getContext, onMount } from "svelte";
   import uPlot from "uplot";
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
-  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, overlaySelection, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit } from "./lib/plot";
+  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, overlaySelection, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotSeries, type PlotUnit, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { measureOfFrame, measurementArt, measurementHeadline, failingOf, placeMarker, plotLevel, plotX, readoutChannelIndex, sampleLimitLine, shownTraces, sameAxis, worstLimit, writableParameter, type LimitCorner, type LimitSetting, type MarkerSetting, type MeasurementArt, type MemoryNote, type Readout } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
@@ -50,7 +50,7 @@
   // The limit lines' smallest worst margin for the readout corner.
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
   // The measurement's headline for the readout corner.
-  const measurementCorner = $derived(measurementHeadline(measureOfFrame(frame)?.measurement ?? null));
+  const measurementCorner = $derived(measurementHeadline(measureOfFrame(frame)?.measurement ?? null, frameStep(frame)));
   // The fixed y range from the device's display values; null when Autoscale is on or a math is applied.
   const deviceLevel = $derived(levelAxis(values, schema));
   // The shown memories named in the provenance line.

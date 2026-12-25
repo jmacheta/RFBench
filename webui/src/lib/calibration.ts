@@ -3,7 +3,7 @@
  * tags, as the server decides it), the checks that need no request, and the texts. No Svelte.
  */
 
-import { commaDecimals, commaNumber, commaQuantity } from "./format";
+import { numberText, formatQuantity } from "./format";
 import type { SchemaJson, SchemaParameter } from "./panel";
 import type { JsonValue } from "./panel";
 
@@ -81,7 +81,7 @@ export function requestPorts(choices: PortChoice[]): Record<string, string | num
  * @param uncalibrated the flag of the last frame
  */
 export function calibrationChipText(label: JsonValue | undefined, uncalibrated: boolean): { text: string; active: boolean } {
-  const full = typeof label === "string" ? commaDecimals(label.trim()) : "";
+  const full = typeof label === "string" ? label.trim() : "";
   if (full === "" || full === "None") {
     return { text: "no calibration", active: false };
   }
@@ -96,7 +96,7 @@ export function calibrationChipText(label: JsonValue | undefined, uncalibrated: 
  */
 export function temperatureText(stable: JsonValue | undefined, celsius: JsonValue | undefined): string {
   const state = stable === true ? "Stable" : stable === false ? "Not stable (heating up)" : "Unknown";
-  return typeof celsius === "number" ? `${state}, ${commaQuantity(celsius, "°C", 3)}` : state;
+  return typeof celsius === "number" ? `${state}, ${formatQuantity(celsius, "°C", 3)}` : state;
 }
 
 /** The `ports` of a detection or run result as one line per VNA port. */
@@ -109,7 +109,7 @@ export function detectedPorts(result: Record<string, JsonValue> | undefined): st
 export function deviationLines(result: Record<string, JsonValue> | undefined): string[] {
   return Object.entries((result?.deviations ?? {}) as Record<string, (number | string)[]>).map(
     ([port, values]) =>
-      `VNA port ${port} deviation per module port: ${values.map((value, index) => `${index + 1}: ${typeof value === "number" ? commaNumber(value.toFixed(3)) : value}`).join(" · ")}`,
+      `VNA port ${port} deviation per module port: ${values.map((value, index) => `${index + 1}: ${typeof value === "number" ? numberText(value.toFixed(3)) : value}`).join(" · ")}`,
   );
 }
 

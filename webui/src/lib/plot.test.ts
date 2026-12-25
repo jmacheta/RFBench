@@ -233,9 +233,9 @@ describe("axisScale", () => {
 
 describe("tickTexts", () => {
   it("shows the decimals the step needs, so neighbouring ticks differ", () => {
-    expect(tickTexts([0.998, 0.9985, 0.999], 0.0005)).toEqual(["0,9980", "0,9985", "0,9990"]);
+    expect(tickTexts([0.998, 0.9985, 0.999], 0.0005)).toEqual(["0.9980", "0.9985", "0.9990"]);
     expect(tickTexts([-100, -80], 20)).toEqual(["-100", "-80"].map((text) => text.replace("-", "−")));
-    expect(tickTexts([0, 0.25], 0.25)).toEqual(["0,00", "0,25"]);
+    expect(tickTexts([0, 0.25], 0.25)).toEqual(["0.00", "0.25"]);
   });
 });
 

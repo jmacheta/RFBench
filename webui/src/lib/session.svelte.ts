@@ -8,7 +8,7 @@ import { downloadBlob } from "./download";
 import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";
 import { decodeBytes } from "./measure";
 import { layer_chips } from "./rendered";
-import { commaQuantity, display_digits, errorMessage, formatValue } from "./format";
+import { formatQuantity, display_digits, errorMessage, formatValue } from "./format";
 import { displayName } from "./name";
 import { actionModel, type ActionModel, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import type { ManualSession } from "./calibration";
@@ -128,7 +128,7 @@ function formatResult(result: Record<string, JsonValue>, declared: SchemaParamet
     if (parameter?.type === "bytes") {
       return `${parameter.label || id}: saved as ${id}`;
     }
-    const text = typeof value === "number" ? commaQuantity(value, parameter?.unit ?? "", display_digits) : formatValue(value);
+    const text = typeof value === "number" ? formatQuantity(value, parameter?.unit ?? "", display_digits) : formatValue(value);
     return `${parameter?.label || id}: ${text}`;
   });
   return entries.length === 0 ? "done" : entries.join(", ");

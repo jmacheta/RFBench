@@ -191,11 +191,11 @@ describe("rowClock", () => {
 
 describe("cursorText", () => {
   it("names the channel, the frequency, the time and the level", () => {
-    const text = cursorText("trace[2]", 98.5, "MHz", "2026-12-13T10:20:30.500Z", -72.25, "dBm");
-    expect(text).toMatch(/^trace\[2\] · 98,5 MHz · \d\d:\d\d:\d\d · −72,25 dBm$/);
+    const text = cursorText("trace[2]", 98.5, "MHz", 0.1, "2026-12-13T10:20:30.500Z", -72.25, "dBm");
+    expect(text).toMatch(/^trace\[2\] · 98.5 MHz · \d\d:\d\d:\d\d · −72\.[23] dBm$/);
   });
   it("leaves the time out when the row carries no valid one", () => {
-    expect(cursorText("trace[1]", 100, "MHz", "", -30, "dBm")).toBe("trace[1] · 100 MHz · −30 dBm");
+    expect(cursorText("trace[1]", 100, "MHz", 0.1, "", -30, "dBm")).toBe("trace[1] · 100.0 MHz · −30.0 dBm");
   });
 });
 

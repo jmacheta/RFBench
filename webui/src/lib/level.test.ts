@@ -29,7 +29,7 @@ describe("level calibration", () => {
   it("says the unit, the calibration and why not", () => {
     expect(levelLine(null, {})).toBe("dBFS, not calibrated");
     expect(levelLine(state(true), { receiver: "rx1", antenna: "lnaw" })).toBe("dBm, calibration bench (12 MHz – 800 MHz)");
-    expect(levelLine(state(false, "5 MHz is below the calibrated range (12.26 MHz to 800 MHz)"), {})).toBe("dBFS: 5 MHz is below the calibrated range (12,26 MHz to 800 MHz)");
+    expect(levelLine(state(false, "5 MHz is below the calibrated range (12.26 MHz to 800 MHz)"), {})).toBe("dBFS: 5 MHz is below the calibrated range (12.26 MHz to 800 MHz)");
     expect([levelBadge(state(true), "trace"), levelBadge(state(false, "x"), "trace"), levelBadge(null, "trace")]).toEqual(["calibrated", "outside", null]);
     expect([levelOffset(state(true)), levelOffset(state(false, "x"))]).toEqual([-30.5, null]);
   });

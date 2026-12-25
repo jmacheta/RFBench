@@ -172,7 +172,7 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     await expect(second).toBeVisible({ timeout: 10_000 });
     await expect(first).toBeVisible();
     // One waterfall per channel, each labelled with the channel's name as the trace legend names it, at equal heights.
-    await expect(page.locator(".wf-label")).toHaveText(["trace[1]", "trace[2]"]);
+    await expect(page.locator(".wf-label")).toHaveText(["Trace 1", "Trace 2"]);
     const boxes = page.locator(".canvas-box");
     const top = (await boxes.nth(0).boundingBox())?.height ?? 0;
     const bottom = (await boxes.nth(1).boundingBox())?.height ?? 0;
@@ -195,11 +195,11 @@ test("a multi-channel stream stacks one waterfall per channel, labelled, with a 
     await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.05);
     const readout = page.locator('[data-testid="waterfall-cursor"]');
     await expect(readout).toBeVisible();
-    await expect(readout).toContainText(/^trace\[2\] · .+ MHz · \d\d:\d\d:\d\d · .+ dBm$/);
+    await expect(readout).toContainText(/^Trace 2 · .+ MHz · \d\d:\d\d:\d\d · .+ dBm$/);
     await first.scrollIntoViewIfNeeded();
     const box1 = (await first.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
     await page.mouse.move(box1.x + box1.width / 2, box1.y + box1.height * 0.05);
-    await expect(readout).toContainText(/^trace\[1\] · /);
+    await expect(readout).toContainText(/^Trace 1 · /);
     // The readout reads a row with the level and the unit the row was drawn with: with the device stopped the rows
     // stand still, and a palette change leaves the readout's level untouched.
     await writeSettings(page, device, [["continuous", false]]);

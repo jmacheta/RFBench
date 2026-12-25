@@ -4,7 +4,7 @@
  */
 
 import { applies, type DataKind } from "./data_kind";
-import { commaDecimals, commaNumber, formatParts, formatQuantity, formatValue, formatSI } from "./format";
+import { formatParts, formatSI, formatValue, levelNumber, levelText, numberText, readoutParts, readoutText } from "./format";
 import { type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import { decodeFrame, type Axis, type DecodedFrame } from "./protocol";
 
@@ -715,25 +715,16 @@ export interface MeasurementRow {
 }
 
 /**
- * A number as the result table shows it, with the decimal comma and U+2212 of the readout corner: a dB unit keeps 2
- * decimals, `%` 3 significant digits and neither takes an SI prefix; any other unit takes the prefix that keeps the
- * mantissa in 1..999.
+ * A number as the result table shows it: a level by the one rule of the read-outs, `%` with 3 significant digits, any
+ * other unit with the prefix that keeps the mantissa in 1..999.
  */
 function quantity(value: number, unit: string): string {
-  if (unit.toLowerCase().includes("db")) {
-    return `${commaNumber(value.toFixed(2))} ${unit}`;
-  }
-  if (unit === "%") {
-    return `${commaNumber(Number(value.toPrecision(3)))} %`;
-  }
-  const parts = formatParts(value, unit);
-  return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
+  return unit === "%" ? `${numberText(Number(value.toPrecision(3)))} %` : unit.toLowerCase().includes("db") ? levelText(value, unit) : siText(value, unit);
 }
 
-/** An x value as the result table shows it: the SI unit that keeps the mantissa in 1..999, then the unit. */
-function siText(value: number, unit: string): string {
-  const parts = formatParts(value, unit);
-  return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
+/** An x value as the result table shows it, with the decimals the point spacing carries where it is given. */
+function siText(value: number, unit: string, step = 0): string {
+  return readoutText(value, unit, step);
 }
 
 /**
@@ -744,11 +735,11 @@ function siText(value: number, unit: string): string {
  *
  * @return the text, an em dash when there is no value
  */
-export function measurementValue(readout: MeasurementReadout | null): string {
+export function measurementValue(readout: MeasurementReadout | null, step = 0): string {
   if (readout === null || readout.value === undefined) {
     return "—";
   }
-  return readout.unit === "Hz" || readout.unit === "s" ? siText(readout.value, readout.unit) : quantity(readout.value, readout.unit);
+  return readout.unit === "Hz" || readout.unit === "s" ? siText(readout.value, readout.unit, step) : quantity(readout.value, readout.unit);
 }
 
 /**
@@ -758,10 +749,11 @@ export function measurementValue(readout: MeasurementReadout | null): string {
  * @param readout the frame's measurement result, or null when the frame carries none
  * @param xUnit the frame's x unit, for the x values
  * @param levelUnit the frame's channel unit, for the CNR's carrier, noise and density
+ * @param step the distance of two points of the trace, 0 when unknown
  *
  * @return the rows, empty when there is no result
  */
-export function measurementRows(readout: MeasurementReadout | null, xUnit: string, levelUnit: string): MeasurementRow[] {
+export function measurementRows(readout: MeasurementReadout | null, xUnit: string, levelUnit: string, step = 0): MeasurementRow[] {
   if (readout === null) {
     return [];
   }
@@ -796,7 +788,7 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
         ["Centre offset", readout.offset],
       ] as const) {
         if (value !== undefined) {
-          rows.push({ label, value: siText(value, xUnit) });
+          rows.push({ label, value: siText(value, xUnit, step) });
         }
       }
       break;
@@ -818,11 +810,11 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
     }
     case "harmonics": {
       if (readout.fundamental_x !== undefined) {
-        rows.push({ label: "f0", value: siText(readout.fundamental_x, xUnit) });
+        rows.push({ label: "f0", value: siText(readout.fundamental_x, xUnit, step) });
       }
       for (const harmonic of readout.harmonics ?? []) {
         if (harmonic.x !== undefined && harmonic.level !== undefined) {
-          rows.push({ label: `H${harmonic.n}`, value: siText(harmonic.x, xUnit) }, { label: `H${harmonic.n} level`, value: quantity(harmonic.level, "dBc") });
+          rows.push({ label: `H${harmonic.n}`, value: siText(harmonic.x, xUnit, step) }, { label: `H${harmonic.n} level`, value: quantity(harmonic.level, "dBc") });
         } else {
           rows.push({ label: `H${harmonic.n}`, value: harmonic.reason });
         }
@@ -841,7 +833,7 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
         ["Tone 2", readout.tone2_x, readout.tone2_power],
       ] as const) {
         if (x !== undefined && power !== undefined) {
-          rows.push({ label, value: siText(x, xUnit) }, { label: `${label} level`, value: quantity(power, readout.unit) });
+          rows.push({ label, value: siText(x, xUnit, step) }, { label: `${label} level`, value: quantity(power, readout.unit) });
         }
       }
       for (const [label, side] of [
@@ -852,7 +844,7 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
           continue;
         }
         if (side.x !== undefined && side.power !== undefined) {
-          rows.push({ label: `IM3 ${label}`, value: siText(side.x, xUnit) }, { label: `IM3 ${label} lvl`, value: quantity(side.power, readout.unit) });
+          rows.push({ label: `IM3 ${label}`, value: siText(side.x, xUnit, step) }, { label: `IM3 ${label} lvl`, value: quantity(side.power, readout.unit) });
         } else {
           rows.push({ label: `IM3 ${label}`, value: side.reason });
         }
@@ -864,7 +856,7 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
     }
     case "peak_table": {
       (readout.peaks ?? []).forEach((peak, index) => {
-        rows.push({ label: `P${index + 1}`, value: siText(peak.x, xUnit) }, { label: `P${index + 1} level`, value: quantity(peak.y, readout.unit) });
+        rows.push({ label: `P${index + 1}`, value: siText(peak.x, xUnit, step) }, { label: `P${index + 1} level`, value: quantity(peak.y, readout.unit) });
       });
       break;
     }
@@ -882,7 +874,7 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
         ["Period", readout.period],
       ] as const) {
         if (value !== undefined) {
-          rows.push({ label, value: siText(value, xUnit) });
+          rows.push({ label, value: siText(value, xUnit, step) });
         }
       }
       if (readout.frequency !== undefined) {
@@ -922,13 +914,13 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
         }
       }
       if (readout.fundamental_x !== undefined && readout.carrier !== undefined) {
-        rows.push({ label: "Carrier", value: siText(readout.fundamental_x, xUnit) }, { label: "Carrier level", value: quantity(readout.carrier, levelUnit) });
+        rows.push({ label: "Carrier", value: siText(readout.fundamental_x, xUnit, step) }, { label: "Carrier level", value: quantity(readout.carrier, levelUnit) });
       }
       if (readout.jitter_deg !== undefined && readout.int_start !== undefined && readout.int_stop !== undefined) {
         const most = readout.jitter_at_most === true ? "≤ " : "";
         const time = readout.jitter_s === undefined ? "" : `, ${siText(Number(readout.jitter_s.toPrecision(3)), "s")}`;
         rows.push(
-          { label: "RMS jitter", value: `${most}${commaNumber(Number(readout.jitter_deg.toPrecision(3)))}°${time}` },
+          { label: "RMS jitter", value: `${most}${numberText(Number(readout.jitter_deg.toPrecision(3)))}°${time}` },
           { label: "Integrated", value: `${siText(readout.int_start, "Hz")} … ${siText(readout.int_stop, "Hz")}` },
         );
       }
@@ -946,7 +938,7 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
       (readout.spurs ?? []).forEach((spur, index) => {
         const harmonic = spur.harmonic === 0 ? "" : ` H${spur.harmonic}`;
         rows.push(
-          { label: `${index + 1}${harmonic}`, value: `${siText(spur.x, xUnit)}, ${quantity(spur.level, levelUnit)}` },
+          { label: `${index + 1}${harmonic}`, value: `${siText(spur.x, xUnit, step)}, ${quantity(spur.level, levelUnit)}` },
           { label: `${index + 1} margin`, value: quantity(spur.margin, "dB") },
         );
       });
@@ -986,7 +978,7 @@ function rangeText(from: number, to: number, unit: string): string {
 
 /** A level limit in the panel's short form: no decimals it does not have. */
 function limitText(value: number, unit: string): string {
-  return `${commaNumber(value)} ${unit}`;
+  return `${numberText(value)} ${unit}`;
 }
 
 /**
@@ -1107,15 +1099,15 @@ const headline_labels: Record<string, string> = {
  *
  * @return the line, or null
  */
-export function measurementHeadline(readout: MeasurementReadout | null): MeasurementHeadline | null {
+export function measurementHeadline(readout: MeasurementReadout | null, step = 0): MeasurementHeadline | null {
   if (readout === null) {
     return null;
   }
-  // An x-unit value reads in the SI unit that keeps the mantissa short; a level keeps one decimal.
-  const parts = readout.value !== undefined && (readout.unit === "Hz" || readout.unit === "s") ? formatParts(readout.value, readout.unit) : null;
+  // An x-unit value reads in the SI unit that keeps the mantissa short; a level by the one rule of the read-outs.
+  const parts = readout.value !== undefined && (readout.unit === "Hz" || readout.unit === "s") ? readoutParts(readout.value, readout.unit, step) : null;
   return {
     label: headline_labels[readout.id] ?? readout.id,
-    value: readout.value === undefined ? "" : parts === null ? commaNumber(readout.value.toFixed(1)) : parts.mantissa,
+    value: readout.value === undefined ? "" : parts === null ? levelNumber(readout.value, readout.unit) : parts.mantissa,
     unit: readout.value === undefined ? "" : parts === null ? readout.unit : parts.unit,
     warnings: readout.warnings.join("; "),
     ...(limited(readout) ? { verdict: verdictLine(readout) } : {}),
@@ -1818,10 +1810,15 @@ export function worstLimit(report: LimitsReport | null | undefined): LimitCorner
       continue;
     }
     if (worst === null || margin < worst.worst) {
-      worst = { passed: report.passed !== false, worst: margin, unit: line.unit ?? "" };
+      worst = { passed: report.passed !== false, worst: margin, unit: marginUnit(line.unit ?? "") };
     }
   }
   return worst;
+}
+
+/** The unit of a distance between two values of a unit: dB between two levels. */
+function marginUnit(unit: string): string {
+  return unit.startsWith("dB") ? "dB" : unit;
 }
 
 /** Why each skipped limit line or ripple table gives no verdict. */
@@ -1848,8 +1845,8 @@ export function limitTooltip(report: LimitsReport): string {
     .map((line) => {
       const name = line.name === "" ? line.id : line.name;
       const margin = marginNumber(line.worst_margin);
-      const unit = line.unit === undefined || line.unit === "" ? "" : ` ${line.unit}`;
-      const text = margin === undefined || Number.isNaN(margin) ? "" : ` ${cornerNumber(margin, 1)}${unit}`;
+      const unit = line.unit === undefined || line.unit === "" ? "" : ` ${marginUnit(line.unit)}`;
+      const text = margin === undefined || Number.isNaN(margin) ? "" : ` ${cornerNumber(margin)}${unit}`;
       return `${name} fails${text}`;
     })
     .join("; ");
@@ -1897,7 +1894,7 @@ function measuredText(value: number | string | undefined, unit: string | undefin
     const symbol = value === "inf" ? "∞" : value === "-inf" ? "−∞" : "—";
     return ` ${symbol}${suffix}`;
   }
-  return ` ${commaNumber(value.toFixed(2))}${suffix}`;
+  return ` ${numberText(value.toFixed(2))}${suffix}`;
 }
 
 /** One device trace of a stream: its layer-2 number and its channel. */
@@ -1955,6 +1952,31 @@ export function detectorParameter(schema: SchemaJson | null, channel: string): S
     return own;
   }
   return channel === "trace[1]" ? parameters.find((parameter) => parameter.tag === "spectrum.detector") : undefined;
+}
+
+/** A write that gives a channel a detector a noise density can be read with. */
+export interface DetectorChange {
+  id: string; // the detector parameter
+  value: string; // its choice
+  label: string;
+}
+
+/**
+ * What turns a channel's detector into one a noise density can be read with, the RMS detector first.
+ *
+ * @param schema the device schema
+ * @param channel the channel
+ * @param values the current device values
+ *
+ * @return the change, or null when the detector is one already or the device offers none
+ */
+export function noiseDetector(schema: SchemaJson | null, channel: string, values: Record<string, JsonValue>): DetectorChange | null {
+  const parameter = detectorParameter(schema, channel);
+  const suited = ["rms", "sample"].flatMap((name) => (parameter?.choices ?? []).filter((choice) => (choice.tag_value || choice.id) === name));
+  if (parameter === undefined || parameter.access === "read" || suited.length === 0 || suited.some((choice) => choice.id === values[parameter.id])) {
+    return null;
+  }
+  return { id: parameter.id, value: suited[0].id, label: suited[0].label || suited[0].id };
 }
 
 /** The label of a choice parameter's current value, or undefined when the schema carries no such parameter. */
@@ -2389,7 +2411,7 @@ export function calibrationText(frame: DecodedFrame, schema: SchemaJson): string
   const texts: string[] = [];
   for (const parameter of schema.parameters ?? []) {
     if (parameter.tag === "vna.calibration" && provenance[parameter.id] !== undefined) {
-      texts.push(`calibration ${commaDecimals(formatValue(provenance[parameter.id]))}`);
+      texts.push(`calibration ${formatValue(provenance[parameter.id])}`);
     }
     if (parameter.tag === "correction.transducer" && parameter.type === "boolean" && provenance[parameter.id] === true) {
       const prefix = parameter.id.slice(0, parameter.id.lastIndexOf("."));
@@ -2506,9 +2528,9 @@ export interface CornerRow {
   found: boolean;
   x: string; // the mantissa of the x in its unit
   xu: string; // the x unit
-  y: string; // the level, one decimal
+  y: string; // the level
   yu: string; // the channel unit, or `dB ∠ phase°` for a complex value
-  delta: string; // `Δ 1,6 MHz / −3,5 dB` for a delta marker, "" for none
+  delta: string; // `Δ 1.6 MHz / −3.52 dB` for a delta marker, "" for none
   extra: string; // the crossings and BW of an N dB down marker or the density of a noise marker, "" for none
   warn: string; // the warnings of a found marker joined with "; ", "" for none
   note: string; // `not found — the warnings`, "" for a found marker
@@ -2538,7 +2560,7 @@ function formatNumber(value: number | string | undefined): number {
  */
 export function cornerNumber(value: number, digits = 2): string {
   if (Number.isFinite(value)) {
-    return commaNumber(value.toFixed(digits));
+    return numberText(value.toFixed(digits));
   }
   return value === Infinity ? "∞" : value === -Infinity ? "−∞" : "—";
 }
@@ -2563,7 +2585,7 @@ function complexCorner(formats: PointFormats | null | undefined, format: string 
     case "vswr":
       return { y: cornerNumber(num("swr")), yu: "" };
     case "returnloss":
-      return { y: cornerNumber(num("rl"), 1), yu: "dB" };
+      return { y: cornerNumber(num("rl")), yu: "dB" };
     case "delay": {
       const seconds = num("delay");
       if (!Number.isFinite(seconds)) {
@@ -2591,34 +2613,35 @@ function complexCorner(formats: PointFormats | null | undefined, format: string 
     case "polar":
       return { y: cornerNumber(num("mag"), 4), yu: `∠ ${cornerNumber(num("phase"), 1)}°` };
     default:
-      return { y: cornerNumber(num("logmag"), 1), yu: `dB ∠ ${cornerNumber(num("phase"), 1)}°` };
+      return { y: cornerNumber(num("logmag")), yu: `dB ∠ ${cornerNumber(num("phase"), 1)}°` };
   }
 }
 
 /**
  * The lines of the readout corner of a plot: every marker of the list, one line each, the active one marked, a delta
- * marker with its Δ values and a marker the frame did not find with its warnings. The numbers carry the decimal comma
- * of the UI's readouts; a complex readout shows the tile's format of the server's point formats.
+ * marker with its Δ values and a marker the frame did not find with its warnings. A complex readout shows the tile's
+ * format of the server's point formats.
  *
  * @param readouts the frame's marker readouts to list
  * @param xUnit the frame's x unit, `Hz` or `s`
  * @param activeId the active marker's id
+ * @param step the distance of two points of the frame, which sets the decimals of every x
  * @param format the tile's format of the complex readouts' y, undefined for the dB magnitude
  *
  * @return one row per readout, in the readouts' order
  */
-export function cornerRows(readouts: Readout[], xUnit: string, activeId: string, format?: string): CornerRow[] {
+export function cornerRows(readouts: Readout[], xUnit: string, activeId: string, step: number, format?: string): CornerRow[] {
   return readouts.map((readout) => {
     const base = { id: readout.id, active: readout.id === activeId, found: readout.found };
     if (!readout.found) {
       const warnings = readout.warnings.join("; ");
       return { ...base, x: "", xu: "", y: "", yu: "", delta: "", extra: "", warn: "", note: warnings === "" ? "not found" : `not found — ${warnings}` };
     }
-    const x = readoutParts(readout.x ?? 0, xUnit);
+    const x = readoutParts(readout.x ?? 0, xUnit, step);
     let y = "";
     let yu = readout.unit;
     if (typeof readout.y === "number") {
-      y = commaNumber(readout.y.toFixed(1));
+      y = levelNumber(readout.y, readout.unit);
     } else if (readout.y !== undefined) {
       const complex = complexCorner(readout.formats, format);
       y = complex.y;
@@ -2626,47 +2649,17 @@ export function cornerRows(readouts: Readout[], xUnit: string, activeId: string,
     }
     const delta =
       readout.dx !== undefined && readout.dy !== undefined
-        ? `Δ ${partsText(readoutParts(readout.dx, xUnit))} / ${commaNumber(readout.dy.toFixed(1))} dB`
+        ? `Δ ${readoutText(readout.dx, xUnit, step)} / ${levelText(readout.dy, "dB")}`
         : "";
-    const si = (value: number): string => {
-      return partsText(readoutParts(value, xUnit));
-    };
+    const si = (value: number): string => readoutText(value, xUnit, step);
     const extra =
       readout.left !== undefined && readout.right !== undefined && readout.bandwidth !== undefined
         ? `${si(readout.left)} – ${si(readout.right)}, BW ${si(readout.bandwidth)}`
         : readout.noise !== undefined
-          ? commaNumber(formatQuantity(readout.noise, `${readout.unit}/Hz`, 6))
+          ? levelText(readout.noise, `${readout.unit}/Hz`)
           : "";
     return { ...base, x: x.mantissa, xu: x.unit, y, yu, delta, extra, warn: readout.warnings.join("; "), note: "" };
   });
-}
-
-/**
- * A readout's x value in the prefix unit that keeps the mantissa in 1..999, with four decimals of it (`100,6783 MHz`),
- * so interpolated positions show a sensible resolution and the lines of the corner stay aligned.
- *
- * @param value the value in the base unit
- * @param unit the base unit, `Hz` or `s`
- *
- * @return the mantissa and the unit as separate texts
- */
-function readoutParts(value: number, unit: string): { mantissa: string; unit: string } {
-  if (!Number.isFinite(value) || value === 0) {
-    return formatParts(value, unit);
-  }
-  const integerDigits = (((Math.floor(Math.log10(Math.abs(value))) % 3) + 3) % 3) + 1;
-  return formatParts(value, unit, integerDigits + 4);
-}
-
-/**
- * A mantissa and its unit as one text: `1,6 MHz`, or the mantissa alone for an empty unit.
- *
- * @param parts the value's parts
- *
- * @return the text
- */
-function partsText(parts: { mantissa: string; unit: string }): string {
-  return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
 }
 
 /**

@@ -3,7 +3,7 @@
  * that clears the history, the palettes, the display settings of a waterfall tile and the cursor's readout. No Svelte.
  */
 
-import { commaQuantity } from "./format";
+import { levelText, readoutText } from "./format";
 
 /**
  * The y axis width of the trace view (tick labels and the unit label) and the space right of its plot area, in CSS pixels; the waterfall view uses the
@@ -290,18 +290,19 @@ export function rowClock(time: string): string {
  * @param channel the channel's id
  * @param freq the frequency at the cursor
  * @param xUnit the x window's unit
+ * @param step the distance of two points
  * @param time the row's frame time
  * @param level the level at the cursor
  * @param unit the channel's level unit
  *
  * @return the text
  */
-export function cursorText(channel: string, freq: number, xUnit: string, time: string, level: number, unit: string): string {
-  const parts = [channel, commaQuantity(freq, xUnit)];
+export function cursorText(channel: string, freq: number, xUnit: string, step: number, time: string, level: number, unit: string): string {
+  const parts = [channel, readoutText(freq, xUnit, step)];
   const clock = rowClock(time);
   if (clock !== "") {
     parts.push(clock);
   }
-  parts.push(commaQuantity(level, unit));
+  parts.push(levelText(level, unit));
   return parts.join(" · ");
 }

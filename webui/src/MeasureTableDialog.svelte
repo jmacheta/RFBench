@@ -1,7 +1,7 @@
 <script lang="ts">
   import { downloadBlob } from "./lib/download";
   import { exportFileName } from "./lib/export";
-  import { commaNumber, errorMessage, formatSI, parseQuantity } from "./lib/format";
+  import { errorMessage, formatSI, levelNumber, numberText, parseQuantity } from "./lib/format";
   import { maskText, nextRow, parseMask, spurCsv, tableRows, verdictText, withRows, type TableRow } from "./lib/mask";
   import type { MeasurementSetting, SpurRunResult } from "./lib/measure";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -118,7 +118,7 @@
       return "";
     }
     if (column.kind !== "hz") {
-      return commaNumber(value);
+      return numberText(value);
     }
     const shown = formatSI(value, edgeUnit);
     return `${shown.mantissa} ${shown.unit}`;
@@ -273,8 +273,8 @@
                 <tr data-testid="spur" class:fail={spur.margin < 0}>
                   <td>{spur.range}</td>
                   <td>{hz(spur.x)}</td>
-                  <td>{commaNumber(Number(spur.level.toFixed(2)))}</td>
-                  <td>{commaNumber(Number(spur.margin.toFixed(2)))}</td>
+                  <td>{levelNumber(spur.level, levelUnit)}</td>
+                  <td>{levelNumber(spur.margin, "dB")}</td>
                   <td>{spur.harmonic === 0 ? "" : `${spur.harmonic}×`}</td>
                 </tr>
               {/each}

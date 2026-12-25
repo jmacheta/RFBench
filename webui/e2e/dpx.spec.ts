@@ -33,7 +33,7 @@ test("DPX mode shows the persistence with its traces and markers and the spectro
   await expect(view(2)).toHaveValue("spectrogram|spectrogram");
   const first = page.locator("[data-tile-id]").first();
   await expect(first.locator("[data-heatmap]")).toHaveAttribute("data-heatmap", "101x51");
-  await expect(first.locator(".legend")).toContainText("trace[1]");
+  await expect(first.locator(".legend")).toContainText("Trace 1");
   // The level axis is the bitmap's, and it is held.
   const plot = first.locator("[data-y-min]");
   await expect(plot).toHaveAttribute("data-y-min", "-100");

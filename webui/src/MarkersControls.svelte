@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { frameStep } from "./lib/plot";
   import {
     cornerRows,
     deleteMarker,
@@ -21,7 +22,7 @@
     type MeasureHeader,
   } from "./lib/measure";
   import { deltaMarker } from "./lib/menu";
-  import { commaNumber, formatParts, formatSI, parseQuantity } from "./lib/format";
+  import { numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
   import { markerActions as actionsOf, markerArguments, traceStreams } from "./lib/rendered";
@@ -47,6 +48,7 @@
   // The newest frame of the chosen stream, for the actions' frequency, the kind changes' x and the marker writes.
   let header = $state<MeasureHeader | null>(null);
   let frameXUnit = $state("");
+  let xStep = $state(0); // the distance of two points: what a marker's x resolves
   $effect(() => {
     const current = stream;
     if (current === "") {
@@ -57,13 +59,14 @@
     return session.onFrame(current, (frame) => {
       header = measureOfFrame(frame);
       frameXUnit = frame.header.x.unit ?? "";
+      xStep = frameStep(frame);
     });
   });
   // What the stream delivers decides the marker kinds and functions (lib/data_kind.ts).
   const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), frameXUnit));
   // The marker actions of the schema's `markers` group, run with the marker's position.
   const markerActions = $derived(applies.marker_actions.includes(kind) ? actionsOf(schema) : []);
-  const rows = $derived(cornerRows(header?.markers ?? [], frameXUnit || "Hz", active));
+  const rows = $derived(cornerRows(header?.markers ?? [], frameXUnit || "Hz", active, xStep));
   const readOf = $derived(new Map(rows.filter((row) => row.found).map((row) => [row.id, row])));
   const activeReadout = $derived(header?.markers.find((marker) => marker.id === active) ?? null);
   const centerParameter = $derived(writableParameter(schema, "spectrum.center"));
@@ -182,7 +185,7 @@
         type="text"
         inputmode="decimal"
         aria-label="Peak excursion"
-        value={commaNumber(settings.excursion)}
+        value={numberText(settings.excursion)}
         onchange={(event) => setExcursion(event.currentTarget.value)}
       />
       dB
@@ -367,7 +370,7 @@
                 inputmode="decimal"
                 id={`${session.deviceId}-marker-${marker.id}-db`}
                 aria-label={`Distance of ${marker.id}`}
-                value={commaNumber(marker.db ?? 3)}
+                value={numberText(marker.db ?? 3)}
                 onchange={(event) => {
                   const parsed = parseQuantity(event.currentTarget.value, "dB");
                   if (parsed.ok) {

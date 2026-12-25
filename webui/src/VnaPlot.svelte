@@ -5,7 +5,7 @@
   import { axisSetting, drawClipSigns, holdRange, levelRange, niceRange, withAxis, type Range } from "./lib/axis";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import { axisScale, axisValues, drawFailing, failingPoints, isStale, plotProvenance, scaleFrequency, tickTexts, type Failing } from "./lib/plot";
+  import { axisScale, axisValues, drawFailing, failingPoints, isStale, plotProvenance, scaleFrequency, tickTexts, type Failing, frameStep } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
@@ -15,7 +15,7 @@
   import { measureOf } from "./lib/measure.svelte";
   import { keyAction, key_help, type KeyContext } from "./lib/keys";
   import { plot_axis_size, plot_label_size, plot_padding_right } from "./lib/waterfall";
-  import { commaNumber, commaQuantity } from "./lib/format";
+  import { formatQuantity, numberText, pointSpacing, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -106,7 +106,7 @@
       return source === null || channel === undefined ? null : { xs: axisValues(source.header.x), values: channel.values, delay: measureOfFrame(source)?.delay?.[only] };
     });
   });
-  const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), format).map((row, at) => (shown.length > 1 ? { ...row, extra: `${readouts[at].channel.toUpperCase()} ${row.extra}` } : row)));
+  const corner = $derived(cornerRows(readouts, frame?.header.x.unit ?? "", measure.active(streamId), frameStep(frame), format).map((row, at) => (shown.length > 1 ? { ...row, extra: `${readouts[at].channel.toUpperCase()} ${row.extra}` } : row)));
   // The limit lines' verdict reaches the VNA views too: the corner's worst margin beside the markers.
   const limitCorner = $derived(worstLimit(measureOfFrame(frame)?.limits));
   // The time domain view's notice: the transform's refusal as the view's empty-state text under the plot, and its
@@ -556,7 +556,7 @@
       const rule = (vf * speed_of_light) / (isTransmission(id) ? 1 : 2);
       for (const fault of list) {
         const x = timeDistance ? fault.distance : fault.distance / rule;
-        marks.push({ x, label: commaQuantity(x, xUnit, 4) });
+        marks.push({ x, label: formatQuantity(x, xUnit, 4) });
       }
     }
     return marks;
@@ -778,15 +778,15 @@
    * @return the options
    */
   /**
-   * The text of a time domain x-axis tick: the raw tick value in the axis's display prefix, a plain number with the
-   * decimal comma, so a nanosecond axis reads `20`, `40` … under an `ns` label rather than uPlot's `0` for `0.00000002`.
+   * The text of a time domain x-axis tick: the raw tick value in the axis's display prefix, a plain number,
+   * so a nanosecond axis reads `20`, `40` … under an `ns` label rather than uPlot's `0` for `0.00000002`.
    *
    * @param value the tick's value in the view's raw x unit (s or m)
    *
    * @return its text in the display prefix
    */
   function timeTick(value: number): string {
-    return commaNumber(Number((value / timeAxisScale.factor).toPrecision(12)));
+    return numberText(Number((value / timeAxisScale.factor).toPrecision(12)));
   }
 
   function plotOptions(width: number, height: number): uPlot.Options {
@@ -1033,9 +1033,9 @@
     }
     const parts = lines.map((line) => {
       const value = line.values[index];
-      return `${line.label} ${Number.isFinite(value) ? commaNumber(value.toFixed(2)) : "∞"}${line.unit === "" ? "" : ` ${line.unit}`}`;
+      return `${line.label} ${Number.isFinite(value) ? numberText(value.toFixed(2)) : "∞"}${line.unit === "" ? "" : ` ${line.unit}`}`;
     });
-    return [commaQuantity(xValues[index], xUnit, 6), ...parts].join("  ");
+    return [readoutText(xValues[index], xUnit, pointSpacing(xValues)), ...parts].join("  ");
   }
 
   const tile = getContext<TileExports | undefined>("exports");

@@ -5,7 +5,7 @@
   import PlotBadges from "./PlotBadges.svelte";
   import PlotMenu from "./PlotMenu.svelte";
   import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
-  import { commaNumber } from "./lib/format";
+  import { numberText } from "./lib/format";
   import { largest } from "./lib/iq";
   import { latestFrames } from "./lib/latest";
   import { isStale, plotProvenance } from "./lib/plot";
@@ -118,7 +118,7 @@
       ctx.moveTo(cx - half, y);
       ctx.lineTo(cx + half, y);
       ctx.stroke();
-      const text = commaNumber(String(+(step * radius).toPrecision(3)));
+      const text = numberText(String(+(step * radius).toPrecision(3)));
       ctx.fillText(text, x, cy + half + 14);
       if (step !== -1) {
         ctx.textAlign = "right";

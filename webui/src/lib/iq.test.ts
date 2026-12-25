@@ -64,21 +64,21 @@ describe("the views of IQ", () => {
     const info = { "demod.half_peak": 1, "demod.rate": 1000, "demod.carrier_power": -6, "demod.power_unit": "dBFS", "demod.warning": "no carrier; overload" };
     expect(demodReadout(info, "pm")).toEqual({
       rows: [
-        { label: "PM deviation ½ p-p", value: "1,000 rad (57,3°)" },
+        { label: "PM deviation ½ p-p", value: "1.000 rad (57.3°)" },
         { label: "Modulation rate", value: "1 kHz" },
-        { label: "Carrier power", value: "−6,00 dBFS" },
+        { label: "Carrier power", value: "−6.0 dBFS" },
       ],
       warnings: ["no carrier", "overload"],
     });
     expect(demodReadout({}, "am")).toEqual({ rows: [], warnings: [] });
     const all = { "demod.peak_pos": 50, "demod.peak_neg": 49.5, "demod.rms": 35, "demod.carrier_error": 12.5, "demod.sinad": 40.04, "demod.thd": 1.234 };
     expect(demodReadout(all, "am").rows).toEqual([
-      { label: "AM depth +", value: "50,00 %" },
-      { label: "AM depth −", value: "49,50 %" },
-      { label: "AM depth RMS", value: "35,00 %" },
-      { label: "Carrier offset", value: "12,5 Hz" },
-      { label: "SINAD", value: "40,0 dB" },
-      { label: "THD", value: "1,23 %" },
+      { label: "AM depth +", value: "50.00 %" },
+      { label: "AM depth −", value: "49.50 %" },
+      { label: "AM depth RMS", value: "35.00 %" },
+      { label: "Carrier offset", value: "12.5 Hz" },
+      { label: "SINAD", value: "40.04 dB" },
+      { label: "THD", value: "1.23 %" },
     ]);
     expect(demodReadout({ "demod.peak_pos": 75000 }, "fm").rows).toEqual([{ label: "FM deviation +", value: "75 kHz" }]);
   });

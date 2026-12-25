@@ -45,7 +45,7 @@ Open, the data and metadata downloads and Delete (confirmed first).
 One card per open device, the focused tile's ringed; several can be open, the others folded to one line with name, state
 and Run/Stop. From top to bottom:
 
-- The first line, alike for every device: name, run state (continuous, armed, streaming, not responding) and Refresh,
+- The first line, alike for every device: name, run state (continuous, stopped, streaming, not responding) and Refresh,
   which reads all values anew.
 - **Run/Stop**, the one primary button, and **Single**, where the schema has the tags `spectrum.continuous` and
   `spectrum.single_sweep` (Alt+R and Alt+S act on the focused tile's device). A device that streams by itself says that
@@ -84,17 +84,25 @@ that the controls are in the panel.
 #### Fields
 
 Rows of every section share one grid, label, value box, unit column (`src/Parameter.svelte`), and numbers read with a
-decimal comma and the minus U+2212 everywhere.
+decimal point and the minus U+2212 everywhere, whatever the locale (`lib/format.ts`):
+
+- a field shows its whole value: 6 digits, and every hertz of a frequency;
+- a measured frequency or time has the decimals its point spacing carries, always as many (`100.68 MHz`), the ends of a
+  window as many as tell a thousandth of it apart;
+- a measured level has one decimal, a ratio in `dB` two; other read-only numbers have 4 digits.
 
 - `boolean` switch; `integer` and `real` text field, with a slider where the unit is `dB`, `dBm` or `dBFS` and the
   parameter is writable (not the display range); `choice` select; `text` field; `table` cells (a write sends
   the whole table; **Read** while it has none; a read-only `frequency` column reads with its unit); read-only values as text.
-- Input takes an SI prefix, a decimal comma or point and the parameter's unit: `100M`, `1,1g`, `433.92 M`, `1e6`. `M`
+- Input takes an SI prefix, a decimal comma or point and the parameter's unit: `100M`, `1.1g`, `433.92 M`, `1e6`. `M`
   is mega; `m` is mega in a `Hz` field and milli elsewhere; `dB` units take no prefix. A bare number is in the unit
-  shown. Text that is no quantity says why and sends nothing. `Hz` and `s` show the shortest exact representation
-  (`lib/format.ts`).
-- A value is sent on Enter or on leaving the field and shows as pending until answered. `coerced` shows the value the
-  device applied, `rejected` the plugin's message. An entry off an `allowed` list snaps to the nearest.
+  shown. Text that is no quantity says why, sends nothing and gives way to the value on leaving the field. `Hz` and `s`
+  show the shortest exact representation.
+- In every number field of the page (`number_field.ts`) a click selects the value, and the arrows and the wheel step it:
+  a list of values by one entry, decibels and whole numbers by 1, others in their second digit, with Shift ten times.
+- A value is sent on Enter or on leaving the field and shows as pending until answered. What the device made of it
+  stands below: `limited to 6 GHz (maximum)`, `adjusted to 3 kHz` or `not accepted` with the plugin's message. An entry
+  off an `allowed` list snaps to the nearest.
 - While an `auto_of` switch is on, its target's box is read-only and shows the device's value.
 
 ### Workspace and tiles

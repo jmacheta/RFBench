@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { convertText, siUnit, sliderInput, sliderPosition, sliderValue, type JsonValue, type ParameterModel, type TableValue } from "./lib/panel";
-  import { commaNumber, commaQuantity, display_digits, field_digits, fieldParts, formatReadonly, readAlike, errorMessage, outcomeText } from "./lib/format";
+  import { display_digits, errorMessage, fieldParts, formatQuantity, formatReadonly, isQuantityText, numberText, outcomeText, readAlike } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
   // One parameter row of a chip: the grid `label | value box | unit column`, the auto switch under its label, and the
@@ -71,7 +71,7 @@
   // An SI field (Hz, s) shows its value in the unit with the shortest exact representation; the others keep the display
   // prefix rule. Either way the mantissa sits in the box and the unit in its column.
   const si = $derived(siUnit(parameter.unit));
-  const digits = $derived(parameter.readOnly ? display_digits : field_digits);
+  const digits = $derived(parameter.readOnly ? display_digits : undefined);
 
   const sources = $derived.by((): [string, JsonValue | null][] => {
     const entries: [string, JsonValue | null][] = [
@@ -167,7 +167,7 @@
     }
     const converted = convertText(target, drafts[id], parts(shownValue).unit);
     if (!converted.ok) {
-      invalid[id] = true; // no write; the field keeps the text and shows the reason
+      invalid[id] = true; // no write; the field shows the reason, and the value again once it is left
       messages[id] = converted.reason;
       return;
     }
@@ -199,6 +199,36 @@
     mirrors[id] = next;
     sendWrite(id, next);
   }
+
+  /** Leaving a field commits its text; one that is no value gives way to the value, and the reason stays beside it. */
+  function onLeave(id: string, target: ParameterModel): void {
+    commitText(id, target);
+    if (invalid[id] === true) {
+      delete drafts[id];
+      invalid[id] = false;
+    }
+  }
+
+  /** One step of the arrows or the wheel on a parameter with a list of values: the next one of them. */
+  function onStep(event: Event): void {
+    const current = typeof shownValue === "number" ? shownValue : undefined;
+    if (parameter.allowed.length < 2 || current === undefined) {
+      return;
+    }
+    event.preventDefault();
+    const up = (event as CustomEvent<number>).detail > 0;
+    const beyond = parameter.allowed.filter((entry) => (up ? entry > current : entry < current));
+    if (beyond.length > 0) {
+      delete drafts[parameter.id];
+      onControl(parameter.id, up ? Math.min(...beyond) : Math.max(...beyond));
+    }
+  }
+
+  // What the arrows step in: whole numbers and decibels by one, anything else by its second digit.
+  const step = $derived(parameter.type === "integer" || parameter.unit.toLowerCase().includes("db") ? 1 : undefined);
+
+  /** The unit beside the field: a typed text that names its own unit needs none. */
+  const besideUnit = $derived(/[a-zµμ%°]/i.test((drafts[parameter.id] ?? "").replace(/e[+-]?\d+/i, "")) ? "" : parts(shownValue).unit);
 
   /** The value as a table, or null before one was read. */
   function tableOf(current: JsonValue | undefined): TableValue | null {
@@ -266,7 +296,7 @@
         {/if}
         {#if outcomes[auto.id] !== undefined && (outcomes[auto.id].outcome === "coerced" || outcomes[auto.id].outcome === "rejected")}
           <span class="outcome-{outcomes[auto.id].outcome}">
-            {outcomeText(outcomes[auto.id].outcome, outcomes[auto.id].value, outcomes[auto.id].message, auto.unit)}
+            {outcomeText(outcomes[auto.id].outcome, outcomes[auto.id].value, outcomes[auto.id].message, auto.unit, auto.ranges)}
           </span>
         {/if}
       </span>
@@ -293,12 +323,12 @@
                 {#each cells as cell, column (column)}
                   <td>
                     {#if parameter.readOnly}
-                      {typeof cell !== "number" ? String(cell ?? "") : table.columns[column] === "frequency" ? commaQuantity(cell, "Hz") : commaNumber(cell)}
+                      {typeof cell !== "number" ? String(cell ?? "") : table.columns[column] === "frequency" ? formatQuantity(cell, "Hz") : numberText(cell)}
                     {:else}
                       <input
                         type="text"
                         aria-label={`${parameter.label} row ${row + 1} ${table.columns[column]}`}
-                        value={typeof cell === "number" ? commaNumber(cell) : String(cell ?? "")}
+                        value={typeof cell === "number" ? numberText(cell) : String(cell ?? "")}
                         onchange={(event) => writeCell(table, row, column, event.currentTarget.value)}
                       />
                     {/if}
@@ -387,9 +417,13 @@
           commitText(parameter.id, parameter);
         }
       }}
-      onblur={() => commitText(parameter.id, parameter)}
+      onchange={() => commitText(parameter.id, parameter)}
+      onblur={() => onLeave(parameter.id, parameter)}
+      data-revert="own"
+      data-step={step}
+      {...{ onstep: onStep }}
     />
-  <span class="unitcol">{parameter.kind === "number" || parameter.kind === "readonly" ? parts(shownValue).unit : parameter.unit}</span>
+  <span class="unitcol">{parameter.kind === "number" || parameter.kind === "readonly" ? besideUnit : parameter.unit}</span>
   {#if parameter.slider !== null && !si && !unknown}
     <!-- The unit column sits before the slider in the DOM: a slider spans the box and unit columns of its own row, and
          auto-placement would put the unit column under the label without this order. -->
@@ -430,7 +464,7 @@
   {/if}
   {#if outcomes[parameter.id] !== undefined && (outcomes[parameter.id].outcome === "coerced" || outcomes[parameter.id].outcome === "rejected")}
     <span class="outcome-{outcomes[parameter.id].outcome}">
-      {outcomeText(outcomes[parameter.id].outcome, outcomes[parameter.id].value, outcomes[parameter.id].message, parameter.unit)}
+      {outcomeText(outcomes[parameter.id].outcome, outcomes[parameter.id].value, outcomes[parameter.id].message, parameter.unit, parameter.ranges)}
     </span>
   {/if}
 </div>

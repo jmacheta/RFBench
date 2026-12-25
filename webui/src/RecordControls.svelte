@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { commaQuantity, errorMessage } from "./lib/format";
+  import { errorMessage, formatQuantity, parseQuantity } from "./lib/format";
   import { recordable, recordedText } from "./lib/rendered";
   import type { Method } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -12,12 +12,14 @@
   const status = $derived(session.recording);
   const active = $derived(status?.active === true);
 
-  let limit = $state(10);
   let unit = $state<"s" | "MB">("s");
+  let text = $state("10");
+  const typed = $derived(parseQuantity(text, unit));
+  const limit = $derived(typed.ok ? typed.value : 0);
   let refusal = $state("");
 
-  const bytes = (value: number): string => commaQuantity(value, "B", 4);
-  const seconds = (value: number): string => commaQuantity(value, "s", 4);
+  const bytes = (value: number): string => formatQuantity(value, "B", 4);
+  const seconds = (value: number): string => formatQuantity(value, "s", 4);
 
   async function ask(method: Method, params: Record<string, unknown>): Promise<void> {
     refusal = "";
@@ -44,7 +46,7 @@
     {:else}
       <label>
         Limit
-        <input type="number" min="0" step="any" bind:value={limit} aria-label="Recording limit" />
+        <input type="text" inputmode="decimal" bind:value={text} aria-label="Recording limit" />
       </label>
       <select bind:value={unit} aria-label="Unit of the recording limit">
         <option value="s">s</option>

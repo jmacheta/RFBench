@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { commaNumber } from "./lib/format";
+  import { numberText } from "./lib/format";
   import Menu from "./Menu.svelte";
   import { tick } from "svelte";
   import { shiftRange, zoomRange, type Range } from "./lib/axis";
@@ -42,8 +42,8 @@
   /** Opens the range fields with the shown range. */
   export async function open(): Promise<void> {
     const range = read();
-    low = range === null ? "" : commaNumber(+range.min.toPrecision(6));
-    high = range === null ? "" : commaNumber(+range.max.toPrecision(6));
+    low = range === null ? "" : numberText(+range.min.toPrecision(6));
+    high = range === null ? "" : numberText(+range.max.toPrecision(6));
     invalid = false;
     shown = true;
     await tick();

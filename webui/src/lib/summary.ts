@@ -3,7 +3,7 @@
  * Drawn from the schema and the values alone. Pure functions, no Svelte.
  */
 
-import { commaQuantity, display_digits, formatValue } from "./format";
+import { display_digits, formatQuantity, formatValue, windowText } from "./format";
 import { chip_order, type Chip } from "./groups";
 import { shownTraces, type StreamSettings } from "./measure";
 import { channelLabel } from "./views";
@@ -27,7 +27,7 @@ const short_names: Record<string, string> = {
 const summary_entries = 4;
 
 function quantity(value: number, parameter: SchemaParameter): string {
-  return commaQuantity(value, parameter.unit ?? "", display_digits);
+  return formatQuantity(value, parameter.unit ?? "", display_digits);
 }
 
 /** A choice that does not name itself. */
@@ -95,15 +95,15 @@ export function chipSummary(schema: SchemaJson, values: Record<string, JsonValue
   const start = of("spectrum.start");
   const stop = of("spectrum.stop");
   if (start !== null && stop !== null) {
-    const low = quantity(start[1], start[0]);
-    const high = quantity(stop[1], stop[0]);
+    const low = windowText(start[1], start[0].unit ?? "", stop[1] - start[1]);
+    const high = windowText(stop[1], stop[0].unit ?? "", stop[1] - start[1]);
     const unit = high.slice(high.lastIndexOf(" "));
     return [`${unit.length > 1 && low.endsWith(unit) ? low.slice(0, -unit.length) : low} – ${high}`];
   }
   const center = of("spectrum.center");
   const span = of("spectrum.span");
   if (center !== null && span !== null) {
-    return [quantity(center[1], center[0]), `span ${quantity(span[1], span[0])}`];
+    return [windowText(center[1], center[0].unit ?? "", span[1]), `span ${quantity(span[1], span[0])}`];
   }
   const said = [...new Set(shown.map((parameter) => entry(parameter, values, autos.get(parameter.id))).filter((entry) => entry !== ""))];
   // A sweep section with nothing else to say still says how the device sweeps.

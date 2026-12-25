@@ -2,7 +2,7 @@
   import { getContext } from "svelte";
   import { assignmentProblem, detectedPorts, deviationLines, isModule, moduleOf, requestPorts, temperatureText, vnaPorts } from "./lib/calibration";
   import { downloadBlob } from "./lib/download";
-  import { commaDecimals, errorMessage, commaQuantity } from "./lib/format";
+  import { errorMessage, formatQuantity } from "./lib/format";
   import { decodeBytes, encodeFile } from "./lib/measure";
   import { displayName } from "./lib/name";
   import type { DeviceSession, SessionPool } from "./lib/session.svelte";
@@ -47,7 +47,7 @@
   const outcome = $derived(session.calibration?.done ?? null);
   const label = $derived.by(() => {
     const value = tagged("vna.calibration");
-    return typeof value === "string" && value !== "None" ? commaDecimals(value) : "";
+    return typeof value === "string" && value !== "None" ? value : "";
   });
   const stimulusProblem = $derived(stimulus.trim() !== "" && !Number.isFinite(Number(stimulus.replace(",", "."))) ? "The stimulus level is not a number." : null);
   // A manual calibration under way is shown whatever was chosen, and stays chosen once it is over.
@@ -67,7 +67,7 @@
   function sweepText(tag: string): string {
     const value = tagged(tag);
     const unit = session.schema?.parameters?.find((entry) => entry.tag === tag)?.unit ?? "";
-    return typeof value === "number" ? commaQuantity(value, unit) : "—";
+    return typeof value === "number" ? formatQuantity(value, unit) : "—";
   }
 
   export async function open(): Promise<void> {

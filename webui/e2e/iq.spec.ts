@@ -123,7 +123,7 @@ test("an FM tone demodulates: deviation and rate read out, the spectrum stands o
   await chip.getByLabel("Demodulation").selectOption("fm");
   await expect(chip.getByLabel("De-emphasis")).toBeVisible();
   const result = (name: string) => tile(page).locator(`[data-result="${name}"]`);
-  await expect(result("FM deviation ½ p-p")).toContainText(/^.*(4,99|5) kHz/);
+  await expect(result("FM deviation ½ p-p")).toContainText(/^.*(4.99|5) kHz/);
   await expect(result("Modulation rate")).toContainText("1 kHz");
   await expect(plot(page)).toHaveAttribute("data-y-unit", "Hz");
   await expect(plot(page)).toHaveAttribute("data-x-unit", "ms");

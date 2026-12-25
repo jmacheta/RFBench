@@ -9,6 +9,7 @@
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DecodedFrame } from "./lib/protocol";
   import type { DeviceSession } from "./lib/session.svelte";
+  import { channelLabel } from "./lib/views";
   import { colorHits, hitRange, traceStreamFor, type Underlay } from "./lib/spectral2d";
   import { palettes } from "./lib/waterfall";
 
@@ -97,7 +98,7 @@
       const parameter = (schema.parameters ?? []).find((candidate) => candidate.tag === "spectrum.trace_mode" && candidate.id === `${channel}.mode`);
       const value = parameter === undefined ? undefined : session.values[parameter.id];
       const mode = parameter?.choices?.find((choice) => choice.id === value)?.label;
-      return { channel, color: (index % 6) + 1, text: mode === undefined ? channel : `${channel} ${mode}` };
+      return { channel, color: (index % 6) + 1, text: mode === undefined ? channelLabel(stream, channel) : `${channelLabel(stream, channel)} ${mode}` };
     }),
   );
 </script>

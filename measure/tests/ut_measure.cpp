@@ -1809,7 +1809,8 @@ TEST(Measure, ACnrOnAHeldDetectorCarriesThePowersAndNoDensity) {
   EXPECT_FALSE(result->measurement->density.has_value());
   EXPECT_FALSE(result->measurement->cn0.has_value());
   EXPECT_FALSE(result->measurement->value.has_value());
-  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "detector peak has no noise correction"}));
+  EXPECT_EQ(result->measurement->warnings,
+            (std::vector<std::string>{"no ENBW ratio, using 1", "a noise density needs the RMS or sample detector, not peak"}));
 }
 
 TEST(Measure, ACnrWhoseNoiseBandHoldsNoPointsCarriesTheWarning) {

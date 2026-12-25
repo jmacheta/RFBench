@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { scheduleDiscovery } from "./lib/discovery";
-  import { commaQuantity, errorMessage } from "./lib/format";
+  import { formatQuantity, errorMessage } from "./lib/format";
   import type { ProtocolClient } from "./lib/protocol";
 
   // The IQ recordings in the server's data directory: open one as a device, download its two SigMF files, delete it.
@@ -44,7 +44,7 @@
     }
   }
 
-  const quantity = (value: number | undefined, unit: string): string => (value === undefined ? "" : commaQuantity(value, unit, 6));
+  const quantity = (value: number | undefined, unit: string): string => (value === undefined ? "" : formatQuantity(value, unit, 6));
   const date = (datetime: string | undefined): string => (datetime ? new Date(datetime).toLocaleString() : "");
   const file = (name: string, extension: string): string => `/recordings/${encodeURIComponent(name)}.${extension}`;
 

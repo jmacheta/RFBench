@@ -117,7 +117,7 @@ std::string fail_reason(measure::LimitsReport const &report) {
   for(auto const &line : report.lines) {
     if(line.evaluated && !line.passed) {
       return "limit line " + line.id + (line.name.empty() ? "" : " (" + line.name + ")") + " failed, worst margin " +
-             std::format("{:.1f}", line.worst_margin.value_or(0.0)) + " " + line.unit;
+             std::format("{:.2f}", line.worst_margin.value_or(0.0)) + " " + (line.unit.starts_with("dB") ? "dB" : line.unit);
     }
   }
   return "a limit line failed";

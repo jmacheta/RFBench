@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getContext, tick } from "svelte";
   import { downloadBlob } from "./lib/download";
-  import { commaNumber, commaQuantity, errorMessage, parseQuantity } from "./lib/format";
+  import { numberText, formatQuantity, errorMessage, parseQuantity } from "./lib/format";
   import {
     flaggedLines,
     generates,
@@ -125,7 +125,7 @@
   }
 
   function dbm(value: number): string {
-    return commaQuantity(value, "dBm", 3);
+    return formatQuantity(value, "dBm", 3);
   }
 
   export async function open(): Promise<void> {
@@ -318,13 +318,13 @@
         </div>
       {/if}
     {:else if step === 2}
-      <svg class="wiring" viewBox="0 0 300 56" role="img" aria-label="{sourceName}, then {lossFile === null ? `${commaNumber(lossDb ?? 0)} dB attenuator` : lossFile.name}, then antenna {antenna} of {session.deviceName}">
+      <svg class="wiring" viewBox="0 0 300 56" role="img" aria-label="{sourceName}, then {lossFile === null ? `${numberText(lossDb ?? 0)} dB attenuator` : lossFile.name}, then antenna {antenna} of {session.deviceName}">
         <rect x="1" y="8" width="88" height="40" />
         <rect x="120" y="14" width="60" height="28" />
         <rect x="211" y="8" width="88" height="40" />
         <path d="M89 28 H120 M180 28 H211 M205 24 L211 28 L205 32" />
         <text x="45" y="31">Generator</text>
-        <text x="150" y="31">{lossFile !== null ? "S2P" : lossDb === null ? "loss" : `−${commaNumber(lossDb)} dB`}</text>
+        <text x="150" y="31">{lossFile !== null ? "S2P" : lossDb === null ? "loss" : `−${numberText(lossDb)} dB`}</text>
         <text x="255" y="24">Receiver</text>
         <text x="255" y="39">{[receiver, antenna].filter((part) => part).join(" ")}</text>
       </svg>
@@ -340,9 +340,9 @@
           {/if}
         </span>
         <label for="level-start">Start</label>
-        <input id="level-start" type="text" placeholder={shared === null ? "what both can do" : commaQuantity(shared.start, "Hz", 4)} bind:value={start} />
+        <input id="level-start" type="text" inputmode="decimal" placeholder={shared === null ? "what both can do" : formatQuantity(shared.start, "Hz", 4)} bind:value={start} />
         <label for="level-stop">Stop</label>
-        <input id="level-stop" type="text" placeholder={shared === null ? "what both can do" : commaQuantity(shared.stop, "Hz", 4)} bind:value={stop} />
+        <input id="level-stop" type="text" inputmode="decimal" placeholder={shared === null ? "what both can do" : formatQuantity(shared.stop, "Hz", 4)} bind:value={stop} />
         <label for="level-dbm">Generator level (dBm)</label>
         <input id="level-dbm" type="text" inputmode="decimal" placeholder="automatic" bind:value={level} />
         <span>At the input</span>
@@ -408,10 +408,10 @@
               <path class="missing" d="M{mark.x - 3} {mark.y - 3} l6 6 m0 -6 l-6 6" />
             {/if}
           {/each}
-          <text x="45" y="128">{commaQuantity(chart.first, "Hz", 3)}</text>
-          <text x="290" y="128" class="end">{commaQuantity(chart.last, "Hz", 3)}</text>
-          <text x="2" y="12">{commaNumber(+chart.high.toFixed(0))} dB</text>
-          <text x="2" y="102">{commaNumber(+chart.low.toFixed(0))} dB</text>
+          <text x="45" y="128">{formatQuantity(chart.first, "Hz", 3)}</text>
+          <text x="290" y="128" class="end">{formatQuantity(chart.last, "Hz", 3)}</text>
+          <text x="2" y="12">{numberText(+chart.high.toFixed(0))} dB</text>
+          <text x="2" y="102">{numberText(+chart.low.toFixed(0))} dB</text>
         </svg>
         <p class="dim">dBm − dBFS over frequency: ● measured, ▲ flagged, ✕ not measured.</p>
       {/if}
@@ -442,8 +442,8 @@
 
 {#snippet asked()}
   <div class="prompt" role="alert">
-    <p>Set the generator to <strong>{commaQuantity(run!.prompt!.frequency_hz, "Hz", 6)}, {dbm(run!.prompt!.level_dbm)}, output {run!.prompt!.output ? "on" : "off"}</strong>.</p>
-    <label>Level set, if different (dBm) <input type="text" inputmode="decimal" bind:value={setLevel} placeholder={commaNumber(run!.prompt!.level_dbm)} /></label>
+    <p>Set the generator to <strong>{formatQuantity(run!.prompt!.frequency_hz, "Hz", 6)}, {dbm(run!.prompt!.level_dbm)}, output {run!.prompt!.output ? "on" : "off"}</strong>.</p>
+    <label>Level set, if different (dBm) <input type="text" inputmode="decimal" bind:value={setLevel} placeholder={numberText(run!.prompt!.level_dbm)} /></label>
     <button class="primary" onclick={carryOn}>Continue</button>
   </div>
 {/snippet}

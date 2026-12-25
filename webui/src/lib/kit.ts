@@ -42,7 +42,7 @@ export function formOf(kit: Kit): KitForm {
     standard_names.map((name) => {
       const held = kit[name] ?? {};
       const touchstone = typeof held.touchstone === "string" ? held.touchstone : null;
-      const values = Object.fromEntries(fields[name].map(([key]) => [key, typeof held[key] === "number" ? String(held[key]).replace(".", ",") : ""]));
+      const values = Object.fromEntries(fields[name].map(([key]) => [key, typeof held[key] === "number" ? String(held[key]) : ""]));
       return [name, { values, touchstone }];
     }),
   ) as KitForm["standards"];

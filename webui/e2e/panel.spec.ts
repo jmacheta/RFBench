@@ -80,7 +80,7 @@ test("an SI entry with a decimal comma reads back in the shortest exact unit", a
   // `1,1g` is 1.1 GHz (decimal comma and prefix); the read-back prefers the larger unit on a tie.
   await center.fill("1,1g");
   await center.press("Enter");
-  await expect(center).toHaveValue("1,1", { timeout: 10_000 });
+  await expect(center).toHaveValue("1.1", { timeout: 10_000 });
   expect((await boxOf(page, "Center")).unit).toBe("GHz");
   // The suite shares one sim: the center goes back to the value the SI-prefix test left (100 MHz).
   await center.fill("100M");
@@ -108,6 +108,9 @@ test("text that is no number shows a message beside the field and sends nothing"
   // The field keeps the text and shows the reason beside it; no write is sent.
   await expect(center).toHaveValue("abc");
   await expect(page.getByText("not a number")).toBeVisible();
+  // Left, it shows the value again.
+  await center.blur();
+  await expect(center).toHaveValue(/^\d/);
   const wroteCenter = await page.evaluate(() => {
     const holder = window as unknown as { sentTexts: string[] };
     return holder.sentTexts.some((text) => {
@@ -116,6 +119,38 @@ test("text that is no number shows a message beside the field and sends nothing"
     });
   });
   expect(wroteCenter).toBe(false);
+});
+
+test("a click selects the whole field, the arrows and the wheel step it, a value beyond the range says its limit", async ({ page }) => {
+  await openSim(page);
+  await openGroup(page, "Frequency");
+  const center = page.getByLabel("Center", { exact: true });
+  await center.fill("100M");
+  await center.press("Enter");
+  await expect(center).toHaveValue("100");
+  await center.blur();
+  await center.click();
+  await page.keyboard.type("98"); // over the selected text
+  await page.keyboard.press("Enter");
+  await expect(center).toHaveValue("98");
+  await page.keyboard.press("ArrowUp");
+  await expect(center).toHaveValue("99");
+  await center.hover();
+  await page.mouse.wheel(0, 100);
+  await expect(center).toHaveValue("98");
+  // the burst was written, not only shown
+  await expect(page.locator(".pending")).toHaveCount(0);
+  await center.blur();
+  await expect(center).toHaveValue("98");
+  await center.fill("99G");
+  await expect(page.locator(".prow", { has: center }).locator(".unitcol")).toHaveText("");
+  await center.press("Enter");
+  await expect(page.locator(".outcome-coerced")).toContainText(/^\s*(limited|adjusted) to 6 GHz/);
+  await page.getByLabel("Start", { exact: true }).fill("88M");
+  await page.getByLabel("Start", { exact: true }).press("Enter");
+  await page.getByLabel("Stop", { exact: true }).fill("108M");
+  await page.getByLabel("Stop", { exact: true }).press("Enter");
+  await expect(center).toHaveValue("98");
 });
 
 test("a number field takes an SI prefix and sends the number it stands for", async ({ page }) => {

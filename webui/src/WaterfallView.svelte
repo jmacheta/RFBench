@@ -13,7 +13,7 @@
   import { perf, perfDone, type DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
-  import { commaNumber, commaQuantity, parseQuantity } from "./lib/format";
+  import { numberText, parseQuantity, pointSpacing, windowText } from "./lib/format";
   import {
     colorRow,
     cursorCell,
@@ -155,8 +155,8 @@
     const key = windowKey(data.xUnit, data.x);
     if (key !== windowId) {
       windowId = key;
-      xLeft = commaQuantity(data.x[0], data.xUnit);
-      xRight = commaQuantity(data.x[data.x.length - 1], data.xUnit);
+      xLeft = windowText(data.x[0], data.xUnit, data.x[data.x.length - 1] - data.x[0]);
+      xRight = windowText(data.x[data.x.length - 1], data.xUnit, data.x[data.x.length - 1] - data.x[0]);
     }
     // Following takes the device's level axis, else the range of the first complete sweep of this window.
     const fallback =
@@ -371,7 +371,7 @@
       y: py,
       flipX: px * 2 > rect.width,
       flipY: py * 2 > rect.height,
-      text: cursorText(channelLabel(stream, channels[pointer.index]), freq, data.xUnit, row.time, level, row.unit),
+      text: cursorText(channelLabel(stream, channels[pointer.index]), freq, data.xUnit, pointSpacing(data.x), row.time, level, row.unit),
     };
   }
 
@@ -397,11 +397,11 @@
       </label>
       <label>
         Floor
-        <input type="number" value={display.floor} disabled={display.follow} onchange={(event) => numberField("floor", event.currentTarget.value)} />
+        <input type="text" inputmode="decimal" data-step="1" value={numberText(display.floor)} disabled={display.follow} onchange={(event) => numberField("floor", event.currentTarget.value)} />
       </label>
       <label>
         Ceiling
-        <input type="number" value={display.ceiling} disabled={display.follow} onchange={(event) => numberField("ceiling", event.currentTarget.value)} />
+        <input type="text" inputmode="decimal" data-step="1" value={numberText(display.ceiling)} disabled={display.follow} onchange={(event) => numberField("ceiling", event.currentTarget.value)} />
       </label>
       <label>
         Palette
@@ -467,10 +467,10 @@
   <Menu bind:this={barMenu} label="Colour scale actions" />
   <div class="axis"><span>{xLeft}</span><span>{xRight}</span></div>
   <div class="bar" data-clip={[clipped.above ? "above" : "", clipped.below ? "below" : ""].join(" ").trim()}>
-    <span title={clipped.below ? "Data below the scale" : ""}>{clipped.below ? "◂ " : ""}{commaNumber(+barMin.toFixed(1))}</span>
+    <span title={clipped.below ? "Data below the scale" : ""}>{clipped.below ? "◂ " : ""}{numberText(+barMin.toFixed(1))}</span>
     <button type="button" class="ramp" aria-label="Colour scale" title="Click to set the scale, wheel to zoom, drag to move" style:background={paletteCss(display.palette)}
       onclick={() => (open = true)} oncontextmenu={onBarMenu} onwheel={onBarWheel} onpointerdown={onBarDown} onpointermove={onBarMove} onpointerup={() => (barDrag = null)}></button>
-    <span title={clipped.above ? "Data above the scale" : ""}>{commaNumber(+barMax.toFixed(1))} {frame?.channels[0]?.unit ?? ""}{clipped.above ? " ▸" : ""}</span>
+    <span title={clipped.above ? "Data above the scale" : ""}>{numberText(+barMax.toFixed(1))} {frame?.channels[0]?.unit ?? ""}{clipped.above ? " ▸" : ""}</span>
   </div>
 </div>
 
@@ -521,7 +521,7 @@
     align-items: center;
     gap: 0.5rem;
   }
-  .popup input[type="number"] {
+  .popup input {
     width: 6rem;
   }
   /* The stack of the tile's waterfalls: one per channel, equal heights, scrolling when the tile is too short for all

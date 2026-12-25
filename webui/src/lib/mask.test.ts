@@ -44,7 +44,7 @@ describe("transmitter measurements", () => {
   });
   it("says an upper bound where the floor is near, one line per offset", () => {
     const fields = readout({ id: "phase_noise", noise_points: [{ offset: 1000, level: -90, at_most: true, reason: "" }, { offset: 10, at_most: false, reason: "below 3 RBW" }] });
-    expect(limitLines(fields, { id: "phase_noise" }, "Hz", "dBm").map((line) => `${line.name}|${line.value}`)).toEqual(["1 kHz|≤ −90,00 dBc/Hz", "10 Hz|below 3 RBW"]);
+    expect(limitLines(fields, { id: "phase_noise" }, "Hz", "dBm").map((line) => `${line.name}|${line.value}`)).toEqual(["1 kHz|≤ −90.0 dBc/Hz", "10 Hz|below 3 RBW"]);
     expect(measurementRows(fields, "Hz", "dBm")).toEqual([]);
   });
   it("says each offset's margin and verdict, and the overall one with its worst margin", () => {
@@ -63,16 +63,16 @@ describe("transmitter measurements", () => {
       ],
     });
     expect(limitLines(fields, { id: "phase_noise" }, "Hz", "dBm").map((line) => `${line.margin}|${line.verdict}`)).toEqual([
-      "10,00 dB|PASS",
-      "−5,00 dB|FAIL",
+      "10.00 dB|PASS",
+      "−5.00 dB|FAIL",
       "no verdict|",
       "|",
     ]);
     expect(measurementRows(fields, "Hz", "dBm")).toEqual([
       { label: "Verdict", value: "FAIL" },
-      { label: "Worst margin", value: "−3,20 dB at 200 kHz" },
+      { label: "Worst margin", value: "−3.20 dB at 200 kHz" },
     ]);
-    expect(measurementHeadline(fields)?.verdict).toEqual({ text: "FAIL, −3,20 dB at 200 kHz", fail: true });
+    expect(measurementHeadline(fields)?.verdict).toEqual({ text: "FAIL, −3.20 dB at 200 kHz", fail: true });
     expect(measurementHeadline(readout({ id: "phase_noise", noise_points: [{ ...point, offset: 1e3 }] }))?.verdict).toBeUndefined();
   });
   it("draws the limit line between the limited offsets only", () => {
@@ -86,8 +86,8 @@ describe("transmitter measurements", () => {
     const setting = { id: "sem", segments: [{ start: 2.4e6, stop: 5e6, dbc: -30 }, { start: 5e5, stop: 2e6, side: "upper" as const, dbm: -50 }, { start: 6e6, stop: 7e6, dbc: -40 }] };
     const fields = readout({ segments: [{ margin: 4, reason: "" }, { margin: -12.3, reason: "" }, { reason: "outside span" }] });
     expect(limitLines(fields, setting, "Hz", "dBm")).toEqual([
-      { name: "+500 kHz–2 MHz", value: "−50 dBm", margin: "margin −12,30 dB", verdict: "FAIL", worst: -12.3 },
-      { name: "±2,4–5 MHz", value: "−30 dBc", margin: "margin 4,00 dB", verdict: "PASS", worst: 4 },
+      { name: "+500 kHz–2 MHz", value: "−50 dBm", margin: "margin −12.30 dB", verdict: "FAIL", worst: -12.3 },
+      { name: "±2.4–5 MHz", value: "−30 dBc", margin: "margin 4.00 dB", verdict: "PASS", worst: 4 },
       { name: "±6–7 MHz", value: "−40 dBc", margin: "outside span", verdict: "", worst: Infinity },
     ]);
   });
@@ -95,13 +95,13 @@ describe("transmitter measurements", () => {
     const setting = { id: "spurious", ranges: [{ start: 1e6, stop: 2e6, limit: -40 }, { start: 3e6, stop: 4e6, limit: -60 }] };
     const spur = { x: 3.5e6, level: -40, limit: -60, margin: -20, range: 2, harmonic: 0 };
     const all = limitLines(readout({ id: "spurious", spurs: [spur], found: 1 }), setting, "Hz", "dBm");
-    expect(all.map((line) => `${line.name}|${line.margin}|${line.verdict}`)).toEqual(["3–4 MHz|margin −20,00 dB|FAIL", "1–2 MHz|margin > 6,00 dB|PASS"]);
+    expect(all.map((line) => `${line.name}|${line.margin}|${line.verdict}`)).toEqual(["3–4 MHz|margin −20.00 dB|FAIL", "1–2 MHz|margin > 6.00 dB|PASS"]);
     const cut = limitLines(readout({ id: "spurious", spurs: [spur], found: 3 }), setting, "Hz", "dBm");
     expect(cut[1]).toMatchObject({ margin: "not listed", verdict: "" });
     const outside = limitLines(readout({ id: "spurious", spurs: [], found: 0, warnings: ["range 1 is partly outside span"] }), setting, "Hz", "dBm");
-    expect(outside.map((line) => line.margin)).toEqual(["margin > 6,00 dB", "partly outside span"]);
+    expect(outside.map((line) => line.margin)).toEqual(["margin > 6.00 dB", "partly outside span"]);
     const overlap = { ...setting, ranges: [...setting.ranges, { start: 3.2e6, stop: 5e6, limit: -90 }] };
-    const third = limitLines(readout({ id: "spurious", spurs: [spur], found: 1 }), overlap, "Hz", "dBm").find((line) => line.name === "3,2–5 MHz");
+    const third = limitLines(readout({ id: "spurious", spurs: [spur], found: 1 }), overlap, "Hz", "dBm").find((line) => line.name === "3.2–5 MHz");
     expect(third).toMatchObject({ margin: "see range 2", verdict: "" });
   });
   it("edits the rows of each table", () => {

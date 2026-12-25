@@ -211,7 +211,7 @@ test("Run/Stop and Single act per card and keep the last frame drawn", async ({ 
   await expect.poll(() => rowsOf(page, 0)).toBeGreaterThan(3);
   await stop.click();
   await expect(run).toBeVisible();
-  await expect(held.locator(".state")).toHaveText("armed");
+  await expect(held.locator(".state")).toHaveText("stopped");
   await expect.poll(() => valueOf(ids[1], "continuous")).toBe(false);
   expect(await valueOf(ids[0], "continuous")).toBe(true);
   // The frames of the stopped device stop; its tiles keep the last one drawn, not greyed; the other device runs on.

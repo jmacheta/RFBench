@@ -65,8 +65,8 @@ describe("isModule", () => {
 describe("what the calibration dialog words", () => {
   it("names the deviations per module port, the manual steps and what to connect", () => {
     expect(deviationLines({ deviations: { "1": [0.0125, "inf"], "2": [1, 2] } })).toEqual([
-      "VNA port 1 deviation per module port: 1: 0,013 · 2: inf",
-      "VNA port 2 deviation per module port: 1: 1,000 · 2: 2,000",
+      "VNA port 1 deviation per module port: 1: 0.013 · 2: inf",
+      "VNA port 2 deviation per module port: 1: 1.000 · 2: 2.000",
     ]);
     expect(deviationLines(undefined)).toEqual([]);
     const open = { step: "a", standard: "open" as const, ports: [2], done: false };

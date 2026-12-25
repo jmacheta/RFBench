@@ -1,7 +1,7 @@
 /** The views of IQ over time and the constellation: what each draws and the ranges its axes start with. Pure functions. */
 
 import { niceRange, type Range } from "./axis";
-import { commaNumber, commaQuantity } from "./format";
+import { formatQuantity, levelText, numberText } from "./format";
 import type { JsonValue } from "./panel";
 
 /**
@@ -100,21 +100,21 @@ export const demod_results: Record<string, { label: (swing: string) => string; t
   peak_neg: { label: (swing) => `${swing} −`, text: swingText },
   half_peak: { label: (swing) => `${swing} ½ p-p`, text: swingText },
   rms: { label: (swing) => `${swing} RMS`, text: swingText },
-  rate: { label: () => "Modulation rate", text: (value) => commaQuantity(value, "Hz", 5) },
-  carrier_error: { label: () => "Carrier offset", text: (value) => commaQuantity(value, "Hz", 4) },
-  carrier_power: { label: () => "Carrier power", text: (value, _kind, unit) => `${commaNumber(value.toFixed(2))} ${unit}` },
-  sinad: { label: () => "SINAD", text: (value) => `${commaNumber(value.toFixed(1))} dB` },
-  thd: { label: () => "THD", text: (value) => `${commaNumber(value.toFixed(2))} %` },
+  rate: { label: () => "Modulation rate", text: (value) => formatQuantity(value, "Hz", 5) },
+  carrier_error: { label: () => "Carrier offset", text: (value) => formatQuantity(value, "Hz", 4) },
+  carrier_power: { label: () => "Carrier power", text: (value, _kind, unit) => levelText(value, unit) },
+  sinad: { label: () => "SINAD", text: (value) => levelText(value, "dB") },
+  thd: { label: () => "THD", text: (value) => `${numberText(value.toFixed(2))} %` },
 };
 
 function swingText(value: number, kind: string): string {
   if (kind === "am") {
-    return `${commaNumber(value.toFixed(2))} %`;
+    return `${numberText(value.toFixed(2))} %`;
   }
   if (kind === "pm") {
-    return `${commaNumber(value.toFixed(3))} rad (${commaNumber(((value * 180) / Math.PI).toFixed(1))}°)`;
+    return `${numberText(value.toFixed(3))} rad (${numberText(((value * 180) / Math.PI).toFixed(1))}°)`;
   }
-  return commaQuantity(value, "Hz", 4);
+  return formatQuantity(value, "Hz", 4);
 }
 
 /**
