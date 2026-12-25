@@ -2391,7 +2391,8 @@ TEST_F(Server, AStoreKeepsTheChannelOfTheNamedTraceAlone) {
     ASSERT_TRUE(answer.has_value());
     ASSERT_TRUE(answer->contains("result")) << answer->dump();
     auto const bytes = std::get<device::Bytes>(device::value_from_json((*answer)["result"]["file"], device::Type::bytes).value());
-    std::string const file{bytes.begin(), bytes.end()};
+    std::string file(bytes.size(), '\0');
+    std::ranges::transform(bytes, file.begin(), [](std::byte byte) { return std::to_integer<char>(byte); });
     auto const stored = device::decode_frame(file);
     ASSERT_TRUE(stored.has_value());
     EXPECT_EQ(stored->second.sequence, live->second.sequence);
