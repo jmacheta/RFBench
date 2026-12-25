@@ -72,6 +72,20 @@ namespace rfbench::device {
 [[nodiscard]] bool is_window_id(std::string_view id);
 
 /**
+ * The sweep window a written center gives inside a device's frequency range. A center inside the range is kept, and a
+ * span that does not fit around it narrows on both sides; a center at or beyond an end of the range keeps the span and
+ * moves to the nearest place that holds it, so that a mistyped center never leaves an empty window.
+ *
+ * @param center the written center
+ * @param span the span held now, 0 or more
+ * @param low the lower end of the range
+ * @param high the upper end of the range
+ *
+ * @return the start and the stop, both inside the range
+ */
+[[nodiscard]] std::pair<double, double> window_around(double center, double span, double low, double high);
+
+/**
  * Builds a read-write parameter; the fields not named here keep their defaults.
  *
  * @param id the id

@@ -108,6 +108,17 @@ bool same_value(Value const &left, Value const &right) {
 
 bool is_window_id(std::string_view id) { return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span"; }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a window and the range it goes into, named at every call
+std::pair<double, double> window_around(double center, double span, double low, double high) {
+  double half = std::min(span, high - low) / 2;
+  if(center <= low || center >= high) {
+    center = std::clamp(center, low + half, high - half);
+  } else {
+    half = std::min({half, center - low, high - center});
+  }
+  return {center - half, center + half};
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id/label and unit/tag are literals at every call
 Parameter param(std::string_view id, std::string_view label, Type type, std::string unit, std::string tag, bool shapes_data) {
   Parameter parameter;

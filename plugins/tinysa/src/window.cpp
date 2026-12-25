@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -61,8 +62,8 @@ Result<void> TinySaDevice::send_window(WindowPlan const &window, Progress &progr
   return Result<void>{};
 }
 
-// One window entry's place in the candidate window: a span keeps the middle, an edge lands as written, the center keeps
-// the span; a value outside the model range is clamped to the nearest limit and tracked in the plan. An entry that
+// One window entry's place in the candidate window: a span keeps the middle, an edge lands as written, the center goes
+// where window_around puts it; a value outside the model range is clamped to the nearest limit and tracked in the plan. An entry that
 // would invert the window collapses it onto the written edge — the device's own rule.
 void TinySaDevice::place_window_entry(Id const &id, double wanted, std::size_t index, WindowPlan &plan) const {
   ModelInfo const model = info();
@@ -87,14 +88,11 @@ void TinySaDevice::place_window_entry(Id const &id, double wanted, std::size_t i
       plan.start_hz = edge;
     } else if(id == "sweep.stop") {
       plan.stop_hz = edge;
-    } else { // the center keeps the current span
-      double const width = plan.stop_hz - plan.start_hz;
-      double const raw_start = edge - (width / 2);
-      double const raw_stop = edge + (width / 2);
-      plan.start_hz = std::clamp(raw_start, model.f_min_hz, model.f_max_hz);
-      plan.stop_hz = std::clamp(raw_stop, model.f_min_hz, model.f_max_hz);
-      if(plan.start_hz != raw_start || plan.stop_hz != raw_stop) {
-        plan.clamped.push_back(index); // the derived window left the model range
+    } else {
+      double const span = plan.stop_hz - plan.start_hz;
+      std::tie(plan.start_hz, plan.stop_hz) = window_around(edge, span, model.f_min_hz, model.f_max_hz);
+      if(plan.stop_hz - plan.start_hz < span && edge == wanted) {
+        plan.clamped.push_back(index); // the span did not fit around the center
       }
     }
   }

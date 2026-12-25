@@ -760,17 +760,17 @@ TEST_F(Sim, ASimWriteOfRbwReportsTheNoiseFloorItMoves) {
 }
 
 TEST_F(Sim, ASimWriteThatClampsTheWindowReportsTheReadBackValue) {
-  // Center 6 GHz with the default 20 MHz span would put stop at 6.01 GHz, past the tuning range; the write clamps and
-  // says so with outcome coerced and the effective center (value is what the device has now).
+  // Center 6 GHz with the default 20 MHz span would put stop at 6.01 GHz, past the tuning range; the write keeps the
+  // span and says with outcome coerced where the center went (value is what the device has now).
   auto write = post_write(*runner, {{Id{"sweep.center"}, Value{6e9}}});
   auto const result = write.finish();
   ASSERT_TRUE(result.has_value() && result->has_value());
   ASSERT_EQ((*result)->results.size(), 1U);
   EXPECT_EQ((*result)->results[0].outcome, Outcome::coerced);
-  EXPECT_DOUBLE_EQ(real_value((*result)->results[0].value), 5.995e9); // stop clamped to 6 GHz, so the center moved to 5.995 GHz
+  EXPECT_DOUBLE_EQ(real_value((*result)->results[0].value), 5.99e9);
   auto const back_center = value_of((*result)->changed, "sweep.center");
   ASSERT_TRUE(back_center.has_value());
-  EXPECT_DOUBLE_EQ(real_value(*back_center), 5.995e9);
+  EXPECT_DOUBLE_EQ(real_value(*back_center), 5.99e9);
   auto within = post_write(*runner, {{Id{"sweep.center"}, Value{1e9}}}); // a center that needs no clamping is applied
   auto const applied = within.finish();
   ASSERT_TRUE(applied.has_value() && applied->has_value());

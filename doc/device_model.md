@@ -247,7 +247,8 @@ of a continuous watch puts the device back to its normal state ([fsh](plugins/fs
   with the window the device holds. The plugin computes the window by applying the entries in request order (it may send
   the commands in another order), collapsing at the entry that inverts it, so a write of both edges ends on the edge
   written last; a later edge entry that lands as written ends the collapse and is `applied`. A write that inverts the
-  window without an edge entry (a negative `sweep.span`) is `rejected`. A device with its own rule follows that rule,
+  window without an edge entry (a negative `sweep.span`) is `rejected`. A written center inside the range is kept and
+  the span narrows around it when it must; one outside keeps the span and moves to the nearest place. A device with its own rule follows that rule,
   stated in its plugin document.
 - If a sweep of an earlier `acquire` is still pending and the write changes a `shapes_data` parameter, `write` aborts it
   (or, on a device that cannot abort, waits for its end with `busy_until`) before applying.

@@ -16,6 +16,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -298,13 +299,15 @@ private:
       written.value = value_of(id);
       return written;
     }
-    double const center = id == "sweep.center" ? wanted : (settings.start_hz + settings.stop_hz) / 2;
-    double const span = id == "sweep.span" ? wanted : settings.stop_hz - settings.start_hz;
-    if(span < 0) {
+    if(id == "sweep.center") {
+      std::tie(settings.start_hz, settings.stop_hz) = window_around(wanted, settings.stop_hz - settings.start_hz, 0.0, max_frequency_hz);
+    } else if(wanted < 0) {
       return result(Outcome::rejected, "sim: a span is not negative");
+    } else {
+      double const center = (settings.start_hz + settings.stop_hz) / 2;
+      settings.start_hz = std::clamp(center - (wanted / 2), 0.0, max_frequency_hz);
+      settings.stop_hz = std::clamp(center + (wanted / 2), 0.0, max_frequency_hz);
     }
-    settings.start_hz = std::clamp(center - (span / 2), 0.0, max_frequency_hz);
-    settings.stop_hz = std::clamp(center + (span / 2), 0.0, max_frequency_hz);
     WriteResult written = result(Outcome::applied);
     written.outcome = std::abs(as_number(written.value).value_or(0) - wanted) < frequency_tolerance_hz ? Outcome::applied : Outcome::coerced;
     return written;

@@ -85,6 +85,7 @@ copy of them.
 | `as_number` | the number of an int64 or double value |
 | `same_value` | whether a value is unchanged (NaN equals NaN), for `changed` |
 | `is_window_id` | `sweep.start`, `.stop`, `.center`, `.span` |
+| `window_around` | the start and stop a written center gives inside the device's range |
 | `param`, `read_only`, `described` | build a `Parameter` |
 | `user_data_directory` | `$XDG_DATA_HOME/rfbench/<name>` (Windows: `%LOCALAPPDATA%`), where the server keeps files a plugin reads |
 | `list_recordings`, `read_recording` (`sigmf.hpp`) | the SigMF recordings of a directory and the metadata of one |

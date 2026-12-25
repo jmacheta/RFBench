@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, cornerRows, failingOf, addLimitPoint, defaultMeasurement, deleteMarker, detectorParameter, devTraces, offTraceSwitches, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, noiseDetector, sFormatUnit, frameX, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
+import { activeMarker, addMarker, addServerTraceAt, adoptMarkers, calibrationText, channelWindow, cornerRows, failingOf, addLimitPoint, defaultMeasurement, deleteMarker, detectorParameter, devTraces, offTraceSwitches, distanceOfSeconds, limitSummary, limitTooltip, markerKindLabel, markerPlace, markerSummary, mathLabel, measurementArt, measurementHeadline, measurementRows, measurements, measurementsFor, measurementValue, measureOfFrame, measureSegments, memorySummary, newLimit, newTransducer, noiseDetector, sFormatUnit, frameX, nextLimitId, nextMarkerId, nextRippleId, placeMarker, plotLevel, plotX, provenanceLine, readoutChannelIndex, rippleSummary, rippleTooltip, sameAxis, sampleLimitLine, moveFixtureUp, secondsOfDistance, setMarkerTrace, setMarkerTraceNo, setReference, setTrack, shownTraces, speed_of_light, timeDomainNotice, traceSummary, windowCentre, worstLimit, writableParameter, type FixtureSetting, type LimitSetting, type MeasureHeader, type MeasurementReadout, type PointFormats, type RippleBandSetting, type RippleTableSetting, type TimeDomainReadout, type TraceEntry, type TraceSetting } from "./measure";
 import { measureOf } from "./measure.svelte";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame, ProtocolClient } from "./protocol";
@@ -739,12 +739,25 @@ describe("measurement settings, table, corner and plot geometry", () => {
       "dBm",
     );
     expect(rows).toEqual([
+      { label: "Channel power", value: "−13.0 dBm" },
       { label: "A1 lower", value: "−34.8 dBm" },
       { label: "A1 lower rel", value: "−20.0 dBc" },
       { label: "A1 upper", value: "−34.8 dBm" },
       { label: "A1 upper rel", value: "−20.0 dBc" },
     ]);
-    expect(measurementRows(readout({ id: "aclr", adjacent: [{ offset: 4, bandwidth: 2 }] }), "Hz", "dBm")[0].value).toBe("no points");
+    expect(measurementRows(readout({ id: "aclr", adjacent: [{ offset: 4, bandwidth: 2 }] }), "Hz", "dBm")[0].value).toBe("outside the span");
+  });
+  it("heads the ACLR with its worst side", () => {
+    const adjacent = [{ offset: 4, bandwidth: 2, lower_ratio: -50, upper_ratio: -42.5 }, { offset: 8, bandwidth: 2, lower_ratio: -61 }];
+    expect(measurementHeadline(readout({ id: "aclr", value: -13, adjacent }))).toMatchObject({ value: "−42.5", unit: "dBc" });
+    expect(measurementHeadline(readout({ id: "aclr", value: -13, adjacent: [{ offset: 4, bandwidth: 2 }] }))).toMatchObject({ value: "" });
+  });
+  it("starts an ACLR where the bands beside the channel are in the sweep", () => {
+    const span = { start: 0, stop: 100 };
+    expect(channelWindow({ start: 40, stop: 50 }, span)).toEqual({ start: 40, stop: 50 });
+    expect(channelWindow({ start: 0, stop: 100 }, span)).toEqual({ start: 40, stop: 60 });
+    expect(channelWindow({ start: 85, stop: 95 }, span)).toEqual({ start: 40, stop: 60 });
+    expect(channelWindow(null, span)).toEqual({ start: 40, stop: 60 });
   });
   it("shows the OBW's edges, centre and offset in the result table", () => {
     expect(measurementRows(readout({ id: "obw", value: 2, unit: "Hz", lower: 99.9e6, upper: 100.1e6, centre: 100e6, offset: 0 }), "Hz", "dBm")).toEqual([
@@ -1277,8 +1290,8 @@ describe("the result table, field by field", () => {
   it("shows density, the adjacent bands and the OBW edges", () => {
     expect(rows({ density: -120.456 })).toEqual([["Density", "−120.5 dBm/Hz"]]);
     expect(rows({ id: "aclr", adjacent: [{ lower_power: -60, lower_ratio: -40 }, { upper_power: -50 }] as never })).toEqual([
-      ["A1 lower", "−60.0 dBm"], ["A1 lower rel", "−40.0 dBc"], ["A1 upper", "no points"],
-      ["A2 lower", "no points"], ["A2 upper", "−50.0 dBm"],
+      ["A1 lower", "−60.0 dBm"], ["A1 lower rel", "−40.0 dBc"], ["A1 upper", "outside the span"],
+      ["A2 lower", "outside the span"], ["A2 upper", "−50.0 dBm"],
     ]);
     expect(rows({ id: "obw", lower: 1e6, upper: 2e6, centre: 1.5e6, offset: 0 })).toEqual([["Lower", "1 MHz"], ["Upper", "2 MHz"], ["Center", "1.5 MHz"], ["Center offset", "0 Hz"]]);
     expect(rows({ id: "cnr", carrier: -10, noise: -70, density: -130, cn0: 120 })).toEqual([["Carrier", "−10.0 dBm"], ["Noise power", "−70.0 dBm"], ["Noise density", "−130.0 dBm/Hz"], ["C/N0", "120.00 dB"]]);

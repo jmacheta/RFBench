@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -25,6 +26,17 @@ std::vector<Parameter> parameters() {
           param("name", "Name", Type::text),
           choice,
           read_only(param("firmware", "Firmware", Type::text), "The firmware.")};
+}
+
+TEST(Helpers, AWrittenCenterNeverLeavesAnEmptyWindow) {
+  using Window = std::pair<double, double>;
+  EXPECT_EQ(window_around(50, 20, 0, 100), Window(40, 60));
+  EXPECT_EQ(window_around(10, 100, 0, 100), Window(0, 20)) << "a center inside the range is kept, the span narrows";
+  EXPECT_EQ(window_around(95, 20, 0, 100), Window(90, 100));
+  EXPECT_EQ(window_around(1000, 20, 0, 100), Window(80, 100)) << "a center outside keeps the span";
+  EXPECT_EQ(window_around(100, 20, 0, 100), Window(80, 100)) << "nothing fits around the end itself";
+  EXPECT_EQ(window_around(-5, 20, 0, 100), Window(0, 20));
+  EXPECT_EQ(window_around(0, 500, 0, 100), Window(0, 100));
 }
 
 TEST(Helpers, LookupsFindByIdAndTagAndAnswerNullWhenAbsent) {

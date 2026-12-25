@@ -5,7 +5,7 @@
   import { errorMessage, numberText, formatParts, formatSI, parseQuantity } from "./lib/format";
   import { addLimitPoint, distanceOfSeconds, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
   import {
-    defaultMeasurement,
+    channelWindow, defaultMeasurement,
     limitSummary,
     measurementRows,
     measurementValue,
@@ -102,7 +102,11 @@
     }
     // A mask and a spurious range are laid out on the whole span, not on a channel window picked before.
     const own = id !== "sem" && id !== "spurious";
-    void measure.update(stream, { measurement: defaultMeasurement(id, edge("start", own), edge("stop", own)) });
+    let window = { start: edge("start", own), stop: edge("stop", own) };
+    if (id === "aclr" || id === "cnr") {
+      window = channelWindow(window, { start: edge("start", false), stop: edge("stop", false) });
+    }
+    void measure.update(stream, { measurement: defaultMeasurement(id, window.start, window.stop) });
   }
 
   /** The current value of one settings field, undefined when it is unset. */

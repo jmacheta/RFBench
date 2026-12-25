@@ -77,6 +77,12 @@ Band band_of(Prepared const &prepared, double edge_low, double edge_high) {
   return band;
 }
 
+/** Whether a band lies in the sweep, up to the distance of two points: a part of a band has no power to compare. */
+bool covers(Prepared const &prepared, double edge_low, double edge_high) {
+  double const slack = (prepared.x_max - prepared.x_min) / static_cast<double>(std::max<std::size_t>(prepared.x.size() - 1, 1));
+  return edge_low >= prepared.x_min - slack && edge_high <= prepared.x_max + slack;
+}
+
 /**
  * The index of the highest point of the channel, the first of a plateau.
  *
@@ -257,14 +263,18 @@ void run_aclr(MeasurementResult &out, Prepared const &prepared, MeasurementSpec 
   }
   out.value = from_power(main.power, prepared.scale);
   double const centre = (spec.start + spec.stop) / 2;
-  for(auto const &band_spec : spec.adjacent) {
+  // A band the sweep does not hold as a whole counts as empty.
+  auto const side = [&prepared](double middle, double bandwidth) {
+    double const low = middle - (bandwidth / 2);
+    double const high = middle + (bandwidth / 2);
+    return covers(prepared, low, high) ? band_of(prepared, low, high) : Band{};
+  };
+  for(auto const &[index, band_spec] : enumerate(spec.adjacent)) {
     AclrBandResult entry{.offset = band_spec.offset, .bandwidth = band_spec.bandwidth};
-    Band const lower =
-        band_of(prepared, centre - band_spec.offset - (band_spec.bandwidth / 2), centre - band_spec.offset + (band_spec.bandwidth / 2));
-    Band const upper =
-        band_of(prepared, centre + band_spec.offset - (band_spec.bandwidth / 2), centre + band_spec.offset + (band_spec.bandwidth / 2));
+    Band const lower = side(centre - band_spec.offset, band_spec.bandwidth);
+    Band const upper = side(centre + band_spec.offset, band_spec.bandwidth);
     if(lower.count == 0 || upper.count == 0) {
-      out.warnings.emplace_back(std::format("the adjacent channel at offset {} holds no points", band_spec.offset));
+      out.warnings.emplace_back(std::format("adjacent channel A{} is outside the span", index + 1));
     }
     if(lower.count > 0) {
       entry.lower_power = from_power(lower.power, prepared.scale);
@@ -357,9 +367,11 @@ void run_cnr(MeasurementResult &out, Prepared const &prepared, Provenance const 
     return;
   }
   double const noise_centre = ((spec.start + spec.stop) / 2) + spec.noise_offset;
-  Band const noise = band_of(prepared, noise_centre - (spec.noise_bandwidth / 2), noise_centre + (spec.noise_bandwidth / 2));
-  if(noise.count == 0) {
-    out.warnings.emplace_back("the noise band holds no points");
+  double const noise_low = noise_centre - (spec.noise_bandwidth / 2);
+  double const noise_high = noise_centre + (spec.noise_bandwidth / 2);
+  Band const noise = band_of(prepared, noise_low, noise_high);
+  if(noise.count == 0 || !covers(prepared, noise_low, noise_high)) {
+    out.warnings.emplace_back("the noise band is outside the span");
     return;
   }
   out.carrier = from_power(carrier.power, prepared.scale);

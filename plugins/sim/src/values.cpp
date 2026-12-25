@@ -9,6 +9,7 @@
 #include <limits>
 #include <optional>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace rfbench::plugins::sim {
@@ -68,10 +69,8 @@ WindowPlan plan_window(Values const &changes, double current_start, double curre
       plan.start = std::clamp(*wanted, 0.0, max_frequency_hz);
     } else if(id == "sweep.stop") {
       plan.stop = std::clamp(*wanted, 0.0, max_frequency_hz);
-    } else if(id == "sweep.center") { // the center keeps the current span, clamped to the schema range
-      double const width = plan.stop - plan.start;
-      plan.start = std::clamp(*wanted - (width / 2), 0.0, max_frequency_hz);
-      plan.stop = std::clamp(*wanted + (width / 2), 0.0, max_frequency_hz);
+    } else if(id == "sweep.center") {
+      std::tie(plan.start, plan.stop) = window_around(*wanted, plan.stop - plan.start, 0.0, max_frequency_hz);
     } else { // the span keeps the current center
       double const middle = (plan.start + plan.stop) / 2;
       plan.start = std::clamp(middle - (*wanted / 2), 0.0, max_frequency_hz);

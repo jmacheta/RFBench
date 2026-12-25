@@ -464,7 +464,9 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
       readout.y.reset();
       readout.warnings.emplace_back("the trace has no value here");
     }
-    if(where.found && spec.kind != MarkerKind::x && spec.kind != MarkerKind::noise && hz_axis && prov.rbw.has_value() &&
+    // A peak detector holds the highest level between the points: a peak is not missed there, only a width is still coarse.
+    bool const spacing_matters = spec.kind == MarkerKind::ndb || prov.detector != "peak";
+    if(where.found && spec.kind != MarkerKind::x && spec.kind != MarkerKind::noise && spacing_matters && hz_axis && prov.rbw.has_value() &&
        spacing_at(trace, where.index) > *prov.rbw / 2) {
       readout.warnings.emplace_back(spacing_warning);
     }

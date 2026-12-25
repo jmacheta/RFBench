@@ -20,7 +20,7 @@ struct Edges {
 };
 
 // The window one entry asks for, on the window `from`.
-Edges requested(Id const &id, double wanted, Edges from) {
+Edges requested(Id const &id, double wanted, Edges from, HzRange allowed) {
   if(id == "sweep.start") {
     return {.start_hz = wanted, .stop_hz = from.stop_hz};
   }
@@ -28,8 +28,8 @@ Edges requested(Id const &id, double wanted, Edges from) {
     return {.start_hz = from.start_hz, .stop_hz = wanted};
   }
   if(id == "sweep.center") {
-    double const half = (from.stop_hz - from.start_hz) / 2;
-    return {.start_hz = wanted - half, .stop_hz = wanted + half};
+    auto const [start_hz, stop_hz] = window_around(wanted, from.stop_hz - from.start_hz, allowed.low_hz, allowed.high_hz);
+    return {.start_hz = start_hz, .stop_hz = stop_hz};
   }
   double const center = (from.start_hz + from.stop_hz) / 2;
   return {.start_hz = center - (wanted / 2), .stop_hz = center + (wanted / 2)};
@@ -52,7 +52,7 @@ WindowPlan plan_window(Values const &changes, std::vector<bool> const &valid, Hz
       plan.rejected = true;
       continue;
     }
-    auto edges = requested(id, wanted.value(), Edges{.start_hz = plan.start_hz, .stop_hz = plan.stop_hz});
+    auto edges = requested(id, wanted.value(), Edges{.start_hz = plan.start_hz, .stop_hz = plan.stop_hz}, allowed);
     bool const clamped = edges.start_hz < min_hz || edges.stop_hz > max_hz || edges.start_hz > max_hz || edges.stop_hz < min_hz;
     edges.start_hz = std::round(std::clamp(edges.start_hz, min_hz, max_hz));
     edges.stop_hz = std::round(std::clamp(edges.stop_hz, min_hz, max_hz));

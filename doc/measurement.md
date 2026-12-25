@@ -275,7 +275,8 @@ A marker is evaluated on every used frame, on one [trace](#traces) (`trace_no`, 
 - **Track.** Search markers track by default. A non-tracking one is searched until first found, then stays at that x
   until `measure.set` changes it. A marker placed or dragged on the plot is fixed.
 - `peak`, `min` and the next/left/right peaks are refined by a parabola through the dB values of three points (not at a
-  trace edge or plateau). They and `ndb` warn `point spacing above RBW / 2`.
+  trace edge or plateau). They and `ndb` warn `point spacing above RBW / 2`,
+  the peaks not under a peak detector, which holds the highest level between the points.
 - **Delta.** With `reference`: `dx`, and `dy` in dB (plain difference for units other than dB, `W`, `V`).
 - **Levels** compare in dB (10·log10 for `W`, 20·log10 for `V`, 10·log10(re² + im²) for complex).
 - A complex marker is placed by magnitude, reports `re`, `im` and every format in `formats`, without interpolation.
@@ -383,7 +384,7 @@ envelope is filtered by the RBW and read by the detector, so edges faster than a
 | `id` | Computes |
 | --- | --- |
 | `channel_power` | power over `start`…`stop`: Σp·spacing/(RBW·ENBW), as in every band power here; `density` = level − 10·log10(stop − start) per Hz |
-| `aclr` | main channel `start`…`stop`, up to 4 `adjacent` {`offset` from the main centre, `bandwidth`}; each side's power and ratio in dBc; at least one adjacent channel required |
+| `aclr` | main channel `start`…`stop`, up to 4 `adjacent` {`offset` from the main centre, `bandwidth`}; each side's power and ratio in dBc; one not wholly in the span has none and gives a warning; at least one adjacent channel required |
 | `obw` | `percent` (default 99): edges where the sum from each end holds (100 − percent)/2; `db_down` (default 3): edges that far below the peak, interpolated; returns `value`, `lower`, `upper`, `centre`, `offset` |
 | `cnr` | C = carrier power in `start`…`stop`; noise band at centre + `noise_offset`, `noise_bandwidth` wide, not overlapping; N0 by the noise rule; C/N = C − N0 − 10·log10(stop − start), C/N0 = C − N0 |
 | `harmonics` | fundamental given or the highest point; `count` 2–10 (default 5) searched at n·f0 ±`window`; levels in dBc; `outside span` where not covered; `thd_percent`, `thd_db` |

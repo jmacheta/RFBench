@@ -270,6 +270,27 @@ export function unsuited(
 }
 
 /**
+ * The channel an ACLR or a C/N starts with: the window held from another measurement when the bands beside it fit into
+ * the sweep too, else a fifth of the sweep around its middle.
+ *
+ * @param held the window in use, null for none
+ * @param span the sweep
+ *
+ * @return the channel's edges
+ */
+export function channelWindow(held: { start: number; stop: number } | null, span: { start: number; stop: number }): { start: number; stop: number } {
+  if (held !== null) {
+    const width = held.stop - held.start;
+    if (width > 0 && held.start - width >= span.start && held.stop + width <= span.stop) {
+      return held;
+    }
+  }
+  const centre = (span.start + span.stop) / 2;
+  const half = (span.stop - span.start) / 10;
+  return { start: centre - half, stop: centre + half };
+}
+
+/**
  * The settings a measurement starts with when it is picked: the window from the schema's current one, and the kind's
  * defaults around it.
  *
@@ -766,13 +787,16 @@ export function measurementRows(readout: MeasurementReadout | null, xUnit: strin
       break;
     }
     case "aclr": {
+      if (readout.value !== undefined) {
+        rows.push({ label: "Channel power", value: quantity(readout.value, readout.unit) });
+      }
       (readout.adjacent ?? []).forEach((band, index) => {
         const name = `A${index + 1}`;
         for (const [side, power, ratio] of [
           ["lower", band.lower_power, band.lower_ratio],
           ["upper", band.upper_power, band.upper_ratio],
         ] as const) {
-          rows.push({ label: `${name} ${side}`, value: power === undefined ? "no points" : quantity(power, readout.unit) });
+          rows.push({ label: `${name} ${side}`, value: power === undefined ? "outside the span" : quantity(power, readout.unit) });
           if (power !== undefined && ratio !== undefined) {
             rows.push({ label: `${name} ${side} rel`, value: quantity(ratio, "dBc") });
           }
@@ -1102,6 +1126,12 @@ const headline_labels: Record<string, string> = {
 export function measurementHeadline(readout: MeasurementReadout | null, step = 0): MeasurementHeadline | null {
   if (readout === null) {
     return null;
+  }
+  if (readout.id === "aclr") {
+    // The leakage of the worst side; the channel's own power stands in the rows.
+    const ratios = (readout.adjacent ?? []).flatMap((band) => [band.lower_ratio, band.upper_ratio]).filter((ratio) => ratio !== undefined);
+    const worst = ratios.length === 0 ? "" : levelNumber(Math.max(...ratios), "dBc");
+    return { label: "ACLR", value: worst, unit: worst === "" ? "" : "dBc", warnings: readout.warnings.join("; ") };
   }
   // An x-unit value reads in the SI unit that keeps the mantissa short; a level by the one rule of the read-outs.
   const parts = readout.value !== undefined && (readout.unit === "Hz" || readout.unit === "s") ? readoutParts(readout.value, readout.unit, step) : null;

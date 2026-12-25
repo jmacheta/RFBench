@@ -334,7 +334,7 @@ test("the measurements draw on the plot and the screenshots show them", async ({
   await setField(page, "A1 offset", "1M");
   await setField(page, "A1 width", "1M");
   await expect(page.locator('[data-testid="measurement-corner"]')).toBeVisible();
-  await expect(page.locator('[data-testid="measurement-row"]').nth(1)).toContainText("dBc");
+  await expect(page.locator('[data-testid="measurement-row"]').nth(2)).toContainText("dBc");
   await page.screenshot({ path: "test-results/aclr-1920x1080.png" });
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.screenshot({ path: "test-results/aclr-1366x768.png" });

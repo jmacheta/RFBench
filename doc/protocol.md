@@ -674,7 +674,7 @@ unwatch or disconnect. Refusals are `bad_request` with the reason.
 | Kind | Extra fields (levels in the channel's unit) |
 | --- | --- |
 | `channel_power` | `density` (per Hz) |
-| `aclr` | `adjacent`: per pair `offset`, `bandwidth`, `lower_power`, `lower_ratio`, `upper_power`, `upper_ratio` (ratios dBc) |
+| `aclr` | `adjacent`: per pair `offset`, `bandwidth`, `lower_power`, `lower_ratio`, `upper_power`, `upper_ratio` (ratios dBc; absent for a side not wholly in the span) |
 | `obw` | `lower`, `upper`, `centre` (x unit), `offset` (of the centre from the span's centre) |
 | `cnr` | `carrier`, `noise`, `density` (per Hz), `cn0` (dB) |
 | `harmonics` | `fundamental_x`, `harmonics` (`n`, `x`, `level` dBc, `reason` `outside span` or `no value`), `thd_percent`, `thd_db` |

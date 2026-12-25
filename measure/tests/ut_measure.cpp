@@ -1269,6 +1269,26 @@ TEST(Measure, AnIntegerProvenanceValueIsANumber) {
   EXPECT_EQ(readouts[0].warnings, std::vector<std::string>{"point spacing above RBW / 2"});
 }
 
+TEST(Measure, APeakDetectorLeavesNoPeakBetweenThePoints) {
+  auto input = std::make_shared<Frame>(*frame({-30, -10, -30}));
+  device::Schema tags;
+  device::Parameter rbw;
+  rbw.id = "rbw";
+  rbw.tag = "spectrum.rbw";
+  device::Parameter detector;
+  detector.id = "detector";
+  detector.tag = "spectrum.detector";
+  detector.type = device::Type::choice;
+  detector.choices = {device::Choice{.id = "positive", .label = "Positive peak", .tag_value = "peak"}};
+  tags.parameters = {rbw, detector};
+  input->provenance = {{"rbw", 1.0}, {"detector", std::string{"positive"}}};
+  auto const specs = std::vector<MarkerSpec>{marker("m1", MarkerKind::peak), marker("m2", MarkerKind::ndb, "m1")};
+  auto const readouts = rfbench::measure::evaluate_markers(*input, tags, specs, places_of(specs, *input, TraceMode::clear_write), 0);
+  ASSERT_EQ(readouts.size(), 2U);
+  EXPECT_TRUE(readouts[0].warnings.empty());
+  EXPECT_TRUE(std::ranges::contains(readouts[1].warnings, std::string{"point spacing above RBW / 2"})) << "a width is still coarse";
+}
+
 TEST(Measure, ANextPeakOfAMarkerOffAPeakSearchesBelowItsLevel) {
   // When of is not a peak, next_peak takes the first peak below its level.
   MarkerSpec at_one = marker("m1", MarkerKind::x);
@@ -1721,7 +1741,19 @@ TEST(Measure, AnAclrBandWithoutPointsCarriesNoPowerAndAWarning) {
   ASSERT_EQ(result->measurement->adjacent.size(), 1U);
   EXPECT_FALSE(result->measurement->adjacent[0].lower_power.has_value());
   EXPECT_FALSE(result->measurement->adjacent[0].upper_ratio.has_value());
-  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "the adjacent channel at offset 20 holds no points"}));
+  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "adjacent channel A1 is outside the span"}));
+}
+
+TEST(Measure, AnAclrBandCutByTheSpanCarriesNoPower) {
+  // The upper band 8…10 ends with the sweep and is measured, the lower one, −1…1, is only half in it.
+  Processor processor{measured_settings(rfbench::measure::MeasurementSpec{
+      .id = "aclr", .start = 3, .stop = 6, .adjacent = {rfbench::measure::AclrBandSpec{.offset = 4.5, .bandwidth = 2}}})};
+  auto const result = processor.process(measured(std::vector<float>(11, -20.0F), 0, 10), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->measurement->adjacent.size(), 1U);
+  EXPECT_FALSE(result->measurement->adjacent[0].lower_power.has_value());
+  EXPECT_TRUE(result->measurement->adjacent[0].upper_power.has_value());
+  EXPECT_EQ(result->measurement->warnings, (std::vector<std::string>{"no ENBW ratio, using 1", "adjacent channel A1 is outside the span"}));
 }
 
 TEST(Measure, AnObwInPercentModeFindsTheRectanglesEdges) {
