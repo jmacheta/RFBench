@@ -53,7 +53,10 @@ Parsed<measure::TraceSpec> parse_trace(Fields const &json, std::uint32_t number)
     spec.count = static_cast<std::uint32_t>(value);
   }
   if(!read_string(json, "math", spec.math)) {
-    return std::unexpected(prefix + ": math is not none, T1–T6, +T1–+T6 or MEM1–MEM4");
+    return std::unexpected(prefix + ": math is not none, T<n>, +T<n> or MEM");
+  }
+  if(!read_number(json, "smoothing", spec.smoothing)) {
+    return std::unexpected(prefix + ": smoothing is not within 0-100");
   }
   return spec;
 }
@@ -341,7 +344,7 @@ Parsed<measure::MarkerSpec> parse_marker(Fields const &json) {
   measure::MarkerSpec marker;
   std::string kind;
   if(!json.is_object() || !read_string(json, "id", marker.id) || !read_string(json, "kind", kind) || !read_string(json, "channel", marker.channel) ||
-     !read_string(json, "trace", marker.trace) || !read_string(json, "of", marker.of) || !read_string(json, "reference", marker.reference) ||
+     !read_bool(json, "memory", marker.memory) || !read_string(json, "of", marker.of) || !read_string(json, "reference", marker.reference) ||
      !read_number(json, "x", marker.x) || !read_number(json, "db", marker.db) || !read_bool(json, "track", marker.track) ||
      !read_bool(json, "enabled", marker.enabled)) {
     return std::unexpected("a marker must be an object with the marker fields");
@@ -425,13 +428,6 @@ Parsed<void> parse_trace_fields(Fields const &params, measure::Settings &setting
   if(!read_number(params, "excursion", settings.excursion)) {
     return std::unexpected("excursion is not a number of at least 0");
   }
-  if(auto const math = params.find("memory_math"); math != params.end() && !math->is_null()) {
-    // None is absent or null; an empty string is another value and is refused.
-    if(!math->is_string() || math->get<std::string>().empty()) {
-      return std::unexpected("memory_math is not MEM1, MEM2, MEM3, MEM4 or none");
-    }
-    settings.memory_math = math->get<std::string>();
-  }
   return {};
 }
 
@@ -453,7 +449,7 @@ Parsed<void> parse_traces(Fields const &params, measure::Settings &settings) {
     auto const id = nested.is_object() ? nested.find("id") : nested.end();
     std::int64_t const number = id != entry.end() && id->is_number_integer() ? id->get<std::int64_t>() : 0;
     if(number < 1 || number > last_trace || seen[static_cast<std::size_t>(number - 1)]) {
-      return std::unexpected("a trace id is not within 1-6 or used twice");
+      return std::unexpected("a trace id is not within 1-12 or used twice");
     }
     seen[static_cast<std::size_t>(number - 1)] = true;
     auto spec = parse_trace(nested, static_cast<std::uint32_t>(number));
@@ -465,11 +461,7 @@ Parsed<void> parse_traces(Fields const &params, measure::Settings &settings) {
   return {};
 }
 
-// The numbers and the unit of the trace processing.
-Parsed<void> parse_smoothing_fields(Fields const &params, measure::Settings &settings) {
-  if(!read_number(params, "smoothing", settings.smoothing)) {
-    return std::unexpected("smoothing is not within 0-100");
-  }
+Parsed<void> parse_delay_aperture(Fields const &params, measure::Settings &settings) {
   if(!read_number(params, "delay_aperture", settings.delay_aperture.value)) {
     return std::unexpected("delay_aperture is not above 0");
   }
@@ -535,14 +527,12 @@ Parsed<void> parse_extension_field(Fields const &params, measure::Settings &sett
 
 // The settings of a measure.set request. The order of the steps is the order in which a request with several faults
 // names one; the values' own rules are measure::check's.
-Parsed<measure::Settings> parse_settings(Fields const &params) {
-  measure::Settings settings{.traces = measure::default_traces(),
+Parsed<measure::Settings> parse_settings(Fields const &params, std::vector<device::Id> const &channels) {
+  measure::Settings settings{.traces = measure::default_traces(channels),
                              .markers = {},
                              .excursion = default_excursion,
-                             .memory_math = {},
                              .measurement = std::nullopt,
                              .limits = {},
-                             .smoothing = 0,
                              .delay_aperture = {},
                              .ripple = {},
                              .stop_on_fail = false};
@@ -550,7 +540,7 @@ Parsed<measure::Settings> parse_settings(Fields const &params) {
                         .and_then([&] { return parse_trace_fields(params, settings); })
                         .and_then([&] { return parse_object(params, "measurement", "measurement.", parse_measurement, settings.measurement); })
                         .and_then([&] { return parse_list(params, "limits", "limits.", parse_limit, settings.limits); })
-                        .and_then([&] { return parse_smoothing_fields(params, settings); })
+                        .and_then([&] { return parse_delay_aperture(params, settings); })
                         .and_then([&] { return parse_list(params, "ripple", "ripple.", parse_ripple, settings.ripple); })
                         .and_then([&] { return parse_object(params, "time_domain", "time_domain.", parse_time_domain, settings.time_domain); })
                         .and_then([&] { return parse_list(params, "transducers", "transducers.", parse_transducer, settings.transducers); })
@@ -584,8 +574,8 @@ nlohmann::json marker_answer_json(measure::MarkerSpec const &marker) {
   if(!marker.channel.empty()) {
     out["channel"] = marker.channel;
   }
-  if(!marker.trace.empty()) {
-    out["trace"] = marker.trace;
+  if(marker.memory) {
+    out["memory"] = true;
   }
   if(marker.trace_no != 1) {
     out["trace_no"] = marker.trace_no;
@@ -630,7 +620,7 @@ nlohmann::json fixture_answer_json(measure::FixtureSpec const &fixture) {
 std::set<std::string> settings_keys_read(nlohmann::json const &params, std::string &why) {
   std::set<std::string> keys;
   seen_keys = &keys;
-  if(auto const settings = parse_settings({.json = params, .scope = ""}); !settings.has_value()) {
+  if(auto const settings = parse_settings({.json = params, .scope = ""}, {}); !settings.has_value()) {
     why = settings.error();
   }
   seen_keys = nullptr;

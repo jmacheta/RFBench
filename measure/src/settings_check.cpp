@@ -79,7 +79,7 @@ std::optional<std::string> check_marker(std::vector<MarkerSpec> const &markers, 
  * Checks one trace's math against the layer-2 rules.
  *
  * @param math the trace's math field
- * @param number the trace's number, 1–6, for the refusals
+ * @param number the trace's number, for the refusals
  *
  * @return why it is refused, or nullopt
  */
@@ -88,15 +88,11 @@ std::optional<std::string> check_math(std::string const &math, std::size_t numbe
     return std::nullopt;
   }
   std::string const prefix = "trace " + std::to_string(number) + ": ";
-  if(math.starts_with("MEM")) {
-    return Memory::slot_of(math).has_value() ? std::nullopt : std::optional<std::string>{prefix + "math is not none, T1–T6, +T1–+T6 or MEM1–MEM4"};
+  auto const parsed = parse_math(math);
+  if(!parsed.has_value()) {
+    return prefix + "math is not none, T<n>, +T<n> or MEM";
   }
-  bool const sum = math.starts_with("+");
-  std::string_view const body = sum ? std::string_view{math}.substr(1) : std::string_view{math};
-  if(body.size() != 2 || body[0] != 'T' || body[1] < '1' || body[1] > '6') {
-    return prefix + "math is not none, T1–T6, +T1–+T6 or MEM1–MEM4";
-  }
-  if(static_cast<std::size_t>(body[1] - '1') == number - 1) {
+  if(parsed->trace == number - 1) {
     return prefix + "the math names its own trace";
   }
   return std::nullopt;
@@ -162,9 +158,6 @@ std::optional<std::string> check_time_domain(TimeDomainSpec const &spec) {
  * @return the first refusal, or nullopt
  */
 std::optional<std::string> check_vna(Settings const &settings, std::optional<std::pair<double, double>> const &window) {
-  if(!std::isfinite(settings.smoothing) || settings.smoothing < 0 || settings.smoothing > 100) {
-    return "smoothing is not within 0-100";
-  }
   if(!std::isfinite(settings.delay_aperture.value) || settings.delay_aperture.value <= 0) {
     return "delay_aperture is not above 0";
   }
@@ -403,15 +396,15 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
     if(spec.count < min_average_count || spec.count > max_average_count) {
       return "trace " + number + ": count is not within 2-10000";
     }
+    if(!std::isfinite(spec.smoothing) || spec.smoothing < 0 || spec.smoothing > 100) {
+      return "trace " + number + ": smoothing is not within 0-100";
+    }
     if(auto why = check_math(spec.math, static_cast<std::size_t>(index) + 1); why.has_value()) {
       return why;
     }
   }
   if(!std::isfinite(settings.excursion) || settings.excursion < 0) {
     return "excursion is not a number of at least 0";
-  }
-  if(!settings.memory_math.empty() && !Memory::slot_of(settings.memory_math).has_value()) {
-    return "memory_math is not MEM1, MEM2, MEM3, MEM4 or none";
   }
   if(settings.measurement.has_value()) {
     if(auto why = check_measurement(*settings.measurement); why.has_value()) {
@@ -424,11 +417,8 @@ std::optional<std::string> check(Settings const &settings, std::vector<device::I
     if(marker.id.empty() || !ids.insert(marker.id).second) {
       return "a marker id is empty or used twice";
     }
-    if(marker.trace_no < 1 || marker.trace_no > trace_count) {
-      return "marker " + marker.id + ": trace_no is not within 1-6";
-    }
-    if(!marker.trace.empty() && !Memory::slot_of(marker.trace).has_value()) {
-      return "marker " + marker.id + ": trace is not a memory slot";
+    if(marker.trace_no < 1 || marker.trace_no > trace_limit) {
+      return "marker " + marker.id + ": trace_no is not within 1-12";
     }
     if(auto why = check_marker(settings.markers, index, channels); why.has_value()) {
       return why;
@@ -502,13 +492,13 @@ std::optional<std::string> check_measurement(MeasurementSpec const &spec) {
 }
 
 void chain_markers(Settings &settings) {
-  // The chain groups: the on markers that track and are of the peak family, per place (trace number or slot).
-  std::map<std::string, std::vector<std::size_t>> groups;
+  // The on markers that track and are of the peak family, per place.
+  std::map<std::pair<bool, std::uint8_t>, std::vector<std::size_t>> groups;
   for(auto [index, marker] : enumerate(settings.markers)) {
     if(!marker.enabled || !marker.track || (marker.kind != MarkerKind::peak && marker.kind != MarkerKind::next_peak)) {
       continue;
     }
-    groups[marker.trace.empty() ? "T" + std::to_string(marker.trace_no) : marker.trace].push_back(static_cast<std::size_t>(index));
+    groups[{marker.memory, marker.trace_no}].push_back(static_cast<std::size_t>(index));
   }
   for(auto &[place, indices] : groups) {
     for(std::size_t position = 1; position < indices.size(); ++position) {
@@ -522,13 +512,12 @@ void chain_markers(Settings &settings) {
 
 bool active(Settings const &settings) {
   bool const processing = std::ranges::any_of(settings.traces, [](TraceSpec const &spec) {
-    return (spec.mode != TraceMode::clear_write && spec.mode != TraceMode::blank) || !spec.math.empty();
+    return (spec.mode != TraceMode::clear_write && spec.mode != TraceMode::blank) || !spec.math.empty() || spec.smoothing > 0;
   });
   bool const time_domain_on = settings.time_domain.has_value() && settings.time_domain->mode != "off";
-  return processing || !settings.markers.empty() || !settings.memory_math.empty() || settings.measurement.has_value() || !settings.limits.empty() ||
-         settings.smoothing > 0 || !settings.ripple.empty() || settings.delay_aperture != DelayAperture{} || time_domain_on ||
-         !settings.transducers.empty() || settings.spectrum.has_value() || settings.iq_view.has_value() || settings.extension.on ||
-         !settings.fixtures.empty();
+  return processing || !settings.markers.empty() || settings.measurement.has_value() || !settings.limits.empty() || !settings.ripple.empty() ||
+         settings.delay_aperture != DelayAperture{} || time_domain_on || !settings.transducers.empty() || settings.spectrum.has_value() ||
+         settings.iq_view.has_value() || settings.extension.on || !settings.fixtures.empty();
 }
 
 } // namespace rfbench::measure

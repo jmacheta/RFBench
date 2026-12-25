@@ -45,7 +45,7 @@ struct LimitSpec {
   SFormat format = SFormat::logmag; // what an absolute line on a complex channel is evaluated in
   std::string unit;                 // the unit of y: the channel's unit (absolute), "dB" (relative)
   device::Id channel;               // "" = the trace's channel
-  std::uint8_t trace_no = 1;        // the layer-2 trace the line applies to, 1–6
+  std::uint8_t trace_no = 1;        // the layer-2 trace the line applies to, 1–12
   bool relative = false;            // the y values are offsets from the reference
   std::string reference;            // "" none, "ref_level" or the id of a marker of the stream
   std::vector<LimitPoint> points;

@@ -1,5 +1,5 @@
 // The server's layer-2 hardware tests: the LibreVNA's S21 of the thru (port 1 through 3 dB to port 2) divided by its
-// stored memory reads ≈ 0 dB / 0° over the sweep, through the manager's measure.store and the memory_math setting; and
+// stored memory reads ≈ 0 dB / 0° over the sweep, through the manager's measure.store and the trace's math; and
 // the FSH's own noise marker agrees with the layer-2 noise marker over the quiet band fsh_input_10db; and the LibreVNA
 // calibrated with the LibreCAL reads the module's standards as its factory coefficients say; and the level calibration of a
 // LimeSDR with a tinySA shows the generator's level. They skip unless
@@ -231,20 +231,16 @@ TEST_F(HwMeasure, ALibreVnaThruDividedByItsStoredMemoryReadsZero) {
   }
   manager->request(client, request(6, "device.watch", {{"device", device}}));
   ASSERT_TRUE(wait_answer(*manager, client, 6).has_value());
-  // The first frame of the sweep: the client has no layer-2 settings yet, so it receives the device's frame, and the
-  // store copies it into MEM1.
-  ASSERT_TRUE(wait_decoded_frame(*manager, client, [](nlohmann::json const &head) {
-                return head.value("stream", std::string{}) == "s_parameters" && head.value("complete", false);
-              }).has_value());
-  manager->request(client, request(7, "measure.store", {{"device", device}, {"stream", "s_parameters"}, {"slot", "MEM1"}}));
-  auto const stored = wait_answer(*manager, client, 7);
+  nlohmann::json const traces = nlohmann::json::array({nlohmann::json{{"id", 1}, {"source", "s21"}, {"math", "MEM"}}});
+  manager->request(client, request(7, "measure.set", {{"device", device}, {"stream", "s_parameters"}, {"traces", traces}}));
+  ASSERT_TRUE(wait_answer(*manager, client, 7).has_value());
+  ASSERT_TRUE(wait_decoded_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure"); }).has_value());
+  manager->request(client, request(8, "measure.store", {{"device", device}, {"stream", "s_parameters"}, {"trace", 1}}));
+  auto const stored = wait_answer(*manager, client, 8);
   ASSERT_TRUE(stored.has_value());
   ASSERT_TRUE(stored->contains("result")) << stored->dump();
-  // The math: the S21 of the next sweep divided by the stored one.
-  manager->request(client, request(8, "measure.set", {{"device", device}, {"stream", "s_parameters"}, {"memory_math", "MEM1"}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 8).has_value());
   auto const result = wait_decoded_frame(*manager, client, [](nlohmann::json const &head) {
-    return head.contains("measure") && head["measure"].contains("memory_math") && head["measure"]["memory_math"]["reason"].get<std::string>().empty();
+    return head.contains("measure") && !head["measure"]["traces"].empty() && !head["measure"]["traces"][0].contains("math_reason");
   });
   ASSERT_TRUE(result.has_value()) << "no frame with the math applied within the limit";
   auto const s21 = std::ranges::find_if(result->channels, [](auto const &channel) { return channel.id == "s21"; });

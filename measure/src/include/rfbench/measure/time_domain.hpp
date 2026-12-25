@@ -73,17 +73,17 @@ struct TimeDomainFault {
   bool operator==(TimeDomainFault const &other) const = default;
 };
 
-// The time domain's result of one frame: the time grid, the distance grid per channel kind, one response array per
-// complex channel id and the distance-to-fault list per reflection channel.
+// The time domain's result of one frame: the time grid, the distance grid per channel kind, one response and
+// one distance-to-fault list per channel.
 struct TimeDomainResult {
-  std::string mode;                                               // the mode that produced it
-  std::string reason = {};                                        // why the transform refused, "" when it computed
-  std::vector<std::string> warnings = {};                         // the reasons it carried, e.g. a NaN point treated as 0
-  std::vector<double> time = {};                                  // the time grid, s, one per output point
-  std::map<std::string, std::vector<double>> distance = {};       // the distance grid in m, keyed `reflection` and `transmission`
-  std::map<device::Id, std::vector<double>> values = {};          // one response array per complex channel id
-  std::map<device::Id, std::vector<TimeDomainFault>> faults = {}; // the distance-to-fault list per reflection channel
-  std::optional<TimeGateSpec> gate = std::nullopt;                // the gate when it is on
+  std::string mode;                                         // the mode that produced it
+  std::string reason = {};                                  // why the transform refused, "" when it computed
+  std::vector<std::string> warnings = {};                   // the reasons it carried, e.g. a NaN point treated as 0
+  std::vector<double> time = {};                            // the time grid, s, one per output point
+  std::map<std::string, std::vector<double>> distance = {}; // the distance grid in m, keyed `reflection` and `transmission`
+  std::vector<std::vector<double>> values = {};             // one response per channel of the frame, empty for a real one
+  std::vector<std::vector<TimeDomainFault>> faults = {};    // the distance-to-fault list of each channel
+  std::optional<TimeGateSpec> gate = std::nullopt;          // the gate when it is on
 
   /**
    * Whether two results are the same.

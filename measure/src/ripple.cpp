@@ -21,7 +21,6 @@ namespace {
 
 constexpr std::size_t max_tables = 8;
 constexpr std::size_t max_bands = 64;
-constexpr std::uint8_t last_trace = 6;
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
 /**
@@ -89,8 +88,8 @@ std::optional<std::string> check_ripple(std::vector<RippleTableSpec> const &tabl
       return "a ripple id is empty or used twice";
     }
     std::string const prefix = "ripple " + table.id + ": ";
-    if(table.trace_no < 1 || table.trace_no > last_trace) {
-      return prefix + "trace_no is not within 1-6";
+    if(table.trace_no < 1 || table.trace_no > trace_limit) {
+      return prefix + "trace_no is not within 1-12";
     }
     if(table.bands.empty()) {
       return prefix + "a table needs at least one band";

@@ -23,7 +23,6 @@ namespace {
 constexpr std::size_t max_lines = 8;
 constexpr std::size_t max_limit_points = 256;
 constexpr std::size_t max_ranges = 32;
-constexpr std::uint8_t last_trace = 6;
 
 /**
  * The line level interpolated at x, in the line's own coordinates; nullopt outside the line's x range.
@@ -223,8 +222,8 @@ std::optional<std::string> check_limits(std::vector<LimitSpec> const &limits, st
     if(line.interp == LimitInterp::log && line.points.front().x <= 0) {
       return prefix + "log interpolation needs points above 0";
     }
-    if(line.trace_no < 1 || line.trace_no > last_trace) {
-      return prefix + "trace_no is not within 1-6";
+    if(line.trace_no < 1 || line.trace_no > trace_limit) {
+      return prefix + "trace_no is not within 1-12";
     }
     if(!line.channel.empty() && std::ranges::find(channels, line.channel) == channels.end()) {
       return prefix + "the stream has no channel " + line.channel;

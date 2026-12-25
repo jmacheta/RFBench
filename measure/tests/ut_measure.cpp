@@ -150,7 +150,6 @@ std::vector<Readout> markers_with(std::shared_ptr<Frame const> const &input, std
 MarkerSpec marker(std::string id, MarkerKind kind, std::string relative = "", double below = 3, std::string reference = "") {
   return MarkerSpec{.id = std::move(id),
                     .channel = "",
-                    .trace = "",
                     .kind = kind,
                     .x = 0,
                     .of = std::move(relative),
@@ -295,19 +294,39 @@ TEST(Measure, ConfigureRestartsOnlyWhenTheModeOrTheCountChanges) {
   EXPECT_EQ(reset->traces.front().count, 1U);
 }
 
-TEST(Measure, ComplexChannelsPassThroughTraceProcessing) {
+TEST(Measure, AComplexTraceAveragesAsVectorsAndHoldsThePointWithItsPhase) {
   auto const tags = schema();
-  Processor processor{mode(TraceMode::max_hold)};
+  Settings settings = mode(TraceMode::average);
+  settings.traces[1].mode = TraceMode::max_hold;
+  settings.traces[2].mode = TraceMode::min_hold;
+  settings.traces[3].mode = TraceMode::clear_write;
+  Processor processor{settings};
   auto complex_frame = [](std::uint64_t sequence, std::complex<float> value) {
     auto out = std::make_shared<Frame>(*frame({0}, "", sequence));
     out->channels.front().data = std::vector<std::complex<float>>{value};
     return std::shared_ptr<Frame const>(out);
   };
-  std::ignore = processor.process(complex_frame(1, {1, 0}), tags, 1);
-  auto const result = processor.process(complex_frame(2, {0.1F, 0.2F}), tags, 1);
+  std::ignore = processor.process(complex_frame(1, {0, 1}), tags, 1);
+  auto const result = processor.process(complex_frame(2, {-0.5F, 0}), tags, 1);
   ASSERT_TRUE(result.has_value());
-  auto const &data = std::get<std::vector<std::complex<float>>>(result->frame->channels.front().data);
-  EXPECT_EQ(data.front(), std::complex<float>(0.1F, 0.2F));
+  ASSERT_EQ(result->frame->channels.size(), 4U);
+  auto const first = [&result](std::size_t trace) { return std::get<std::vector<std::complex<float>>>(result->frame->channels[trace].data).front(); };
+  EXPECT_EQ(first(0), std::complex<float>(-0.25F, 0.5F));
+  EXPECT_EQ(first(1), std::complex<float>(0, 1));
+  EXPECT_EQ(first(2), std::complex<float>(-0.5F, 0));
+  EXPECT_EQ(first(3), std::complex<float>(-0.5F, 0));
+}
+
+TEST(Measure, TwelveTracesOfOneChannelAreAllDelivered) {
+  Settings settings;
+  for(auto &trace : settings.traces) {
+    trace.mode = TraceMode::clear_write;
+  }
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->traces.size(), 12U);
+  EXPECT_EQ(result->traces.back().id, 12U);
 }
 
 TEST(Measure, TheDeviceTraceModeIsNamedWhenBothTheDeviceAndLayer2Process) {
@@ -693,7 +712,7 @@ TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {
   auto const tags = schema();
   Settings settings = mode(TraceMode::average);
   settings.markers = {marker("m1", MarkerKind::peak), marker("m2", MarkerKind::next_peak, "m1"), marker("m3", MarkerKind::ndb, "m1")};
-  settings.memory_math = "MEM1";
+  settings.traces[0].math = "MEM";
   Memory memory;
   Processor processor{settings};
   std::vector<float> values(10001);
@@ -705,7 +724,7 @@ TEST(Measure, AProcessorKeepsUpWithALargeTraceAtFrameRate) {
   for(int sequence = 1; sequence <= frames; ++sequence) {
     ASSERT_TRUE(processor.process(frame(values, "dBm", static_cast<std::uint64_t>(sequence)), tags, 1, &memory).has_value());
     if(sequence == 1) {
-      memory.slots[0] = Memory::Slot{.frame = processor.last_processed()}; // the store: the first frame into MEM1
+      memory.slots[0] = Memory::Slot{.frame = processor.last_processed()}; // the store: the first frame into the memory
     }
   }
   double const per_frame_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count() / frames;
@@ -731,14 +750,13 @@ TEST(Measure, DataMinusMemoryInDbOnARealChannel) {
   // its own unit and the plain difference.
   Memory memory;
   Settings settings = mode(TraceMode::clear_write);
-  settings.memory_math = "MEM1";
+  settings.traces[0].math = "MEM";
   Processor processor{settings};
   memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
   auto const dbm = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
   ASSERT_TRUE(dbm.has_value());
   EXPECT_EQ(dbm->frame->channels.front().unit, "dB");
-  EXPECT_EQ(dbm->memory_math, "MEM1");
-  EXPECT_EQ(dbm->memory_math_reason, "");
+  EXPECT_EQ(dbm->traces[0].math_reason, "");
   auto const &dbm_values = std::get<std::vector<float>>(dbm->frame->channels.front().data);
   EXPECT_NEAR(dbm_values[0], 10.0, 1e-5);
   EXPECT_NEAR(dbm_values[1], -10.0, 1e-5);
@@ -763,34 +781,26 @@ TEST(Measure, DataMinusMemoryInDbOnARealChannel) {
   EXPECT_NEAR(plain_values[1], -1.0, 1e-5);
 }
 
-TEST(Measure, ARealMemorysOneChannelServesEveryTrace) {
-  // The memory holds one channel; trace 2's math, the memory math on both traces and a marker naming another channel all read it.
+TEST(Measure, EachTraceComparesWithItsOwnMemory) {
   Memory memory;
-  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
+  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F})};
+  memory.slots[1] = Memory::Slot{.frame = frame({-40.0F, -40.0F})};
   Settings settings = mode(TraceMode::clear_write);
+  settings.traces[0].math = "MEM";
   settings.traces[1].mode = TraceMode::max_hold;
-  settings.traces[1].math = "MEM1";
-  Processor per_trace{settings};
-  auto const mathed = per_trace.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
-  ASSERT_TRUE(mathed.has_value());
-  ASSERT_EQ(mathed->frame->channels.size(), 2U);
-  EXPECT_EQ(mathed->traces[1].math_reason, "");
-  EXPECT_EQ(std::get<std::vector<float>>(mathed->frame->channels[1].data), (std::vector<float>{10.0F, -10.0F}));
-  settings.traces[1].math = "";
-  settings.memory_math = "MEM1";
+  settings.traces[1].math = "MEM";
   MarkerSpec on_memory = marker("m1", MarkerKind::peak);
-  on_memory.trace = "MEM1";
-  on_memory.channel = "no such channel";
+  on_memory.memory = true;
+  on_memory.trace_no = 2;
   settings.markers = {on_memory};
-  Processor whole{settings};
-  auto const both = whole.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
-  ASSERT_TRUE(both.has_value());
-  EXPECT_EQ(both->memory_math_reason, "");
-  for(auto const &channel : both->frame->channels) {
-    EXPECT_EQ(std::get<std::vector<float>>(channel.data), (std::vector<float>{10.0F, -10.0F}));
-  }
-  ASSERT_EQ(both->markers.size(), 1U);
-  EXPECT_TRUE(both->markers[0].found);
+  Processor processor{settings};
+  auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->frame->channels.size(), 2U);
+  EXPECT_EQ(std::get<std::vector<float>>(result->frame->channels[0].data), (std::vector<float>{10.0F, -10.0F}));
+  EXPECT_EQ(std::get<std::vector<float>>(result->frame->channels[1].data), (std::vector<float>{30.0F, 10.0F}));
+  ASSERT_EQ(result->markers.size(), 1U);
+  EXPECT_NEAR(result->markers[0].y.value_or(0), -40.0, 1e-5);
 }
 
 TEST(Measure, DataOverMemoryOnAComplexChannel) {
@@ -798,7 +808,7 @@ TEST(Measure, DataOverMemoryOnAComplexChannel) {
   Memory memory;
   memory.slots[0] = Memory::Slot{.frame = complex_frame({{1, 0}, {1, 1}}), .mode = TraceMode::clear_write};
   Settings settings = mode(TraceMode::clear_write);
-  settings.memory_math = "MEM1";
+  settings.traces[0].math = "MEM";
   Processor processor{settings};
   auto const result = processor.process(complex_frame({{1, 1}, {2, 0}}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
@@ -815,12 +825,11 @@ TEST(Measure, TheMemoryMathIsRefusedWhenTheXAxisDoesNotMatch) {
   Memory memory;
   memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F, -20.0F}), .mode = TraceMode::clear_write};
   Settings settings = mode(TraceMode::clear_write);
-  settings.memory_math = "MEM1";
+  settings.traces[0].math = "MEM";
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
-  EXPECT_EQ(result->memory_math, "MEM1");
-  EXPECT_EQ(result->memory_math_reason, "the memory's x axis does not match the frame's");
+  EXPECT_EQ(result->traces[0].math_reason, "the memory's x axis does not match the frame's");
   auto const &values = std::get<std::vector<float>>(result->frame->channels.front().data);
   EXPECT_NEAR(values[0], -10.0F, 1e-6);
   EXPECT_NEAR(values[1], -30.0F, 1e-6);
@@ -831,11 +840,11 @@ TEST(Measure, TheMemoryMathIsRefusedWhenTheChannelsDoNotMatch) {
   Memory memory;
   memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}, "dBµV"), .mode = TraceMode::clear_write};
   Settings settings = mode(TraceMode::clear_write);
-  settings.memory_math = "MEM1";
+  settings.traces[0].math = "MEM";
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}, "dBm"), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
-  EXPECT_EQ(result->memory_math_reason, "the memory's channels do not match the frame's");
+  EXPECT_EQ(result->traces[0].math_reason, "the units of the two traces differ");
 }
 
 TEST(Measure, ATrackingReferenceIsRefusedOnceASettingChanged) {
@@ -847,12 +856,12 @@ TEST(Measure, ATrackingReferenceIsRefusedOnceASettingChanged) {
   };
   Memory memory;
   Settings settings = mode(TraceMode::clear_write);
-  settings.memory_math = "MEM1";
+  settings.traces[0].math = "MEM";
   Processor processor{settings};
   auto const reason = [&](std::shared_ptr<Frame const> const &live) {
     auto const result = processor.process(live, schema(), 1, &memory);
     EXPECT_TRUE(result.has_value());
-    return result.has_value() ? result->memory_math_reason : std::string{"failed"};
+    return result.has_value() ? result->traces[0].math_reason : std::string{"failed"};
   };
   memory.slots[0] = Memory::Slot{.frame = with(frame({-20.0F, -20.0F}), true, 10), .mode = TraceMode::clear_write};
   EXPECT_EQ(reason(with(frame({-10.0F, -30.0F}), true, 10)), "");
@@ -863,31 +872,30 @@ TEST(Measure, ATrackingReferenceIsRefusedOnceASettingChanged) {
   EXPECT_EQ(reason(with(frame({-10.0F, -30.0F}), false, 20)), "");
 }
 
-TEST(Measure, TheMemoryMathIsRefusedWhenTheSlotHoldsNoTrace) {
+TEST(Measure, TheMemoryMathIsRefusedWithoutAMemory) {
   Memory const memory;
   Settings settings = mode(TraceMode::clear_write);
-  settings.memory_math = "MEM2";
+  settings.traces[0].math = "MEM";
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
-  EXPECT_EQ(result->memory_math, "MEM2");
-  EXPECT_EQ(result->memory_math_reason, "memory MEM2 holds no trace");
+  EXPECT_EQ(result->traces[0].math_reason, "the trace has no memory");
 }
 
 TEST(Measure, AMarkerOnAMemoryReadsTheMemorysTrace) {
-  // The peak marker sits on MEM1, whose trace peaks at its first point (−10 dBm at the edge, so no parabola moves it).
+  // The peak marker sits on the memory, which peaks at its first point (−10 dBm at the edge, so no parabola moves it).
   Memory memory;
   memory.slots[0] = Memory::Slot{.frame = frame({-10.0F, -30.0F, -50.0F}), .mode = TraceMode::clear_write};
   Settings settings = mode(TraceMode::clear_write);
   MarkerSpec on_memory = marker("m1", MarkerKind::peak);
-  on_memory.trace = "MEM1";
+  on_memory.memory = true;
   settings.markers = {on_memory};
   Processor processor{settings};
   auto const result = processor.process(frame({-30.0F, -50.0F, -10.0F}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
   ASSERT_EQ(result->markers.size(), 1U);
   EXPECT_TRUE(result->markers[0].found);
-  EXPECT_EQ(result->markers[0].trace, "MEM1");
+  EXPECT_TRUE(result->markers[0].memory);
   EXPECT_NEAR(result->markers[0].x, 0.0, 1e-9);
   EXPECT_TRUE(result->markers[0].y.has_value());
   EXPECT_NEAR(result->markers[0].y.value(), -10.0, 1e-5);
@@ -898,35 +906,15 @@ TEST(Measure, AMarkerOnAnEmptyMemoryIsNotFound) {
   Memory const memory;
   Settings settings = mode(TraceMode::clear_write);
   MarkerSpec on_memory = marker("m1", MarkerKind::peak);
-  on_memory.trace = "MEM1";
+  on_memory.memory = true;
   settings.markers = {on_memory};
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
   ASSERT_EQ(result->markers.size(), 1U);
   EXPECT_FALSE(result->markers[0].found);
-  EXPECT_EQ(result->markers[0].trace, "MEM1");
-  EXPECT_EQ(result->markers[0].warnings, std::vector<std::string>{"memory MEM1 holds no trace"});
-}
-
-TEST(Measure, TheMemoryFieldsAreCheckedAndTheOldSettingsStillLoad) {
-  std::vector<device::Id> const channels{"trace[1]"};
-  Settings const old = mode(TraceMode::clear_write); // no memory_math, no marker trace: a settings object from before those fields
-  EXPECT_FALSE(rfbench::measure::check(old, channels).has_value());
-  Settings bad_math = mode(TraceMode::clear_write);
-  bad_math.memory_math = "M1";
-  EXPECT_TRUE(rfbench::measure::check(bad_math, channels).has_value());
-  Settings bad_trace = mode(TraceMode::clear_write);
-  MarkerSpec on_memory = marker("m1", MarkerKind::peak);
-  on_memory.trace = "M1";
-  bad_trace.markers = {on_memory};
-  EXPECT_TRUE(rfbench::measure::check(bad_trace, channels).has_value());
-  Settings good = mode(TraceMode::clear_write);
-  good.memory_math = "MEM1";
-  MarkerSpec on_second = marker("m2", MarkerKind::peak);
-  on_second.trace = "MEM2";
-  good.markers = {on_second};
-  EXPECT_FALSE(rfbench::measure::check(good, channels).has_value());
+  EXPECT_TRUE(result->markers[0].memory);
+  EXPECT_EQ(result->markers[0].warnings, std::vector<std::string>{"the trace has no memory"});
 }
 
 // A frame of the two real channels of the sim's analyzer stream, on a grid from 0 to count − 1.
@@ -1115,11 +1103,10 @@ TEST(Measure, ALastProcessedHoldsTheFrameBeforeTheTraceMath) {
   Memory memory;
   memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
   Settings settings = mode(TraceMode::max_hold);
-  settings.memory_math = "MEM1";
+  settings.traces[0].math = "MEM";
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
-  ASSERT_EQ(result->memory_math, "MEM1");
   EXPECT_EQ(result->frame->channels[0].unit, "dB"); // the math replaced the displayed channels
   ASSERT_TRUE(processor.last_processed() != nullptr);
   EXPECT_EQ(processor.last_processed()->channels[0].unit, "dBm");
@@ -1138,9 +1125,9 @@ TEST(Measure, ATraceSettingThatBreaksARuleIsRefused) {
   EXPECT_EQ(rfbench::measure::check(bad_count, channels).value_or(""), "trace 1: count is not within 2-10000");
   Settings bad_trace_no = mode(TraceMode::clear_write);
   MarkerSpec out_of_range = marker("m1", MarkerKind::peak);
-  out_of_range.trace_no = 7;
+  out_of_range.trace_no = 13;
   bad_trace_no.markers = {out_of_range};
-  EXPECT_EQ(rfbench::measure::check(bad_trace_no, channels).value_or(""), "marker m1: trace_no is not within 1-6");
+  EXPECT_EQ(rfbench::measure::check(bad_trace_no, channels).value_or(""), "marker m1: trace_no is not within 1-12");
 }
 
 TEST(Measure, AViewTraceOnAnotherPointCountDeliversNothingAndKeepsTheFreeze) {
@@ -1376,11 +1363,11 @@ TEST(Measure, TheChainGroupsPerTraceAndPerMemory) {
   MarkerSpec on_trace_2 = marker("M1", MarkerKind::peak);
   on_trace_2.trace_no = 2;
   MarkerSpec on_memory = marker("M2", MarkerKind::peak);
-  on_memory.trace = "MEM1";
+  on_memory.memory = true;
   settings.markers = {marker("M0", MarkerKind::peak), on_trace_2, on_memory, marker("M3", MarkerKind::peak)};
   rfbench::measure::chain_markers(settings);
   EXPECT_EQ(settings.markers[1].kind, MarkerKind::peak); // the first on trace 2
-  EXPECT_EQ(settings.markers[2].kind, MarkerKind::peak); // the first on MEM1
+  EXPECT_EQ(settings.markers[2].kind, MarkerKind::peak); // the first on the memory
   EXPECT_EQ(settings.markers[3].kind, MarkerKind::next_peak);
   EXPECT_EQ(settings.markers[3].of, "M0");
 }
@@ -1437,15 +1424,14 @@ TEST(Measure, ATraceMathSumOfVoltsAndWattsKeepsTheUnit) {
 }
 
 TEST(Measure, ATraceMathSubtractsAMemory) {
-  // The memory holds −20 dBm; the frame reads −10 dBm: T2 = T2 − MEM1 reads +10 dB (trace 1 blank, so the processed
-  // frame carries one channel and the memory's frame matches it).
+  // The memory holds −20 dBm; the frame reads −10 dBm: trace 2 minus its memory reads +10 dB.
   Memory memory;
-  memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
+  memory.slots[1] = Memory::Slot{.frame = frame({-20.0F, -20.0F}), .mode = TraceMode::clear_write};
   Settings settings = mode(TraceMode::clear_write);
   settings.traces[0].mode = TraceMode::blank;
   settings.traces[1].mode = TraceMode::clear_write;
   settings.traces[1].source = "trace[1]";
-  settings.traces[1].math = "MEM1";
+  settings.traces[1].math = "MEM";
   Processor processor{settings};
   auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
   ASSERT_TRUE(result.has_value());
@@ -1456,17 +1442,7 @@ TEST(Measure, ATraceMathSubtractsAMemory) {
 }
 
 TEST(Measure, TheTraceMathReasonNamesWhyItDidNotApply) {
-  // A complex channel, a blank target and a mismatched memory each carry their reason; the frame is delivered as it was.
-  {
-    Settings settings = mode(TraceMode::clear_write);
-    settings.traces[1].mode = TraceMode::clear_write;
-    settings.traces[1].source = "s21";
-    settings.traces[1].math = "T1";
-    Processor processor{settings};
-    auto const result = processor.process(complex_frame({{1, 1}, {2, 0}}), schema(), 1);
-    ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(result->traces[1].math_reason, "the trace math does not apply to a complex channel");
-  }
+  // A blank target and a mismatched memory carry their reason; the frame is delivered as it was.
   {
     Settings settings = mode(TraceMode::clear_write);
     settings.traces[0].math = "T2"; // trace 2 is blank: it delivers no channel
@@ -1477,11 +1453,11 @@ TEST(Measure, TheTraceMathReasonNamesWhyItDidNotApply) {
   }
   {
     Memory memory;
-    memory.slots[0] = Memory::Slot{.frame = frame({-20.0F, -20.0F, -20.0F}), .mode = TraceMode::clear_write};
+    memory.slots[1] = Memory::Slot{.frame = frame({-20.0F, -20.0F, -20.0F}), .mode = TraceMode::clear_write};
     Settings settings = mode(TraceMode::clear_write);
     settings.traces[1].mode = TraceMode::clear_write;
     settings.traces[1].source = "trace[1]";
-    settings.traces[1].math = "MEM1";
+    settings.traces[1].math = "MEM";
     Processor processor{settings};
     auto const result = processor.process(frame({-10.0F, -30.0F}), schema(), 1, &memory);
     ASSERT_TRUE(result.has_value());
@@ -1605,15 +1581,15 @@ TEST(Measure, AChannelPowerOnAComplexChannelCarriesNoValue) {
 TEST(Measure, TheMathAndMeasurementFieldsAreChecked) {
   // The math names, the trace's own number and the measurement's fields are refused.
   Settings settings = mode(TraceMode::clear_write);
-  settings.traces[0].math = "T7";
-  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: math is not none, T1–T6, +T1–+T6 or MEM1–MEM4");
+  settings.traces[0].math = "T13";
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: math is not none, T<n>, +T<n> or MEM");
   settings.traces[0].math = "T1";
   EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: the math names its own trace");
-  settings.traces[0].math = "+MEM1";
-  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: math is not none, T1–T6, +T1–+T6 or MEM1–MEM4");
-  for(auto const *const outside : {"MEM0", "MEM5"}) {
+  settings.traces[0].math = "+MEM";
+  EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: math is not none, T<n>, +T<n> or MEM");
+  for(auto const *const outside : {"MEM1", "T0", "T1x"}) {
     settings.traces[0].math = outside;
-    EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: math is not none, T1–T6, +T1–+T6 or MEM1–MEM4") << outside;
+    EXPECT_EQ(rfbench::measure::check(settings, {"trace[1]"}).value_or(""), "trace 1: math is not none, T<n>, +T<n> or MEM") << outside;
   }
   settings.traces[0].math = "";
   settings.measurement = rfbench::measure::MeasurementSpec{.id = "noise_figure", .start = 0, .stop = 1};
@@ -3024,10 +3000,10 @@ TEST(Measure, TheLimitLinesAreChecked) {
   }(limit_line("L1", {{0, 0}, {1, 0}}))});
   EXPECT_EQ(rfbench::measure::check(log_zero, channels).value_or(""), "limit L1: log interpolation needs points above 0");
   Settings const bad_trace = with_limits({[](rfbench::measure::LimitSpec line) {
-    line.trace_no = 7;
+    line.trace_no = 13;
     return line;
   }(limit_line("L1", {{0, 0}, {1, 0}}))});
-  EXPECT_EQ(rfbench::measure::check(bad_trace, channels).value_or(""), "limit L1: trace_no is not within 1-6");
+  EXPECT_EQ(rfbench::measure::check(bad_trace, channels).value_or(""), "limit L1: trace_no is not within 1-12");
   Settings const bad_channel = with_limits({[](rfbench::measure::LimitSpec line) {
     line.channel = "trace[9]";
     return line;
@@ -3172,7 +3148,7 @@ TEST(Measure, SmoothingAveragesTheComplexPointsOverItsWindow) {
   // averages to [0, 4/3, 4/3, 4/3, 0], at 100 % (h = 2) to [4/3, 1, 0.8, 1, 4/3], and 0 leaves it as it is.
   auto const input = complex_frame({{0, 0}, {0, 0}, {4, 0}, {0, 0}, {0, 0}});
   Settings settings;
-  settings.smoothing = 40;
+  settings.traces[0].smoothing = 40;
   Processor processor{std::move(settings)};
   auto const result = processor.process(input, schema(), 1);
   ASSERT_TRUE(result.has_value());
@@ -3183,7 +3159,7 @@ TEST(Measure, SmoothingAveragesTheComplexPointsOverItsWindow) {
   EXPECT_NEAR(values[3].real(), 4.0 / 3.0, 1e-6);
   EXPECT_NEAR(values[4].real(), 0.0, 1e-6);
   Settings whole;
-  whole.smoothing = 100;
+  whole.traces[0].smoothing = 100;
   Processor full{std::move(whole)};
   auto const averaged = full.process(complex_frame({{0, 0}, {0, 0}, {4, 0}, {0, 0}, {0, 0}}, 2), schema(), 1);
   ASSERT_TRUE(averaged.has_value());
@@ -3244,7 +3220,7 @@ TEST(Measure, ABandpassTransformOfADelayLinePeaksAtItsDelayWithBothDistances) {
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, tau, 1.0, 2000), delta_f, "s21"));
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->time_domain.has_value());
-  auto const &values = result->time_domain->values.at("s21");
+  auto const &values = result->time_domain->values.at(0);
   auto const &time = result->time_domain->time;
   auto const argmax = static_cast<std::size_t>(std::ranges::max_element(values) - values.begin());
   EXPECT_EQ(argmax, 250U);
@@ -3264,7 +3240,7 @@ TEST(Measure, ABandpassPeakOfADelayBetweenTwoBinsReadsItsDelayAndLevel) {
   spec.mode = "bandpass";
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, tau, 1.0, 2000), delta_f, "s21"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-  auto const &values = result->time_domain->values.at("s21");
+  auto const &values = result->time_domain->values.at(0);
   auto const &time = result->time_domain->time;
   auto const argmax = static_cast<std::size_t>(std::ranges::max_element(values) - values.begin());
   EXPECT_EQ(argmax, 201U);
@@ -3283,7 +3259,7 @@ TEST(Measure, AMismatchOnAMatchedLinePeaksInBandpassAtTheRoundTrip) {
   spec.mode = "bandpass";
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, tau, 0.3, 2000), delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-  auto const &values = result->time_domain->values.at("s11");
+  auto const &values = result->time_domain->values.at(0);
   auto const argmax = static_cast<std::size_t>(std::ranges::max_element(values) - values.begin());
   EXPECT_EQ(argmax, 20U);
   EXPECT_NEAR(values[argmax], 0.3, 1.5e-3);
@@ -3315,7 +3291,7 @@ TEST(Measure, ALowpassImpulseOfAnOpenLinePeaksAtTheRoundTripDelay) {
   spec.mode = "lowpass_impulse";
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, tau, 1.0, 2000), delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-  auto const &values = result->time_domain->values.at("s11");
+  auto const &values = result->time_domain->values.at(0);
   auto const &time = result->time_domain->time;
   auto const argmax = static_cast<std::size_t>(std::ranges::max_element(values) - values.begin());
   EXPECT_EQ(argmax, 20U);
@@ -3333,7 +3309,7 @@ TEST(Measure, ALowpassStepOfAnOpenShortAndMismatchSettlesAtTheReflection) {
     spec.mode = "lowpass_step";
     auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, tau, rho, 2000), delta_f, "s11"));
     ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-    auto const &values = result->time_domain->values.at("s11");
+    auto const &values = result->time_domain->values.at(0);
     EXPECT_NEAR(values.back(), expected, 0.05);
   }
 }
@@ -3349,7 +3325,7 @@ TEST(Measure, ALowpassStepSettlesAtTheReflectionForEveryWindow) {
     spec.window = window;
     auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, tau, 0.3, 2000), delta_f, "s11"));
     ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-    auto const &values = result->time_domain->values.at("s11");
+    auto const &values = result->time_domain->values.at(0);
     EXPECT_NEAR(values.back(), 0.3, 0.05);
   }
 }
@@ -3365,7 +3341,7 @@ TEST(Measure, AWindowKeepsThePeakAndRectLeaksMoreThanHannOrKaiser) {
     spec.window = std::move(window);
     auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, tau, 1.0, 2000), delta_f, "s21"));
     EXPECT_TRUE(result.has_value() && result->time_domain.has_value());
-    auto const &values = result->time_domain->values.at("s21");
+    auto const &values = result->time_domain->values.at(0);
     auto const argmax = static_cast<std::size_t>(std::ranges::max_element(values) - values.begin());
     EXPECT_EQ(argmax, index);
     EXPECT_NEAR(values[argmax], 1.0, height_tol);
@@ -3541,14 +3517,13 @@ TEST(Measure, TwoFaultsAreListedByDistanceAndLevel) {
   spec.dtf_threshold = -13;
   auto result = run_time_domain(spec, harmonic_frame(first, delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-  auto const found = result->time_domain->faults.find("s11");
-  ASSERT_TRUE(found != result->time_domain->faults.end());
-  ASSERT_EQ(found->second.size(), 2U);
-  EXPECT_GT(found->second[0].level_db, found->second[1].level_db);
-  EXPECT_NEAR(found->second[0].distance, 20e-9 * speed_of_light / 2.0, 0.01);
-  EXPECT_NEAR(found->second[1].distance, 60e-9 * speed_of_light / 2.0, 0.01);
-  EXPECT_NEAR(found->second[0].level_db, 20.0 * std::log10(0.5), 0.05);
-  EXPECT_NEAR(found->second[1].level_db, 20.0 * std::log10(0.25), 0.05);
+  auto const &found = result->time_domain->faults.at(0);
+  ASSERT_EQ(found.size(), 2U);
+  EXPECT_GT(found[0].level_db, found[1].level_db);
+  EXPECT_NEAR(found[0].distance, 20e-9 * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(found[1].distance, 60e-9 * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(found[0].level_db, 20.0 * std::log10(0.5), 0.05);
+  EXPECT_NEAR(found[1].level_db, 20.0 * std::log10(0.25), 0.05);
 }
 
 TEST(Measure, ANanPointIsTreatedAsZeroAndWarned) {
@@ -3566,7 +3541,7 @@ TEST(Measure, ANanPointIsTreatedAsZeroAndWarned) {
     warned = warned || warning.find("NaN") != std::string::npos;
   }
   EXPECT_TRUE(warned);
-  auto const &values_out = result->time_domain->values.at("s11");
+  auto const &values_out = result->time_domain->values.at(0);
   for(auto const value : values_out) {
     EXPECT_TRUE(std::isfinite(value));
   }
@@ -3580,7 +3555,7 @@ TEST(Measure, AnOverOneReflectionIsCarriedAsItIs) {
   spec.mode = "bandpass";
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, 25e-9, 1.2, 2000), delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-  auto const &values = result->time_domain->values.at("s11");
+  auto const &values = result->time_domain->values.at(0);
   auto const peak = *std::ranges::max_element(values);
   EXPECT_NEAR(peak, 1.2, 1e-2);
 }
@@ -3636,7 +3611,7 @@ TEST(Measure, ALowpassStepOfAnOpenAndAShortHoldsAtTheReflectionForEveryWindow) {
       spec.window = window;
       auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 10.15e-9, rho, 2000), delta_f, "s11"));
       ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-      auto const &values = result->time_domain->values.at("s11");
+      auto const &values = result->time_domain->values.at(0);
       // The round trip 20.3 ns is output index 203 of the 0.1 ns grid; index 204 is one point past the edge.
       for(std::size_t index = 0; index <= 202; ++index) {
         EXPECT_NEAR(values[index], 0.0, 0.05) << window << " rho=" << rho << " index=" << index;
@@ -3661,7 +3636,7 @@ TEST(Measure, ALowpassImpulseBetweenTwoBinsReadsItsLevel) {
     spec.points = 10001;
     auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 1.00625e-9, 1.0, 2000), delta_f, "s11"));
     ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-    auto const &values = result->time_domain->values.at("s11");
+    auto const &values = result->time_domain->values.at(0);
     auto const peak = *std::ranges::max_element(values);
     EXPECT_NEAR(peak, 1.0, 0.02) << window;
   }
@@ -3724,11 +3699,10 @@ TEST(Measure, ATimeDomainListsOneFaultPerReflectionForEveryWindow) {
     spec.window = window;
     auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 10.15e-9, 0.5, 2000), delta_f, "s11"));
     ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-    auto const found = result->time_domain->faults.find("s11");
-    ASSERT_TRUE(found != result->time_domain->faults.end()) << window;
-    ASSERT_EQ(found->second.size(), 1U) << window;
-    EXPECT_NEAR(found->second[0].distance, 20.3e-9 * speed_of_light / 2.0, 0.01) << window;
-    EXPECT_NEAR(found->second[0].level_db, 20.0 * std::log10(0.5), 0.05) << window;
+    auto const &found = result->time_domain->faults.at(0);
+    ASSERT_EQ(found.size(), 1U) << window;
+    EXPECT_NEAR(found[0].distance, 20.3e-9 * speed_of_light / 2.0, 0.01) << window;
+    EXPECT_NEAR(found[0].level_db, 20.0 * std::log10(0.5), 0.05) << window;
   }
 }
 
@@ -3746,14 +3720,13 @@ TEST(Measure, ATimeDomainListsBothFaultsTwentyDbApart) {
   spec.mode = "bandpass";
   auto result = run_time_domain(spec, harmonic_frame(first, delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-  auto const found = result->time_domain->faults.find("s11");
-  ASSERT_TRUE(found != result->time_domain->faults.end());
-  ASSERT_EQ(found->second.size(), 2U);
-  EXPECT_GT(found->second[0].level_db, found->second[1].level_db);
-  EXPECT_NEAR(found->second[0].distance, 20e-9 * speed_of_light / 2.0, 0.01);
-  EXPECT_NEAR(found->second[1].distance, 26.67e-9 * speed_of_light / 2.0, 0.01);
-  EXPECT_NEAR(found->second[0].level_db, 20.0 * std::log10(0.5), 0.05);
-  EXPECT_NEAR(found->second[1].level_db, 20.0 * std::log10(0.05), 0.15);
+  auto const &found = result->time_domain->faults.at(0);
+  ASSERT_EQ(found.size(), 2U);
+  EXPECT_GT(found[0].level_db, found[1].level_db);
+  EXPECT_NEAR(found[0].distance, 20e-9 * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(found[1].distance, 26.67e-9 * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(found[0].level_db, 20.0 * std::log10(0.5), 0.05);
+  EXPECT_NEAR(found[1].level_db, 20.0 * std::log10(0.05), 0.15);
 }
 
 TEST(Measure, ATimeDomainMasksTheWrappedSideOfTheTZeroResponse) {
@@ -3766,11 +3739,10 @@ TEST(Measure, ATimeDomainMasksTheWrappedSideOfTheTZeroResponse) {
   spec.mode = "bandpass";
   auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 2.0, 0.025e-9, 1.0, 2000), delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-  auto const found = result->time_domain->faults.find("s11");
-  ASSERT_TRUE(found != result->time_domain->faults.end());
-  ASSERT_EQ(found->second.size(), 1U);
-  EXPECT_NEAR(found->second[0].distance, 0.05e-9 * speed_of_light / 2.0, 0.01);
-  EXPECT_NEAR(found->second[0].level_db, 0.0, 0.05);
+  auto const &found = result->time_domain->faults.at(0);
+  ASSERT_EQ(found.size(), 1U);
+  EXPECT_NEAR(found[0].distance, 0.05e-9 * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(found[0].level_db, 0.0, 0.05);
 }
 
 TEST(Measure, ATimeDomainListsTheTZeroReflectionItselfAndNoneOfItsWrap) {
@@ -3784,11 +3756,10 @@ TEST(Measure, ATimeDomainListsTheTZeroReflectionItselfAndNoneOfItsWrap) {
     spec.window = window;
     auto result = run_time_domain(spec, harmonic_frame(delay_line(delta_f, 1.0, 0.0, 1.0, 2000), delta_f, "s11"));
     ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
-    auto const found = result->time_domain->faults.find("s11");
-    ASSERT_TRUE(found != result->time_domain->faults.end()) << window;
-    ASSERT_EQ(found->second.size(), 1U) << window;
-    EXPECT_NEAR(found->second[0].distance, 0.0, 0.01);
-    EXPECT_NEAR(found->second[0].level_db, 0.0, 0.05);
+    auto const &found = result->time_domain->faults.at(0);
+    ASSERT_EQ(found.size(), 1U) << window;
+    EXPECT_NEAR(found[0].distance, 0.0, 0.01);
+    EXPECT_NEAR(found[0].level_db, 0.0, 0.05);
   }
 }
 
@@ -3826,11 +3797,10 @@ TEST(Measure, ATimeDomainMasksTheWrappedSkirtWhenTheSearchStartsPastTheTZeroLobe
   auto result = run_time_domain(spec, harmonic_frame(values, delta_f, "s11"));
   ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
   EXPECT_EQ(result->time_domain->reason, "");
-  auto const found = result->time_domain->faults.find("s11");
-  ASSERT_TRUE(found != result->time_domain->faults.end());
-  ASSERT_EQ(found->second.size(), 1U);
-  EXPECT_NEAR(found->second[0].distance, 20e-9 * speed_of_light / 2.0, 0.01);
-  EXPECT_NEAR(found->second[0].level_db, 20.0 * std::log10(0.5), 0.05);
+  auto const &found = result->time_domain->faults.at(0);
+  ASSERT_EQ(found.size(), 1U);
+  EXPECT_NEAR(found[0].distance, 20e-9 * speed_of_light / 2.0, 0.01);
+  EXPECT_NEAR(found[0].level_db, 20.0 * std::log10(0.5), 0.05);
 }
 
 TEST(Measure, ATaperedGateWithANegativeStartKeepsTheNegativeTimeRepresentative) {
@@ -4148,11 +4118,11 @@ TEST(Measure, TheVnaSettingsAreChecked) {
   Settings const base; // the default settings: smoothing 0, the ±2-point aperture, no ripple
   EXPECT_FALSE(rfbench::measure::check(base, channels).has_value());
   Settings smoothing = base;
-  smoothing.smoothing = 101;
-  EXPECT_EQ(rfbench::measure::check(smoothing, channels).value_or(""), "smoothing is not within 0-100");
-  smoothing.smoothing = -1;
-  EXPECT_EQ(rfbench::measure::check(smoothing, channels).value_or(""), "smoothing is not within 0-100");
-  smoothing.smoothing = 5;
+  smoothing.traces[0].smoothing = 101;
+  EXPECT_EQ(rfbench::measure::check(smoothing, channels).value_or(""), "trace 1: smoothing is not within 0-100");
+  smoothing.traces[0].smoothing = -1;
+  EXPECT_EQ(rfbench::measure::check(smoothing, channels).value_or(""), "trace 1: smoothing is not within 0-100");
+  smoothing.traces[0].smoothing = 5;
   EXPECT_FALSE(rfbench::measure::check(smoothing, channels).has_value());
   std::optional<std::pair<double, double>> const window = std::pair{1.5e9, 3.5e9};
   std::optional<std::pair<double, double>> const wide = std::pair{1.0e9, 5.0e9};
@@ -4197,8 +4167,8 @@ TEST(Measure, TheVnaSettingsAreChecked) {
   band.ripple[0].bands[0].max = -1;
   EXPECT_EQ(rfbench::measure::check(band, channels).value_or(""), "ripple R1: the max ripple is not a number of at least 0");
   band.ripple[0].bands[0].max = 0.5;
-  band.ripple[0].trace_no = 7;
-  EXPECT_EQ(rfbench::measure::check(band, channels).value_or(""), "ripple R1: trace_no is not within 1-6");
+  band.ripple[0].trace_no = 13;
+  EXPECT_EQ(rfbench::measure::check(band, channels).value_or(""), "ripple R1: trace_no is not within 1-12");
   band.ripple[0].trace_no = 1;
   band.ripple[0].bands[0] = {.f1 = 9e9, .f2 = 1e10, .max = 0.5};
   EXPECT_FALSE(rfbench::measure::check(band, channels).has_value()); // no frame: no span to check against
@@ -4207,7 +4177,7 @@ TEST(Measure, TheVnaSettingsAreChecked) {
   EXPECT_FALSE(rfbench::measure::check(band, channels, window).has_value()); // a band touching the edge is in it
   // A smoothing, a ripple table or a non-default aperture alone asks layer 2 for work.
   Settings only_smoothing = base;
-  only_smoothing.smoothing = 5;
+  only_smoothing.traces[0].smoothing = 5;
   EXPECT_TRUE(rfbench::measure::active(only_smoothing));
   Settings only_ripple = base;
   only_ripple.ripple = {table("R1")};
@@ -4443,7 +4413,7 @@ TEST(Transducers, AViewFrozenBeforeTheChainKeepsItsUnitAndTheMathAgainstItIsRefu
     EXPECT_EQ(result->traces[0].math_reason, "the units of the two traces differ") << math;
     EXPECT_NEAR(values_of(*result)[0], 66.99, 1e-4);
   }
-  settings.traces[0].math = "MEM1";
+  settings.traces[0].math = "MEM";
   settings.traces[1].mode = TraceMode::blank;
   processor.configure(settings);
   auto const stored = processor.process(input, schema(), 1, &memory);
@@ -4522,13 +4492,13 @@ TEST(Measure, SettingsAtTheDocumentedLimitsAreAccepted) {
   }
 
   Settings settings;
-  settings.smoothing = 100;
+  settings.traces[0].smoothing = 100;
   settings.excursion = 0;
   settings.traces[0].count = 2;
   settings.traces[1].count = 10000;
-  settings.traces[0].math = "T6";
+  settings.traces[0].math = "T12";
   settings.markers = {marker("m", MarkerKind::peak)};
-  settings.markers[0].trace_no = 6;
+  settings.markers[0].trace_no = 12;
   for(int i = 0; i < 8; ++i) {
     std::string const name = std::to_string(i);
     std::vector<rfbench::measure::LimitPoint> points(256);
@@ -4536,10 +4506,10 @@ TEST(Measure, SettingsAtTheDocumentedLimitsAreAccepted) {
       point.x = static_cast<double>(at_x);
     }
     settings.limits.push_back(limit_line("L" + name, std::move(points)));
-    settings.limits.back().trace_no = 6;
+    settings.limits.back().trace_no = 12;
     settings.ripple.push_back({.id = "R" + name,
                                .name = "",
-                               .trace_no = 6,
+                               .trace_no = 12,
                                .format = rfbench::measure::SFormat::logmag,
                                .bands = std::vector<rfbench::measure::RippleBandSpec>(64, {.f1 = 1, .f2 = 2, .max = 0})});
     std::vector<rfbench::measure::TransducerPoint> factor_points;
@@ -4745,7 +4715,7 @@ TEST_P(TimeWindow, TheImpulseResponseIsTheWindowedSpectrumsSumOverTheWindowsSum)
       response += weights.at(k) * spectrum.at(k) * rotor(static_cast<int>(k) * bin);
     }
     EXPECT_NEAR(out.time.at(point), seconds_of(bin), 1e-15);
-    EXPECT_NEAR(out.values.at("s21").at(point), (lowpass ? response.real() : std::abs(response)) / sum, 1e-6) << point;
+    EXPECT_NEAR(out.values.at(0).at(point), (lowpass ? response.real() : std::abs(response)) / sum, 1e-6) << point;
   }
 }
 
@@ -4801,7 +4771,7 @@ INSTANTIATE_TEST_SUITE_P(
 
 TEST(Measure, ALowpassStepOfTwoPointsSettlesAtTheExtrapolatedDcPoint) {
   auto const result = run_time_domain({.mode = "lowpass_step"}, harmonic_frame({{0.5F, 0.0F}, {0.3F, 0.0F}}, bin_step));
-  EXPECT_NEAR(result.value().time_domain.value().values.at("s21").back(), 0.7, 1e-6);
+  EXPECT_NEAR(result.value().time_domain.value().values.at(0).back(), 0.7, 1e-6);
 }
 
 TEST(Measure, TheTimeGridAndTheGateReachBothEndsOfTheAliasFreeRange) {
@@ -4841,7 +4811,7 @@ TEST(Measure, AFaultAtTheSearchsEdgeIsListedWithItsDistanceInTheCable) {
   double const echo = 256.0 / (8192.0 * bin_step);
   auto const result = run_time_domain({.mode = "bandpass", .start = echo, .stop = echo, .velocity_factor = 0.66},
                                       harmonic_frame(delay_line(bin_step, 2.0, echo / 2, 0.5, 2000), bin_step, "s11"));
-  auto const &faults = result.value().time_domain.value().faults.at("s11");
+  auto const &faults = result.value().time_domain.value().faults.at(0);
   ASSERT_EQ(faults.size(), 1U);
   EXPECT_NEAR(faults[0].distance, echo * 0.66 * 299792458.0 / 2.0, 1e-3);
 }
@@ -4851,7 +4821,7 @@ TEST(Measure, ASweepFarFromZeroListsOneFaultForOneReflection) {
   auto frame = std::make_shared<Frame>(*harmonic_frame(delay_line(1e6, 2.0, 100e-9, 0.5, 201), 1e6, "s11"));
   frame->x.points = device::Grid{.start = 1e9, .stop = 1.2e9, .count = 201};
   auto const result = run_time_domain({.mode = "bandpass"}, frame);
-  EXPECT_EQ(result.value().time_domain.value().faults.at("s11").size(), 1U);
+  EXPECT_EQ(result.value().time_domain.value().faults.at(0).size(), 1U);
 }
 
 // Markers at the ends of a trace, beside points without a value and between equal points.
@@ -5100,7 +5070,7 @@ TEST(Measure, ANoiseMarkerNeedsAFiniteXAndAPeakMarkerNone) {
 
 TEST(Measure, SmoothingOverTheWholeSpanOfTwoPointsIsTheirMean) {
   Settings settings;
-  settings.smoothing = 100;
+  settings.traces[0].smoothing = 100;
   Processor processor{std::move(settings)};
   auto const out = processor.process(complex_frame({{1, 2}, {3, 6}}), schema(), 1).value();
   for(auto const value : std::get<std::vector<std::complex<float>>>(out.frame->channels.front().data)) {

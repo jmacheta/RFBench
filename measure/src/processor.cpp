@@ -1,17 +1,21 @@
 // Trace processing: the per-trace restart rules, the sweep counter, the power average, the max/min
-// hold, the view freeze, the places of markers that do not track, the memory slots and the trace math.
+// hold, the view freeze, the places of markers that do not track and the trace math.
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -60,21 +64,6 @@ std::string source_signature(device::Channel const &channel) {
 }
 
 /**
- * The channel set as one text.
- *
- * @param channels the channels
- *
- * @return the text
- */
-std::string channels_signature(std::vector<device::Channel> const &channels) {
-  std::string text;
-  for(auto const &channel : channels) {
-    text += source_signature(channel);
-  }
-  return text;
-}
-
-/**
  * The frame channel a rule reads: its channel by id, else its trace's delivered channel, else the first delivered
  * channel with the trace's source id.
  *
@@ -114,38 +103,38 @@ std::uint64_t sweeps_between(device::Frame const &frame, std::uint64_t last_sequ
 }
 
 /**
- * Adds one frame's source channel to its trace's average or hold and writes the result into the channel; a complex
- * channel passes through.
+ * Adds one frame's source channel to its trace's average or hold and writes the result into the channel.
  *
  * @param spec the trace
  * @param count the frame's number since the restart, from 1
- * @param state the trace's power average or hold, sized on the first frame
- * @param channel the channel of the processed frame
+ * @param held the trace's average or hold, sized on the first frame
+ * @param values the values of the processed frame's channel
+ * @param into a value as the average adds it up
+ * @param back the average as a value
+ * @param level what a hold compares
  */
-void apply(TraceSpec const &spec, std::uint64_t count, std::vector<double> &state, device::Channel &channel) {
-  auto *const values = std::get_if<std::vector<float>>(&channel.data);
-  if(values == nullptr) {
-    return;
-  }
-  Scale const scale = scale_of(channel.unit);
-  if(count == 1 || state.size() != values->size()) {
-    state.assign(values->size(), 0.0);
+template <typename Held, typename Sample, typename Into, typename Back, typename Level>
+void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &held, std::vector<Sample> &values, Into into, Back back, Level level) {
+  bool const first = count == 1 || held.size() != values.size();
+  if(first) {
+    held.assign(values.size(), Held{});
   }
   double const weight = 1.0 / static_cast<double>(std::min<std::uint64_t>(count, spec.count));
-  for(auto [point, value] : enumerate(*values)) {
-    double &acc = state[static_cast<std::size_t>(point)];
+  for(auto [point, value] : enumerate(values)) {
+    Held &acc = held[static_cast<std::size_t>(point)];
+    Held const next = static_cast<Held>(value);
     switch(spec.mode) {
     case TraceMode::average:
-      acc += (to_power(value, scale) - acc) * weight;
-      value = static_cast<float>(from_power(acc, scale));
+      acc += (into(next) - acc) * weight;
+      value = static_cast<Sample>(back(acc));
       break;
     case TraceMode::max_hold:
-      acc = count == 1 ? value : std::max<double>(acc, value);
-      value = static_cast<float>(acc);
+      acc = first || level(next) > level(acc) ? next : acc;
+      value = static_cast<Sample>(acc);
       break;
     case TraceMode::min_hold:
-      acc = count == 1 ? value : std::min<double>(acc, value);
-      value = static_cast<float>(acc);
+      acc = first || level(next) < level(acc) ? next : acc;
+      value = static_cast<Sample>(acc);
       break;
     case TraceMode::clear_write:
     case TraceMode::view:
@@ -156,13 +145,23 @@ void apply(TraceSpec const &spec, std::uint64_t count, std::vector<double> &stat
 }
 
 /**
- * Applies a trace's math to one real channel: the difference or the power sum against its target.
+ * Applies a trace's math to one channel: the difference or the power sum of levels, the ratio or the sum of complex
+ * values.
  *
  * @param channel the channel of the processed frame, replaced by the result
  * @param target the target channel, with the same point count
- * @param sum true for the power sum (`+T<n>`), false for the difference (`T<n>`, `MEM<n>`)
+ * @param sum true for the sum, false for the difference or ratio
  */
 void math_channel(device::Channel &channel, device::Channel const &target, bool sum) {
+  if(auto *const points = std::get_if<std::vector<std::complex<float>>>(&channel.data); points != nullptr) {
+    auto const &others = std::get<std::vector<std::complex<float>>>(target.data); // the caller compared the kinds
+    for(auto [point, value] : enumerate(*points)) {
+      auto const other = others[static_cast<std::size_t>(point)];
+      value = sum ? value + other : value / other;
+    }
+    channel.unit = "";
+    return;
+  }
   auto *const values = std::get_if<std::vector<float>>(&channel.data);
   auto const *const target_values = std::get_if<std::vector<float>>(&target.data);
   if(values == nullptr || target_values == nullptr || values->size() != target_values->size()) {
@@ -183,27 +182,6 @@ void math_channel(device::Channel &channel, device::Channel const &target, bool 
 }
 
 /**
- * Applies the memory math to one channel: data − memory in dB on a real channel, data / memory on a complex one.
- *
- * @param channel the channel of the processed frame, replaced by the result
- * @param memory the memory's channel with the same id, unit, complex flag and point count
- */
-void apply_memory(device::Channel &channel, device::Channel const &memory) {
-  auto *const values = std::get_if<std::vector<std::complex<float>>>(&channel.data);
-  if(values == nullptr) {
-    math_channel(channel, memory, false);
-    return;
-  }
-  auto const &divisors = std::get<std::vector<std::complex<float>>>(memory.data); // the caller compared the signatures
-  std::vector<std::complex<float>> result(values->size());
-  for(auto [point, value] : enumerate(*values)) {
-    result[static_cast<std::size_t>(point)] = value / divisors[static_cast<std::size_t>(point)];
-  }
-  channel.data = std::move(result);
-  channel.unit = "";
-}
-
-/**
  * Whether a memory is a tracking generator's reference and the settings moved since: it was stored with the output on,
  * and a setting both frames carry differs.
  */
@@ -219,19 +197,28 @@ bool reference_outdated(device::Values const &stored, device::Values const &live
 }
 
 /**
- * The frame of a memory slot, when a math can run on it against this frame.
+ * The channel a trace's math reads: the other trace's delivered channel, or the trace's own memory.
  *
+ * @param math the trace's math
+ * @param index the trace's index
+ * @param frame the processed frame, before the trace math
+ * @param positions the delivered channel index of each trace
  * @param memory the client's memory of the stream, or nullptr
- * @param name the slot's name, already checked
- * @param frame the processed frame
  *
- * @return the stored frame, or why the math does not apply
+ * @return the channel, or why the math does not apply
  */
-std::expected<device::Frame const *, std::string> memory_frame(Memory const *memory, std::string const &name, device::Frame const &frame) {
-  auto const slot = Memory::slot_of(name).value_or(0); // check() refuses a name that is not a slot
-  device::Frame const *const stored = memory != nullptr ? memory->slots[slot].frame.get() : nullptr;
+std::expected<device::Channel const *, std::string> math_target(TraceMath const &math, std::size_t index, device::Frame const &frame,
+                                                                Positions const &positions, Memory const *memory) {
+  if(math.trace.has_value()) {
+    auto const delivered = positions[*math.trace];
+    if(!delivered.has_value()) {
+      return std::unexpected("trace " + std::to_string(*math.trace + 1) + " delivers no channel");
+    }
+    return &frame.channels[*delivered];
+  }
+  device::Frame const *const stored = memory != nullptr ? memory->slots[index].frame.get() : nullptr;
   if(stored == nullptr) {
-    return std::unexpected("memory " + name + " holds no trace");
+    return std::unexpected("the trace has no memory");
   }
   if(!same_axis(stored->x, frame.x)) {
     return std::unexpected("the memory's x axis does not match the frame's");
@@ -239,31 +226,7 @@ std::expected<device::Frame const *, std::string> memory_frame(Memory const *mem
   if(reference_outdated(stored->provenance, frame.provenance)) {
     return std::unexpected("the settings changed since the reference was stored with the output on");
   }
-  return stored;
-}
-
-/**
- * The channel a trace's math reads: the other trace's delivered channel, or the memory's (first) channel.
- *
- * @param math the trace's math, not empty and already checked
- * @param frame the processed frame, before the trace math
- * @param positions the delivered channel index of each trace
- * @param memory the client's memory of the stream, or nullptr
- *
- * @return the channel, or why the math does not apply
- */
-std::expected<device::Channel const *, std::string> math_target(std::string const &math, device::Frame const &frame,
-                                                                std::array<std::optional<std::size_t>, trace_count> const &positions,
-                                                                Memory const *memory) {
-  if(math.starts_with("MEM")) {
-    return memory_frame(memory, math, frame).transform([](device::Frame const *stored) { return &stored->channels.front(); });
-  }
-  auto const other = static_cast<std::size_t>(math.back() - '1');
-  auto const delivered = positions[other];
-  if(!delivered.has_value()) {
-    return std::unexpected("trace " + std::to_string(other + 1) + " delivers no channel");
-  }
-  return &frame.channels[delivered.value()];
+  return &stored->channels.front();
 }
 
 /**
@@ -345,14 +308,23 @@ bool corrects_differently(Settings const &held, Settings const &next) {
 
 } // namespace
 
-std::optional<std::size_t> Memory::slot_of(std::string const &name) {
-  if(name.size() == 4 && name.starts_with("MEM")) {
-    auto const index = static_cast<std::size_t>(name[3] - '1');
-    if(index < slot_count) {
-      return index;
-    }
+std::optional<TraceMath> parse_math(std::string_view text) {
+  if(text == "MEM") {
+    return TraceMath{};
   }
-  return std::nullopt;
+  TraceMath math{.sum = text.starts_with("+"), .trace = std::nullopt};
+  text.remove_prefix(math.sum ? 1 : 0);
+  if(!text.starts_with("T")) {
+    return std::nullopt;
+  }
+  text.remove_prefix(1);
+  std::size_t number = 0;
+  auto const [stop, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+  if(error != std::errc{} || stop != text.data() + text.size() || number < 1 || number > trace_limit) {
+    return std::nullopt;
+  }
+  math.trace = number - 1;
+  return math;
 }
 
 Processor::Processor(Settings settings) : current(std::move(settings)), pinned(current.markers.size()) {}
@@ -369,6 +341,7 @@ void Processor::configure(Settings settings) {
       state.count = 0;
       state.sweeps = 0;
       state.held.clear();
+      state.held_complex.clear();
       state.last_delivered.reset();
       state.last_sequence = 0;
       state.last_sweep_count.reset();
@@ -406,6 +379,7 @@ void Processor::advance(TraceState &state, device::Frame const &frame, device::C
     state.count = 0;
     state.sweeps = 0;
     state.held.clear();
+    state.held_complex.clear();
     state.held_x = frame.x;
     state.held_source = std::move(signature);
     state.held_provenance = provenance;
@@ -437,7 +411,7 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
   bool const processing = deliver_traces(result, positions, device::to_json(raw->provenance).dump());
   // The gate and then the smoothing rewrite the complex channels before anything below reads them, as the ZNB's gate does.
   transform_time_domain(result);
-  smooth(result);
+  smooth(result, positions);
   if(processing) {
     std::string const device_mode = tag_value_of(*corrected.frame, schema, "spectrum.trace_mode");
     if(!device_mode.empty() && device_mode != "clear_write") {
@@ -449,7 +423,6 @@ std::optional<Result> Processor::process(std::shared_ptr<device::Frame const> co
   processed_places = positions;
   measure_frame(result, schema);
   apply_trace_math(result, positions, memory);
-  apply_memory_math(result, memory);
   place_markers(result, positions, schema, memory);
   // The limit lines evaluate after the markers: a relative line may reference a marker's readout of this frame.
   check_limit_lines(result, positions, schema);
@@ -476,7 +449,15 @@ device::Channel Processor::run_trace(TraceSpec const &spec, TraceState &state, d
   case TraceMode::max_hold:
   case TraceMode::min_hold:
     advance(state, frame, source, provenance);
-    apply(spec, state.count, state.held, channel);
+    if(auto *const points = std::get_if<std::vector<std::complex<float>>>(&channel.data); points != nullptr) {
+      accumulate(spec, state.count, state.held_complex, *points, std::identity{}, std::identity{},
+                 [](auto const &value) { return std::norm(value); });
+    } else if(auto *const values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
+      Scale const scale = scale_of(channel.unit);
+      accumulate(
+          spec, state.count, state.held, *values, [scale](double value) { return to_power(value, scale); },
+          [scale](double power) { return from_power(power, scale); }, std::identity{});
+    }
     entry.count = state.count;
     entry.sweeps = state.sweeps;
     break;
@@ -570,13 +551,15 @@ void Processor::transform_time_domain(Result &result) const {
   result.time_domain = std::move(transformed);
 }
 
-void Processor::smooth(Result &result) const {
-  if(current.smoothing <= 0 || !std::ranges::any_of(result.frame->channels, is_complex)) {
+void Processor::smooth(Result &result, Positions const &positions) const {
+  if(std::ranges::all_of(current.traces, [](TraceSpec const &spec) { return spec.smoothing <= 0; })) {
     return;
   }
   auto smoothed = std::make_shared<device::Frame>(*result.frame);
-  for(auto &channel : smoothed->channels) {
-    smooth_channel(channel, current.smoothing);
+  for(auto [index, spec] : enumerate(current.traces)) {
+    if(auto const place = positions[static_cast<std::size_t>(index)]; place.has_value()) {
+      smooth_channel(smoothed->channels[*place], spec.smoothing);
+    }
   }
   result.frame = std::move(smoothed);
 }
@@ -603,52 +586,14 @@ void Processor::apply_trace_math(Result &result, Positions const &positions, Mem
     TraceResult &entry = result.traces[position];
     device::Channel &channel = mathed->channels[position];
     // result.frame still holds the channels before the math.
-    auto const target = math_target(spec.math, *result.frame, positions, memory);
+    TraceMath const math = parse_math(spec.math).value_or(TraceMath{}); // check() refuses any other text
+    auto const target = math_target(math, static_cast<std::size_t>(index), *result.frame, positions, memory);
     if(!target.has_value()) {
       entry.math_reason = target.error();
-    } else if(is_complex(channel)) {
-      entry.math_reason = "the trace math does not apply to a complex channel";
-    } else if(target.value()->unit != channel.unit) {
+    } else if(is_complex(channel) != is_complex(*target.value()) || target.value()->unit != channel.unit) {
       entry.math_reason = "the units of the two traces differ";
     } else {
-      math_channel(channel, *target.value(), spec.math.starts_with("+"));
-    }
-  }
-  result.frame = std::move(mathed);
-}
-
-void Processor::apply_memory_math(Result &result, Memory const *memory) const {
-  if(current.memory_math.empty()) {
-    return;
-  }
-  result.memory_math = current.memory_math;
-  auto const stored = memory_frame(memory, current.memory_math, *result.frame);
-  if(!stored.has_value()) {
-    result.memory_math_reason = stored.error();
-    return;
-  }
-  auto const &held = stored.value()->channels;
-  auto mathed = std::make_shared<device::Frame>(*result.frame);
-  if(!held.empty() && !is_complex(held.front())) {
-    // A real memory holds one channel, which every real channel of its unit is compared against.
-    bool applied = false;
-    for(auto &channel : mathed->channels) {
-      if(!is_complex(channel) && channel.unit == held.front().unit) {
-        apply_memory(channel, held.front());
-        applied = true;
-      }
-    }
-    if(!applied) {
-      result.memory_math_reason = "the memory's channels do not match the frame's";
-      return;
-    }
-  } else {
-    if(channels_signature(held) != channels_signature(mathed->channels)) {
-      result.memory_math_reason = "the memory's channels do not match the frame's";
-      return;
-    }
-    for(auto [index, channel] : enumerate(mathed->channels)) {
-      apply_memory(channel, held[static_cast<std::size_t>(index)]);
+      math_channel(channel, *target.value(), math.sum);
     }
   }
   result.frame = std::move(mathed);
@@ -656,7 +601,7 @@ void Processor::apply_memory_math(Result &result, Memory const *memory) const {
 
 std::optional<std::size_t> Processor::place_of(device::Frame const &frame, device::Id const &channel, std::uint8_t trace_no,
                                                Positions const &positions) const {
-  std::size_t const trace = trace_no - 1U; // check() refuses a trace_no outside 1-6
+  std::size_t const trace = trace_no - 1U; // check() refuses a trace_no outside the limit
   return read_channel(frame, channel, positions[trace], current.traces[trace].source);
 }
 
@@ -720,11 +665,8 @@ void Processor::add_delays(Result &result) const {
   }
   auto const coords = x_values(result.frame->x, axis_points(result.frame->x));
   for(auto const &channel : result.frame->channels) {
-    if(!is_complex(channel) || result.delay.contains(channel.id)) {
-      continue;
-    }
-    result.delay.emplace(channel.id, group_delay(channel, coords, current.delay_aperture));
-    result.unwrap.emplace(channel.id, unwrapped_phase(channel));
+    result.delay.push_back(is_complex(channel) ? group_delay(channel, coords, current.delay_aperture) : std::vector<double>{});
+    result.unwrap.push_back(is_complex(channel) ? unwrapped_phase(channel) : std::vector<double>{});
   }
 }
 

@@ -663,9 +663,10 @@ TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const
   out.distance["reflection"] = std::move(reflection);
   out.distance["transmission"] = std::move(transmission);
 
-  // The transform of every complex channel; the first channel of an id carries its values and faults.
   gated.clear();
-  for(auto const &channel : frame.channels) {
+  out.values.resize(frame.channels.size());
+  out.faults.resize(frame.channels.size());
+  for(auto const &[position, channel] : enumerate(frame.channels)) {
     auto const *points_f = std::get_if<std::vector<std::complex<float>>>(&channel.data);
     if(points_f == nullptr) {
       continue; // a real channel carries no time domain
@@ -674,12 +675,9 @@ TimeDomainResult time_domain_of(device::Frame const &frame, TimeDomainSpec const
     if(result.has_nan) {
       out.warnings.push_back("the channel " + channel.id + " holds NaN points, treated as 0");
     }
-    if(!out.values.contains(channel.id)) {
-      out.values[channel.id] = std::move(result.response);
-      if(!result.faults.empty()) {
-        out.faults[channel.id] = std::move(result.faults);
-      }
-    }
+    auto const index = static_cast<std::size_t>(position);
+    out.values[index] = std::move(result.response);
+    out.faults[index] = std::move(result.faults);
     gated.emplace_back(std::move(result.gated_s));
   }
 

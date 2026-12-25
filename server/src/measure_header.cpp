@@ -309,8 +309,8 @@ nlohmann::json limited_json(double value) {
 nlohmann::json readout_json(measure::Readout const &readout) {
   nlohmann::json out{
       {"id", readout.id}, {"channel", readout.channel}, {"found", readout.found}, {"unit", readout.unit}, {"warnings", readout.warnings}};
-  if(!readout.trace.empty()) {
-    out["trace"] = readout.trace;
+  if(readout.memory) {
+    out["memory"] = true;
   }
   if(!readout.found) {
     return out;
@@ -415,8 +415,8 @@ nlohmann::json ripple_json(measure::RippleReport const &report) {
 
 /**
  * The `time_domain` field of the `measure` header: the mode, the reason and warnings the transform carried, the time
- * grid, the distance grid per channel kind, one response array per complex channel id and the distance-to-fault list
- * per reflection channel, every number with six significant digits like `delay`.
+ * grid, the distance grid per channel kind, one response and one distance-to-fault list per channel, every number with six significant digits like
+ * `delay`.
  *
  * @param time_domain_result the time domain's result
  *
@@ -430,18 +430,14 @@ nlohmann::json time_domain_json(measure::TimeDomainResult const &time_domain_res
     distance[kind] = limited_array(values);
   }
   out["distance"] = std::move(distance);
-  nlohmann::json channels = nlohmann::json::object();
-  for(auto const &[id, values] : time_domain_result.values) {
-    channels[id] = limited_array(values);
-  }
-  out["channels"] = std::move(channels);
-  nlohmann::json faults = nlohmann::json::object();
-  for(auto const &[id, list] : time_domain_result.faults) {
+  out["channels"] = channel_arrays(time_domain_result.values);
+  nlohmann::json faults = nlohmann::json::array();
+  for(auto const &list : time_domain_result.faults) {
     nlohmann::json entries = nlohmann::json::array();
     for(auto const &fault : list) {
       entries.push_back(nlohmann::json{{"distance", limited_json(fault.distance)}, {"level_db", limited_json(fault.level_db)}});
     }
-    faults[id] = std::move(entries);
+    faults.push_back(std::move(entries));
   }
   out["faults"] = std::move(faults);
   return out;
@@ -469,20 +465,10 @@ nlohmann::json vna_json(measure::Result const &result) {
     }
   }
   if(!result.delay.empty()) {
-    // The group delay of every complex channel id, in seconds.
-    nlohmann::json delay = nlohmann::json::object();
-    for(auto const &[id, values] : result.delay) {
-      delay[id] = limited_array(values);
-    }
-    out["delay"] = std::move(delay);
+    out["delay"] = channel_arrays(result.delay);
   }
   if(!result.unwrap.empty()) {
-    // The unwrapped phase of every complex channel id, in degrees.
-    nlohmann::json unwrap = nlohmann::json::object();
-    for(auto const &[id, values] : result.unwrap) {
-      unwrap[id] = limited_array(values);
-    }
-    out["unwrap"] = std::move(unwrap);
+    out["unwrap"] = channel_arrays(result.unwrap);
   }
   if(result.ripple.has_value()) {
     out["ripple"] = ripple_json(result.ripple.value());
@@ -506,6 +492,15 @@ nlohmann::json limited_array(std::vector<double> const &values) {
     array.push_back(limited_json(value));
   }
   return array;
+}
+
+// One array per channel of the frame, null for a channel without values.
+nlohmann::json channel_arrays(std::vector<std::vector<double>> const &channels) {
+  nlohmann::json out = nlohmann::json::array();
+  for(auto const &values : channels) {
+    out.push_back(values.empty() ? nlohmann::json(nullptr) : limited_array(values));
+  }
+  return out;
 }
 
 /**
@@ -559,9 +554,6 @@ nlohmann::json measure_header(measure::Result const &result) {
   }
   if(result.measurement.has_value()) {
     body["measurement"] = measurement_json(result.measurement.value());
-  }
-  if(!result.memory_math.empty()) {
-    body["memory_math"] = nlohmann::json{{"slot", result.memory_math}, {"reason", result.memory_math_reason}};
   }
   body.update(vna_json(result));
   return nlohmann::json{{"measure", std::move(body)}};

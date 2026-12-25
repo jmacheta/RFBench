@@ -162,7 +162,7 @@ Parsed<measure::RippleTableSpec> parse_ripple_csv(std::string const &text) {
       if(key == "trace") {
         std::int64_t number = 0;
         if(!parse_number(value, number) || number < 1 || number > last_trace) {
-          return std::unexpected("the CSV header's trace is not within 1-6");
+          return std::unexpected("the CSV header's trace is not within 1-12");
         }
         table.trace_no = static_cast<std::uint8_t>(number);
         has_trace = true;

@@ -23,15 +23,14 @@
 // What the sources of the layer-2 requests share: the protocol's names, the reader of a request's fields, the parsers
 // and writers, and one request on a trace stream. measure_requests.cpp answers the requests, measure_settings.cpp reads
 // a measure.set, measure_files.cpp the limit, ripple and transducer files, measure_header.cpp writes a frame's `measure`
-// header and measure_memory.cpp holds the memory slots.
+// header and measure_memory.cpp holds the memories.
 
 namespace rfbench::server {
 
 // A parsed thing, or why the request is refused.
 template <typename T> using Parsed = std::expected<T, std::string>;
 
-// The protocol's six traces, numbered 1 to last_trace.
-constexpr std::int64_t last_trace = 6;
+constexpr std::int64_t last_trace = measure::trace_limit;
 
 // The protocol names of the trace modes and marker kinds.
 inline constexpr std::array<std::pair<std::string_view, measure::TraceMode>, 6> trace_modes{{
@@ -191,7 +190,7 @@ inline Parsed<void> read_trace_no(Fields const &object, std::string const &what,
   }
   std::int64_t const number = found->is_number_integer() ? found->get<std::int64_t>() : 0;
   if(number < 1 || number > last_trace) {
-    return std::unexpected(what + ": trace_no is not within 1-6");
+    return std::unexpected(what + ": trace_no is not within 1-12");
   }
   out = static_cast<std::uint8_t>(number);
   return {};
@@ -223,7 +222,7 @@ inline nlohmann::json file_reply(std::string const &file) { return nlohmann::jso
 // The settings of a measure.set request and the answers that echo its lists (measure_settings.cpp).
 // The trace stream a request names by `stream`, or nullptr.
 [[nodiscard]] device::Stream const *trace_stream(device::Schema const &schema, nlohmann::json const &params);
-[[nodiscard]] Parsed<measure::Settings> parse_settings(Fields const &params);
+[[nodiscard]] Parsed<measure::Settings> parse_settings(Fields const &params, std::vector<device::Id> const &channels);
 [[nodiscard]] nlohmann::json marker_answer_json(measure::MarkerSpec const &marker);
 [[nodiscard]] nlohmann::json fixture_answer_json(measure::FixtureSpec const &fixture);
 
@@ -255,6 +254,7 @@ inline nlohmann::json file_reply(std::string const &file) { return nlohmann::jso
 
 // The `measure` header field (measure_header.cpp).
 [[nodiscard]] nlohmann::json limited_array(std::vector<double> const &values);
+[[nodiscard]] nlohmann::json channel_arrays(std::vector<std::vector<double>> const &channels);
 [[nodiscard]] nlohmann::json measure_header(measure::Result const &result);
 void add_correction(measure::Settings const &settings, std::vector<std::string> const &warnings, nlohmann::json &measure);
 

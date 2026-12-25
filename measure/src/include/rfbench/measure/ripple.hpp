@@ -34,7 +34,7 @@ struct RippleBandSpec {
 struct RippleTableSpec {
   std::string id;
   std::string name;                 // the display name
-  std::uint8_t trace_no = 1;        // the layer-2 trace the bands read, 1–6
+  std::uint8_t trace_no = 1;        // the layer-2 trace the bands read, 1–12
   SFormat format = SFormat::logmag; // what the bands measure
   std::vector<RippleBandSpec> bands;
 

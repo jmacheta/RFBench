@@ -2,6 +2,7 @@
 #define RFBENCH_MEASURE_MEASURE_HPP
 
 #include <array>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -28,24 +29,25 @@
 
 namespace rfbench::measure {
 
+// The delivered channel index of each trace; nullopt: it delivers none.
+using Positions = std::array<std::optional<std::size_t>, trace_limit>;
+
 // What one client asked for on one stream.
 struct Settings {
-  std::array<TraceSpec, 6> traces = default_traces(); // the layer-2 traces 1–6
-  std::vector<MarkerSpec> markers;
-  double excursion = 6;                                     // next_peak: dB a peak rises above the lowest points beside it
-  std::string memory_math;                                  // "" = none, or a memory slot MEM1–MEM4: the trace math
-  std::optional<MeasurementSpec> measurement;               // the measurement of the stream, none when absent
-  std::vector<LimitSpec> limits;                            // the stream's limit lines, up to 8
-  double smoothing = 0;                                     // the moving average's aperture in % of the span, 0 = off
-  DelayAperture delay_aperture = {};                        // the group delay aperture, ±2 points by default
-  std::vector<RippleTableSpec> ripple;                      // the stream's ripple tables, up to 8
-  bool stop_on_fail = false;                                // a failing frame stops the device's continuous run
-  std::optional<TimeDomainSpec> time_domain = std::nullopt; // the time domain transform; nullopt: off
-  std::vector<TransducerSpec> transducers = {};             // the transducer chain, up to 8 factors
-  std::optional<SpectrumSpec> spectrum = std::nullopt;      // a computed spectrum stream's settings; nullopt: the defaults
-  std::optional<IqViewSpec> iq_view = std::nullopt;         // a computed IQ view stream's settings; nullopt: the defaults
-  ExtensionSpec extension = {};                             // the port extension of an S-parameter stream
-  std::vector<FixtureSpec> fixtures = {};                   // the fixtures of an S-parameter stream, up to 8
+  Traces traces = default_traces();
+  std::vector<MarkerSpec> markers = {};
+  double excursion = 6;                                      // next_peak: dB a peak rises above the lowest points beside it
+  std::optional<MeasurementSpec> measurement = std::nullopt; // the measurement of the stream, none when absent
+  std::vector<LimitSpec> limits = {};                        // the stream's limit lines, up to 8
+  DelayAperture delay_aperture = {};                         // the group delay aperture, ±2 points by default
+  std::vector<RippleTableSpec> ripple = {};                  // the stream's ripple tables, up to 8
+  bool stop_on_fail = false;                                 // a failing frame stops the device's continuous run
+  std::optional<TimeDomainSpec> time_domain = std::nullopt;  // the time domain transform; nullopt: off
+  std::vector<TransducerSpec> transducers = {};              // the transducer chain, up to 8 factors
+  std::optional<SpectrumSpec> spectrum = std::nullopt;       // a computed spectrum stream's settings; nullopt: the defaults
+  std::optional<IqViewSpec> iq_view = std::nullopt;          // a computed IQ view stream's settings; nullopt: the defaults
+  ExtensionSpec extension = {};                              // the port extension of an S-parameter stream
+  std::vector<FixtureSpec> fixtures = {};                    // the fixtures of an S-parameter stream, up to 8
 
   /**
    * Whether two settings are the same rule.
@@ -57,40 +59,24 @@ struct Settings {
   bool operator==(Settings const &other) const = default;
 };
 
-// The memory of one client and trace stream: the slots MEM1–MEM4 and the last frame layer 2 processed for the client.
+// The memory of one client and trace stream: one slot per trace and the last frame layer 2 processed for the client.
 // The server holds one per (client, stream) and drops it with the client's processors on unwatch or disconnect.
 struct Memory {
-  static constexpr std::size_t slot_count = 4;
-
-  // One slot: the stored frame, the layer-2 trace mode it was processed under and the trace number it was stored
-  // from; a null frame is an empty slot. The delay is the server's group delay of the stored frame, which the memory
-  // file's header carries beside the mode and the trace number.
+  // The stored frame holds its trace's channel alone; a null frame is an empty slot.
   struct Slot {
-    // A stored slot of a real trace holds that trace's channel alone; a complex frame stays whole.
     std::shared_ptr<device::Frame const> frame;
     TraceMode mode = TraceMode::clear_write;
-    std::uint32_t trace = 1;
-    bool processed = false; // last: whether its frame is one layer 2 processed, not the device's own
-    std::optional<std::array<std::optional<std::size_t>, 6>> places = std::nullopt; // last: each trace's channel, when layer 2 ran
-    std::map<device::Id, std::vector<double>> delay = {};                           // the server's group delay of the frame, for the file's header
+    std::optional<Positions> places = std::nullopt; // last: each trace's channel, when layer 2 ran
+    std::vector<std::vector<double>> delay = {};    // the group delay per channel of the frame, empty for a real one
   };
 
-  std::array<Slot, slot_count> slots;
+  std::array<Slot, trace_limit> slots; // by trace number minus one
   Slot last; // the last frame for a store: the one layer 2 processed, or the device's when it processed none; a null frame: none yet
-
-  /**
-   * The slot index of a name.
-   *
-   * @param name "MEM1".."MEM4"
-   *
-   * @return the index 0..3, or nullopt for any other name
-   */
-  [[nodiscard]] static std::optional<std::size_t> slot_of(std::string const &name);
 };
 
 // One non-blank trace's entry in the result.
 struct TraceResult {
-  std::uint32_t id = 0; // the trace's number, 1–6
+  std::uint32_t id = 0; // the trace's number
   device::Id source;    // the resolved source channel's id
   TraceMode mode = TraceMode::clear_write;
   std::uint32_t average_count = 10; // the trace's count setting
@@ -104,17 +90,15 @@ struct Result {
   std::shared_ptr<device::Frame const> frame;   // the processed frame; the input itself when no trace delivers
   std::vector<TraceResult> traces;              // one entry per non-blank trace the frame delivers a channel of
   std::string device_trace_mode;                // the device's trace mode when both it and layer 2 process, else ""
-  std::string memory_math;                      // the slot the setting names, "" when none
-  std::string memory_math_reason;               // why the math did not apply to this frame, "" when it did or is off
   std::optional<MeasurementResult> measurement; // the measurement's result, when the settings name one
   std::vector<Readout> markers;
-  std::optional<LimitsReport> limits;               // the limit lines' result, when the settings carry lines
-  std::optional<RippleReport> ripple;               // the ripple tables' result, when the settings carry tables
-  std::map<device::Id, std::vector<double>> delay;  // the group delay of each complex channel id, in s
-  std::map<device::Id, std::vector<double>> unwrap; // the unwrapped phase of each complex channel id, in °
-  std::optional<TimeDomainResult> time_domain;      // the time domain's result, when the settings turn it on
-  bool corrected = false;                           // whether a correction applies to the frame
-  std::vector<std::string> correction_warnings;     // why points of the corrected trace have no value
+  std::optional<LimitsReport> limits;           // the limit lines' result, when the settings carry lines
+  std::optional<RippleReport> ripple;           // the ripple tables' result, when the settings carry tables
+  std::vector<std::vector<double>> delay;       // the group delay of each channel of the frame in s, empty for a real one
+  std::vector<std::vector<double>> unwrap;      // the unwrapped phase likewise, in °
+  std::optional<TimeDomainResult> time_domain;  // the time domain's result, when the settings turn it on
+  bool corrected = false;                       // whether a correction applies to the frame
+  std::vector<std::string> correction_warnings; // why points of the corrected trace have no value
 };
 
 // The state of an input level warning.
@@ -249,9 +233,6 @@ public:
    */
   [[nodiscard]] std::shared_ptr<device::Frame const> const &last_processed() const { return processed; }
 
-  // The delivered channel index of each trace; nullopt: it delivers none.
-  using Positions = std::array<std::optional<std::size_t>, 6>;
-
   /**
    * Where each trace's channel stands on the last processed frame.
    *
@@ -269,7 +250,8 @@ private:
     device::Axis held_x;     // what the result depends on, of the last used frame
     std::string held_source; // its source channel's id, unit and complex flag
     std::string held_provenance;
-    std::vector<double> held;                      // the power average or the hold of the source channel
+    std::vector<double> held; // the power average or the hold of a real source channel
+    std::vector<std::complex<double>> held_complex;
     std::optional<device::Channel> last_delivered; // the last delivered channel, for a switch to view
     std::optional<device::Channel> frozen;         // the view trace's frozen result
     std::uint64_t frozen_count = 0;
@@ -321,11 +303,12 @@ private:
   void transform_time_domain(Result &result) const;
 
   /**
-   * The smoothing of every complex channel.
+   * The smoothing of the traces that ask for it.
    *
    * @param result the result so far, its frame the processed frame
+   * @param positions the delivered channel index of each trace
    */
-  void smooth(Result &result) const;
+  void smooth(Result &result, Positions const &positions) const;
 
   /**
    * The stream's measurement.
@@ -336,7 +319,7 @@ private:
   void measure_frame(Result &result, device::Schema const &schema) const;
 
   /**
-   * Each trace's math: the difference or the power sum against another trace or a memory slot.
+   * Each trace's math: the difference, ratio or sum against another trace or its own memory.
    *
    * @param result the result so far, its frame the processed frame
    * @param positions the delivered channel index of each trace
@@ -345,19 +328,11 @@ private:
   void apply_trace_math(Result &result, Positions const &positions, Memory const *memory) const;
 
   /**
-   * The memory math: every channel against the slot the settings name.
-   *
-   * @param result the result so far, its frame the processed frame
-   * @param memory the client's memory of the stream, or nullptr
-   */
-  void apply_memory_math(Result &result, Memory const *memory) const;
-
-  /**
    * The frame channel a marker, a limit line or a ripple table of a trace reads.
    *
    * @param frame the processed frame
    * @param channel the rule's channel id, "" for none
-   * @param trace_no the rule's trace, 1–6
+   * @param trace_no the rule's trace
    * @param positions the delivered channel index of each trace
    *
    * @return the channel index, or nullopt
@@ -393,7 +368,7 @@ private:
   void check_ripple_tables(Result &result, Positions const &positions) const;
 
   /**
-   * The group delay and the unwrapped phase of every complex channel id of the result.
+   * The group delay and the unwrapped phase of every complex channel of the result.
    *
    * @param result the result so far, its frame the processed frame
    */
@@ -402,7 +377,7 @@ private:
   Settings current;
   TransducerSum transducer_sum;
   std::vector<std::optional<double>> pinned; // per marker: the x a marker that does not track stays at, once found
-  std::array<TraceState, 6> states;
+  std::array<TraceState, trace_limit> states;
   std::shared_ptr<device::Frame const> processed; // the last frame delivered for the client, before the math
   Positions processed_places;
 };

@@ -26,8 +26,20 @@ namespace rfbench::measure {
 using std::views::enumerate;
 using std::views::iota;
 
-// The layer-2 traces of a stream.
-inline constexpr std::size_t trace_count = std::tuple_size_v<decltype(Settings::traces)>;
+// What a trace's math names: another trace, or the trace's own memory.
+struct TraceMath {
+  bool sum = false;
+  std::optional<std::size_t> trace; // its index; nullopt: the memory
+};
+
+/**
+ * Reads a trace's math.
+ *
+ * @param text "T<n>", "+T<n>" or "MEM"
+ *
+ * @return the math, or nullopt for any other text
+ */
+[[nodiscard]] std::optional<TraceMath> parse_math(std::string_view text);
 
 // The lowest harmonic a harmonics measurement searches.
 inline constexpr std::uint32_t min_harmonics = 2;

@@ -156,7 +156,7 @@ Parsed<device::Bytes> file_bytes(nlohmann::json const &params) {
 
 measure::Settings DeviceManager::Impl::MeasureRequest::current() const {
   auto const held = entry.measures.find(key);
-  return held != entry.measures.end() ? held->second.settings() : measure::Settings{};
+  return held != entry.measures.end() ? held->second.settings() : measure::Settings{.traces = measure::default_traces(stream.channels)};
 }
 
 Parsed<void> DeviceManager::Impl::MeasureRequest::store(measure::Settings settings, Keep keep) {
@@ -175,7 +175,7 @@ Parsed<void> DeviceManager::Impl::MeasureRequest::store(measure::Settings settin
 }
 
 DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::set() {
-  auto settings = parse_settings({.json = params, .scope = ""});
+  auto settings = parse_settings({.json = params, .scope = ""}, stream.channels);
   if(!settings.has_value()) {
     return std::unexpected(settings.error());
   }
@@ -414,7 +414,9 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
       memory.last = measure::Memory::Slot{.frame = frame};
       return nullptr;
     }
-    held = entry.measures.emplace(std::pair{client, frame->stream}, measure::Processor{measure::Settings{}}).first;
+    held = entry.measures
+               .emplace(std::pair{client, frame->stream}, measure::Processor{measure::Settings{.traces = measure::default_traces(stream->channels)}})
+               .first;
   }
   // A computed stream's frames are read with the schema that has the tags only layer 2 knows.
   auto const stream = std::ranges::find(entry.cache.schema.streams, frame->stream, &device::Stream::id);
@@ -439,11 +441,7 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
   if(auto const &limits = result->limits; limits.has_value() && !limits->passed && held->second.settings().stop_on_fail) {
     stop_continuous_run(entry, frame->stream, fail_reason(limits.value()));
   }
-  // A client whose settings are still the defaults keeps its memory unprocessed: the lazy default processor exists so
-  // the header carries the group delay, not to change what a store records.
-  bool const configured = !(held->second.settings() == measure::Settings{});
-  memory.last = measure::Memory::Slot{
-      .frame = held->second.last_processed(), .processed = configured, .places = held->second.last_places(), .delay = result->delay};
+  memory.last = measure::Memory::Slot{.frame = held->second.last_processed(), .places = held->second.last_places(), .delay = result->delay};
   auto header = measure_header(result.value());
   if(result->corrected) {
     add_correction(held->second.settings(), result->correction_warnings, header["measure"]);

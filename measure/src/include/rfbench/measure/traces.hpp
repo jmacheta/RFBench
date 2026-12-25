@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "rfbench/device/device.hpp"
 
@@ -15,12 +16,15 @@ namespace rfbench::measure {
 // The layer-2 trace mode; the names but `blank` are the device model's spectrum.trace_mode tag_values.
 enum class TraceMode : std::uint8_t { clear_write, average, max_hold, min_hold, view, blank };
 
+inline constexpr std::size_t trace_limit = 12;
+
 // One layer-2 trace; its number is its position in Settings::traces plus one.
 struct TraceSpec {
   device::Id source; // "" = the stream's first channel
   TraceMode mode = TraceMode::clear_write;
   std::uint32_t count = 10; // the average count, 2–10000
-  std::string math;         // "" none, "T<n>" Ta − Tb, "+T<n>" Ta + Tb in power, "MEM1"–"MEM4" Ta − MEMn
+  std::string math;         // "" none, "T<n>" Ta − Tb, "+T<n>" Ta + Tb in power, "MEM" Ta − its own memory; complex: a ratio or a sum
+  double smoothing = 0;     // complex channels: the moving average's aperture in % of the span, 0 = off
 
   /**
    * Whether two traces are the same rule.
@@ -32,15 +36,23 @@ struct TraceSpec {
   bool operator==(TraceSpec const &other) const = default;
 };
 
+using Traces = std::array<TraceSpec, trace_limit>;
+
 /**
- * The default traces: trace 1 clear_write on the stream's first channel, traces 2–6 blank.
+ * The default traces: trace n clear_write on the stream's n-th channel, the others blank.
  *
- * @return the six traces
+ * @param channels the stream's channels; none: trace 1 alone, on the first channel
+ *
+ * @return the traces
  */
-[[nodiscard]] constexpr std::array<TraceSpec, 6> default_traces() {
-  std::array<TraceSpec, 6> traces{};
+[[nodiscard]] inline Traces default_traces(std::vector<device::Id> const &channels = {}) {
+  Traces traces{};
   for(std::size_t index = 1; index < traces.size(); ++index) {
-    traces[index].mode = TraceMode::blank;
+    if(index < channels.size()) {
+      traces[index].source = channels[index];
+    } else {
+      traces[index].mode = TraceMode::blank;
+    }
   }
   return traces;
 }

@@ -62,7 +62,7 @@ std::expected<SpurRequest, std::string> parse_spur_request(nlohmann::json const 
     }
   }
   nlohmann::json const wrapped{{"measurement", std::move(measurement)}};
-  auto const settings = parse_settings({.json = wrapped, .scope = ""});
+  auto const settings = parse_settings({.json = wrapped, .scope = ""}, channels);
   if(!settings.has_value()) {
     return std::unexpected(settings.error());
   }

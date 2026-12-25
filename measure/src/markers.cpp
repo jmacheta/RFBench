@@ -425,7 +425,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
   for(auto [position, spec] : enumerate(markers)) {
     Readout readout{.id = spec.id,
                     .channel = spec.channel,
-                    .trace = spec.trace,
+                    .memory = spec.memory,
                     .unit = {},
                     .found = false,
                     .x = 0,
@@ -527,11 +527,8 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
     }
   }
   std::vector<Readout> readouts(enabled.size());
-  std::array<std::vector<std::size_t>, Memory::slot_count + 1> groups; // 0: the live trace, 1..4: the slots
-  auto const group_of = [&rules](std::size_t position) {
-    auto const slot = Memory::slot_of(rules[position].trace);    // check() refuses a name that is not a slot
-    return slot.has_value() ? slot.value() + 1 : std::size_t{0}; // 0: the live trace, 1..4: the slots
-  };
+  std::array<std::vector<std::size_t>, trace_limit + 1> groups; // 0: the live traces, then each trace's memory
+  auto const group_of = [&rules](std::size_t position) { return rules[position].memory ? std::size_t{rules[position].trace_no} : std::size_t{0}; };
   for(auto position : enabled) {
     // An off marker an enabled one places relative to evaluates beside it, before it, on the same frame, without a
     // readout; a marker it references twice joins the group once.
@@ -563,24 +560,15 @@ std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<Marker
           Readout readout;
           readout.id = rules[index].id;
           readout.channel = rules[index].channel;
-          readout.trace = rules[index].trace;
-          readout.warnings = {"memory " + rules[index].trace + " holds no trace"};
+          readout.memory = true;
+          readout.warnings = {"the trace has no memory"};
           readouts[slot_of[static_cast<std::size_t>(index)]] = std::move(readout);
         }
         continue;
       }
       target = stored.frame.get();
-      // A marker on a memory reads its `channel` on a complex memory's frame, the memory's first channel otherwise,
-      // under the mode the memory was stored under.
       for(auto index : indices) {
-        std::optional<std::size_t> channel;
-        // A real memory holds one channel, which its markers read whatever channel they name.
-        if(!rules[index].channel.empty() && !target->channels.empty() && is_complex(target->channels.front())) {
-          channel = first_channel(*target, rules[index].channel);
-        } else if(!target->channels.empty()) {
-          channel = 0;
-        }
-        places.push_back(MarkerPlace{.channel = channel, .mode = stored.mode});
+        places.push_back(MarkerPlace{.channel = 0, .mode = stored.mode});
         subset.push_back(rules[index]);
       }
     } else {
