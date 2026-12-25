@@ -467,7 +467,7 @@ For a receiver reading dBFS: dBm = dBFS + K(f, gains), per receiver and antenna 
   receiver, antenna and gains of the frame's provenance; otherwise it stays dBFS and the state says why.
 - It is applied to every dBFS channel of a 1-D frame (device spectra, spectra from IQ, level views of IQ, a level over time
   at the received center), ahead of transducers and every other layer-2 step, so markers, limit lines (their unit must be
-  the trace's) and traces are in dBm. IQ samples, spectrograms and the overload flag stay in full scale; a recording names the calibration and K at its
+  the trace's) and traces are in dBm. IQ samples and the overload flag stay in full scale; a recording names the calibration and K at its
   start ([protocol](protocol.md#iq-recordings)).
 - The tone is read off the IQ stream through a flat-top window, a quarter of the sample rate from the center.
 
