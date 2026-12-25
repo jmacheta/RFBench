@@ -131,6 +131,7 @@ test("a generator set by hand is asked for, and a run can be cancelled from the 
   await expect(asked).toContainText("output on");
   await box.getByRole("button", { name: "Cancel" }).press("Enter");
   await expect(box.getByRole("alert")).toHaveText("Cancelled: nothing was saved, the previous calibration stays.");
+  await expect(box.getByText("Switch the output of your generator off.")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(box).toBeHidden();
   await expect(receiver.getByText("Level: dBFS, not calibrated")).toBeVisible();

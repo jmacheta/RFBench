@@ -6,6 +6,7 @@
 #include <SoapySDR/Errors.h>
 #include <SoapySDR/Types.hpp>
 
+#include <array>
 #include <atomic>
 #include <complex>
 #include <exception>
@@ -117,26 +118,36 @@ public:
 
   double get_frequency(int direction, std::size_t channel) override { return device->getFrequency(direction, channel); }
   device::Result<void> set_frequency(int direction, std::size_t channel, double frequency_hz) override {
-    // The LimeSDR's receivers share one LO, but LimeSuite tunes each channel by itself: while the two differ it parks the
-    // LO between them and sets the sample rate anew, which stalls a running stream for 0.3 s. The second channel is
-    // therefore given the frequency first, by the LO's own call, and its turn has nothing left to do.
+    // The LimeSDR's receivers share one LO, but LimeSuite tunes each channel by itself: while it holds different
+    // frequencies for the two, received or not, it parks the LO between them, shifts each back digitally and sets the
+    // sample rate anew, which stalls a running stream for 0.3 s; the shift of a channel it is not asked to tune can stay
+    // on, and that channel then reads a wrong frequency until the device is reopened.
+    // Both received: the other channel is given the frequency first, by the LO's own call, and its own turn has nothing
+    // left to do. One received: a frequency held for the other is taken away (0: none) before the first tune.
     constexpr double lime_lo_min_hz = 30e6; // below it LimeSuite mixes digitally
-    bool const pair = rx_pair && direction == SOAPY_SDR_RX && frequency_hz >= lime_lo_min_hz;
+    bool const shared = lime && direction == SOAPY_SDR_RX;
+    bool const pair = shared && rx_pair && frequency_hz >= lime_lo_min_hz;
     if(pair && channel == 1 && pair_hz == frequency_hz) {
       return {};
     }
+    std::size_t const other = 1 - channel;
     return call(
         [&] {
-          if(pair && channel == 0) {
-            pair_hz = 0;
-            device->setFrequency(direction, 1, "RF", frequency_hz);
-            if(device->getFrequency(direction, 1, "BB") != 0) {
-              device->setFrequency(direction, 1, "BB", 0);
-            }
+          pair_hz = shared ? 0 : pair_hz;
+          if(pair) {
+            device->setFrequency(direction, other, "RF", frequency_hz);
+            clear_shift(other);
+          } else if(shared && !rx_pair && holds_frequency[other]) {
+            device->setFrequency(direction, other, 0);
+            clear_shift(other);
+            clear_shift(channel);
+            holds_frequency[other] = false;
           }
           device->setFrequency(direction, channel, frequency_hz);
-          if(pair && channel == 0) {
-            pair_hz = frequency_hz;
+          if(shared) {
+            holds_frequency[channel] = true;
+            holds_frequency[other] = holds_frequency[other] || pair;
+            pair_hz = pair && channel == 0 ? frequency_hz : 0;
           }
         },
         "setFrequency");
@@ -393,12 +404,20 @@ public:
   }
 
 private:
+  // Ends the digital shift LimeSuite left on in a receive channel of the LimeSDR.
+  void clear_shift(std::size_t channel) {
+    if(device->getFrequency(SOAPY_SDR_RX, channel, "BB") != 0) {
+      device->setFrequency(SOAPY_SDR_RX, channel, "BB", 0);
+    }
+  }
+
   SoapySDR::Device *device;
   bool plutosdr;
   bool lime;
-  bool rx_pair = false;         // the receive stream runs on both of the LimeSDR's channels
-  double pair_hz = 0;           // the frequency channel 1 was given with channel 0
-  std::optional<IioAccess> iio; // the plugin's libiio context; empty over USB and for the LimeSDR
+  bool rx_pair = false;                             // the receive stream runs on both of the LimeSDR's channels
+  double pair_hz = 0;                               // the frequency channel 1 was given with channel 0
+  std::array<bool, 2> holds_frequency{true, false}; // whether LimeSuite holds one for the receive channel; it tunes the first at make
+  std::optional<IioAccess> iio;                     // the plugin's libiio context; empty over USB and for the LimeSDR
 };
 
 } // namespace

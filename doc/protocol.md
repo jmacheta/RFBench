@@ -305,7 +305,8 @@ off (also after an error, cancel or disconnect) in its former mode and settings;
 Meanwhile writes to both devices answer `busy`.
 
 With `"manual"` the server sends `calibration.level.prompt` `{operation, frequency_hz, level_dbm, output}` and waits for
-`calibration.level.continue`; its `level_dbm` states what was set when that is not the level asked.
+`calibration.level.continue`; its `level_dbm` states what was set when that is not the level asked. At the end the operator
+switches the generator off; no prompt asks for it.
 
 `operation.progress` of a measured point adds `"point": {"hz", "k_db"?, "flags"}`. `operation.done` has `result` =
 `<summary>` with `skipped` `[{"hz", "why", "element"?, "value"?}]` (`why`: `weak`, `clipped`, `frequency`). With a

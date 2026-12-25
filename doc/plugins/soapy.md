@@ -240,8 +240,9 @@ stops. Levels are dBFS; a device's gain is the difference to a stored through ([
 
 - LimeSDR-USB, `CF32` sustains 50 MS/s (400 MB/s), 61.44 MS/s loses samples on this link (USB and driver, not the host);
   `CS16` only sustains 25 MS/s, so the plugin uses `CF32`. Two channels hold 2 × 30.72 MS/s; 2 × 61.44 drops inside
-  blocks. Retuning two channels is slow (0.3 s a step) unless the second is given its frequency first by the `RF`
-  component, which the wrapper does (not below 30 MHz). Filters of 30–34 MHz sometimes fail to tune (CGEN).
+  blocks. While LimeSuite holds different frequencies for the two receivers it parks the shared LO between them (0.3 s a
+  step) and can leave a digital shift in the one not tuned: with both received the wrapper gives them one frequency by the
+  `RF` component (not below 30 MHz), with one it takes the other's away and clears the shifts. Filters of 30–34 MHz sometimes fail to tune (CGEN).
 - LibreSDR: 8 MS/s asked delivers 7.4–7.9 (device-limited, same over USB and Ethernet, CF32 = CS16); stepped sweeps keep
   8 MS/s as each step reads one block. TX drop-outs: ~0–1 % at 3 MS/s over USB, much worse above; 2.5 MS/s nearly clean.
   Tracking through 25 dB: per-point deviation ~0.02–0.08 dB over 5 min.

@@ -1270,6 +1270,43 @@ double floor_of(Frame const &frame, std::size_t channel) {
   return levels[levels.size() / 2];
 }
 
+// The receivers share one LO: tuning the second alone must leave no digital shift in the first. With the automatic DC
+// correction off, the chip's own offset stands at 0 Hz of the samples, and a shift left on moves it away from there.
+TEST_F(SoapyHardware, ALimeSdrFirstReceiverStaysOnItsFrequencyWhileTheSecondIsTuned) {
+  open();
+  StartState const guard{dev(), progress, {Id{"antenna"}, Id{"sweep.center"}, Id{"sweep.span"}, Id{"rf.dc_offset_mode"}}};
+  auto const offset = [&] {
+    check_setting(dev(), progress, "rf.dc_offset_mode", Value{false});
+    CountingSink sink;
+    sink.deadline(std::chrono::steady_clock::now() + 1s);
+    auto const result = dev().acquire(sink);
+    EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+    EXPECT_GT(sink.iq_samples(), 0U) << "no iq samples arrived";
+    return std::abs(sink.iq_mean());
+  };
+  (void)written({{Id{"antenna"}, Value{std::string{"none"}}}, {Id{"sweep.span"}, Value{4e6}}, {Id{"sweep.center"}, Value{449e6}}});
+  double const before = offset();
+  (void)written({{Id{"receiver"}, Value{std::string{"rx2"}}}});
+  for(double const center : {450e6, 449e6}) {
+    (void)written({{Id{"sweep.center"}, Value{center}}});
+    CountingSink sink;
+    sink.deadline(std::chrono::steady_clock::now() + 200ms);
+    EXPECT_TRUE(dev().acquire(sink).has_value());
+  }
+  (void)written({{Id{"receiver"}, Value{std::string{"rx1"}}}});
+  double const after = offset();
+  std::println("[lime lo] the first receiver's DC offset {:.6f} before, {:.6f} after the second was tuned", before, after);
+  EXPECT_GT(after, before / 3) << "the first receiver is shifted from its frequency";
+  // Nor may the second's frequency stall a sweep of the first past it.
+  (void)written({{Id{"sweep.start"}, Value{400e6}}, {Id{"sweep.stop"}, Value{500e6}}, {Id{"rbw"}, Value{100e3}}});
+  CountingSink swept;
+  swept.stop_after_trace_frames(2);
+  swept.deadline(std::chrono::steady_clock::now() + 10s);
+  auto const run = dev().acquire(swept);
+  EXPECT_TRUE(run.has_value()) << (run.has_value() ? "" : run.error().message);
+  EXPECT_TRUE(swept.last_trace().has_value()) << "no sweep past the second receiver's frequency";
+}
+
 // Each receiver's gain and antenna are its own on the chip: a write of one leaves the other's read-back and noise floor,
 // and they survive a switch to one receiver and back.
 TEST_F(SoapyHardware, ALimeSdrControlsEachReceiverOnItsOwn) {

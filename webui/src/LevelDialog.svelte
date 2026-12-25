@@ -390,6 +390,9 @@
           <p class="dim">{line}</p>
         {/each}
       {/if}
+      {#if run!.done !== null && source === "manual"}
+        <p role="status">Switch the output of your generator off.</p>
+      {/if}
       {#if run!.done?.restore_problem !== undefined}
         <p role="alert">The devices were not put back: {run!.done.restore_problem}</p>
       {/if}
