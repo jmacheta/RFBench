@@ -20,12 +20,14 @@ describe("section summaries", () => {
   it("writes start and stop as one range", () => {
     expect(summary("frequency", { start: 88e6, stop: 108e6 })).toBe("88 – 108 MHz");
     expect(summary("frequency", { start: 9e3, stop: 108e6 })).toBe("9 kHz – 108 MHz");
+    expect(summary("frequency", { start: 1e7, stop: 1e7 })).toBe("10 MHz, zero span");
   });
 
   it("names the values in the tag order and says auto", () => {
     expect(summary("amplitude", { att: 10, ref: -20 })).toBe("ref −20 dBm, att 10 dB");
-    expect(summary("bandwidth", { rbw: 1e4, rbw_auto: true })).toBe("RBW auto");
+    expect(summary("bandwidth", { rbw: 1e4, rbw_auto: true })).toBe("RBW 10 kHz auto");
     expect(summary("bandwidth", { rbw: 1e4, rbw_auto: false })).toBe("RBW 10 kHz");
+    expect(summary("bandwidth", { rbw: null, rbw_auto: true })).toBe("RBW auto");
     expect(summary("bandwidth", {})).toBe("");
   });
 

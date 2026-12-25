@@ -205,6 +205,15 @@ describe("SessionPool", () => {
     session.closeLastKey();
     expect(session.openKeys).toEqual([]);
   });
+  it("opens every section of a device without a plot, and closes them when it plots", () => {
+    const { client, emit } = fakeClient();
+    const session = new SessionPool(client).acquire("d1");
+    const parameters = [{ id: "port", type: "choice" }];
+    emit("device.schema", { device: "d1", schema: { parameters, streams: [] } });
+    expect(session.openKeys).toEqual(["setup"]);
+    emit("device.schema", { device: "d1", schema: { parameters, streams: [{ id: "spectrum" }] } });
+    expect(session.openKeys).toEqual([]);
+  });
   it("keeps the calibration it started with its outcome, and ignores the operations of others", async () => {
     const { client, requests, emit } = fakeClient();
     const session = new SessionPool(client).acquire("d1");

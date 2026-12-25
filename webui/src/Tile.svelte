@@ -444,9 +444,9 @@
       <p>{tile.view} cannot show {stream.id}</p>
     {:else}
       <!-- a view reads one stream; another one gets a fresh view, not the last stream's frame -->
-      {#key stream.id}
-        <View {session} {stream} settings={tile.settings} {onSettings} {scheme} view={tile.view} />
-      {/key}
+      {#each stream === undefined ? [] : [stream] as shown (shown.id)}
+        <View {session} stream={shown} settings={tile.settings} {onSettings} {scheme} view={tile.view} />
+      {/each}
       {#if outdated}
         <!-- Appears after a second: a fast sweep shows no flicker. -->
         <div class="nodata" role="status" data-testid="no-data">

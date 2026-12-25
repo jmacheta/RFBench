@@ -336,8 +336,10 @@ Result<void> TinySaDevice::refresh_after_mode(Sink &sink) {
     changed.emplace_back(Id{"sweep_time"}, Value{sweep_time_s});
   }
   if(!changed.empty()) {
-    sink.changed(std::move(changed), ++settings_sequence);
+    ++settings_sequence;
   }
+  changed.emplace_back(Id{"mode"}, value_of("mode"));
+  sink.changed(std::move(changed), settings_sequence);
   return Result<void>{};
 }
 

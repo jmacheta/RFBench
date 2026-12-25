@@ -243,6 +243,8 @@ stops. Levels are dBFS; a device's gain is the difference to a stored through ([
   blocks. While LimeSuite holds different frequencies for the two receivers it parks the shared LO between them (0.3 s a
   step) and can leave a digital shift in the one not tuned: with both received the wrapper gives them one frequency by the
   `RF` component (not below 30 MHz), with one it takes the other's away and clears the shifts. Filters of 30–34 MHz sometimes fail to tune (CGEN).
+- LimeSuite does not tune the receive LO to exactly 1200 MHz, its own start value: no error, no lock, the old frequency. The
+  wrapper asks for 1 Hz more, also at open. No other such value on a 5 MHz grid from 30 MHz to 3.8 GHz; the TX has none.
 - LibreSDR: 8 MS/s asked delivers 7.4–7.9 (device-limited, same over USB and Ethernet, CF32 = CS16); stepped sweeps keep
   8 MS/s as each step reads one block. TX drop-outs: ~0–1 % at 3 MS/s over USB, much worse above; 2.5 MS/s nearly clean.
   Tracking through 25 dB: per-point deviation ~0.02–0.08 dB over 5 min.

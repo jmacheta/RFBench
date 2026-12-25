@@ -16,6 +16,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -2189,6 +2190,23 @@ TEST(TinySa, ATinySaUnpluggedDuringAScanEndsAcquireAsDisconnected) {
   ASSERT_FALSE(acquired.has_value());
   EXPECT_EQ(acquired.error().code, Code::disconnected);
   EXPECT_TRUE(session.progress.frames().empty());
+}
+
+TEST(TinySa, ATinySaFirstScanReportsTheModeItSet) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["mode low input"] = "mode low input\r\n";
+  session.stream->answers[open_window_scan] = scan_reply();
+  session.progress.pause_after_frames(1);
+  ASSERT_TRUE(session.device->acquire(session.progress).has_value());
+  auto const reported = session.progress.changes();
+  std::string mode;
+  for(auto const &[id, value] : reported | std::views::join) {
+    if(auto const *text = std::get_if<std::string>(&value); id == "mode" && text != nullptr) {
+      mode = *text;
+    }
+  }
+  EXPECT_EQ(mode, "analyzer");
 }
 
 TEST(TinySa, ATinySaScanSkipsTheLateReplyOfAnEarlierCommand) {

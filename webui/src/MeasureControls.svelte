@@ -84,7 +84,7 @@
   // The threshold's unit column: the newest frame's channel unit, dBm until a frame arrives.
   const levelUnit = $derived(frame?.channels[0]?.unit || "dBm");
 
-  /** The edges' defaults: the schema's current window when the settings carry none, or when `own` is false. */
+  /** The edges' defaults when the settings carry none, or when `own` is false: the schema's window, else the frame's. */
   function edge(id: "start" | "stop", own = true): number {
     const held = own ? settings.measurement?.[id] : undefined;
     if (typeof held === "number") {
@@ -92,7 +92,11 @@
     }
     const parameter = (schema?.parameters ?? []).find((candidate) => candidate.tag === (id === "start" ? "spectrum.start" : "spectrum.stop"));
     const value = parameter === undefined ? undefined : session.values[parameter.id];
-    return typeof value === "number" ? value : 0;
+    if (typeof value === "number") {
+      return value;
+    }
+    const xs = frame === null ? [] : axisValues(frame.header.x);
+    return xs.at(id === "start" ? 0 : -1) ?? 0;
   }
 
   /** Picks the measurement of the select: its kind's defaults around the schema's current window; none clears it. */

@@ -226,7 +226,7 @@
   .pick {
     align-self: start;
     font-size: 0.85em;
-    padding: 0.1rem 0.3rem;
+    padding: 0.1rem 22px 0.1rem 0.3rem;
   }
   .subhead {
     font-size: var(--t-s);

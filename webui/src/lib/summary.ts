@@ -26,8 +26,10 @@ const short_names: Record<string, string> = {
 /** The values a header is offered; it shows the ones that fit whole. */
 const summary_entries = 4;
 
-function quantity(value: number, parameter: SchemaParameter): string {
-  return formatQuantity(value, parameter.unit ?? "", display_digits);
+const frequency_digits = 6;
+
+function quantity(value: number, parameter: SchemaParameter, digits = /frequency|center/.test(parameter.tag ?? "") ? frequency_digits : display_digits): string {
+  return formatQuantity(value, parameter.unit ?? "", digits);
 }
 
 /** A choice that does not name itself. */
@@ -42,7 +44,7 @@ function entry(parameter: SchemaParameter, values: Record<string, JsonValue>, au
   const short = short_names[parameter.tag ?? ""];
   const name = short ?? (parameter.label || parameter.id);
   if (auto !== undefined && values[auto.id] === true) {
-    return `${name} auto`;
+    return typeof value === "number" ? `${name} ${quantity(value, parameter)} auto` : `${name} auto`;
   }
   if (typeof value === "boolean") {
     return `${name} ${value ? "on" : "off"}`;
@@ -94,6 +96,9 @@ export function chipSummary(schema: SchemaJson, values: Record<string, JsonValue
   };
   const start = of("spectrum.start");
   const stop = of("spectrum.stop");
+  if (start !== null && stop !== null && start[1] === stop[1]) {
+    return [quantity(start[1], start[0], frequency_digits), "zero span"];
+  }
   if (start !== null && stop !== null) {
     const low = windowText(start[1], start[0].unit ?? "", stop[1] - start[1]);
     const high = windowText(stop[1], stop[0].unit ?? "", stop[1] - start[1]);

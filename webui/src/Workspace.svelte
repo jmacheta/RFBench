@@ -864,7 +864,7 @@
                   {#if ops.sessionId === null}
                     <TileClosed {tile} {ops} />
                   {:else}
-                    <Tile {tile} {scheme} {ops} sessionId={ops.sessionId} color={colorOf(tile.device)} />
+                    <Tile {tile} {scheme} {ops} sessionId={ops.sessionId} color={colorOf(tile.device, devices)} />
                   {/if}
                 </div>
               </div>

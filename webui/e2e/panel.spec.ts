@@ -216,6 +216,47 @@ test("rebuilds the panel on a mode change and back", async ({ page }) => {
   await expect(page.getByLabel("Sample rate", { exact: true })).toHaveCount(0);
 });
 
+test("a measurement picked in the IQ mode starts on the received band", async ({ page }) => {
+  await openSim(page);
+  const mode = page.getByLabel("Mode", { exact: true });
+  await mode.selectOption("iq");
+  await openGroup(page, "Measure");
+  const measurement = page.getByLabel("Measurement", { exact: true });
+  await expect(page.locator("section.tile canvas").first()).toBeVisible();
+  await measurement.selectOption("aclr");
+  await expect(page.getByLabel(/Adjacent channel 1/i).first()).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await measurement.selectOption("");
+  await mode.selectOption("analyzer");
+});
+
+// The simulated VNA has no modes: the test sends the schema of another one in its place.
+test("a network analyzer that becomes a spectrum analyzer gets the spectrum's view", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  let become = (): void => {};
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      if (typeof message === "string" && message.includes('"device.schema"')) {
+        const event = JSON.parse(message);
+        event.params.schema.streams = [{ id: "spectrum", label: "Spectrum", kind: "trace", channels: ["trace[1]"] }];
+        become = () => socket.send(JSON.stringify(event));
+      }
+      socket.send(message);
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /^(Open|Show) sim:vna$/ }).click();
+  const tiles = page.locator("section.tile");
+  await expect(tiles).toHaveCount(4);
+  await expect(tiles.last().locator("canvas").first()).toBeVisible();
+  become();
+  await expect(tiles).toHaveCount(1);
+  await expect(page.getByRole("combobox", { name: /^View of/ })).toHaveValue("spectrum|trace");
+  expect(errors).toEqual([]);
+});
+
 test("a second context sees the first's changes and writes too", async ({ browser }) => {
   const contextA = await browser.newContext();
   const pageA = await contextA.newPage();

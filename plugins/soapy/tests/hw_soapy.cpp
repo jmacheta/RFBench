@@ -656,6 +656,30 @@ TEST_F(SoapyHardware, ALimeSdrStatusSensorsAreRead) {
   }
 }
 
+// LimeSuite does not tune the receive LO to exactly 1200 MHz, where it starts, and reports no error.
+TEST_F(SoapyHardware, ALimeSdrLocksItsLoAtTwelveHundredMHz) {
+  open();
+  auto const locked_at = [&]() -> std::pair<bool, double> {
+    auto const back = dev().read(std::vector<Id>{"status.lo_locked", "rf.frequency"}, progress);
+    if(!back.has_value()) {
+      return {false, 0};
+    }
+    auto const *locked = std::get_if<bool>(find(*back, "status.lo_locked"));
+    return {locked != nullptr && *locked, real(*back, "rf.frequency")};
+  };
+  EXPECT_TRUE(locked_at().first) << "after the open";
+  auto const edges = dev().read(std::vector<Id>{"sweep.start", "sweep.stop"}, progress);
+  ASSERT_TRUE(edges.has_value());
+  double const start = real(*edges, "sweep.start");
+  double const stop = real(*edges, "sweep.stop");
+  ASSERT_TRUE(dev().write({{"sweep.start", start + 1e9}, {"sweep.stop", stop + 1e9}}, progress).has_value());
+  double const guard = start + 1e9 - locked_at().second;
+  ASSERT_TRUE(dev().write({{"sweep.start", 1200e6 + guard}, {"sweep.stop", 1200e6 + guard + stop - start}}, progress).has_value());
+  auto const [locked, lo_hz] = locked_at();
+  EXPECT_TRUE(locked);
+  EXPECT_NEAR(lo_hz, 1200e6, 100);
+}
+
 TEST_F(SoapyHardware, ALimeSdrStreamsTenSecondsOfIqAtTenMSpsWithNoGap) {
   open();
   // The window that derives 10 MS/s: span + guard = 0.8 · rate / 2

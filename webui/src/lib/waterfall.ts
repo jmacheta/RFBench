@@ -11,7 +11,7 @@ import { levelText, readoutText } from "./format";
  */
 export const plot_axis_size = 50;
 export const plot_label_size = 30;
-export const plot_padding_right = 12;
+export const plot_padding_right = 24;
 
 /** The default number of rows (canvas pixels) a waterfall keeps. */
 export const waterfall_rows = 300;

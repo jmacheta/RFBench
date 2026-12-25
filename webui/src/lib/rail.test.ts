@@ -13,6 +13,9 @@ describe("deviceColor", () => {
     expect(deviceColor(devices, "b")).toBe("var(--device-2)");
     expect(deviceColor(devices, "g")).toBe("var(--device-1)");
     expect(deviceColor(devices, "gone")).toBe("var(--text-dim)");
+    expect(deviceColor(devices, "g", ["a", "b", "g"])).toBe("var(--device-3)");
+    expect(deviceColor(devices, "a", ["a", "b", "g"])).toBe("var(--device-1)");
+    expect(deviceColor(devices, "g", devices)).toBe("var(--device-1)");
   });
 });
 

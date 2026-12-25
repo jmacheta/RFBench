@@ -46,16 +46,31 @@ export function railCards(tiles: Tile[], devices: OpenDevice[]): RailCard[] {
 const device_colors = 6;
 
 /**
- * The colour that marks a device in the panel and in its tiles: its own for good, whatever opens or closes beside it.
+ * The colour that marks a device in the panel and in its tiles: its own for good, unless an open device seen earlier has it.
  *
  * @param seen the addresses of the devices this browser saw, the first seen first
  * @param address the device's address
+ * @param open the addresses of the open devices
  *
  * @return a CSS colour, the dim text colour for a device never seen
  */
-export function deviceColor(seen: string[], address: string): string {
+export function deviceColor(seen: string[], address: string, open: string[] = []): string {
   const index = seen.indexOf(address);
-  return index < 0 ? "var(--text-dim)" : `var(--device-${(index % device_colors) + 1})`;
+  if (index < 0) {
+    return "var(--text-dim)";
+  }
+  const taken = new Set<number>();
+  for (const other of seen.filter((candidate) => candidate === address || open.includes(candidate))) {
+    let slot = seen.indexOf(other) % device_colors;
+    while (taken.size < device_colors && taken.has(slot)) {
+      slot = (slot + 1) % device_colors;
+    }
+    if (other === address) {
+      return `var(--device-${slot + 1})`;
+    }
+    taken.add(slot);
+  }
+  return "var(--text-dim)";
 }
 
 /** One state chip of a card: its id, the text and whether it is a correction chip (the accent colour). */

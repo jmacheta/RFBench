@@ -68,7 +68,7 @@ export function rememberNames(devices: OpenDevice[]): void {
 }
 
 /** The colour of a device on every screen. */
-export const colorOf = (address: string): string => deviceColor(Object.keys(seenNames), address);
+export const colorOf = (address: string, devices: OpenDevice[]): string => deviceColor(Object.keys(seenNames), address, devices.map((device) => device.address));
 
 /** The titles of a workspace's tabs: a tab's name, or the names of its devices. */
 export const tabTitles = (ws: Workspace, devices: OpenDevice[] = []): string[] =>

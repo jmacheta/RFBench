@@ -250,7 +250,7 @@
       // A double click keeps the zoom: the plot's button ends it.
       cursor: { bind: { dblclick: () => () => null } },
       // The y axis and the right edge have fixed sizes, so a waterfall tile above or below lines up with the plot area.
-      padding: [8, current.logX === true ? 4 * plot_padding_right : plot_padding_right, 0, 0], // room for the last decade's label
+      padding: [8, current.logX === true ? 2 * plot_padding_right : plot_padding_right, 0, 0], // room for the last decade's label
       // The provenance line below the plot carries the settings; the legend would only repeat the channel ids.
       legend: { show: false },
       hooks,

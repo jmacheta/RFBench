@@ -74,7 +74,7 @@
         <!-- The key is the session id: a reopened device gets a new id and a fresh card. -->
         {#key card.id}
           <DeviceCard deviceId={card.id} address={card.address} rung={focusedAddress === card.address} focusedStream={focusedAddress === card.address ? focusedStream : ""} timeTile={timeTiles.get(card.address)}
-            color={colorOf(card.address)} collapsed={folded} onCollapse={() => onFold(card.address, !folded)} />
+            color={colorOf(card.address, devices)} collapsed={folded} onCollapse={() => onFold(card.address, !folded)} />
         {/key}
       {:else}
         <section class="card closed" class:rung={focusedAddress === card.address} data-address={card.address} aria-label="Device {card.name}">

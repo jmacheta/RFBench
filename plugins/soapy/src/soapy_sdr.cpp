@@ -8,6 +8,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <complex>
 #include <exception>
 #include <map>
@@ -24,6 +25,8 @@ namespace rfbench::plugins::soapy {
 namespace {
 
 using namespace rfbench::device;
+
+constexpr double lime_dead_hz = 1200e6;
 
 // The plutosdr module holds its libiio context in a file-static that the first make creates and the first destructor
 // destroys (PlutoSDR_Settings.cpp:6, 17-28, 63-67), so two plutosdr devices at once would dangle; this counts the open
@@ -117,7 +120,9 @@ public:
   std::vector<std::string> list_antennas(int direction, std::size_t channel) override { return device->listAntennas(direction, channel); }
 
   double get_frequency(int direction, std::size_t channel) override { return device->getFrequency(direction, channel); }
-  device::Result<void> set_frequency(int direction, std::size_t channel, double frequency_hz) override {
+  device::Result<void> set_frequency(int direction, std::size_t channel, double wanted_hz) override {
+    // LimeSuite leaves the receive LO unlocked at exactly 1200 MHz and reports no error; 1 Hz beside it locks.
+    double const frequency_hz = lime && direction == SOAPY_SDR_RX && std::abs(wanted_hz - lime_dead_hz) < 1 ? lime_dead_hz + 1 : wanted_hz;
     // The LimeSDR's receivers share one LO, but LimeSuite tunes each channel by itself: while it holds different
     // frequencies for the two, received or not, it parks the LO between them, shifts each back digitally and sets the
     // sample rate anew, which stalls a running stream for 0.3 s; the shift of a channel it is not asked to tune can stay
@@ -456,7 +461,13 @@ device::Result<std::unique_ptr<Soapy>> make_soapy_sdr(std::string const &driver,
     }
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "soapy: no device for driver " + driver, .id = ""}};
   }
-  return std::make_unique<SoapySdr>(device, driver, uri);
+  auto sdr = std::make_unique<SoapySdr>(device, driver, uri);
+  if(driver == "lime" && sdr->get_frequency(SOAPY_SDR_RX, 0) == lime_dead_hz) { // where LimeSuite starts
+    if(auto const tuned = sdr->set_frequency(SOAPY_SDR_RX, 0, lime_dead_hz); !tuned.has_value()) {
+      return std::unexpected{tuned.error()};
+    }
+  }
+  return sdr;
 }
 
 std::vector<std::map<std::string, std::string>> enumerate_soapy(std::string const &driver) {

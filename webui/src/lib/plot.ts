@@ -5,7 +5,7 @@
  */
 
 import { levelRange, niceRange, type Range } from "./axis";
-import { formatQuantity, formatValue, numberText, pointSpacing } from "./format";
+import { display_digits, formatQuantity, formatValue, numberText, pointSpacing } from "./format";
 import type { MeasureHeader, MeasurementArt, Readout } from "./measure";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
 import type { JsonValue, SchemaJson } from "./panel";
@@ -379,7 +379,7 @@ export function plotProvenance(provenance: Record<string, unknown>, schema: Sche
       const label = parameter === undefined || parameter.label === undefined || parameter.label === "" ? id : parameter.label;
       const unit = parameter?.unit ?? "";
       if (typeof value === "number") {
-        return `${label} ${formatQuantity(value, unit)}`;
+        return `${label} ${formatQuantity(value, unit, display_digits)}`;
       }
       return unit === "" ? `${label} ${formatValue(value)}` : `${label} ${formatValue(value)} ${unit}`;
     })

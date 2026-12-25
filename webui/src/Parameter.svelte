@@ -342,7 +342,7 @@
     </div>
   {:else if parameter.kind === "readonly"}
     <!-- The read-only number keeps the box/unit split; a text or null shows its whole value. -->
-    <span class="box roval">{typeof value === "boolean" ? (value ? "yes" : "no") : typeof value === "number" ? parts(value).mantissa : formatReadonly(value, parameter.unit)}</span>
+    <span class="box roval">{typeof value === "boolean" ? (value ? "yes" : "no") : typeof value === "number" ? parts(value).mantissa : value === "" ? "none" : formatReadonly(value, parameter.unit)}</span>
     {#if typeof value === "number"}
       <span class="unitcol">{parts(value).unit}</span>
     {/if}

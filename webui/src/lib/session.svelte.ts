@@ -9,7 +9,7 @@ import { levelOffset, levelView, type LevelPoint, type LevelState } from "./leve
 import { decodeBytes } from "./measure";
 import { layer_chips } from "./rendered";
 import { formatQuantity, display_digits, errorMessage, formatValue } from "./format";
-import { runParameterOf } from "./groups";
+import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
 import { actionModel, type ActionModel, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
 import type { ManualSession } from "./calibration";
@@ -404,6 +404,10 @@ export class DeviceSession {
       const event = params as SchemaEvent;
       if (event.device !== deviceId) {
         return;
+      }
+      const plots = (schema: SchemaJson | null): boolean => schema === null || (schema.streams ?? []).length > 0;
+      if (plots(this.schema) !== plots(event.schema)) {
+        this.openKeys = plots(event.schema) ? [] : chips(event.schema).map((chip) => chip.id);
       }
       this.schema = event.schema;
       const next: Record<string, string> = {};
