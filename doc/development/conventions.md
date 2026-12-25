@@ -34,8 +34,13 @@
 ## Comments and documents
 
 - Describe the current state only. No history ("was", "no longer", "now"), no comparisons with earlier designs.
-- Comment only what the code cannot say: a unit, a hardware quirk, a reason. One short plain line; no `@param`/`@return`
-  that repeats a name, no summary of what the next lines do. It does not refer to doc/, a plan or a task.
+- No comment by default. A comment gives a unit or range the name does not show, a behaviour of hardware, firmware or a
+  driver, the reason of a decision that is not obvious, or a trap for the caller. One short plain line, two at most. No
+  description of a file at its top and none of what the next lines do; unclear code gets a better name. It does not refer
+  to doc/, a plan or a task.
+- The API in the public headers (`include/rfbench/`) is documented with Doxygen, `@param` and `@return` included. Internal
+  code has neither.
+- Documentation of a function, class or member is a `/** */` block, never `///`.
 - A text in the UI is a label or a few words. An example goes into the placeholder, not into a sentence.
 - A document holds what a reader needs to use, build, extend or debug the current program: no dates, plans, history,
   commit hashes or paths outside the repository, and at most 1000 lines. A decision is written as the rule it set.
