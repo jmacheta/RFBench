@@ -336,7 +336,7 @@ tagged ids, units and `shapes_data` against this table.
 | `generator.frequency` | `generator.frequency` (Frequency) | real, Hz | yes | |
 | `generator.level` | `generator.level` (Level) | real, dBm | yes | in a network analyzer mode the stimulus level of the sweep |
 | `generator.output` | `generator.output` (Output) | boolean | yes | none in network analyzer mode: the stimulus is on while it sweeps |
-| `iq.center` | `iq.center` (Center), `rf.frequency` (Center frequency; SDRs: the derived LO) | real, Hz | yes | center of the `iq` streams; a device with an `iq` stream carries it and `iq.sample_rate` ([spectrum](measurement.md#spectrum-from-iq)) |
+| `iq.center` | `iq.center` (Center), `rf.frequency` (LO frequency; SDRs: the derived LO) | real, Hz | yes | center of the `iq` streams; a device with an `iq` stream carries it and `iq.sample_rate` ([spectrum](measurement.md#spectrum-from-iq)) |
 | `iq.sample_rate` | `iq.sample_rate`, `rf.sample_rate` (Sample rate; SDRs) | real, Hz | yes | |
 | `vna.if_bandwidth` | `if_bandwidth` (IF bandwidth) | real, Hz | yes | |
 | `vna.parameters` | `s_parameters.select` (S-parameters) | choice | yes | what a sweep measures, so also which ports transmit; `tag_value` the channel ids joined by `,` (`s11,s21`) |

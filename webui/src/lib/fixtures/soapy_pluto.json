@@ -343,7 +343,7 @@
       "description": "the centre of the received band: the derived LO.",
       "group": "frequency",
       "id": "rf.frequency",
-      "label": "Center frequency",
+      "label": "LO frequency",
       "log_scale": false,
       "ranges": [
         {

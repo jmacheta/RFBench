@@ -105,7 +105,7 @@
       return status?.active === true ? [formatQuantity(status.seconds, "s", 3), formatQuantity(status.bytes, "B", 3)] : ["off"];
     }
     if (chip.id !== "traces" && chip.id !== "markers" && chip.id !== "measure") {
-      const fft = chip.id !== "bandwidth" ? [] : spectra.map((entry) => measure.of(entry.id).spectrum?.rbw ?? 0).map((rbw) => (rbw === 0 ? "RBW auto" : `RBW ${formatQuantity(rbw, "Hz", 4)}`));
+      const fft = chip.id !== "bandwidth" || chip.parameterIds.length > 0 ? [] : spectra.map((entry) => measure.of(entry.id).spectrum?.rbw ?? 0).map((rbw) => (rbw === 0 ? "RBW auto" : `RBW ${formatQuantity(rbw, "Hz", 4)}`));
       return [...fft, ...chipSummary(session.shown!.schema, session.shown!.values, chip)];
     }
     const settings = measure.of(stream);
@@ -302,11 +302,6 @@
                 <button onclick={() => levelDialog?.open()}>Calibrate…</button>
               </div>
             {/if}
-            {#if chip.id === "bandwidth"}
-              {#each spectra as entry (entry.id)}
-                <SpectrumControls {session} stream={entry} headed={spectra.length > 1} />
-              {/each}
-            {/if}
             {#if chip.id === "record"}
               <RecordControls {session} />
             {:else if chip.id === "measure" && hasTrace}
@@ -317,6 +312,12 @@
               <MarkersControls {session} />
             {:else}
               {@render panel(chip.id)}
+            {/if}
+            {#if chip.id === "bandwidth"}
+              <!-- Beside an RBW of the device's own sweep, a heading says which stream this one is for. -->
+              {#each spectra as entry (entry.id)}
+                <SpectrumControls {session} stream={entry} headed={spectra.length > 1 || chip.parameterIds.length > 0} />
+              {/each}
             {/if}
           </div>
         {/if}

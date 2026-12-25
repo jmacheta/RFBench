@@ -3217,6 +3217,15 @@ TEST_F(Generator, ASoapyTakesAPadGainTheLimeRoundsUpByLessThanAStep) {
   EXPECT_EQ(output(true).outcome, Outcome::applied);
 }
 
+TEST_F(Generator, ASoapyShowsNoLimeRxBandwidthUntilOneWasSet) {
+  fake::fake().bandwidth = -1;
+  open("lime");
+  auto const back = values();
+  auto const *value = find(back, "rf.bandwidth");
+  ASSERT_NE(value, nullptr);
+  EXPECT_EQ(value->index(), 0U) << "-1 Hz is not a bandwidth";
+}
+
 TEST_F(Generator, ASoapyShowsNoLimeTxBandwidthUntilOneWasSet) {
   fake::fake().tx_bandwidth = -1;
   open("lime");

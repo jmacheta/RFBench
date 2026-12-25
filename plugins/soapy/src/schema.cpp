@@ -197,7 +197,7 @@ void SoapyDevice::build_schema() {
     list.push_back(std::move(param));
   }
   {
-    auto param = make("rf.frequency", "Center frequency", "the centre of the received band: the derived LO.", Type::real, "Hz", true, "iq.center");
+    auto param = make("rf.frequency", "LO frequency", "the centre of the received band: the derived LO.", Type::real, "Hz", true, "iq.center");
     for(SoapyRange const &range : frequency_range) {
       param.ranges.push_back(Range{.min = range.min, .max = range.max, .step = range.step});
     }
@@ -541,7 +541,7 @@ Value SoapyDevice::value_of_reported(Id const &id) const {
     return Value{sample_rate_auto};
   }
   if(id == "rf.bandwidth") {
-    return Value{bandwidth};
+    return bandwidth > 0 ? Value{bandwidth} : Value{}; // SoapyLMS7 reads -1 while none was set
   }
   if(id == "rf.bandwidth.auto") {
     return Value{bandwidth_auto};
