@@ -417,6 +417,28 @@ describe("MeasureState", () => {
     expect(state.shownSlots("spectrum")).toEqual([]);
     expect(session.lastWriteSequence).toBe(0); // the new run's frames are not greyed
   });
+  it("watches again when a device whose first watch was refused opens", async () => {
+    let open = false;
+    const watches: string[] = [];
+    const client = {
+      on: () => () => undefined,
+      request: (method: string) => {
+        if (method === "device.watch") {
+          watches.push(open ? "taken" : "refused");
+          return open ? Promise.resolve({}) : Promise.reject(new Error("no such device"));
+        }
+        return Promise.resolve({ devices: open ? [{ device: "d1", address: "file:a", label: "Recording a" }] : [] });
+      },
+    } as unknown as ProtocolClient;
+    const pool = new SessionPool(client);
+    const session = pool.acquire("d1");
+    await vi.waitFor(() => expect(session.error).toBe("no such device"));
+    open = true;
+    pool.acquire("d1");
+    await vi.waitFor(() => expect(session.deviceName).toContain("Recording a"));
+    expect(watches).toEqual(["refused", "taken"]);
+    expect(session.error).toBeNull();
+  });
   it("brings an earlier page's markers and traces back, without the memories the server dropped", async () => {
     const storage = new Map<string, string>();
     vi.stubGlobal("sessionStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) });

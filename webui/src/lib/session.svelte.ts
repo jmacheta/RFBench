@@ -532,9 +532,8 @@ export class DeviceSession {
     const client = this.client;
     const deviceId = this.deviceId;
     client.request("device.watch", { device: deviceId }).catch((reason: unknown) => {
-      if (revived) {
-        this.closed = true;
-      } else {
+      this.closed = true;
+      if (!revived) {
         this.error = errorMessage(reason);
       }
     });
@@ -567,6 +566,7 @@ export class DeviceSession {
       return;
     }
     this.closed = false;
+    this.error = null;
     // The device opened anew: its settings sequence starts over, and the server holds nothing of the old one.
     this.lastWriteSequence = 0;
     this.lastFrames.clear();
