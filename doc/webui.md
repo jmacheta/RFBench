@@ -73,7 +73,7 @@ that the controls are in the panel.
 - A header says the values alone, the most important first ("88 – 108 MHz", "RX1, LNAP", "ref −20 dBm, att 10 dB");
   a value that does not fit is left out whole (`lib/summary.ts`). Read-only values do not fill a header, except the IQ
   centre and rate of a playback.
-- The Traces header counts what the plot draws: the traces with their modes, then the channels no trace takes, by name.
+- The Traces header names the traces shown, with the mode where it is not clear/write.
 - A group of read-only values with a `device.fault` flag among them is one line, "Status ok" or the faults, that opens.
   An active fault is also a red chip at the top of the card.
 - A sub-heading (a schema group, Transducers for `correction.transducer`) shows only where a section has at least two.
@@ -170,7 +170,7 @@ of silence the page asks `devices.list`; 15 s later the connection counts as los
 | --- | --- | --- | --- | --- |
 | spectrum (power against Hz) | channel power, ACLR, OBW, CNR, harmonics, TOI, peak table, phase noise, emission mask, spurious | every kind, the schema's marker actions | every mode and math | transducers, limit lines, ripple |
 | zero span (power against s) | burst, gate, AM depth | every kind | every mode and math | transducers, limit lines, ripple |
-| S-parameters (complex) | cable loss (against Hz) | every kind but noise | Clear/write and View | data math, smoothing, delay, time domain, limit format, ripple, de-embedding |
+| S-parameters (complex) | cable loss (against Hz) | every kind but noise | every mode and math | smoothing, delay, time domain, limit format, ripple, de-embedding |
 | demodulated IQ | none | every kind but noise | Clear/write and View | |
 
 ## IQ views
@@ -195,13 +195,16 @@ Layer 2 runs in the server ([measurement](measurement.md), [protocol](protocol.m
 its results. Settings are held per session and stream (`lib/measure.svelte.ts`) and sent whole with `measure.set`; `sessionStorage` keeps
 them per device address for one server run, and a page that opens the device sends them again, without the memories. Only → Center, → Ref level and the device's own trace parameters write the device.
 
-- **Traces**: one row per trace, the
-  device's (`dev`, with its mode, detector, count and enable parameters) and the server's (`srv`: mode, source, math,
-  delete), each with a show switch and **→ MEM**; **+ Add trace** up to T6, open at
-  its mode, on a number no switched-off device trace has; **Restart traces** (average and hold); **Normalise** on a device whose generator
-  output is on. A complex stream has **Data**: memory math, smoothing, delay aperture and the time domain (mode, window,
-  start, stop, points, velocity factor, fault threshold, gate), typed in metres while the Time domain view shows
-  distance. Held memories MEM1–MEM4 are rows (show, clear, save, load); the empty ones are one line.
+- **Traces** (`lib/traces.ts`): one row per line on the plots, with a show switch. Every channel of the stream has one: `S11`, or `Trace 1`
+  with the channel's label. It opens to the device's own mode, detector and count where there are any, or else layer 2's
+  mode, then math and, on S-parameters, smoothing. A channel that is off is a grey row whose switch turns it on.
+  - **+ Add trace** adds a derived trace of any channel (an average of the first one until changed; up to 12); only these
+    can be deleted.
+  - **Store memory** and **Load…** give the trace its memory, a dashed line of the same colour with a row below the
+    trace: store time, save, show, clear. A trace shown relative to its memory (math) hides the memory's line.
+  - **Restart traces** (average and hold); **Normalise** on a device whose generator output is on.
+  - **Time domain** (`src/TimeDomainControls.svelte`), on S-parameters: mode, window, start, stop, points, velocity
+    factor, fault threshold, gate; typed in metres while the Time domain view shows distance.
 - A spectrum computed from IQ has its RBW, window and detector in the Bandwidth section (`src/SpectrumControls.svelte`).
 - **Markers**: **+ Add marker** (the server places it on the next free peak), Clear all, peak excursion, → Center and →
   Ref level. One row per marker with kind, frequency, level and, on S-parameters, the S-parameter they are read on, a

@@ -113,7 +113,7 @@ and the executable `rfb` (`server/src/main.cpp`). Sources in `server/src/`:
 | `announcer.cpp` | the answers to discovery queries |
 | `device_manager.cpp`, `open_close.cpp`, `watch.cpp`, `write_action.cpp`, `discovery.cpp` | the core API and requests |
 | `http_server.cpp`, `send_queue.cpp` | HTTP, WebSocket, per-client queue |
-| `measure_*.cpp` | layer-2 requests, settings, files, frame header, memory slots |
+| `measure_*.cpp` | layer-2 requests, settings, files, frame header, memories |
 | `calibration*.cpp`, `level_*.cpp` | VNA and level calibration |
 | `record.cpp`, `recorder.cpp` | IQ recording requests and writer |
 | `iq_streams.cpp` | computed streams |
@@ -258,7 +258,7 @@ the server.
   the same run record; the `frame` event queues its raw IQ and corrects dBFS frames, computed ones included, ahead of
   layer 2.
 - **Layer 2.** Each `DeviceEntry` holds, under the mutex, a `measure::Processor` per (client, stream) with settings (the
-  state of traces 1–6) and a `measure::Memory` per (client, stream): the four slots and the last processed frame,
+  state of the traces) and a `measure::Memory` per (client, stream): a memory per trace and the last processed frame,
   created by the first frame delivered or the first `measure.load`. Both drop on unwatch or disconnect. The `frame`
   event runs the processors on the runner thread and encodes a frame per processed client; the raw frame is encoded
   once, only when needed. The entry keeps the last raw frame per stream for the `measure.load` checks.

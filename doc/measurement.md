@@ -32,30 +32,30 @@ fields; this one says what they compute.
 ## State: per client and stream
 
 Each client keeps its own settings and state per (device, trace stream): the traces, excursion, markers, running
-averages and holds, memory slots, measurement, limit lines, ripple tables, smoothing, group delay aperture, transducer
-chain, port extension and fixtures. Two tabs on one device never change what the other sees. The state is dropped when
+averages and holds, memories, measurement, limit lines, ripple tables, group delay aperture, transducer chain, port extension and fixtures. Two tabs on one device never change what the other sees. The state is dropped when
 the client unwatches or disconnects; the client sends its settings again after a new watch.
 
 ## Traces
 
-A (client, stream) has **traces 1–6**. A trace has:
+A (client, stream) has **traces 1–12**. A trace has:
 
-- a **source**: a channel id of the stream (`trace[1]`, `trace[2]`, …); `""` is the stream's first channel. Trace 1
-  starts on it in `clear_write`, traces 2–6 start `blank`;
-- a **mode**: `clear_write`, `average`, `max_hold`, `min_hold`, the other `tag_value`s of the device model's
-  `spectrum.trace_mode`, `view` (frozen at its last result) or `blank` (hidden, not computed);
+- a **source**: a channel id of the stream (`trace[1]`, `s21`, …); `""` is the stream's first channel. By default trace
+  n is the n-th channel in `clear_write` and the others are `blank`;
+- a **mode**: `clear_write`, `average`, `max_hold`, `min_hold`, `view` (frozen at its last result) or `blank` (not
+  computed);
 - an **average count** 2–10000, used by `average`;
-- a **colour slot**: the web UI draws trace n in the n-th trace colour.
+- a [**smoothing**](#smoothing) aperture, on a complex source;
+- a [**math**](#trace-math);
+- one [**memory**](#memories).
 
-A request with `trace_mode`/`average_count` and no `traces` sets trace 1 and leaves 2–6 blank. Two traces on one source
-with different modes need no device trace; this is preferred where a device trace costs frame rate (RSA). Detectors are
-the device's (`detector`, `trace[n].detector`), and layer 2 never writes them. The trigger belongs to the acquisition,
-not to a trace.
+Several traces can take one source: a clear/write and an average of S21 come from the same sweep and need no second
+device trace. Detectors are the device's (`detector`, `trace[n].detector`), and layer 2 never writes them. The trigger
+belongs to the acquisition, not to a trace.
 
 - A `view` trace shows its last result; one that never computed (view from the start, from `blank`, or after
   `measure.reset`) freezes the first frame it sees.
 - `measure.reset` restarts every trace; a change of a trace's mode, source or count restarts that trace.
-- When the source channel leaves the stream (device trace switched off, schema change) the trace delivers nothing and
+- When the source channel leaves the stream (device trace switched off, S-parameter no longer measured) the trace delivers nothing and
   its state is cleared; `measure.set` refuses a source that is no channel.
 
 **The processed frame.** A client whose layer 2 is active gets one channel per non-blank trace, in trace-number order,
@@ -139,7 +139,8 @@ A change restarts averages and holds. The provenance carries `port_extension` an
   | `V` | v² | √p |
   | anything else | v (plain mean) | p |
 
-- **Complex channels** pass through unchanged; averaging VNA data is the device's (averaging, IF bandwidth).
+- **Complex channels** average as vectors (re and im, the same weights); a hold keeps the point of the largest or
+  smallest magnitude.
 - **Device trace modes.** Layer 2 and the device's own trace mode are independent. A provenance with a device mode other
   than `clear_write` is named in the result (`on device …` in the UI), and a noise marker reads it.
 
@@ -169,14 +170,14 @@ browser draws Smith and polar from re/im and log mag itself.
 for an aperture in Hz, between the first and last point within ±aperture/2. `delay_aperture` with `delay_aperture_unit`
 `pts` (default, ±2; an integer ≥ 1) or `hz` (refused wider than the last frame's span; narrower than one step is clamped
 to ±1 point). A non-ascending axis gives NaN. An S-parameter stream processes with the default settings, so its frames
-carry `delay` and `unwrap` (per complex channel id, six significant digits) before the client changes anything.
+carry `delay` and `unwrap` (one array per channel, six significant digits) before the client changes anything.
 
 ### Smoothing
 
-`smoothing`: a moving average over 0–100 % of the span (default 0, off), `h = round(smoothing/100·(count−1)/2)` points
+A trace's `smoothing`: a moving average over 0–100 % of the span (default 0, off), `h = round(smoothing/100·(count−1)/2)` points
 either side, clipped to the trace, on the complex points as vectors. A trace whose phase turns a lot within the aperture
 partly cancels and reads lower — that is complex smoothing. It runs after trace processing, before the measurement,
-math, markers, limits, ripple and delay; memories store the smoothed frame.
+math, markers, limits, ripple and delay; a memory stores the smoothed trace.
 
 ## Time domain
 
@@ -210,53 +211,47 @@ computes nothing and says why in `time_domain.reason`.
 NaN points are treated as 0 with a warning. Cost per channel of 4501 points, Debug build: about 6 ms band-pass, 11 ms
 low-pass, 15 ms with a gate.
 
-## Memory traces
+## Memories
 
-Four slots, **MEM1–MEM4**, per client and stream; not persistent (save to a file to keep one across reload or restart).
+Every trace has one memory, per client and stream; not persistent (save to a file to keep one across a reload).
 
-- **Store** (`measure.store`, `trace` 1–6, default 1): the last processed frame (after averaging or hold, before math;
-  the device's frame if none was processed) with provenance, time, the trace's mode and number. Of a real trace the
-  slot holds the channel that trace delivers and no other; a complex frame is kept whole. Refused for a blank trace,
-  before the first frame and for a trace that delivers no channel. Storing into the slot the math uses is allowed.
-- **Clear** (`measure.clear`). Which slots are drawn is the browser's choice.
+- **Store** (`measure.store`): the trace's channel of the last processed frame (after averaging, hold and smoothing,
+  before math; the device's frame if none was processed) with provenance, time and the trace's mode. Refused for a blank
+  trace, before the first frame and for a trace that delivers no channel. Storing while the math uses it is allowed.
+- **Clear** (`measure.clear`). Which memories are drawn is the browser's choice.
 - **Save/load**: one binary frame message ([protocol](protocol.md#binary-frames)) whose `measure` header holds
-  `trace_mode`, `trace` and `delay`; the round trip is byte-exact. A file without the header loads as `clear_write`,
-  trace 1. `measure.load` refuses a non-frame, another `stream`, channels that do not match the stream's (id, unit,
-  complex), a 2-D frame, a mode not among `clear_write`, `average`, `max_hold`, `min_hold`, `view`, a trace not in 1–6,
-  or a `delay` that is not an object of arrays. The device id in the file is ignored. Of a file with several real
-  channels the first is kept: a file does not record where its trace's channel stands.
+  `trace_mode` and `delay`; the round trip is byte-exact. A file without the header loads as `clear_write`.
+  `measure.load` refuses a non-frame, another `stream`, channels that do not match the stream's (id, unit, complex), a
+  2-D frame, a mode not among `clear_write`, `average`, `max_hold`, `min_hold`, `view`, or a `delay` that is not an array
+  of arrays. The device id in the file is ignored. Of a file with several channels the trace takes its source's, or else
+  the first.
 
 ## Trace math
 
-Two settings replace a displayed channel with a difference, power sum or ratio; markers then evaluate on the result:
+A trace's `math` replaces its values after its own processing and smoothing; markers then evaluate on the result:
+`MEM` (against its own memory), `T<n>` (against trace n) or `+T<n>` (the sum with trace n).
 
-- a trace's `math`: `T<n>` (`Ta − Tb`), `+T<n>` (`Ta + Tb` in power) or `MEM1`–`MEM4` (`Ta − MEMn`), after the trace's
-  own processing, on real channels only. A target that delivers nothing, or in another unit, is named in `math_reason`;
-- the stream's `memory_math`: a slot or none, on the whole live trace, after the per-trace math.
+| Channel | `MEM`, `T<n>` | Unit | `+T<n>` |
+| --- | --- | --- | --- |
+| dB, `W` or `V` | difference of the levels on the dB scale | `dB` | powers added (−10 + −10 dBm = −6.99 dBm; 3 V + 4 V = 5 V) |
+| complex | ratio (against a stored through: the uncalibrated normalisation) | `""` | sum |
+| plain | difference of the values | channel's | sum |
 
-| Channel | Result | Unit |
-| --- | --- | --- |
-| dB, `W` or `V` | difference of the levels on the dB scale (data − memory) | `dB` |
-| complex | data / memory (the uncalibrated thru normalisation) | `""` |
-| plain | difference of the values | channel's |
-| `+T<n>` | powers added (−10 + −10 dBm = −6.99 dBm; 3 V + 4 V = 5 V) | channel's |
-
-The frame keeps the live x axis and provenance. The memory's x axis (unit, form, count, start/stop or points) must
-equal the frame's exactly; there is no interpolation. A real memory's one channel serves whichever trace subtracts it;
-`memory_math` applies it to every real channel of its unit. A complex memory's channels (ids in order, units) must
-equal the frame's. A math that does not apply is named in `math_reason` or `memory_math`. A memory stored with `generator.output` true applies only while
-the settings both carry are unchanged (a tracking-generator normalization: store with a through, show live − memory).
+The frame keeps the live x axis and provenance. The memory's x axis (unit, form, count, start/stop or points) must equal
+the frame's exactly; there is no interpolation. The other side must be of the same unit and kind. A math that does not
+apply is named in the trace's `math_reason`. A memory stored with `generator.output` true applies only while the settings
+both carry are unchanged (a tracking-generator normalization: store with a through, show live − memory).
 
 ### Markers on a memory
 
-A marker's `trace` names a slot (`""`: the live trace). It is evaluated on the memory's channels with the memory's
-provenance and stored mode; on a real memory it reads the one channel, whatever `channel` it names. An empty slot: not found. `of` must name a marker on the same trace and channel; a
-`reference` elsewhere leaves the marker found without `dx`/`dy`.
+A marker with `memory` is evaluated on the memory of its trace, with the memory's provenance and stored mode. Without a
+memory: not found. `of` must name a marker on the same place; a `reference` elsewhere leaves the marker found without
+`dx`/`dy`.
 
 ## Markers
 
 A marker is evaluated on every used frame, on one [trace](#traces) (`trace_no`, default 1) or on one channel
-(`channel`, which wins; on a memory `trace_no` plays no role). Markers are listed in order and refer only to earlier ones.
+(`channel`, which wins). Markers are listed in order and refer only to earlier ones.
 
 | Kind | Placed at |
 | --- | --- |

@@ -65,11 +65,11 @@ connection; any other before it gets `bad_request`.
 | `calibration.kit.save` | `{"kit": <kit>}` | `{}`; a kit of the same name is replaced |
 | `calibration.kit.delete` | `{"name"}` | `{}` |
 | `measure.set` | `{"device", "stream", ...settings}` ([Layer 2](#layer-2)) | `{"markers": [...]}`, the effective marker list |
-| `measure.reset` | `{"device", "stream"}` | `{}`; restarts the client's average or hold of that stream, of every trace |
-| `measure.store` | `{"device", "stream", "slot", "trace"}` | `{"file": "<base64>"}` of the slot ([Memory slots](#memory-slots)) |
-| `measure.clear` | `{"device", "stream", "slot"}` | `{}`; empties the slot |
-| `measure.save` | `{"device", "stream", "slot"}` | `{"file": "<base64>"}` ([Memory slots](#memory-slots)) |
-| `measure.load` | `{"device", "stream", "slot", "file": "<base64>"}` | `{"file": "<base64>"}` of the stored frame ([Memory slots](#memory-slots)) |
+| `measure.reset` | `{"device", "stream"}` | `{}`; restarts every trace's average or hold |
+| `measure.store` | `{"device", "stream", "trace"}` | `{"file": "<base64>"}` of the trace's memory ([Memories](#memories)) |
+| `measure.clear` | `{"device", "stream", "trace"}` | `{}`; empties the memory |
+| `measure.save` | `{"device", "stream", "trace"}` | `{"file": "<base64>"}` ([Memories](#memories)) |
+| `measure.load` | `{"device", "stream", "trace", "file": "<base64>"}` | `{"file": "<base64>"}` of the memory ([Memories](#memories)) |
 | `measure.limit.import` | `{"device", "stream", "file": "<base64>"}` | `{"limits": [...]}`: the effective list ([Limit files](#limit-files)) |
 | `measure.limit.export` | `{"device", "stream", "id", "format"}` | `{"file": "<base64>"}`; `format` `json` (default) or `csv` |
 | `measure.ripple.import` | `{"device", "stream", "file": "<base64>"}` | `{"ripple": [...]}`: the effective list ([Ripple files](#ripple-files)) |
@@ -135,7 +135,7 @@ opening) is `no_such_device`.
 | `calibration.load` | `bad_request` when there is no saved calibration, or the file is above 16 MiB, no calibration, damaged, without solution, or of another VNA without `force` |
 | `device.write`, `device.run`, `device.close` | `busy` while a calibration uses the device |
 | `measure.set`, `measure.reset` | `bad_request` when `stream` names no trace stream of the device; `measure.set` also refuses malformed layer-2 settings ([Layer 2](#layer-2)) |
-| `measure.store`, `measure.clear`, `measure.save`, `measure.load` | `bad_request` when `stream` names no trace stream of the device or `slot` is no `MEM1`–`MEM4`; the file and slot refusals ([Memory slots](#memory-slots)) |
+| `measure.store`, `measure.clear`, `measure.save`, `measure.load` | `bad_request` when `stream` names no trace stream of the device or `trace` is not within 1–12; the file and memory refusals ([Memories](#memories)) |
 | `measure.limit.import`, `measure.limit.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and line refusals ([Limit files](#limit-files)); the export also refuses `id is not a string`, `the stream has no limit line <id>` and `format is not json or csv` |
 | `measure.ripple.import`, `measure.ripple.export` | `bad_request` when `stream` names no trace stream of the device; the file, size and table refusals ([Ripple files](#ripple-files)); the export also refuses `id is not a string`, `the stream has no ripple table <id>` and `format is not json or csv` |
 | `measure.transducer.import`, `measure.transducer.export` | `bad_request` when `stream` names no trace stream of the device; `transducers do not apply to an S-parameter stream`; the file, size and factor refusals ([Transducer files](#transducer-files)); the export also refuses `the stream has no transducer <name>` and `format is not json or csv` |
@@ -429,21 +429,20 @@ applies to `S.spectrum` and `S.time` as to a device's trace stream):
 
 `measure.set` replaces the client's settings of one stream (`stream`: a `trace` stream of the schema). A settings object
 that breaks a rule is refused with `bad_request` (the message says which) and the previous settings stay. Fields are
-optional unless said; ids are unique in their list; `trace_no` is an integer 1–6 (default 1). Older settings objects
+optional unless said; ids are unique in their list; `trace_no` is an integer 1–12 (default 1). Older settings objects
 with fewer fields still load (a missing field is its default). Settings that process nothing (only `clear_write`/`blank`
-traces without math, no markers, limits, ripple, transducer, port extension, fixture, measurement or `memory_math`,
-smoothing 0, time domain `off`, default delay aperture) end the processing: the client gets the device's frames again.
+traces without math or smoothing, no markers, limits, ripple, transducer, port extension, fixture or measurement, time
+domain `off`, default delay aperture) end the processing: the client gets the device's frames again.
 
 | Field | Value |
 | --- | --- |
-| `traces` | [Traces](#traces); default: trace 1 `clear_write` on the first channel, traces 2–6 `blank` |
+| `traces` | [Traces](#traces); default: trace n `clear_write` on the n-th channel, the others `blank` |
 | `trace_mode`, `average_count` | legacy spelling of trace 1's mode and count ([Traces](#traces)) |
 | `excursion` | dB ≥ 0, default 6: peak excursion of `next_peak`, `peak_left`, `peak_right` ([markers](measurement.md#markers)) |
 | `markers` | [Markers](#markers), default empty |
 | `measurement` | [Measurements](#measurements), absent or `null`: none |
 | `limits` | up to 8 [limit lines](#limit-lines) |
 | `ripple` | up to 8 [ripple tables](#ripple-tables) |
-| `smoothing` | 0–100, default 0 (off): moving average aperture in % of the span on complex points ([smoothing](measurement.md#smoothing)) |
 | `time_domain` | [Time domain](#time-domain), absent or `null`: none |
 | `delay_aperture` | above 0, default 2: group delay aperture ([group delay](measurement.md#group-delay)) |
 | `delay_aperture_unit` | `pts` (default: points either side; an integer ≥ 1) or `hz` (a span centered on each point, clamped to ±1 point when narrower, refused when wider than the last frame's span) |
@@ -452,25 +451,25 @@ smoothing 0, time domain `off`, default delay aperture) end the processing: the 
 | `port_extension`, `fixtures` | [port extension and fixtures](#transducers-port-extension-fixtures); only on an S-parameter stream |
 | `spectrum` | only on `S.spectrum`; absent or `null`: defaults ([Computed stream settings](#computed-stream-settings)) |
 | `iq_view` | only on `S.time`, `S.constellation`, `S.demod`, `S.audio`; absent or `null`: defaults |
-| `memory_math` | `MEM1`–`MEM4` or `null`: replaces the live trace by data − memory in dB (real channels) or data / memory (complex) ([trace math](measurement.md#trace-math)) |
 
 #### Traces
 
-`traces` is a list of `{"id", "source", "mode", "count", "math"}`; a trace the list does not name is `blank`.
+`traces` is a list of `{"id", "source", "mode", "count", "smoothing", "math"}`; a trace the list does not name is `blank`.
 
-- `id`: integer 1–6. `source`: a channel of the stream, or `""` (default) for the first.
+- `id`: integer 1–12. `source`: a channel of the stream, or `""` (default) for the first; several traces may share one.
 - `mode`: `clear_write` (default), `average`, `max_hold`, `min_hold`, `view`, `blank`.
 - `count`: integer 2–10000, default 10, for `average`; checked whatever the mode.
-- `math` (default `""`): `T<n>` `Ta − Tb` (n not its own), `+T<n>` `Ta + Tb` in power, `MEM1`–`MEM4` `Ta − MEMn`
+- `smoothing`: 0–100, default 0 (off): moving average aperture in % of the span, on complex points
+  ([smoothing](measurement.md#smoothing)).
+- `math` (default `""`): `MEM` against the trace's memory, `T<n>` against trace n (not its own), `+T<n>` the sum with it
   ([trace math](measurement.md#trace-math)).
 - A change of mode, source or count restarts the trace's average or hold; a switch to `view` freezes its last result.
 - Legacy `trace_mode` (`clear_write`, `average`, `max_hold`, `min_hold`) and `average_count` (2–10000) set trace 1 after
-  `traces`, when sent. A request without `traces` takes trace 1 from them (mode default `clear_write`) and leaves 2–6
-  blank.
+  `traces`, when sent. A request without `traces` takes trace 1 from them (mode default `clear_write`).
 
 #### Markers
 
-Each `{"id", "kind", "channel", "trace", "trace_no", "x", "of", "db", "reference", "track", "enabled"}`
+Each `{"id", "kind", "channel", "trace_no", "memory", "x", "of", "db", "reference", "track", "enabled"}`
 ([markers](measurement.md#markers)):
 
 | Field | Value |
@@ -478,10 +477,10 @@ Each `{"id", "kind", "channel", "trace", "trace_no", "x", "of", "db", "reference
 | `id` | non-empty string |
 | `kind` | `x`, `peak`, `min`, `next_peak`, `peak_left`, `peak_right`, `ndb`, `noise` |
 | `channel` | a channel of the stream; absent: trace `trace_no`'s channel |
-| `trace` | absent or `""`: the live processed trace; `MEM1`–`MEM4`: a memory slot ([markers on a memory](measurement.md#markers-on-a-memory)) |
-| `trace_no` | the layer-2 trace a live marker sits on |
+| `trace_no` | the trace the marker sits on |
+| `memory` | default false; true: on the memory of that trace ([markers on a memory](measurement.md#markers-on-a-memory)) |
 | `x` | number; required by `x` and `noise` |
-| `of` | id of an earlier marker on the same channel (on a memory, same slot and channel); required by `next_peak`, `peak_left`, `peak_right`, `ndb`; a different channel: not found |
+| `of` | id of an earlier marker on the same channel (and both on the trace or both on its memory); required by `next_peak`, `peak_left`, `peak_right`, `ndb`; a different channel: not found |
 | `db` | > 0, required by `ndb` |
 | `reference` | id of an earlier marker: a delta marker (another channel: no `dx`, `dy`) |
 | `track` | default true (`peak`, `min`, `next_peak`, `peak_left`, `peak_right`): false searches once and keeps the x while the marker stays unchanged |
@@ -612,25 +611,23 @@ at most 524288 bytes, for port `port` under `name`. A held name replaces that fi
 `vna_side`, `enabled`; another appends a `deembed` entry with `vna_side` 1. There is no export (the client holds
 points).
 
-### Memory slots
+### Memories
 
-`measure.store`, `.clear`, `.save`, `.load` act on the slots `MEM1`–`MEM4` of one client and stream ([memory
-traces](measurement.md#memory-traces)). Slots survive a `measure.set` that ends the processing and are dropped on
+`measure.store`, `.clear`, `.save`, `.load` act on the memory of one trace (`trace` 1–12, default 1) of one client and
+stream ([memories](measurement.md#memories)). They survive a `measure.set` that ends the processing and are dropped on
 unwatch or disconnect. Refusals are `bad_request` with the reason.
 
-- `store` takes the last frame layer 2 processed for the client on the stream, from `trace` (1–6, default 1), and
-  answers with the slot's file, so the client draws it without asking. A real trace's slot holds its channel alone, a
-  complex frame stays whole. Refused: a `trace` out of range, a blank trace, then `no frame yet`, then
-  `trace <n> delivers no channel`. The slot records the trace's mode and number.
-- `save` answers with the slot's file; an empty slot is refused.
-- A slot file is one [binary frame](#binary-frames) message of the stored frame, base64, whose `measure` header holds
-  `{"trace_mode", "trace", "delay": {...}}` (the server's group delay; absent: `clear_write`, 1, none). A save → load →
-  save round trip within a session is byte-exact.
-- `load` reads `trace_mode` (`clear_write`, `average`, `max_hold`, `min_hold`, `view`), `trace` (1–6) and `delay` (an
-  object of arrays) from the header, ignoring the rest of `measure` and the device id. Refused: not a frame (or bad
-  base64), another `stream`, a channel unknown to the stream or whose unit or complex-ness differs from the device's
-  last frame (unit not compared for a frame whose provenance has `transducers`), a 2-D frame. The x axis is not checked
-  (a mismatch surfaces at the math).
+- `store` keeps the trace's channel of the last frame layer 2 processed and answers with its file, so the client draws it
+  without asking. Refused: a blank trace, then `no frame yet`, then `trace <n> delivers no channel`.
+- `save` answers with the file; `trace <n> has no memory` when there is none.
+- A file is one [binary frame](#binary-frames) message of the stored channel, base64, whose `measure` header holds
+  `{"trace_mode", "delay": [...]}` (the server's group delay, one array per channel; absent: `clear_write`, none). A
+  save → load → save round trip within a session is byte-exact.
+- `load` reads `trace_mode` (`clear_write`, `average`, `max_hold`, `min_hold`, `view`) and `delay` from the header,
+  ignoring the rest of `measure` and the device id. Of several channels it takes the trace's source, or else the first.
+  Refused: not a frame (or bad base64), another `stream`, a channel unknown to the stream or whose unit or complex-ness
+  differs from the device's last frame (unit not compared for a frame whose provenance has `transducers`), a 2-D frame.
+  The x axis is not checked (a mismatch surfaces at the math).
 
 ### The `measure` header of a processed frame
 
@@ -641,9 +638,7 @@ unwatch or disconnect. Refusals are `bad_request` with the reason.
   the sweep counter; `count` < `sweeps` means missed sweeps; both are 1 under `clear_write`.
 - `device_trace_mode`: the `tag_value` of the device's trace mode in the provenance, only when it is not `clear_write`
   and a trace also processes (`average`, `max_hold`, `min_hold`, `view`).
-- `memory_math`: `{"slot", "reason"}` when the setting names a slot; `reason` empty when applied, else why (x axis or
-  channels do not match, the slot holds no trace).
-- `markers`: one per marker: `id`, `channel`, `found`, `x`, `y`, `unit`, `warnings`; `trace` when on a memory slot. Not
+- `markers`: one per marker: `id`, `channel`, `found`, `x`, `y`, `unit`, `warnings`; `memory` true when on a memory. Not
   found: `found` false and no `x`, `y`, `dx`, `dy`, `left`, `right`, `bandwidth`, `noise`. `dx`, `dy` come with
   `reference`; `left`, `right`, `bandwidth` with `ndb` (`x` their middle, `y` the level `db` below `of`); `noise`
   (density N in the channel's unit per Hz) with a `noise` marker, absent with a warning when there is none ([noise
@@ -659,13 +654,13 @@ unwatch or disconnect. Refusals are `bad_request` with the reason.
 - `ripple` (when set): `{"passed", "tables"}`; per table `id`, `name` and, when evaluated, `passed`, `unit` and `bands`
   (`f1`, `f2`, `max`, `measured` = peak-to-peak, absent without a point, `passed`, `reason`); a table without points has
   only `id`, `name`, `reason`.
-- `delay`, `unwrap` (complex channel present): one array per complex channel id (its first channel): group delay in s
+- `delay`, `unwrap` (complex channel present): one array per channel of the frame, `null` for a real one: group delay in s
   over the delay aperture ([group delay](measurement.md#group-delay)) and unwrapped phase in °; six significant digits,
   `"nan"` where undefined.
 - `time_domain` (mode not `off`): `mode`, `reason` (empty when computed, e.g.
   `low-pass needs start equal to the frequency step`), `warnings`, `time` (s, one per output point), `distance` (m, keys
-  `reflection`, `transmission`), `channels` (response array per complex channel id), `faults` (per reflection channel,
-  `{"distance", "level_db"}` in dB re full reflection); six significant digits.
+  `reflection`, `transmission`), `channels` (one response array per channel of the frame), `faults` (one list per
+  channel, `{"distance", "level_db"}` in dB re full reflection, empty for a transmission); six significant digits.
 - `time_gate` (only when the gate was applied): `{"start", "stop"}` in s; the provenance carries it too, as a
   `time_gate` table with columns `start`, `stop`.
 - `measurement` (when set): `id`, `value` (the headline, absent when the frame gives none), `unit` of it (channel's for
