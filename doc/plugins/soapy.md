@@ -46,6 +46,8 @@ every write; more than 1 kHz off stops or ends the output.
 - The receive filter is tuned for the TIA gain in force at that moment (on a changed bandwidth and on a tune below
   30 MHz or back) and stays so when the gain changes; tuned at the TIA's lowest, the higher gains read up to 6 dB low. The
   TIA is held at its top for those calls, so a level does not depend on the gain at the last tune.
+- On LNAW between about 170 and 300 MHz a TIA step changes with the frequency (12 to 9 dB reads -4 to +8 dB, at any signal
+  level) and by 2 dB within minutes. A level calibration is good there only at the gain it was made with.
 - The receiver takes the TX synthesizer while both LOs are equal: the RX LO is rewritten after every TX LO write.
 - Setting up TX while the two-channel receiver runs crashes the process: the RX stream is deactivated around switch-on.
 - Both directions share the clock generator: the TX is always written the RX rate; after `rf.oversampling` (which

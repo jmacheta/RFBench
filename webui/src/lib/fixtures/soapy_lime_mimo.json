@@ -865,7 +865,7 @@
         },
         {
           "id": "both",
-          "label": "RX1 + RX2",
+          "label": "RX1 + RX2 (MIMO)",
           "tag_value": ""
         }
       ],
