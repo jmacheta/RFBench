@@ -79,7 +79,8 @@ if (RFBENCH_TESTS)
   add_executable(rfbench_ut_http tests/ut_http.cpp)
   target_link_libraries(rfbench_ut_http PRIVATE rfbench_server rfbench_test_support GTest::gtest_main civetweb-c-library)
   target_compile_definitions(
-    rfbench_ut_http PRIVATE RFBENCH_UT_HTTP_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_sim>" RFBENCH_UT_EVTEST="$<TARGET_FILE_DIR:rfbench_plugin_evtest>"
+    rfbench_ut_http PRIVATE RFBENCH_UT_HTTP_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_sim>"
+                            RFBENCH_UT_EVTEST="$<TARGET_FILE_DIR:rfbench_plugin_evtest>"
   )
   add_dependencies(rfbench_ut_http rfbench_plugin_sim rfbench_plugin_evtest)
   gtest_discover_tests(rfbench_ut_http)

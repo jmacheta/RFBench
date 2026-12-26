@@ -52,6 +52,7 @@ words:
 - argparse
 - asan
 - autocap
+- autoset
 - autosuspend
 - avahi
 - backticked
