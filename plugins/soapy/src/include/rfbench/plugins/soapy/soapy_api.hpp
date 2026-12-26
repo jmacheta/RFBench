@@ -34,7 +34,9 @@ using SoapyRangeList = std::vector<SoapyRange>;
 struct StreamRead {
   long result = 0;
   int flags = 0;
-  long long time_ns = 0;
+  long long time_ns = 0; // 0 is a time too: a rate write restarts the LimeSDR's clock
+
+  [[nodiscard]] bool has_time() const { return (flags & 4) != 0; } // SOAPY_SDR_HAS_TIME
 };
 
 // The metadata one sensor carries: the device's getSensorInfo answer, copied out so the interface does not leak

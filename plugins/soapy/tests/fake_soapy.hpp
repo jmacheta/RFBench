@@ -511,7 +511,7 @@ struct Fake {
     long long const block_ns = sample_rate > 0 ? static_cast<long long>(static_cast<double>(num_elems) * 1e9 / sample_rate) : 0;
     long long const reported = stream_time_ns - time_lag_ns;
     stream_time_ns += block_ns + time_jump_ns;
-    return s::StreamRead{.result = static_cast<long>(num_elems), .flags = 0, .time_ns = no_stream_time ? 0 : reported};
+    return s::StreamRead{.result = static_cast<long>(num_elems), .flags = no_stream_time ? 0 : 4, .time_ns = no_stream_time ? 0 : reported};
   }
   void release_reads() {
     {

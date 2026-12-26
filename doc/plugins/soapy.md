@@ -110,7 +110,7 @@ frames and restart on a settings change.
 
 **Stale samples.** After a frequency, gain, antenna or receive-chain write, and after each sweep step's retune, the
 plugin takes the stream time and drops blocks before it + 1 ms (`getHardwareTime`; a driver without stream time drops
-nothing). Rate and oversampling writes restart the stream themselves.
+nothing). A rate write restarts the LimeSDR's stream clock at 0 while its filter is still being tuned, so 0 is a time like any other.
 
 **Gaps** set `gap` on the next frame and advance `x` by the lost time: `SOAPY_SDR_OVERFLOW`; a jump of `time_ns`
 (SoapyLMS7 drops old packets silently, the timestamp is the only sign); without `time_ns` (plutosdr), delivered time

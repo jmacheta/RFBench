@@ -653,6 +653,21 @@ TEST_F(Soapy, ASoapyDropsTheStaleSamplesAfterAWrite) {
   EXPECT_EQ(fake::fake().read_count, reads_before + 2 + settling + 1) << "the stale blocks were not dropped";
 }
 
+TEST_F(Soapy, ASoapyAStreamClockThatStartsAtZeroIsAClock) {
+  open();
+  acquire_until(1);
+  auto const back = values();
+  auto const block_ns =
+      static_cast<long long>(static_cast<double>(std::get<std::int64_t>(*find(back, "trace.fft_size"))) * 1e9 / real(back, "rf.sample_rate"));
+  fake::fake().stream_time_ns = 2 * block_ns;
+  fake::fake().time_lag_ns = 2 * block_ns; // the first block after the write begins at 0
+  int const reads_before = fake::fake().read_count;
+  (void)written({{Id{"sweep.center"}, Value{200e6}}});
+  probe.pause_after_frames(probe.frames().size() + 2);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  EXPECT_GT(fake::fake().read_count, reads_before + 3) << "the block at 0 ended the wait for the settled ones";
+}
+
 // The samples behind a write still carry the retune: 1 ms of them is dropped too.
 TEST_F(Soapy, ASoapyDropsTheSettlingTimeAfterAWrite) {
   open();
@@ -925,9 +940,10 @@ TEST_F(Soapy, ASoapyStreamThatStaysDeadIsALostDeviceAndOneThatComesBackIsNot) {
 }
 
 TEST_F(Soapy, ASoapyARefusedDerivationLeavesTheAutosAsTheyWere) {
+  fake::fake().frequency_range = { {90e6, 110e6, 0} };
   open();
-  // the whole frequency range leaves no place for the LO
-  auto const report = written({{Id{"rf.bandwidth"}, Value{2e6}}, {Id{"sweep.start"}, Value{70e6}}, {Id{"sweep.stop"}, Value{6e9}}});
+  // one capture holds it, but no place is left for the LO
+  auto const report = written({{Id{"rf.bandwidth"}, Value{2e6}}, {Id{"sweep.start"}, Value{90e6}}, {Id{"sweep.stop"}, Value{110e6}}});
   EXPECT_EQ(report.results.front().outcome, Outcome::rejected) << report.results.front().message;
   EXPECT_TRUE(std::get<bool>(*find(values(), "rf.bandwidth.auto"))) << "a refused write turned the auto off";
 }
@@ -1508,6 +1524,14 @@ TEST_F(Soapy, ASoapyAWideWindowNarrowsToWhatItsStepsReach) {
   EXPECT_EQ(report.results[1].outcome, Outcome::coerced);
   EXPECT_DOUBLE_EQ(std::get<double>(report.results[1].value), 200e6) << "up to 6 GHz, around the written center";
   EXPECT_DOUBLE_EQ(real(values(), "sweep.center"), 5.9e9);
+}
+
+TEST_F(Soapy, ASoapyTheWholeRangeLeavesTheLoItsPlace) {
+  open();
+  auto const report = written({{Id{"sweep.start"}, Value{70e6}}, {Id{"sweep.stop"}, Value{6e9}}});
+  EXPECT_EQ(report.results[0].outcome, Outcome::coerced);
+  EXPECT_NEAR(real(values(), "sweep.start"), 76e6, 1e6);
+  EXPECT_NEAR(real(values(), "sweep.stop"), 5.994e9, 1e6);
 }
 
 TEST_F(Soapy, ASoapyAnEdgeOutsideTheRangeDoesNotPullTheOtherOne) {

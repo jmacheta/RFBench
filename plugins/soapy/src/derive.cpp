@@ -43,9 +43,15 @@ std::optional<Bounds> bounds_of(SoapyRangeList const &list) {
 
 namespace {
 
-// Beyond the tuning range only what one capture holds is reached: no step can place its LO there.
-void narrow_span(Derivation &derived, std::optional<Bounds> const &tuning, double one_capture) {
-  double const room = tuning.has_value() ? 2 * std::min(derived.center - tuning->min, tuning->max - derived.center) : derived.span;
+// Beyond the tuning range only what one capture holds is reached: no step can place its LO there. The LO needs its
+// distance within the range on one side of the window.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the two widths are named at the one call
+void narrow_span(Derivation &derived, std::optional<Bounds> const &tuning, double lo_dist, double one_capture) {
+  double room = derived.span;
+  if(tuning.has_value()) {
+    auto const [near, far] = std::minmax({derived.center - tuning->min, tuning->max - derived.center});
+    room = 2 * std::min(near, far - lo_dist);
+  }
   if(double const widest = std::max({0.0, one_capture, room}); derived.span > widest) {
     derived.span = widest;
     derived.span_coerced = true;
@@ -106,7 +112,9 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
 // one capture around the same center. False with the rejection when no range holds the window.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the guard and the RBW rate are named at the one call
 bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate) const {
-  auto const narrow_to_reach = [&](double one_capture) { narrow_span(derived, bounds_of(frequency_range), one_capture); };
+  auto const narrow_to_reach = [&](double one_capture) {
+    narrow_span(derived, bounds_of(frequency_range), std::max(guard, near_lo_strip_hz), one_capture);
+  };
   auto const step_width = [&] { return (derived.rate * usable_band_fraction / 2) - lo_distance(derived.rate, guard); };
   auto rate_bounds = bounds_of(sample_rate_range);
   if(rate_bounds.has_value() && rate_limited_by_output()) {

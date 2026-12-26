@@ -323,7 +323,7 @@ Result<std::size_t> SoapyDevice::read_step_block(Sink &sink, bool &dropped) {
     progressed = std::chrono::steady_clock::now();
     stream_died = false;
     dead_runs = 0;
-    bool const stale = stale_before_ns != 0 && read.time_ns > 0 && read.time_ns < stale_before_ns;
+    bool const stale = read.has_time() && read.time_ns < stale_before_ns;
     if(stale) {
       filled = 0; // this block still carries the settings before the write
       continue;
@@ -607,13 +607,13 @@ void SoapyDevice::deliver_block(Sink &sink, StreamRead const &read) {
   }
   double const block_s = sample_rate > 0 ? static_cast<double>(count) / sample_rate : 0;
   long long const half_sample_ns = sample_rate > 0 ? static_cast<long long>(0.5e9 / sample_rate) : 0;
-  bool const stale = stale_before_ns != 0 && read.time_ns > 0 && read.time_ns < stale_before_ns;
+  bool const stale = read.has_time() && read.time_ns < stale_before_ns;
   // A jump of more than half a sample means dropped samples; readStream never says so.
-  if(have_stream_time && read.time_ns > 0 && expected_time_ns > 0 && read.time_ns - expected_time_ns > half_sample_ns) {
+  if(have_stream_time && read.has_time() && expected_time_ns > 0 && read.time_ns - expected_time_ns > half_sample_ns) {
     gap_pending = true;
     iq_time_s += static_cast<double>(read.time_ns - expected_time_ns) / 1e9;
   }
-  if(read.time_ns > 0) {
+  if(read.has_time()) {
     expected_time_ns = read.time_ns + static_cast<long long>(block_s * 1e9);
     have_stream_time = true;
   } else {
