@@ -1,6 +1,15 @@
 project(rfbench_conformance LANGUAGES CXX)
 
-add_library(rfbench_conformance STATIC src/call_checks.cpp src/golden.cpp src/run.cpp src/schema_check.cpp src/session.cpp src/stream_checks.cpp)
+add_library(
+  rfbench_conformance STATIC
+  src/call_checks.cpp
+  src/golden.cpp
+  src/random_writes.cpp
+  src/run.cpp
+  src/schema_check.cpp
+  src/session.cpp
+  src/stream_checks.cpp
+)
 target_include_directories(
   rfbench_conformance PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include>
   PRIVATE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/include_private>

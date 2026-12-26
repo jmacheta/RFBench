@@ -118,6 +118,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     add(unit_power);
     Parameter ref_level = grouped("ref_level", "Reference level", Type::real, unit, "spectrum");
     ref_level.description = "Top of the display's level axis; the plugin holds it, it shapes no data.";
+    ref_level.ranges = {{from_dbm(min_ref_level_dbm, unit), from_dbm(max_ref_level_dbm, unit), 0}};
     ref_level.tag = "spectrum.ref_level";
     add(ref_level);
     Parameter display_range = grouped("display.range", "Display range", Type::real, "dB", "spectrum");

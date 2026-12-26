@@ -2,6 +2,7 @@
 #define RFBENCH_CONFORMANCE_CHECKS_HPP
 
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
@@ -28,6 +29,16 @@ void check_stop(Fixture const &fixture);
 void check_errors(Fixture const &fixture);
 /** 8: the module loads, its driver reports the plugin's name, and discover with a passed deadline returns within 100 ms. */
 void check_module_abi(Fixture const &fixture);
+/**
+ * 9: after any write the device holds exactly what it reported, inside the limits of its schema. RFBENCH_RANDOM_SEED and
+ * RFBENCH_RANDOM_WRITES change the seed and the number of writes.
+ */
+void check_random_writes(Fixture const &fixture);
+
+/** The value has the parameter's type and lies inside its limits. */
+void check_value(device::Parameter const &parameter, device::Value const &value, Tolerance const &tolerance);
+/** Everything of a frame but its x unit. */
+void check_frame_layout(device::Frame const &frame, device::Schema const &schema, std::uint64_t latest_sequence);
 
 /** |a - b| <= absolute + relative * |a| */
 inline bool close_enough(double a, double b, Tolerance const &tolerance) {

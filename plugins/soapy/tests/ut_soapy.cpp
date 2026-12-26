@@ -1446,18 +1446,61 @@ TEST_F(Soapy, ASoapyRefLevelAndDisplayRangeArePluginSideValues) {
   auto const opened = values();
   EXPECT_DOUBLE_EQ(real(opened, "ref_level"), 0.0);
   EXPECT_DOUBLE_EQ(real(opened, "display.range"), 100.0);
+  acquire_until(1);
+  auto const sequence = probe.frames()[0].settings_sequence;
   // not shapes_data: the settings sequence stays
   auto const report = written({{Id{"ref_level"}, Value{-30.0}}, {Id{"display.range"}, Value{80.0}}});
   for(auto const &result : report.results) {
     EXPECT_EQ(result.outcome, Outcome::applied) << result.id;
   }
-  EXPECT_EQ(report.settings_sequence, 1U) << "a display write rose the settings sequence";
+  EXPECT_EQ(report.settings_sequence, sequence) << "a display write rose the settings sequence";
   auto const back = values();
   EXPECT_DOUBLE_EQ(real(back, "ref_level"), -30.0);
   EXPECT_DOUBLE_EQ(real(back, "display.range"), 80.0);
   // the stream did not restart
   acquire_until(2);
-  EXPECT_EQ(probe.frames()[0].settings_sequence, 1U);
+  EXPECT_EQ(probe.frames().back().settings_sequence, sequence);
+}
+
+TEST_F(Soapy, ASoapyTheFirstAcquireReportsTheSettingsItSends) {
+  open();
+  auto const opened = values();
+  acquire_until(1);
+  auto const reports = probe.changed_reports();
+  ASSERT_FALSE(reports.empty());
+  auto const *const rate = find(reports[0], "rf.sample_rate");
+  ASSERT_NE(rate, nullptr) << "the open left the device's own rate";
+  EXPECT_NE(std::get<double>(*rate), real(opened, "rf.sample_rate"));
+  EXPECT_DOUBLE_EQ(std::get<double>(*rate), real(values(), "rf.sample_rate"));
+}
+
+TEST_F(Soapy, ASoapyAWideWindowNarrowsToWhatItsStepsReach) {
+  open();
+  auto const report = written({{Id{"sweep.center"}, Value{5.9e9}}, {Id{"sweep.span"}, Value{1e9}}});
+  EXPECT_EQ(report.results[1].outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(report.results[1].value), 200e6) << "up to 6 GHz, around the written center";
+  EXPECT_DOUBLE_EQ(real(values(), "sweep.center"), 5.9e9);
+}
+
+TEST_F(Soapy, ASoapyAnEdgeOutsideTheRangeDoesNotPullTheOtherOne) {
+  open();
+  (void)written({{Id{"sweep.center"}, Value{70e6}}}); // one capture reaches below the lowest LO
+  ASSERT_LT(real(values(), "sweep.start"), 70e6);
+  (void)written({{Id{"sweep.stop"}, Value{72e6}}});
+  EXPECT_DOUBLE_EQ(real(values(), "sweep.start"), 70e6);
+  EXPECT_DOUBLE_EQ(real(values(), "sweep.center"), 71e6);
+}
+
+TEST_F(Soapy, ASoapyAnotherFftWindowKeepsTheRbw) {
+  open();
+  acquire_until(1);
+  auto const before = real(values(), "rbw");
+  (void)written({{Id{"trace.window"}, Value{std::string{"blackman_harris"}}}});
+  auto const after = values();
+  EXPECT_NEAR(real(after, "rbw"), before, before / 2);
+  acquire_until_idle(1);
+  acquire_until(probe.frames().size() + 1);
+  EXPECT_DOUBLE_EQ(real(values(), "rf.sample_rate"), real(after, "rf.sample_rate")) << "the stream took other settings than the write";
 }
 
 TEST_F(Soapy, ASoapyCenterAndSpanKeepEachOther) {
@@ -1564,10 +1607,10 @@ TEST_F(Soapy, ASoapyCoercesNumbersOutsideTheRanges) {
   EXPECT_DOUBLE_EQ(std::get<double>(gain->results[0].value), 72.0); // the device's highest gain
   EXPECT_DOUBLE_EQ(real(values({"gain"}), "gain"), 72.0);
 
-  auto const points = write({{Id{"sweep.points"}, Value{std::int64_t{50}}}});
+  auto const points = write({{Id{"sweep.points"}, Value{std::int64_t{0}}}});
   ASSERT_TRUE(points.has_value());
   EXPECT_EQ(points->results[0].outcome, Outcome::coerced);
-  EXPECT_LE(std::get<std::int64_t>(points->results[0].value), 101); // capped by the window's bin count
+  EXPECT_EQ(std::get<std::int64_t>(points->results[0].value), 1);
 
   auto const count = write({{Id{"trace[1].average_count"}, Value{std::int64_t{2000}}}});
   ASSERT_TRUE(count.has_value());
@@ -1927,21 +1970,21 @@ TEST_F(Soapy, ASoapyStatusSensorsAreReadAndPoll) {
   auto result = dev().acquire(probe);
   ASSERT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
   auto const reports = probe.changed_reports();
-  ASSERT_EQ(reports.size(), 1U); // the first poll reports every sensor
-  EXPECT_EQ(reports[0].size(), 3U);
+  ASSERT_EQ(reports.size(), 2U); // the settings the stream starts with, then every sensor
+  EXPECT_EQ(reports[1].size(), 3U);
   fake::fake().sensor_values["lms7_temp"] = "36.5";
   poll_clock.advance(std::chrono::duration_cast<std::chrono::nanoseconds>(1100ms));
   probe.pause_after_frames(probe.frames().size() + 1); // one more frame, so the loop runs and polls
   result = dev().acquire(probe);
   ASSERT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
   auto const after = probe.changed_reports();
-  ASSERT_EQ(after.size(), 2U);
-  ASSERT_EQ(after[1].size(), 1U);
-  EXPECT_EQ(after[1][0].first, Id{"status.temperature"});
-  EXPECT_DOUBLE_EQ(std::get<double>(after[1][0].second), 36.5);
+  ASSERT_EQ(after.size(), 3U);
+  ASSERT_EQ(after[2].size(), 1U);
+  EXPECT_EQ(after[2][0].first, Id{"status.temperature"});
+  EXPECT_DOUBLE_EQ(std::get<double>(after[2][0].second), 36.5);
   auto const frames = probe.frames();
   ASSERT_FALSE(frames.empty());
-  EXPECT_EQ(probe.changed_sequences(), (std::vector<std::uint64_t>{frames[0].settings_sequence, frames[0].settings_sequence}));
+  EXPECT_EQ(probe.changed_sequences(), (std::vector<std::uint64_t>(3, frames[0].settings_sequence)));
   device.reset();
   probe.clear_stop(); // the pause script of the poll acquires would cancel the open
   fake::fake().set_pluto();
@@ -3065,6 +3108,25 @@ TEST_F(Generator, ASoapyKeepsTheLimeReceiversRateAfterAnOversamplingWrite) {
   EXPECT_NE(std::ranges::find_if(setting, calls.end(),
                                  [](fake::Call const &call) { return call.method == "set_sample_rate" && call.direction == soapysdr_rx; }),
             calls.end());
+}
+
+TEST_F(Generator, ASoapyTheOffsetAndTheCarrierStayInTheirRanges) {
+  open_pluto();
+  auto const wide = written({{Id{"generator.offset"}, Value{-1e18}}});
+  EXPECT_EQ(wide.results.front().outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(real(values(), "generator.offset"), -10e6);
+  (void)written({{Id{"generator.frequency"}, Value{0.0}}});
+  EXPECT_DOUBLE_EQ(real(values(), "generator.frequency"), 70e6);
+}
+
+TEST_F(Generator, ASoapyAnotherReceiverAndAnUnfitRateInOneWriteAreAnswered) {
+  open("lime");
+  (void)written({{Id{"generator.offset"}, Value{4e6}}, {Id{"rf.sample_rate"}, Value{20e6}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  auto const report = written({{Id{"rf.sample_rate"}, Value{5e6}}, {Id{"receiver"}, Value{std::string{"rx2"}}}});
+  ASSERT_EQ(report.results.size(), 2U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::rejected);
+  EXPECT_EQ(report.results[1].outcome, Outcome::applied);
 }
 
 TEST_F(Generator, ASoapyTakesAPadGainTheLimeRoundsUpByLessThanAStep) {

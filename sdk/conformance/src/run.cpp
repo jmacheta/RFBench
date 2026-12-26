@@ -43,6 +43,9 @@ void run(Fixture const &fixture, Check check) {
   case Check::module_abi:
     check_module_abi(fixture);
     break;
+  case Check::random_writes:
+    check_random_writes(fixture);
+    break;
   }
 }
 

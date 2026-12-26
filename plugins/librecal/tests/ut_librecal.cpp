@@ -25,6 +25,7 @@
 
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/plugins/librecal/librecal_device.hpp"
+#include "rfbench/test_support/lossy_stream.hpp"
 #include "rfbench/transport/serial_port.hpp"
 
 namespace {
@@ -373,6 +374,16 @@ TEST(LibreCal, TheLibreCalModuleLoads) {
   ASSERT_TRUE(module.has_value()) << module.error().message;
   EXPECT_EQ((*module)->driver().name(), "librecal");
   EXPECT_TRUE((*module)->driver().discover(DiscoveryContext{}).empty());
+}
+
+TEST(LibreCal, ALostConnectionIsReportedWhereverItHappens) {
+  rfbench::test_support::lose_the_connection_everywhere(
+      recorded("ALibreCalReadsAllValues"),
+      [](auto stream, auto &host, auto &progress) { return rfbench::plugins::librecal::open_librecal(std::move(stream), host, progress); },
+      [](auto &device, auto &sink) -> rfbench::device::Result<void> {
+        auto const values = device.read({}, sink);
+        return values.has_value() ? rfbench::device::Result<void>{} : std::unexpected(values.error());
+      });
 }
 
 } // namespace

@@ -244,7 +244,8 @@ void Generator::add_to_schema(Schema &schema) const {
                            span_max(frequency_range));
   carrier.tag = "generator.frequency";
   carrier.applies_when = fixed_carrier;
-  add("generator.offset", "LO offset", "the carrier's baseband frequency, which keeps the LO leakage off the carrier.", Type::real, "Hz", 0, 0)
+  add("generator.offset", "LO offset", "the carrier's baseband frequency, which keeps the LO leakage off the carrier.", Type::real, "Hz",
+      -modulation_limit_hz, modulation_limit_hz)
       .applies_when = fixed_carrier;
   add("generator.digital_level", "Digital level", "the waveform's peak against the converter's full scale.", Type::real, "dBFS", level_floor_dbfs, 0);
   Parameter &shape = add("generator.waveform", "Waveform", "what the carrier is modulated with.", Type::choice, "", 0, 0);
@@ -355,10 +356,10 @@ WriteResult Generator::write(Id const &id, Value const &value) {
     auto const found = std::ranges::find(antenna_ids, *text);
     next_antenna = antennas[static_cast<std::size_t>(found - antenna_ids.begin())];
   } else if(id == "generator.frequency") {
-    applied = carrier = clamp_to(number - wanted.offset_hz, frequency_range) + wanted.offset_hz;
+    applied = carrier = clamp_to(clamp_to(number, frequency_range) - wanted.offset_hz, frequency_range) + wanted.offset_hz;
   } else if(id == "generator.offset") {
-    wanted.offset_hz = number;
-    carrier = clamp_to(carrier - number, frequency_range) + number;
+    applied = wanted.offset_hz = std::clamp(number, -modulation_limit_hz, modulation_limit_hz);
+    carrier = clamp_to(clamp_to(carrier, frequency_range) - applied, frequency_range) + applied;
   } else if(id == "generator.digital_level") {
     applied = level = std::clamp(number, level_floor_dbfs, 0.0);
     wanted.amplitude = std::pow(10.0, level / 20);

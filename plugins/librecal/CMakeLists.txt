@@ -17,7 +17,7 @@ target_link_libraries(rfbench_plugin_librecal PRIVATE rfbench_librecal)
 
 if (RFBENCH_TESTS)
   add_executable(rfbench_ut_librecal tests/ut_librecal.cpp)
-  target_link_libraries(rfbench_ut_librecal PRIVATE rfbench_librecal GTest::gtest_main)
+  target_link_libraries(rfbench_ut_librecal PRIVATE rfbench_librecal rfbench_test_support GTest::gtest_main)
   target_compile_definitions(
     rfbench_ut_librecal PRIVATE RFBENCH_UT_LIBRECAL_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
                                 RFBENCH_UT_MODULE_LIBRECAL="$<TARGET_FILE:rfbench_plugin_librecal>"

@@ -41,53 +41,6 @@ bool inside_limits(Parameter const &parameter, double value, Tolerance const &to
   return true;
 }
 
-void check_value(Parameter const &parameter, Value const &value, Tolerance const &tolerance) {
-  bool type_ok = false;
-  switch(parameter.type) {
-  case Type::boolean:
-    type_ok = std::holds_alternative<bool>(value);
-    break;
-  case Type::integer:
-    type_ok = std::holds_alternative<std::int64_t>(value);
-    break;
-  case Type::real:
-    type_ok = std::holds_alternative<double>(value);
-    break;
-  case Type::text:
-  case Type::choice:
-    type_ok = std::holds_alternative<std::string>(value);
-    break;
-  case Type::real_array:
-    type_ok = std::holds_alternative<std::vector<double>>(value);
-    break;
-  case Type::integer_array:
-    type_ok = std::holds_alternative<std::vector<std::int64_t>>(value);
-    break;
-  case Type::bytes:
-    type_ok = std::holds_alternative<device::Bytes>(value);
-    break;
-  case Type::table:
-    type_ok = std::holds_alternative<device::Table>(value);
-    break;
-  }
-  if(std::holds_alternative<std::monostate>(value)) {
-    return; // the device reports none
-  }
-  EXPECT_TRUE(type_ok) << parameter.id << " does not hold a value of its type";
-  if(!type_ok) {
-    return;
-  }
-  if(parameter.type == Type::choice) {
-    auto const &choice = std::get<std::string>(value);
-    bool const known = std::ranges::any_of(parameter.choices, [&](device::Choice const &option) { return option.id == choice; });
-    EXPECT_TRUE(known) << parameter.id << " reads the choice " << choice << ", which it does not have";
-    return;
-  }
-  if(auto const number = as_number(value); number.has_value() && (parameter.type == Type::real || parameter.type == Type::integer)) {
-    EXPECT_TRUE(inside_limits(parameter, *number, tolerance)) << parameter.id << " reads " << *number << ", outside its range or allowed values";
-  }
-}
-
 /** What the log gained in a call. */
 std::vector<std::string> grown(std::vector<std::string> const &before, std::vector<std::string> const &after) {
   if(after.size() <= before.size()) {
@@ -162,6 +115,53 @@ void check_refused(Session &session, device::Id const &id, Value const &value) {
 }
 
 } // namespace
+
+void check_value(Parameter const &parameter, Value const &value, Tolerance const &tolerance) {
+  bool type_ok = false;
+  switch(parameter.type) {
+  case Type::boolean:
+    type_ok = std::holds_alternative<bool>(value);
+    break;
+  case Type::integer:
+    type_ok = std::holds_alternative<std::int64_t>(value);
+    break;
+  case Type::real:
+    type_ok = std::holds_alternative<double>(value);
+    break;
+  case Type::text:
+  case Type::choice:
+    type_ok = std::holds_alternative<std::string>(value);
+    break;
+  case Type::real_array:
+    type_ok = std::holds_alternative<std::vector<double>>(value);
+    break;
+  case Type::integer_array:
+    type_ok = std::holds_alternative<std::vector<std::int64_t>>(value);
+    break;
+  case Type::bytes:
+    type_ok = std::holds_alternative<device::Bytes>(value);
+    break;
+  case Type::table:
+    type_ok = std::holds_alternative<device::Table>(value);
+    break;
+  }
+  if(std::holds_alternative<std::monostate>(value)) {
+    return; // the device reports none
+  }
+  EXPECT_TRUE(type_ok) << parameter.id << " does not hold a value of its type";
+  if(!type_ok) {
+    return;
+  }
+  if(parameter.type == Type::choice) {
+    auto const &choice = std::get<std::string>(value);
+    bool const known = std::ranges::any_of(parameter.choices, [&](device::Choice const &option) { return option.id == choice; });
+    EXPECT_TRUE(known) << parameter.id << " reads the choice " << choice << ", which it does not have";
+    return;
+  }
+  if(auto const number = as_number(value); number.has_value() && (parameter.type == Type::real || parameter.type == Type::integer)) {
+    EXPECT_TRUE(inside_limits(parameter, *number, tolerance)) << parameter.id << " reads " << *number << ", outside its range or allowed values";
+  }
+}
 
 bool value_equal(Value const &left, Value const &right, Tolerance const &tolerance) {
   auto const left_number = as_number(left);

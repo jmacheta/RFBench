@@ -226,8 +226,8 @@ WriteResult SimDevice::write_real(Id const &id, Value const &value, WindowPlan c
     return write_window(id, wanted, window);
   }
   if(id == "ref_level") {
-    ref_level = wanted;
-    return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
+    ref_level = std::clamp(wanted, from_dbm(min_ref_level_dbm, unit), from_dbm(max_ref_level_dbm, unit));
+    return WriteResult{.id = id, .outcome = ref_level == wanted ? Outcome::applied : Outcome::coerced, .value = Value{ref_level}, .message = ""};
   }
   if(id == "display.range") {
     double const clamped = std::clamp(wanted, min_display_range_db, max_display_range_db);

@@ -2,7 +2,7 @@
 #define RFBENCH_CONFORMANCE_SUITE_HPP
 
 // The plugin conformance suite: the fixture a plugin describes for its offline device, and the macro that expands the
-// eight checks over the fixtures.
+// nine checks over the fixtures.
 
 #include <chrono>
 #include <filesystem>
@@ -20,7 +20,7 @@
 namespace rfbench::conformance {
 
 /** The checks of the suite, in run order. */
-enum class Check { schema = 1, open_close, read, write, acquire, stop, errors, module_abi };
+enum class Check { schema = 1, open_close, read, write, acquire, stop, errors, module_abi, random_writes };
 
 /** A command that only reads or changes no state the user sees; doc notes why. */
 struct ReadOnlyCommand {
@@ -143,7 +143,7 @@ void run(Fixture const &fixture, Check check);
 } // namespace rfbench::conformance
 
 /**
- * Expands the eight checks as value-parameterised tests over the fixtures; fixtures_fn is a function returning
+ * Expands the nine checks as value-parameterised tests over the fixtures; fixtures_fn is a function returning
  * std::vector<rfbench::conformance::Fixture>. The tests are named ConformanceSchema.Passes/<label>, and so on.
  */
 #define RFBENCH_CONFORMANCE_CASE(suite, check, fixtures_fn)                                                                                          \
@@ -160,6 +160,7 @@ void run(Fixture const &fixture, Check check);
   RFBENCH_CONFORMANCE_CASE(ConformanceAcquire, acquire, fixtures_fn)                                                                                 \
   RFBENCH_CONFORMANCE_CASE(ConformanceStop, stop, fixtures_fn)                                                                                       \
   RFBENCH_CONFORMANCE_CASE(ConformanceErrors, errors, fixtures_fn)                                                                                   \
-  RFBENCH_CONFORMANCE_CASE(ConformanceModuleAbi, module_abi, fixtures_fn)
+  RFBENCH_CONFORMANCE_CASE(ConformanceModuleAbi, module_abi, fixtures_fn)                                                                            \
+  RFBENCH_CONFORMANCE_CASE(ConformanceRandomWrites, random_writes, fixtures_fn)
 
 #endif

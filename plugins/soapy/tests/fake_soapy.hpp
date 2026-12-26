@@ -416,7 +416,7 @@ struct Fake {
         }
         tx_written += num_elems;
         result = static_cast<long>(num_elems);
-        wait = std::chrono::microseconds(static_cast<long>(static_cast<double>(num_elems) * 1e6 / tx_sample_rate)) +
+        wait = std::chrono::microseconds(std::min(timeout_us, static_cast<long>(static_cast<double>(num_elems) * 1e6 / tx_sample_rate))) +
                std::exchange(tx_stall_once, std::chrono::microseconds{0});
       } else {
         wait = std::chrono::microseconds(std::min(timeout_us, 1000L));

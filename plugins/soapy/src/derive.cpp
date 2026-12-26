@@ -23,6 +23,10 @@ constexpr double lime_mimo_rate_hz = 30.72e6;
 
 } // namespace
 
+double lo_distance(double rate, double guard) {
+  return rate * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
+}
+
 std::optional<Bounds> bounds_of(SoapyRangeList const &list) {
   if(list.empty()) {
     return std::nullopt;
@@ -44,14 +48,19 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
   derived.center = center;
   derived.span = span;
   double const enbw = enbw_of(effective_window());
+  constexpr double smallest_fft = 1U << static_cast<unsigned>(fft_size_min_exp);
+  if(auto const rates = bounds_of(sample_rate_range); rates.has_value()) {
+    rbw = std::min(rbw, enbw * rates->max / smallest_fft);
+  }
+  derived.rbw = rbw;
   double const guard = lo_guard_hz + (lo_guard_bins * rbw / enbw);
   // The smallest FFT must still resolve the RBW, so a narrow window with a wide RBW raises the rate.
-  double const rbw_rate = static_cast<double>(1U << static_cast<unsigned>(fft_size_min_exp)) * rbw / enbw;
-  if(tracking() && span <= 0) {
-    derived.rejection = "tracking needs a frequency span";
+  double const rbw_rate = smallest_fft * rbw / enbw;
+  if(!derive_rate(derived, guard, rbw_rate)) {
     return derived;
   }
-  if(!derive_rate(derived, guard, rbw_rate)) {
+  if(tracking() && derived.span <= 0) {
+    derived.rejection = span > 0 ? "the sample rate is too low for a tracking sweep" : "tracking needs a frequency span";
     return derived;
   }
   derive_bandwidth(derived);
@@ -71,6 +80,16 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
 // one capture around the same center. False with the rejection when no range holds the window.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the guard and the RBW rate are named at the one call
 bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate) const {
+  // Beyond the tuning range only what one capture holds is reached: no step can place its LO there.
+  auto const narrow_to_reach = [&](double one_capture) {
+    auto const bounds = bounds_of(frequency_range);
+    double const room = bounds.has_value() ? 2 * std::min(derived.center - bounds->min, bounds->max - derived.center) : derived.span;
+    if(double const widest = std::max({0.0, one_capture, room}); derived.span > widest) {
+      derived.span = widest;
+      derived.span_coerced = true;
+    }
+  };
+  auto const step_width = [&] { return (derived.rate * usable_band_fraction / 2) - lo_distance(derived.rate, guard); };
   auto rate_bounds = bounds_of(sample_rate_range);
   if(rate_bounds.has_value() && rate_limited_by_output()) {
     rate_bounds->max = std::min(rate_bounds->max, plutosdr_tx_rate_hz);
@@ -87,6 +106,9 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
       derived.span = max_span;
       derived.span_coerced = true;
     }
+    if(derived.stepped) {
+      narrow_to_reach(step_width());
+    }
     return true;
   }
   if(mimo && rate_bounds.has_value() && driver == "lime") {
@@ -95,9 +117,12 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
   if(tracking() && rate_bounds.has_value()) {
     derived.stepped = true;
     derived.rate = driver == "lime" ? std::min(rate_bounds->max, lime_tracking_rate_hz) : rate_bounds->max;
+    narrow_to_reach(step_width());
     return true;
   }
-  if(rate_bounds.has_value() && derived.span > std::max(0.0, (rate_bounds->max * usable_band_fraction / 2) - guard)) {
+  double const one_capture = rate_bounds.has_value() ? std::max(0.0, (rate_bounds->max * usable_band_fraction / 2) - guard) : derived.span;
+  narrow_to_reach(one_capture);
+  if(derived.span > one_capture) {
     derived.stepped = true;
     derived.rate = rate_bounds->max;
     if(driver_key == "PlutoSDR") {
@@ -158,7 +183,7 @@ void SoapyDevice::derive_bandwidth(Derivation &derived) const {
 bool SoapyDevice::derive_lo(Derivation &derived, double guard) const {
   double const start = derived.center - (derived.span / 2);
   double const stop = derived.center + (derived.span / 2);
-  double const lo_dist = derived.stepped && derived.rate * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
+  double const lo_dist = derived.stepped ? lo_distance(derived.rate, guard) : guard;
   auto const freq_bounds = bounds_of(frequency_range);
   if(!freq_bounds.has_value()) {
     derived.lo = start - lo_dist;
@@ -324,25 +349,15 @@ std::size_t SoapyDevice::frame_bin_count() const {
   if(span_hz == 0) {
     return zero_span_blocks(); // one bin level per block
   }
-  double const start = center_hz - (span_hz / 2);
-  double const stop = center_hz + (span_hz / 2);
   if(!stepped) {
-    CropIndices const crop = crop_indices(frequency, start, stop);
+    CropIndices const crop = crop_indices(frequency, center_hz - (span_hz / 2), center_hz + (span_hz / 2));
     return crop.last - crop.first + 1;
   }
-  // Must match acquire_stepped.
-  double const enbw = enbw_of(effective_window());
-  double const guard = lo_guard_hz + (lo_guard_bins * rbw_target_hz / enbw);
-  double const lo_dist = sample_rate * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
-  double const sub_width = (sample_rate * usable_band_fraction / 2) - lo_dist;
-  std::size_t const n_steps = sub_width > 0 && span_hz > 0 ? static_cast<std::size_t>(std::ceil(span_hz / sub_width)) : 1;
-  auto const freq_bounds = bounds_of(frequency_range);
+  SweepPlan const plan = sweep_plan();
   std::size_t total = 0;
-  for(std::size_t const step : iota(std::size_t{0}, n_steps)) {
-    double const sub_start = start + (span_hz * static_cast<double>(step) / static_cast<double>(n_steps));
-    double const sub_stop = start + (span_hz * static_cast<double>(step + 1) / static_cast<double>(n_steps));
-    double const lo_hz = freq_bounds.has_value() && sub_start - lo_dist >= freq_bounds->min ? sub_start - lo_dist : sub_stop + lo_dist;
-    CropIndices const crop = crop_indices(lo_hz, sub_start, sub_stop);
+  for(std::size_t const step : iota(std::size_t{0}, plan.n_steps)) {
+    SweepStep const here = step_of(plan, step);
+    CropIndices const crop = crop_indices(here.lo, here.start, here.stop);
     total += crop.last - crop.first + 1;
   }
   return total;

@@ -45,6 +45,8 @@ constexpr double min_sweep_time_s = 0.01;
 constexpr double max_sweep_time_s = 600.0;
 constexpr double min_display_range_db = 10.0;
 constexpr double max_display_range_db = 200.0;
+constexpr double min_ref_level_dbm = -150.0;
+constexpr double max_ref_level_dbm = 50.0;
 constexpr double enbw_ratio = 1.065;
 // So that the server and e2e tests reach the input warning.
 constexpr double max_input_level_dbm = 20.0;

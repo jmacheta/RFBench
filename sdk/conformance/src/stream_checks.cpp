@@ -103,38 +103,13 @@ void check_y_axis(Frame const &frame, device::Stream const &stream) {
   EXPECT_EQ(frame.y.has_value() ? frame.y->unit : std::string{}, stream.y_unit) << frame.stream << ": the frame's y axis is not the stream's";
 }
 
-void check_frame(Frame const &frame, Schema const &schema, Fixture const &fixture, std::uint64_t latest_sequence) {
-  auto const stream = std::ranges::find(schema.streams, frame.stream, &device::Stream::id);
-  if(stream == schema.streams.end()) {
-    ADD_FAILURE() << "a frame of stream " << frame.stream << ", which the schema does not have";
-    return;
-  }
-  std::vector<device::Id> channel_ids;
-  channel_ids.reserve(frame.channels.size());
-  for(auto const &channel : frame.channels) {
-    channel_ids.push_back(channel.id);
-  }
-  EXPECT_EQ(channel_ids, stream->channels) << frame.stream << ": the channels are not the stream's, in its order";
-  std::size_t per_channel = axis_count(frame.x);
-  if(frame.y.has_value()) {
-    per_channel *= axis_count(*frame.y);
-  }
-  for(auto const &channel : frame.channels) {
-    std::size_t const size = std::visit([](auto const &data) { return data.size(); }, channel.data);
-    EXPECT_EQ(size, per_channel) << frame.stream << " " << channel.id << " holds " << size << " values";
-  }
-  check_y_axis(frame, *stream);
-  check_provenance(frame, schema);
-  if(stream->kind == device::StreamKind::iq) {
-    check_iq_provenance(frame, schema);
-  }
+void check_x_unit(Frame const &frame, Fixture const &fixture) {
   auto const unit = std::ranges::find(fixture.x_units, frame.stream, &StreamUnit::stream);
   if(unit == fixture.x_units.end()) {
     ADD_FAILURE() << "the fixture states no x unit for stream " << frame.stream;
   } else {
     EXPECT_EQ(frame.x.unit, unit->unit) << frame.stream << " has the wrong x unit";
   }
-  EXPECT_LE(frame.settings_sequence, latest_sequence) << frame.stream << ": the frame is newer than the device's settings";
 }
 
 /** Check 6 has a cancel part of its own. */
@@ -187,6 +162,34 @@ void check_cancel(Session &session, Fixture const &fixture, Schema const &schema
 
 } // namespace
 
+void check_frame_layout(Frame const &frame, Schema const &schema, std::uint64_t latest_sequence) {
+  auto const stream = std::ranges::find(schema.streams, frame.stream, &device::Stream::id);
+  if(stream == schema.streams.end()) {
+    ADD_FAILURE() << "a frame of stream " << frame.stream << ", which the schema does not have";
+    return;
+  }
+  std::vector<device::Id> channel_ids;
+  channel_ids.reserve(frame.channels.size());
+  for(auto const &channel : frame.channels) {
+    channel_ids.push_back(channel.id);
+  }
+  EXPECT_EQ(channel_ids, stream->channels) << frame.stream << ": the channels are not the stream's, in its order";
+  std::size_t per_channel = axis_count(frame.x);
+  if(frame.y.has_value()) {
+    per_channel *= axis_count(*frame.y);
+  }
+  for(auto const &channel : frame.channels) {
+    std::size_t const size = std::visit([](auto const &data) { return data.size(); }, channel.data);
+    EXPECT_EQ(size, per_channel) << frame.stream << " " << channel.id << " holds " << size << " values";
+  }
+  check_y_axis(frame, *stream);
+  check_provenance(frame, schema);
+  if(stream->kind == device::StreamKind::iq) {
+    check_iq_provenance(frame, schema);
+  }
+  EXPECT_LE(frame.settings_sequence, latest_sequence) << frame.stream << ": the frame is newer than the device's settings";
+}
+
 void check_acquire(Fixture const &fixture) {
   Session session{fixture, Check::acquire};
   if(!session.opened()) {
@@ -204,7 +207,8 @@ void check_acquire(Fixture const &fixture) {
     return;
   }
   for(auto const &frame : session.probe.frames) {
-    check_frame(frame, schema, fixture, session.latest_sequence);
+    check_frame_layout(frame, schema, session.latest_sequence);
+    check_x_unit(frame, fixture);
   }
 }
 

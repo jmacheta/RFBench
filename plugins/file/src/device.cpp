@@ -252,6 +252,7 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
       report.changed.emplace_back(id, std::move(value));
     }
   }
+  reported_position = position;
   report.settings_sequence = settings_sequence;
   return report;
 }
@@ -329,6 +330,9 @@ Result<void> FileDevice::acquire(Sink &sink) {
   auto const cancelled = [] { return std::unexpected(Error{.code = Code::cancelled, .message = "file: acquire was ended by close", .id = ""}); };
   for(;;) {
     if(StopReason const stop = wait_until_due(sink); stop != StopReason::none) {
+      if(position != reported_position) {
+        report_position(sink);
+      }
       return stop == StopReason::close ? Result<void>{cancelled()} : Result<void>{};
     }
     if(!continuous && single_left == 0) {
@@ -338,6 +342,7 @@ Result<void> FileDevice::acquire(Sink &sink) {
       if(!loop) {
         continuous = false;
         single_left = 0;
+        reported_position = position;
         sink.changed({{"continuous", Value{false}}, {"position", Value{time_of(position)}}}, settings_sequence);
         return {};
       }
@@ -380,9 +385,14 @@ Result<void> FileDevice::acquire(Sink &sink) {
     sink.frame(std::move(frame));
     if(now >= next_position || (!continuous && single_left == 0)) {
       next_position = now + position_period;
-      sink.changed({{"position", Value{time_of(position)}}}, settings_sequence);
+      report_position(sink);
     }
   }
+}
+
+void FileDevice::report_position(Sink &sink) {
+  reported_position = position;
+  sink.changed({{"position", Value{time_of(position)}}}, settings_sequence);
 }
 
 } // namespace rfbench::plugins::file

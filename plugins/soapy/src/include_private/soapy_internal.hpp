@@ -52,7 +52,7 @@ constexpr double default_sweep_time_s = 0.1;
 constexpr double min_sweep_time_s = 0.01;
 constexpr double max_sweep_time_s = 600.0;
 constexpr double default_frequency_hz = 100e6;
-constexpr std::int64_t min_sweep_points = 101;
+constexpr std::int64_t min_sweep_points = 1; // a narrow window holds few bins
 constexpr std::int64_t default_sweep_points = 1001;
 // A fast iq rate must not flood the trace consumers.
 constexpr double trace_min_interval_s = 1.0 / 30.0;
@@ -122,11 +122,15 @@ struct Bounds {
 };
 [[nodiscard]] std::optional<Bounds> bounds_of(SoapyRangeList const &list);
 
+// From a step's LO to its sub-window: clear of the noise near the LO when the rate allows.
+[[nodiscard]] double lo_distance(double rate, double guard);
+
 struct Derivation {
   bool ok = false;
   std::string rejection; // why the window entries are rejected
   double center = 0;
   double span = 0;
+  double rbw = 0;  // what was asked, at most what the smallest FFT holds
   double lo = 0;   // the first step's LO when stepped
   double rate = 0; // the step rate when stepped
   double bandwidth = 0;
@@ -346,6 +350,7 @@ private:
                            std::string const &derive_error) const;
   void fill_rbw_results(WriteState const &state, std::vector<device::WriteResult> &results, bool derived_ok, std::string const &derive_error);
   void fill_points_results(WriteState const &state, std::vector<device::WriteResult> &results);
+  [[nodiscard]] device::Values reported_values() const;
   void report_changes(device::WriteReport &report, device::Values const &before, bool stream_changed);
   // One slot per stream channel.
   void clear_trace_hold();

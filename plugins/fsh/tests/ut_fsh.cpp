@@ -30,6 +30,7 @@
 
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/plugin.hpp"
+#include "rfbench/test_support/lossy_stream.hpp"
 #include "rfbench/test_support/posix.hpp"
 
 #include "rfbench/plugins/fsh/fsh_device.hpp"
@@ -3897,6 +3898,16 @@ TEST(Fsh, NoFshRecordingContainsAnUnlistedCommand) {
     }
   }
   EXPECT_GE(files, 8U);
+}
+
+TEST(Fsh, ALostConnectionIsReportedWhereverItHappens) {
+  rfbench::test_support::lose_the_connection_everywhere(
+      recording("AFshSweepsOnce"),
+      [](auto stream, auto &host, auto &progress) { return open_fsh(std::move(stream), host, progress, Session::default_options()); },
+      [](auto &device, auto &sink) -> rfbench::device::Result<void> {
+        auto const written = device.write(standard_write(), sink);
+        return written.has_value() ? device.acquire(sink) : std::unexpected(written.error());
+      });
 }
 
 } // namespace

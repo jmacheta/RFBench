@@ -112,7 +112,7 @@ server for a debugger.
 
 ## Conformance suite
 
-`sdk/conformance/` (library `rfbench_conformance`, linking GTest) runs eight parameterised checks on the device a plugin
+`sdk/conformance/` (library `rfbench_conformance`, linking GTest) runs nine parameterised checks on the device a plugin
 opens offline, from the plugin's `tests/conformance.cpp`. It needs no hardware and runs in the normal test run under the
 ctest label `conformance`.
 
@@ -126,6 +126,7 @@ ctest label `conformance`.
 | 6 | Stop | §4.1, §4.4, §4.5 | `write` and `run` as check 5, `acquire`, then the stop after the first frame (for `cancel`: `run` of `cancel_action`, the stop after its first progress report) | `idle`, `pause` and `close` end `acquire`; after `pause` the next `acquire` delivers a frame; `cancel` ends the action with `Code::cancelled`; each within `stop_limit`; a stop with no frame within `first_frame_limit`, or for `cancel` no progress report within it, fails |
 | 7 | Errors | §4, §4.1, §4.6 | `schema()`, `read({})`, `write` of `no.such.parameter`, `run` of `no.such.action` | no exception leaves a call; the unknown action returns an error |
 | 8 | Module ABI | §9, §10 | `PluginLibrary::load`, `driver()`, `discover` | the module loads; its driver reports the plugin's name; `discover` with a context whose deadline has passed returns within 100 ms, and an exception it lets out is a failure |
+| 9 | Random writes | §3, §4.2, §6.1 | writes of one to three random entries, `read({})` after each, `acquire` after every tenth | every value reads what the last report said, inside its limits; the settings sequence never falls and rises with a `shapes_data` value; a frame fits the schema. `RFBENCH_RANDOM_SEED` and `RFBENCH_RANDOM_WRITES` choose other writes. A fixture that replays a recording opts out |
 
 Check 2 compares the command strings `sent` returns, exactly. The `read_only` entries are the commands that only read or
 change no state the user sees, each with the plugin-document reference that says so for a non-query.

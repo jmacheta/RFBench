@@ -127,6 +127,7 @@ Rules:
 - Every function of the device belongs in the schema eventually: settings, actions, the device's own markers and
   measurements, status values. Coverage is tracked in `doc/plugins/<plugin>.md`.
 - Ranges and allowed values are the device's, read from it where it reports them. A range with gaps is several `Range`s.
+  They say what a write takes; a window edge that center and span set may read outside its own.
 - A complex setting (an SDR's DC offset) is two `real` parameters `<id>.re` and `<id>.im`.
 - A parameter that has an effect only with some value of another (FM deviation with the FM waveform) stays in the schema
   and names that value in `applies_when`. A UI hides it otherwise, and when the named parameter is itself out of force.
@@ -230,6 +231,7 @@ of a continuous watch puts the device back to its normal state ([fsh](plugins/fs
 - A write is not atomic: a rejected entry does not undo the applied ones.
 - A refused entry is `rejected` with a message and carries the value the device holds (`std::monostate` when none). The
   call returns `Error` only when it could not be carried out at all (device gone, timeout, I/O error).
+- A write names each id at most once.
 - `check_change` (`helpers.hpp`) rejects against the current schema: `unknown parameter`, `read-only`, a wrong type
   (`a boolean is required`, `an integer is required`, …), `a finite number is required`, `not one of the choices`. An
   `integer` takes an int64 only; a `real` an int64 or a finite double.

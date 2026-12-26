@@ -101,7 +101,7 @@ recording takes both channels and the file plugin offers the same choice on play
 **Overload.** |I| or |Q| ≥ 0.99 of full scale (CS16 divided by 2048 first) marks the frames `overload`. The trace is in
 dBFS, not calibrated to the input, so the layer-2 input warning does not apply; `max_input_level` is information.
 
-**Trace settings** (plugin-side, `shapes_data`): `sweep.points` (101–32768, default 1001, capped at the bin count),
+**Trace settings** (plugin-side, `shapes_data`): `sweep.points` (1–32768, default 1001, capped at the bin count),
 `detector` (`peak` default, `neg_peak`, `sample` = middle bin, `rms` = power mean), `trace[1].mode` (`clear_write`,
 `max_hold`, `min_hold`, `average` = power mean of the last `average_count` frames, 1–1000). Hold and average act on whole
 frames and restart on a settings change.
@@ -166,7 +166,7 @@ tags. `shapes_data`: window, trace settings, gain, antenna, receive chain, `rece
 | Id | Type, unit | Range / choices | Tag | Driver |
 | --- | --- | --- | --- | --- |
 | `sweep.start`, `.stop`, `.center`, `.span` | Hz | device range; span ≥ 0 | `spectrum.*` | both |
-| `sweep.points` | int | 101–32768 | `spectrum.points` | both |
+| `sweep.points` | int | 1–32768 | `spectrum.points` | both |
 | `rbw` | Hz | §3b step 5 | `spectrum.rbw` | both |
 | `enbw_ratio` | real | read only, 1: the RBW is the window's noise bandwidth | `spectrum.enbw_ratio` | both |
 | `detector`, `trace[1].mode`, `.average_count` | choice, choice, int | §3 | `spectrum.detector`, `.trace_mode`, `.average_count` | both |

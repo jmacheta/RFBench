@@ -143,3 +143,7 @@ A finding becomes a test: minimise it (`-minimize_crash=1 -exact_artifact_path=<
 gtest in the unit tests of the library that feeds exactly those bytes and asserts the documented result, check that it
 fails on the unfixed code, then fix the function where the bug is. The protocol targets load only the sim module, from
 `build/<config>/fuzz_plugins`, so a fuzzed `device.open` cannot reach an instrument.
+
+The target `session` plays several clients against one device manager, so its findings may be races. Its inputs under
+ThreadSanitizer: `cmake --build --preset native-linux-tsan-debug --target rfbench_fuzz_replay_session`, then the program with
+a corpus directory of about a hundred files at a time; more take over 10 GB.

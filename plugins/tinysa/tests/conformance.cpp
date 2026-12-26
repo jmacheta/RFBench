@@ -39,6 +39,7 @@ char const *recording_of(Check check) {
   case Check::stop:
   case Check::errors:
   case Check::module_abi:
+  case Check::random_writes:
     return "ATinySaOpens";
   }
   return "ATinySaOpens";
@@ -117,6 +118,7 @@ std::vector<Fixture> fixtures() {
   fixture.level_unit = rfbench::conformance::LevelUnit{.unit = "dBm", .doc = "the device reports levels in dBm"};
   fixture.shapes_data_deviations = {{"ref_level", false, "the tinySA's ref_level is a display value"}};
   fixture.opt_outs = {
+      {Check::random_writes, "", "a replay takes only the commands it holds"},
       {Check::read, "", "no recording of the check's sequence: no session replays read({}) right after open"},
       {Check::write, "", "no recording of the check's sequence: no session replays one-entry writes"},
       {Check::stop, "", "no recording of the check's sequence: no session replays idle, pause and close on one scan"},

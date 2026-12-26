@@ -434,7 +434,13 @@
       "id": "ref_level",
       "label": "Reference level",
       "log_scale": false,
-      "ranges": [],
+      "ranges": [
+        {
+          "max": 50.0,
+          "min": -150.0,
+          "step": 0.0
+        }
+      ],
       "shapes_data": false,
       "tag": "spectrum.ref_level",
       "type": "real",

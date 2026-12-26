@@ -22,8 +22,11 @@ std::vector<Fixture> fixtures() {
   analyzer.label = "hosted_sim_analyzer";
   analyzer.name = "sim";
   analyzer.module = RFBENCH_UT_MODULE_SIM;
-  // slow enough that a cancel reaches the self test while it runs
-  analyzer.open = hosted("sim:analyzer?speed=20");
+  // slow enough that a cancel reaches the self test while it runs, but no random write waits for a sweep of minutes
+  analyzer.open = [slow = hosted("sim:analyzer?speed=20"), fast = hosted("sim:analyzer?speed=100000")](Check check, rfbench::device::Host &host,
+                                                                                                       rfbench::device::Progress &progress) {
+    return check == Check::random_writes ? fast(check, host, progress) : slow(check, host, progress);
+  };
   analyzer.x_units = {{"spectrum", "Hz"}};
   analyzer.running = rfbench::conformance::Running{.values = {{"continuous", rfbench::device::Value{true}}}, .action = std::nullopt};
   analyzer.safe_writes = {

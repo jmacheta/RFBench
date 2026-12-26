@@ -119,7 +119,8 @@ public:
     if(++writes == options.fail_write) {
       return std::unexpected(Error{.code = Code::io_error, .message = "sim: the module did not answer", .id = ""});
     }
-    auto switches = ecal_switches();
+    auto const before = ecal_switches();
+    auto switches = before;
     Schema const known = schema();
     WriteReport report;
     report.settings_sequence = 1;
@@ -144,6 +145,12 @@ public:
     set_ecal_switches(switches);
     for(auto const &[id, value] : changes) {
       report.changed.emplace_back(id, value_of(id));
+    }
+    for(auto const index : iota(std::size_t{0}, ecal_port_count)) {
+      Id const id = "port[" + std::to_string(index + 1) + "].standard";
+      if(switches.at(index) != before.at(index) && find_value(report.changed, id) == nullptr) { // the other end of a through
+        report.changed.emplace_back(id, switches.at(index));
+      }
     }
     return report;
   }

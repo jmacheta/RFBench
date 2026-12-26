@@ -30,6 +30,7 @@ public:
 private:
   // Returns why acquire ends, none when it goes on.
   device::StopReason wait_until_due(device::Sink &sink) const;
+  void report_position(device::Sink &sink);
   [[nodiscard]] device::Values all_values() const;
   [[nodiscard]] std::size_t segment_of(std::uint64_t sample) const;
   [[nodiscard]] std::uint64_t segment_end(std::size_t segment) const;
@@ -48,6 +49,7 @@ private:
   std::string label;
   std::ifstream data;
   std::uint64_t position = 0;
+  std::uint64_t reported_position = 0;
   std::string receiver = "both"; // the channel played ("rx1", ...) or all of them; only of a recording of several
   double center = 0;
   double rate = 0;

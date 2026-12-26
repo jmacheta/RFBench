@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -46,7 +47,8 @@ WriteResult SoapyDevice::write_window_entry(std::size_t index, Id const &id, Val
   state.window_entries.push_back(WindowEntry{.index = index, .wanted = number, .kind = kind});
   state.window_touched = true;
   if(kind == WindowEdge::start) {
-    double const stop_now = state.center + (state.span / 2);
+    double const stop_now =
+        std::min(state.center + (state.span / 2), freq_bounds.has_value() ? freq_bounds->max : std::numeric_limits<double>::max());
     if(edge > stop_now) {
       state.span = 0;
       state.center = edge;
@@ -57,7 +59,8 @@ WriteResult SoapyDevice::write_window_entry(std::size_t index, Id const &id, Val
       state.window_coerced = false; // a later edge entry that lands as written ends the collapse
     }
   } else if(kind == WindowEdge::stop) {
-    double const start_now = state.center - (state.span / 2);
+    double const start_now =
+        std::max(state.center - (state.span / 2), freq_bounds.has_value() ? freq_bounds->min : std::numeric_limits<double>::lowest());
     if(edge < start_now) {
       state.span = 0;
       state.center = edge;
@@ -172,7 +175,7 @@ bool SoapyDevice::run_derivation(WriteState &state, std::string &derive_error) {
   }
   center_hz = derived.center;
   span_hz = derived.span;
-  rbw_target_hz = state.rbw_target;
+  rbw_target_hz = derived.rbw;
   stepped = derived.stepped;
   if(derived.fft_size != fft_size) {
     fft_size = derived.fft_size;

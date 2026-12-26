@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,16 +42,7 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     return std::unexpected{Error{.code = Code::cancelled, .message = "soapy: the write was cancelled", .id = ""}};
   }
   WriteReport report;
-  Values before;
-  for(Parameter const &param : built_schema.parameters) {
-    before.emplace_back(param.id, value_of(param.id));
-    // A fault may have switched the output off since the clients were told: this write reports it then.
-    if(param.id == "generator.output") {
-      before.back().second = Value{reported_output};
-    } else if(param.id == "generator.fault") {
-      before.back().second = Value{reported_fault};
-    }
-  }
+  Values const before = reported_values();
   // The derivation runs once after the loop and fills in the results of the window, RBW and sweep.points entries.
   WriteState state;
   state.center = center_hz;
@@ -63,8 +55,12 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   double const held_fixed_bandwidth = fixed_bandwidth;
 
   std::vector<WriteResult> results(changes.size());
-  for(auto const &[entry_index, entry] : enumerate(changes)) {
-    auto const index = static_cast<std::size_t>(entry_index);
+  // The receiver first: its new stream takes the settings held before the write.
+  std::vector<std::size_t> order(changes.size());
+  std::ranges::iota(order, std::size_t{0});
+  std::ranges::stable_partition(order, [&](std::size_t index) { return changes[index].first == "receiver"; });
+  for(std::size_t const index : order) {
+    auto const &entry = changes[index];
     auto applied = apply_change(index, entry.first, entry.second, state);
     if(!applied.has_value()) {
       if(generator != nullptr) {
@@ -299,6 +295,7 @@ WriteResult SoapyDevice::write_trace_window(Value const &value, WriteState &stat
     window = wanted == "hann" ? Window::hann : Window::blackman_harris;
   }
   state.trace_changed = true;
+  state.rbw_touched = true; // the ENBW sets the FFT size and the guard
   result.outcome = Outcome::applied;
   result.value = value_of(result.id);
   return result;
@@ -346,6 +343,20 @@ WriteResult SoapyDevice::write_sweep_time(Value const &value) {
 }
 
 // By id: after a stream rebuild the schema's order and size differ.
+Values SoapyDevice::reported_values() const {
+  Values values;
+  for(Parameter const &param : built_schema.parameters) {
+    values.emplace_back(param.id, value_of(param.id));
+    // A fault may have switched the output off since the clients were told: the next report says it then.
+    if(param.id == "generator.output") {
+      values.back().second = Value{reported_output};
+    } else if(param.id == "generator.fault") {
+      values.back().second = Value{reported_fault};
+    }
+  }
+  return values;
+}
+
 void SoapyDevice::report_changes(WriteReport &report, Values const &before, bool stream_changed) {
   // The stream channels are named by their antennas: a new one is a new schema.
   for(char const *const id : {"antenna", "rx[2].antenna"}) {

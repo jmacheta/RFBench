@@ -64,13 +64,17 @@ std::optional<Result<void>> FshDevice::continuous_stop(Sink &sink) {
     return cancelled("acquire was ended by close");
   }
   if(stop == StopReason::idle) {
-    if(real32) {
-      std::ignore = scpi.write("FORM ASC"); // the instrument does not stay in REAL,32
-      real32 = false;
+    std::vector<std::string_view> commands;
+    if(std::exchange(real32, false)) {
+      commands.emplace_back("FORM ASC"); // the instrument does not stay in REAL,32
     }
-    if(sweeping) {
-      std::ignore = scpi.write("INIT:CONT ON"); // the front panel's normal state
-      sweeping = false;
+    if(std::exchange(sweeping, false)) {
+      commands.emplace_back("INIT:CONT ON"); // the front panel's normal state
+    }
+    for(auto const command : commands) {
+      if(auto const sent = scpi.write(command); !sent.has_value()) {
+        return fail_acquire(lift(sent.error()), sink);
+      }
     }
   }
   return Result<void>{};

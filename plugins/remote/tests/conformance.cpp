@@ -53,8 +53,11 @@ std::vector<Fixture> fixtures() {
   analyzer.label = "remote_sim_analyzer";
   analyzer.name = "remote";
   analyzer.module = RFBENCH_UT_MODULE_REMOTE;
-  // slow enough that a cancel reaches the self test while it runs
-  analyzer.open = relayed("sim:analyzer%3Fspeed%3D20");
+  // slow enough that a cancel reaches the self test while it runs, but no random write waits for a sweep of minutes
+  analyzer.open = [slow = relayed("sim:analyzer%3Fspeed%3D20"),
+                   fast = relayed("sim:analyzer%3Fspeed%3D100000")](Check check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
+    return check == Check::random_writes ? fast(check, host, progress) : slow(check, host, progress);
+  };
   analyzer.x_units = {{"spectrum", "Hz"}};
   analyzer.running = rfbench::conformance::Running{.values = {{"continuous", rfbench::device::Value{true}}}, .action = std::nullopt};
   analyzer.safe_writes = {

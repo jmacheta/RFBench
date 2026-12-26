@@ -365,7 +365,7 @@ Result<void> SoapyDevice::finish_run(StopReason stop) {
 SweepPlan SoapyDevice::sweep_plan() const {
   double const enbw = enbw_of(effective_window());
   double const guard = lo_guard_hz + (lo_guard_bins * rbw_target_hz / enbw);
-  double const lo_dist = sample_rate * usable_band_fraction / 2 > near_lo_strip_hz ? std::max(guard, near_lo_strip_hz) : guard;
+  double const lo_dist = lo_distance(sample_rate, guard);
   double const sub_width = sample_rate > 0 ? ((sample_rate * usable_band_fraction / 2) - lo_dist) : 0;
   std::size_t const n_steps = sub_width > 0 && span_hz > 0 ? static_cast<std::size_t>(std::ceil(span_hz / sub_width)) : 1;
   SweepPlan plan{.start = center_hz - (span_hz / 2), .stop = center_hz + (span_hz / 2), .span = span_hz, .n_steps = n_steps, .lo_dist = lo_dist};
@@ -651,7 +651,18 @@ Result<void> SoapyDevice::start_stream() {
 }
 
 Result<void> SoapyDevice::acquire_run(Sink &sink) {
-  if(auto const started = start_stream(); !started.has_value()) {
+  if(stream == nullptr || !stream_active) {
+    Values const before = reported_values();
+    auto const started = start_stream();
+    WriteReport report;
+    report_changes(report, before, false); // the open wrote nothing: the device held another rate until now
+    if(!report.changed.empty()) {
+      sink.changed(std::move(report.changed), settings_sequence);
+    }
+    if(!started.has_value()) {
+      return std::unexpected(started.error());
+    }
+  } else if(auto const started = start_stream(); !started.has_value()) {
     return std::unexpected(started.error());
   }
   if(stepped) {

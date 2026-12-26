@@ -27,6 +27,7 @@
 #include "spy.hpp"
 
 #include "rfbench/device/plugin.hpp"
+#include "rfbench/test_support/lossy_stream.hpp"
 #include "rfbench/transport/usb_serial.hpp"
 
 #include "rfbench/plugins/tinysa/tinysa_device.hpp"
@@ -2345,6 +2346,21 @@ TEST(TinySa, ATinySaReadOfTheGeneratorSweepTimeAsksTheDevice) {
   session.set("mode", Value{std::string{"generator"}});
   session.stream->answers["sweeptime"] = "sweeptime\r\n3s\r\n";
   EXPECT_EQ(std::get<double>(session.value("generator.sweep.time")), 3.0);
+}
+
+TEST(TinySa, ALostConnectionIsReportedWhereverItHappens) {
+  rfbench::test_support::lose_the_connection_everywhere(
+      recording("ATinySaScansOnceWhenArmed"),
+      [](auto stream, auto &host, auto &progress) { return rfbench::plugins::tinysa::open_tinysa(std::move(stream), host, progress); },
+      [](auto &device, auto &sink) -> rfbench::device::Result<void> {
+        auto const written = device.write({{"sweep.center", Value{98e6}},
+                                           {"sweep.span", Value{1e6}},
+                                           {"sweep.points", Value{std::int64_t{200}}},
+                                           {"rbw.auto", Value{true}},
+                                           {"sweep_time", Value{0.1}}},
+                                          sink);
+        return written.has_value() ? device.acquire(sink) : std::unexpected(written.error());
+      });
 }
 
 } // namespace

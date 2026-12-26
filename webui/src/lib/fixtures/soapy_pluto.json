@@ -134,7 +134,7 @@
       "ranges": [
         {
           "max": 32768.0,
-          "min": 101.0,
+          "min": 1.0,
           "step": 1.0
         }
       ],
@@ -1162,7 +1162,13 @@
       "id": "generator.offset",
       "label": "LO offset",
       "log_scale": false,
-      "ranges": [],
+      "ranges": [
+        {
+          "max": 10000000.0,
+          "min": -10000000.0,
+          "step": 0.0
+        }
+      ],
       "shapes_data": true,
       "tag": "",
       "type": "real",

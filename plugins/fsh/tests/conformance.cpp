@@ -48,6 +48,7 @@ char const *recording_of(Check check) {
   case Check::open_close:
   case Check::errors:
   case Check::module_abi:
+  case Check::random_writes:
     return "AFshOpens";
   case Check::read:
     return "AFshReadsBackEverySetting";
@@ -147,6 +148,7 @@ std::vector<Fixture> fixtures() {
                                                              {"sweep_time.auto", Value{true}}},
                                                   .action = std::nullopt};
   fixture.opt_outs = {
+      {Check::random_writes, "", "a replay takes only the commands it holds"},
       {Check::read, "", "no recording of the check's sequence: no session replays read({}) right after open"},
       {Check::write, "", "no recording of the check's sequence: no session replays one-entry writes"},
       {Check::stop, "", "no recording of the check's sequence: no session replays idle, pause and close on one sweep"},
