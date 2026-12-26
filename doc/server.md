@@ -30,6 +30,7 @@ The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` 
 | --- | --- |
 | `rfb devices [options]` | loads plugins, runs discovery once (5 s), prints a line per device: address, label, serial, `in use` |
 | `rfb serve [options]` | serves the protocol and the web UI |
+| `rfb` | `rfb serve --open`: what a double click does |
 
 | Option | Command | Default | Says |
 | --- | --- | --- | --- |
@@ -41,6 +42,7 @@ The server (`server/`, executable `rfb`) loads plugins, runs one `DeviceRunner` 
 | `--port <n>` | serve | `8080` | port |
 | `--bind <ip>` | serve | `127.0.0.1` | address to listen on |
 | `--no-announce` | serve | off | do not answer [discovery queries](#discovery-of-servers) |
+| `--open` | serve | off | open the web UI in the browser |
 | `--webui <dir>` | serve | `webui/` next to the executable | web UI files |
 
 Exit codes: 0 ran, 1 failed (discovery did not answer, cannot listen), 2 a command line the usage does not cover (the

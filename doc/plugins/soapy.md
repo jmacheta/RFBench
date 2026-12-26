@@ -2,7 +2,9 @@
 
 An SDR receiver analyzer with a generator on TX channel 0 over the SoapySDR 0.8.1 C++ API. Supported drivers: `lime`
 (LimeSDR-USB, LimeSuite 23.11) and `plutosdr` (SoapyPlutoSDR 0.2.2, libiio 0.26; LibreSDR with an AD9363 and
-Pluto-compatible firmware, §6). The plugin is built only where CMake finds SoapySDR. It transmits only while the user
+Pluto-compatible firmware, §6). The plugin is built only where CMake finds SoapySDR.
+The release archives bring SoapySDR and both modules; on Windows those of PothosSDR 2021.07.25 (LimeSuite 20.10, SoapyPlutoSDR and libiio of that
+time). It transmits only while the user
 holds the generator output on.
 
 ## 1. Identity and connection

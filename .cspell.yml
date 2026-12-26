@@ -15,6 +15,7 @@ enabledFileTypes:
 
 files: /**
 ignorePaths:
+ - packaging/build_sdr.sh
  - .clangd
  - .clang-format
  - .cmake-format
@@ -375,3 +376,22 @@ words:
 - mµnp
 - nums
 - onstep
+- cpack
+- libc
+- libudev
+- libsystemd
+- libavahi
+- Pothos
+- postinst
+- patchelf
+- oapy
+- spinbutton
+- endforeach
+- libgcc
+- toplevel
+- libsoapysdr
+- plugdev
+- uaccess
+- udevadm
+- usermod
+- zadig

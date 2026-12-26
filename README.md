@@ -40,6 +40,11 @@ RFBench is one program for all of them:
 
 ## Quick start
 
+Get RFBench for Linux, Raspberry Pi or Windows from the [releases](https://github.com/jmacheta/RFBench/releases): install the `.deb`, or unpack the
+archive, and start `rfb`. The web UI opens in the browser. [What each instrument needs](doc/running.md).
+
+Or build it:
+
 ```sh
 git clone https://github.com/jmacheta/RFBench.git && cd RFBench
 cmake --preset native-linux                    # Windows: native-windows
@@ -109,6 +114,7 @@ it unlisted, not protected). On Windows, allow `rfb` in the firewall for private
 
 | I want to … | Read |
 | --- | --- |
+| run it, and know what my instrument needs | [Running RFBench](doc/running.md) |
 | build it, on Linux or Windows | [Building and testing](doc/development/building_and_testing.md) |
 | understand what a measurement does | [Measurements](doc/measurement.md) |
 | know what my instrument can do | [Device pages](doc/plugins) |

@@ -1,15 +1,30 @@
-// dlopen, because only libiio's runtime library is needed: the SoapyPlutoSDR module already loads it.
+// Loaded at run time, because only libiio's runtime library is needed: the SoapyPlutoSDR module already loads it.
 
 #include "iio_access.hpp"
 
-#include <dlfcn.h>
-
 #include <array>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dlfcn.h>
 #include <sys/types.h>
+#endif
 
 namespace rfbench::plugins::soapy {
 
 namespace {
+
+#ifdef _WIN32
+using ssize_t = SSIZE_T;
+void *open_libiio() { return LoadLibraryW(L"libiio.dll"); }
+void close_library(void *library) { FreeLibrary(static_cast<HMODULE>(library)); }
+void *symbol(void *library, char const *name) { return reinterpret_cast<void *>(GetProcAddress(static_cast<HMODULE>(library), name)); }
+#else
+void *open_libiio() { return dlopen("libiio.so.0", RTLD_NOW | RTLD_LOCAL); }
+void close_library(void *library) { dlclose(library); }
+void *symbol(void *library, char const *name) { return dlsym(library, name); }
+#endif
 
 // libiio 0.26 (iio.h)
 extern "C" {
@@ -22,8 +37,6 @@ using DeviceAttrWriteFn = ssize_t (*)(const struct iio_device *device, char cons
 using ChannelAttrReadFn = ssize_t (*)(const struct iio_channel *channel, char const *attr, char *dst, size_t len);
 using ChannelAttrWriteFn = ssize_t (*)(const struct iio_channel *channel, char const *attr, char const *src);
 } // extern "C"
-
-void *symbol(void *library, char const *name) { return library == nullptr ? nullptr : dlsym(library, name); }
 
 template <class Pointer>
 // NOLINTNEXTLINE(readability-convert-member-functions-to-static): the anonymous namespace makes it static already
@@ -51,7 +64,7 @@ struct IioAccess::Impl {
       destroy_context(context);
     }
     if(library != nullptr) {
-      dlclose(library);
+      close_library(library);
     }
   }
   Impl() = default;
@@ -75,7 +88,7 @@ struct IioAccess::Impl {
 
 std::optional<IioAccess> IioAccess::open(std::string const &uri) {
   // The library the SoapyPlutoSDR module already loaded.
-  void *library = dlopen("libiio.so.0", RTLD_NOW | RTLD_LOCAL);
+  void *library = open_libiio();
   if(library == nullptr) {
     return std::nullopt;
   }

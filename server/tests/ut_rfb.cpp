@@ -273,7 +273,7 @@ TEST_F(Rfb, RfbServeAnswersHelloAndServesTheWebUi) {
 TEST_F(Rfb, RfbHelpListsEveryOption) {
   std::string serve_help;
   EXPECT_EQ(run_rfb("serve --help", serve_help), 0) << serve_help;
-  for(char const *option : {"--port", "--bind", "--plugins", "--webui", "--address", "--log-level", "--log-file", "--help"}) {
+  for(char const *option : {"--port", "--bind", "--plugins", "--webui", "--open", "--address", "--log-level", "--log-file", "--help"}) {
     EXPECT_NE(serve_help.find(option), std::string::npos) << "serve --help misses " << option << ":\n" << serve_help;
   }
   for(char const *text : {"(default: 8080)", "(default: 127.0.0.1)", "(default: webui/ next to the executable)",
@@ -290,11 +290,18 @@ TEST_F(Rfb, RfbHelpListsEveryOption) {
   }
 }
 
-TEST_F(Rfb, RfbWithoutASubcommandEndsWithTheUsageAndTheCode) {
-  std::string output;
-  EXPECT_EQ(run_rfb("", output), 2) << output;
-  EXPECT_NE(output.find("Usage: rfb"), std::string::npos) << output;
+#ifndef _WIN32
+TEST_F(Rfb, RfbServeOpensItsPageInTheBrowser) {
+  auto const opened = webui / "opened";
+  std::ofstream{webui / "xdg-open"} << "#!/bin/sh\necho $1 >" << opened.string() << '\n';
+  std::filesystem::permissions(webui / "xdg-open", std::filesystem::perms::owner_all);
+  std::string const path = std::getenv("PATH");             // NOLINT(concurrency-mt-unsafe)
+  setenv("PATH", (webui.string() + ":" + path).c_str(), 1); // NOLINT(concurrency-mt-unsafe,misc-include-cleaner)
+  std::uint16_t const port = spawn_serve({"--open"});
+  setenv("PATH", path.c_str(), 1); // NOLINT(concurrency-mt-unsafe,misc-include-cleaner)
+  EXPECT_EQ(wait_for_line(opened, "/\n", std::chrono::steady_clock::now() + connect_limit), "http://127.0.0.1:" + std::to_string(port) + "/\n");
 }
+#endif
 
 TEST_F(Rfb, RfbServeEndsWithTheErrorWhenThePortIsTaken) {
   // This socket holds the port, so civetweb cannot listen on it (exit code 1).

@@ -48,6 +48,21 @@ The browser tests run against that build through a script that runs `rfb.exe` un
 libFuzzer, the sanitizers and the benchmark are Linux only, and so are the tests of the serial port (on a
 pseudo-terminal) and of the USB lists (on a made-up sysfs).
 
+## Archives and releases
+
+`cpack -C Release` in a build directory configured with `-DRFBENCH_TESTS=OFF` writes the archive to `package/` there
+(`cmake/package.cmake`); `packaging/smoke.sh <unpacked archive>` tries it. An archive built on Linux runs from that system's glibc on.
+`-DRFBENCH_SDR=<dir>` puts SoapySDR, its LimeSDR and PlutoSDR modules and their libraries into it: on Linux `packaging/build_sdr.sh <dir>` builds them
+(`-DSoapySDR_DIR=<dir>/share/cmake/SoapySDR`), on Windows `<dir>` is an unpacked PothosSDR (`-DSoapySDR_DIR=<dir>/cmake`).
+`packaging/make_deb.sh <archive>` makes the Debian package of a Linux archive.
+
+| Workflow | When | What |
+| --- | --- | --- |
+| `package.yml` | every push to `dev` and `main`, or by hand | the archives for Linux x86_64, Linux arm64 and Windows x64 and the Debian packages, each tried, as artifacts of the run |
+| `release.yml` | by hand | CI, the archives, checksums and a GitHub release `v<VERSION.txt>`; a draft unless told otherwise |
+
+A draft becomes the release, with its tag, when it is published on GitHub; then run `sync_version_tags.yml` for `vX` and `vX.Y`.
+
 ## Where tests live
 
 Each component builds its own tests from its own directory: `sdk/transport/tests/`, `sdk/device/tests/`,

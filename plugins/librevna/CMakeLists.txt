@@ -7,6 +7,7 @@ if (WIN32)
                                                                                                  "LIBUSB_INSTALL_TARGETS OFF"
   )
   set(libusb_target usb-1.0)
+  install(FILES "${libusb-cmake_SOURCE_DIR}/libusb/COPYING" DESTINATION licenses COMPONENT rfbench RENAME libusb.txt)
   # the sources name the header as Linux installs it
   configure_file("${libusb-cmake_SOURCE_DIR}/libusb/libusb/libusb.h" "${CMAKE_CURRENT_BINARY_DIR}/include/libusb-1.0/libusb.h" COPYONLY)
   target_include_directories(usb-1.0 SYSTEM INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>)

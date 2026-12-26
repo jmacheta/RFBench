@@ -353,7 +353,8 @@ WriteResult Generator::write(Id const &id, Value const &value) {
   double next_gain = 0;
   double applied = number;
   if(id == "generator.waveform") {
-    auto const *const found = std::ranges::find(waveform_ids, *text);
+    // NOLINTNEXTLINE(readability-qualified-auto): an iterator, a class with MSVC
+    auto const found = std::ranges::find(waveform_ids, *text);
     wanted.waveform = static_cast<Waveform>(found - waveform_ids.begin());
   } else if(id == "generator.antenna") {
     auto const found = std::ranges::find(antenna_ids, *text);
