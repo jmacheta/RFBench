@@ -3,7 +3,7 @@
 ## Requirements
 
 Linux x86_64, GCC 16 or newer for the C++26 contracts ([conventions](conventions.md#contracts)); where it is not the default compiler,
-configure with `CC=gcc-16 CXX=g++-16`. CMake ≥ 3.30, Ninja. The `librevna` plugin needs libusb-1.0 with its development files, found
+configure with `-DCMAKE_C_COMPILER=gcc-16 -DCMAKE_CXX_COMPILER=g++-16`. CMake ≥ 3.30, Ninja. The `librevna` plugin needs libusb-1.0 with its development files, found
 through `pkg-config`; the `soapy` plugin is built only where CMake finds the SoapySDR package. The web UI needs Node.js ≥ 22 (with an older one or
 none only a placeholder page is built), and its end-to-end tests need Playwright's Chromium, installed once with `npx playwright install chromium`
 in `webui/`. Dependencies are fetched by CPM into `.cpm-cache/`;
