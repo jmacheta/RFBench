@@ -3129,6 +3129,27 @@ TEST_F(Generator, ASoapyAnotherReceiverAndAnUnfitRateInOneWriteAreAnswered) {
   EXPECT_EQ(report.results[1].outcome, Outcome::applied);
 }
 
+TEST_F(Generator, ASoapyBothReceiversAreRefusedWhileTheWaveformNeedsMoreThanTheirRate) {
+  open("lime");
+  (void)written({{Id{"sweep.span"}, Value{100e6}},
+                 {Id{"generator.waveform"}, Value{"fm"}},
+                 {Id{"generator.offset"}, Value{10e6}},
+                 {Id{"generator.deviation"}, Value{5e6}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  auto const report = written({{Id{"receiver"}, Value{std::string{"both"}}}});
+  EXPECT_EQ(report.results.front().outcome, Outcome::rejected);
+  EXPECT_NE(std::get<std::string>(*find(values(), "receiver")), "both");
+  EXPECT_TRUE(std::get<bool>(*find(values(), "generator.output")));
+}
+
+TEST_F(Generator, ASoapyALowFixedRateNarrowsATrackingSweepToABoundedNumberOfSteps) {
+  open("lime");
+  (void)written({{Id{"generator.tracking"}, Value{true}}, {Id{"sweep.center"}, Value{1.9e9}}, {Id{"sweep.span"}, Value{3e9}}});
+  (void)written({{Id{"rbw"}, Value{1e3}}, {Id{"rf.sample_rate"}, Value{400e3}}});
+  EXPECT_LE(real(values(), "sweep.span"), 10'000 * 0.4 * real(values(), "rf.sample_rate"));
+  EXPECT_LT(real(values(), "sweep.span"), 200e6);
+}
+
 TEST_F(Generator, ASoapyTakesAPadGainTheLimeRoundsUpByLessThanAStep) {
   open("lime");
   fake::fake().tx_gain_surplus = 1.5;

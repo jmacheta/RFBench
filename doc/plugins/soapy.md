@@ -64,6 +64,8 @@ every write; more than 1 kHz off stops or ends the output.
 **The plutosdr's rate while transmitting.** SoapyPlutoSDR sends TX in 4096-sample buffers, one transfer each; above
 2.5 MS/s the output drops out (USB cannot carry a second context for a cyclic buffer or the DDS). So with the output or
 tracking on, the derived rate is at most 2.5 MS/s: a wider window is swept in steps, a waveform needing more is refused.
+A sweep has at most 10,000 steps: a low fixed rate narrows the span. While the output is on, `receiver` `both` is refused when
+the waveform needs more than the rate the two receivers hold together.
 A fixed `rf.sample_rate` above is written as asked.
 
 **Calibration.** SoapyLMS7 queues an RF calibration on `setupStream`, `setBandwidth`, `setAntenna` and `setFrequency`

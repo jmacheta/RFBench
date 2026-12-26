@@ -2230,6 +2230,17 @@ TEST_F(Rsa, ARsaZeroSpanFrameIsTheLevelAgainstTimeOfOneIqBlockReducedByEachTrace
   EXPECT_NEAR(std::get<std::vector<float>>(watts.channels[0].data)[0], 1e-6F, 1e-9F);
 }
 
+TEST_F(Rsa, ARsaZeroSpanSweepTimeOfWholeSamplesStaysInItsRange) {
+  open();
+  for(double const rbw : {100.0, 333.0, 7e3, 33e3, 1e6}) {
+    written({{Id{"rbw"}, Value{rbw}}, {Id{"sweep.span"}, Value{0.0}}});
+    written({{Id{"sweep_time"}, Value{0.001}}});
+    EXPECT_GE(real(values({"sweep_time"}), "sweep_time"), 0.001) << rbw;
+    written({{Id{"sweep_time"}, Value{2.2}}});
+    EXPECT_LE(real(values({"sweep_time"}), "sweep_time"), 2.2) << rbw;
+  }
+}
+
 TEST_F(Rsa, ARsaZeroSpanSweepTimeSetsTheRecordAndIsCoercedIntoItsRange) {
   open();
   written({{Id{"rbw"}, Value{1e6}}, {Id{"sweep.span"}, Value{0.0}}});

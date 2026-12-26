@@ -143,6 +143,15 @@ Result<WriteResult> SoapyDevice::write_receiver(Value const &value, WriteState &
   if(both == mimo && new_channel == channel) {
     return result;
   }
+  if(generator != nullptr && generator->is_on()) {
+    // both receivers together hold a lower rate, and the waveform must fit it
+    bool const held = std::exchange(mimo, both);
+    Derivation const derived = derive_window(center_hz, span_hz, rbw_target_hz);
+    mimo = held;
+    if(auto const why = generator->refusal(derived.rate); why.has_value()) {
+      return rejected("receiver", "the output is on: " + *why);
+    }
+  }
   if(auto const switched = switch_stream(new_channel, both); !switched.has_value()) {
     return std::unexpected(switched.error());
   }

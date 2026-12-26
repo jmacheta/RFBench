@@ -13,6 +13,7 @@ using namespace rfbench::device;
 
 namespace {
 
+constexpr double max_sweep_steps = 10'000; // a low fixed rate would step in Hz
 constexpr int fft_size_min_exp = 8;
 constexpr int fft_size_max_exp = 14;
 
@@ -124,6 +125,10 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
     }
     if(derived.stepped) {
       narrow_to_reach(step_width());
+      if(double const widest = max_sweep_steps * std::max(0.0, step_width()); derived.span > widest) {
+        derived.span = widest;
+        derived.span_coerced = true;
+      }
     }
     return true;
   }

@@ -88,8 +88,10 @@ int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
   if(int const status = api.IQBLK_GetMaxIQRecordLength(&longest); status != v::noError) {
     return status;
   }
-  auto const wanted = static_cast<std::int64_t>(std::llround(state.sweep_time_s * read_back.iq_rate_hz));
-  read_back.iq_length = static_cast<int>(std::clamp<std::int64_t>(wanted, min_iq_length, longest));
+  // whole samples that stay inside the range of sweep_time
+  auto const fewest = std::max<std::int64_t>(min_iq_length, std::llround(std::ceil(min_sweep_time_s * read_back.iq_rate_hz)));
+  auto const most = std::max(fewest, std::min<std::int64_t>(longest, std::llround(std::floor(max_sweep_time_s * read_back.iq_rate_hz))));
+  read_back.iq_length = static_cast<int>(std::clamp<std::int64_t>(std::llround(state.sweep_time_s * read_back.iq_rate_hz), fewest, most));
   function = "IQBLK_SetIQRecordLength";
   return api.IQBLK_SetIQRecordLength(read_back.iq_length);
 }
