@@ -193,12 +193,12 @@ std::vector<double> group_delay(device::Channel const &channel, std::vector<doub
       }
       if(high == low) {
         // An aperture narrower than one point step would hold a single point and give NaN: take ±1 point.
-        low = index >= 1 ? index - 1 : 0;
-        high = high + 1 < count ? high + 1 : count - 1;
+        low = index - std::min<std::size_t>(index, 1);
+        high = std::min(high + 1, count - 1);
       }
     } else {
       auto const points = static_cast<std::size_t>(std::lround(aperture.value));
-      low = index >= points ? index - points : 0;
+      low = index - std::min(index, points);
       high = std::min(count - 1, index + points);
     }
     RFBENCH_ASSERT(low <= index && index <= high && high < count);
