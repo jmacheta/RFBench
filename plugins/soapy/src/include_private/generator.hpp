@@ -17,6 +17,7 @@
 #include "rfbench/device/device.hpp"
 
 #include "rfbench/plugins/soapy/soapy_api.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // The output is off unless switched on, and every way it can end switches it off.
 
@@ -45,10 +46,10 @@ struct Modulation {
 class WaveformSource {
 public:
   // The phases stay, so a change does not jump.
-  void set(Modulation const &wanted, double sample_rate);
+  void set(Modulation const &wanted, double sample_rate) RFBENCH_PRE(sample_rate > 0);
   // An empty one returns to the modulation.
   void repeat(std::vector<std::complex<float>> samples);
-  void fill(std::span<std::complex<float>> block);
+  void fill(std::span<std::complex<float>> block) RFBENCH_PRE(period.empty() || position < period.size());
 
 private:
   Modulation modulation;

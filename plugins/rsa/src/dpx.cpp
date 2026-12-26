@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::rsa {
 
@@ -26,8 +27,8 @@ constexpr std::size_t stream_trace = 0;
 constexpr std::size_t stream_persistence = 1;
 constexpr std::size_t stream_spectrogram = 2;
 
-// `allowed` ascends and is not empty.
-double nearest(auto const &allowed, double value) {
+// `allowed` ascends.
+double nearest(auto const &allowed, double value) RFBENCH_PRE(!std::ranges::empty(allowed)) {
   return *std::ranges::min_element(allowed, {}, [value](double choice) { return std::abs(choice - value); });
 }
 

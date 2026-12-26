@@ -18,6 +18,7 @@
 #include "calibration_internal.hpp"
 #include "measure_requests_internal.hpp"
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -263,7 +264,7 @@ private:
 
   // Both edges in one write with the other changes, so that no sweep runs with half of them. A device that does not take a
   // start above the stop it still has gets the edges again the other way round.
-  Result<void> set_window(double start, double stop, Values changes = {}, bool restoring = false) {
+  Result<void> set_window(double start, double stop, Values changes = {}, bool restoring = false) RFBENCH_PRE(start <= stop) {
     if(start == stop && sweeper.center && sweeper.span) {
       changes.emplace_back(sweeper.center->id, Value{start});
       changes.emplace_back(sweeper.span->id, Value{0.0});
@@ -324,7 +325,7 @@ private:
 
   // So many sweeps that the points are no farther apart than the RBW: more points where the device has them, else the range in
   // parts, with the RBW held (an automatic one would follow the span).
-  Result<std::size_t> plan(std::size_t index) {
+  Result<std::size_t> plan(std::size_t index) RFBENCH_PRE(index < request.ranges.size()) {
     measure::SpurRange const &limits = request.ranges[index].limits;
     auto const rbw_id = setting("rbw");
     if(!rbw_id || !sweeper.points) {
@@ -372,6 +373,7 @@ private:
       }
     }
     pad = seam_rbw * resolution;
+    RFBENCH_ASSERT(span / part <= static_cast<double>(max_sweeps));
     return static_cast<std::size_t>(std::ceil(span / part));
   }
 

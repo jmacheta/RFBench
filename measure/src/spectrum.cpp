@@ -12,6 +12,7 @@
 #include "pocketfft_hdronly.h"
 
 #include "rfbench/measure/spectrum.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "iq_run.hpp"
 #include "measure_internal.hpp"
@@ -144,13 +145,14 @@ struct IqSpectrum::State {
       window_sum += value;
     }
     plan = std::make_unique<pocketfft::detail::pocketfft_c<float>>(size);
+    RFBENCH_ASSERT(size > 0 && window_sum > 0);
     buffer.resize(size);
     pending.assign(input.channel_count, {});
     power.assign(input.channel_count, std::vector<double>(size));
     clear();
   }
 
-  void transform(std::size_t channel, std::complex<float> const *samples) {
+  void transform(std::size_t channel, std::complex<float> const *samples) RFBENCH_PRE(channel < power.size() && samples != nullptr) {
     for(std::size_t const index : iota(std::size_t{0}, size)) {
       buffer[index] = samples[index] * window[index];
     }
@@ -164,7 +166,8 @@ struct IqSpectrum::State {
     }
   }
 
-  std::shared_ptr<device::Frame const> finish(device::Frame const &block, device::Schema const &schema) {
+  std::shared_ptr<device::Frame const> finish(device::Frame const &block, device::Schema const &schema)
+      RFBENCH_PRE(ffts > 0 && block.channels.size() == input.channel_count) {
     auto frame = std::make_shared<device::Frame>();
     frame->stream = block.stream + std::string{stream_suffix};
     frame->sequence = ++emitted;
@@ -256,6 +259,7 @@ std::vector<std::shared_ptr<device::Frame const>> IqSpectrum::add(device::Frame 
     run.overload = run.overload || block.overload;
     run.uncalibrated = run.uncalibrated || block.uncalibrated;
     std::size_t const held = run.pending[0].size();
+    RFBENCH_ASSERT(held < run.size);
     std::size_t const take = std::min(run.size - held, count - offset);
     for(std::size_t const channel : iota(std::size_t{0}, run.input.channel_count)) {
       auto const *const samples = std::get<std::vector<std::complex<float>>>(block.channels[channel].data).data() + offset;

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "measure_internal.hpp"
 
@@ -48,15 +49,17 @@ Trace prepare(device::Frame const &frame, device::Channel const &channel) {
     auto const &complex = std::get<std::vector<std::complex<float>>>(channel.data);
     trace.level.reserve(complex.size());
     for(auto const &value : complex) {
-      trace.level.push_back(10.0 * std::log10(std::norm(std::complex<double>(value))));
+      double const level = 10.0 * std::log10(std::norm(std::complex<double>(value)));
+      trace.level.push_back(std::isnan(level) ? -std::numeric_limits<double>::infinity() : level);
     }
   }
   trace.x = x_values(frame.x, trace.level.size());
+  RFBENCH_ASSERT(trace.x.size() == trace.level.size());
   return trace;
 }
 
 /** The larger distance to a neighbour, 0 for a single point. */
-double spacing_at(Trace const &trace, std::size_t index) {
+double spacing_at(Trace const &trace, std::size_t index) RFBENCH_PRE(index < trace.x.size()) {
   double spacing = 0;
   if(index > 0) {
     spacing = std::abs(trace.x[index] - trace.x[index - 1]);
@@ -68,7 +71,8 @@ double spacing_at(Trace const &trace, std::size_t index) {
 }
 
 /** In the middle of the run, refined by a parabola through the dB levels, except at an edge, on a plateau or on a complex channel. */
-Placed place_extremum(Trace const &trace, Peak const &peak, bool is_min) {
+Placed place_extremum(Trace const &trace, Peak const &peak, bool is_min)
+    RFBENCH_PRE(trace.channel != nullptr && peak.first <= peak.last && peak.last < trace.level.size()) {
   std::size_t const index = (peak.first + peak.last) / 2;
   Placed placed{.found = true, .index = index, .x = trace.x[index], .level = trace.level[index], .channel = trace.channel};
   bool const complex = is_complex(*trace.channel);
@@ -83,15 +87,16 @@ Placed place_extremum(Trace const &trace, Peak const &peak, bool is_min) {
   if(!proper || !std::isfinite(curvature)) {
     return placed;
   }
-  double const offset = 0.5 * (left - right) / curvature; // in points, within ±0.5
+  double const offset = 0.5 * (left - right) / curvature; // in points
   double const step = offset >= 0 ? trace.x[index + 1] - trace.x[index] : trace.x[index] - trace.x[index - 1];
+  RFBENCH_ASSERT(std::abs(offset) <= 0.5);
   placed.x = trace.x[index] + (offset * step);
   placed.level = middle - (vertex_factor * (left - right) * offset);
   return placed;
 }
 
 /** The first run when the value repeats. */
-Peak lowest_run(Trace const &trace) {
+Peak lowest_run(Trace const &trace) RFBENCH_PRE(!trace.level.empty()) {
   std::size_t best = 0;
   for(auto [index, value] : enumerate(trace.level)) {
     if(std::isfinite(value) && (!std::isfinite(trace.level[best]) || value < trace.level[best])) {
@@ -185,7 +190,7 @@ std::optional<double> noise_density(Trace const &trace, std::size_t index, Prove
 }
 
 /** The nearest point of the trace. */
-Placed place_at_x(Trace const &trace, double at_x, Readout &readout) {
+Placed place_at_x(Trace const &trace, double at_x, Readout &readout) RFBENCH_PRE(!trace.x.empty()) {
   auto const [low, high] = std::ranges::minmax(trace.x);
   if(at_x < low || at_x > high) {
     readout.warnings.emplace_back(window_warning);
@@ -396,6 +401,7 @@ std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema
     readouts.push_back(std::move(readout));
     placed.push_back(where);
   }
+  RFBENCH_ASSERT(readouts.size() == markers.size());
   return readouts;
 }
 

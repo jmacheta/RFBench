@@ -16,6 +16,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rfbench/transport/contract.hpp"
 #include "server_internal.hpp"
 
 namespace rfbench::server {
@@ -270,7 +271,8 @@ protected:
   }
 
   // The devices are free again and `operation.done` goes out.
-  void finish(Result<nlohmann::json> result, std::string const &restore_problem, std::initializer_list<Entry> entries) {
+  void finish(Result<nlohmann::json> result, std::string const &restore_problem, std::initializer_list<Entry> entries)
+      RFBENCH_PRE(entries.size() > 0 && *entries.begin() != nullptr) {
     nlohmann::json done{{"operation", run->operation}};
     logging::server_log(result ? device::Level::info : device::Level::warning,
                         run->kind + " " + run->operation + ": " + (result ? "done" : result.error().message));
@@ -317,7 +319,8 @@ private:
   Result<void> switch_ports(std::map<unsigned, std::string> const &standards) {
     Values changes;
     for(auto const &[port, standard] : standards) {
-      changes.emplace_back(ecal.ports.at(port - 1), Value{standard});
+      RFBENCH_ASSERT(port >= 1 && port <= ecal.ports.size());
+      changes.emplace_back(ecal.ports[port - 1], Value{standard});
     }
     return write(ecal_entry, std::move(changes));
   }

@@ -9,6 +9,7 @@
 #include "calibration_internal.hpp"
 
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::server {
 
@@ -225,6 +226,7 @@ Result<void> DeviceManager::Impl::Sequence::measure_throughs(measure::Calibratio
     auto const ecal_of = [&](unsigned vna_port) { return std::ranges::find(input.ports, vna_port, &measure::PortStandards::vna_port)->ecal_port; };
     unsigned const low = std::min(ecal_of(thru.first), ecal_of(thru.second));
     unsigned const high = std::max(ecal_of(thru.first), ecal_of(thru.second));
+    RFBENCH_ASSERT(low < high && high <= ecal.ports.size());
     std::map<unsigned, std::string> standards;
     for(auto const &port : input.ports) {
       if(port.ecal_port != low && port.ecal_port != high) {
@@ -272,6 +274,7 @@ Result<measure::CalibrationInput> DeviceManager::Impl::Sequence::measure_standar
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): the steps of one sequence, each with its error return
 Result<nlohmann::json> DeviceManager::Impl::Sequence::calibrate() {
+  RFBENCH_ASSERT(ecal_entry != nullptr && request.automatic.size() == request.ports.size());
   std::vector<device::Id> ids{vna.select.id, vna.start.id, vna.stop.id, vna.points.id, vna.bandwidth.id, vna.level.id, vna.continuous.id};
   if(vna.average.has_value()) {
     ids.push_back(vna.average->id);
@@ -380,6 +383,7 @@ Result<nlohmann::json> DeviceManager::Impl::Sequence::measure_step() {
   }
   auto const &session = *request.session;
   auto const step_of = std::ranges::find(session.steps, request.step, &ManualStep::id);
+  RFBENCH_ASSERT(step_of != session.steps.end()); // manual_measure() refuses any other
   device::Choice const *const choice = choice_with(vna.select, session.ports);
   if(choice == nullptr) {
     return failed(Code::unsupported, "the VNA measures no set of S-parameters of these ports");

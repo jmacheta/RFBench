@@ -1,4 +1,5 @@
 #include "fsh_internal.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -190,6 +191,7 @@ Result<void> FshDevice::ensure_tg_auto(Sink &sink) {
 
 // One complex channel from 631 magnitudes in dB and 631 phases in degrees.
 Result<Frame> FshDevice::nan_frame_of(NanTrace const &taken, std::vector<float> magnitudes, std::vector<float> phases, WallTime start, WallTime end) {
+  RFBENCH_ASSERT(magnitudes.size() == phases.size() && start <= end);
   std::vector<std::complex<float>> data;
   data.reserve(magnitudes.size());
   for(std::size_t index = 0; index < magnitudes.size(); ++index) {

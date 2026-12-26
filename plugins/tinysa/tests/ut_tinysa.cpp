@@ -643,6 +643,18 @@ TEST(TinySa, ATinySaScanShowsThePointsItHasPrinted) {
   EXPECT_TRUE(std::isnan(levels[2]));
 }
 
+TEST(TinySa, ATinySaWithAnImpossibleSweepIsRefused) {
+  for(std::string const sweep :
+      {"nan 108000000 450", "88000000 inf 450", "108000000 88000000 450", "88000000 108000000 0", "88000000 108000000 1e18"}) {
+    auto stream = std::make_unique<ScriptedStream>();
+    stream->answers = open_answers();
+    stream->answers["sweep"] = "sweep\r\n" + sweep + "\r\n";
+    QuietHost host;
+    TestProgress progress;
+    EXPECT_FALSE(open_tinysa(std::move(stream), host, progress, quick).has_value()) << sweep;
+  }
+}
+
 TEST(TinySa, ATinySaSwitchOnWhoseReplyIsLostSwitchesTheOutputOffAgain) {
   auto stream = std::make_unique<ScriptedStream>();
   stream->answers = open_answers();

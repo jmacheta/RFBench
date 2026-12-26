@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "measure_internal.hpp"
 
@@ -29,7 +30,7 @@ constexpr double dbuv_per_dbv = 120;
 constexpr double dbuv_per_dbw = dbuv_per_dbm + 30;
 
 /** Linear in dB over log f; NaN outside the table, whose points ascend in f. */
-double factor_at(std::vector<TransducerPoint> const &points, double freq) {
+double factor_at(std::vector<TransducerPoint> const &points, double freq) RFBENCH_PRE(!points.empty()) {
   if(freq < points.front().f * (1 - edge_tolerance) || freq > points.back().f * (1 + edge_tolerance)) {
     return std::numeric_limits<double>::quiet_NaN();
   }

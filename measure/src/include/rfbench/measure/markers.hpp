@@ -11,6 +11,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/measure/formats.hpp"
 #include "rfbench/measure/traces.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // Markers: their rules, what they read and their readouts.
 
@@ -89,7 +90,8 @@ struct MarkerPlace {
  * @return one readout per marker, in order
  */
 [[nodiscard]] std::vector<Readout> evaluate_markers(device::Frame const &frame, device::Schema const &schema, std::vector<MarkerSpec> const &markers,
-                                                    std::vector<MarkerPlace> const &places, double excursion, DelayAperture const &aperture = {});
+                                                    std::vector<MarkerPlace> const &places, double excursion, DelayAperture const &aperture = {})
+    RFBENCH_PRE(places.size() == markers.size() && excursion >= 0);
 
 } // namespace rfbench::measure
 

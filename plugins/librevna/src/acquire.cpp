@@ -1,5 +1,6 @@
 #include "compute.hpp"
 #include "librevna_internal.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -18,7 +19,7 @@ namespace {
 [[nodiscard]] double nan() { return std::numeric_limits<double>::quiet_NaN(); }
 
 // A point that has not arrived has a NaN frequency and time.
-void grow_cycle(Cycle &cycle, std::size_t size) {
+void grow_cycle(Cycle &cycle, std::size_t size) RFBENCH_PRE(std::cmp_less_equal(size, cycle.points)) {
   if(cycle.counts.size() < size) {
     cycle.counts.resize(size, 0);
   }
@@ -83,6 +84,7 @@ void LibreVnaDevice::accumulate_datapoint(VnaDatapoint const &point, Cycle &cycl
   }
   cycle.power_dbm.at(*index) = static_cast<double>(point.cdbm) / 100.0; // the excitation the firmware reports per point
   auto const values = sparameters_of(point, excited_ports(cycle.settings.sparameters));
+  RFBENCH_ASSERT(values.size() == cycle.sums.size());
   for(std::size_t channel = 0; channel < cycle.sums.size(); ++channel) {
     cycle.sums.at(channel).at(*index) += values.at(channel);
   }

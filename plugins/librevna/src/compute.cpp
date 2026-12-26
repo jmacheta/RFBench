@@ -1,5 +1,6 @@
 #include "compute.hpp"
 #include "librevna_internal.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,7 +23,7 @@ constexpr double seconds_from_us = 1e-6;      // the device's zero-span times ar
 
 [[nodiscard]] std::complex<double> nan_value() { return {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()}; }
 
-[[nodiscard]] std::uint8_t port_mask(std::uint8_t port) { return port == 2 ? source_port2 : source_port1; }
+[[nodiscard]] std::uint8_t port_mask(std::uint8_t port) RFBENCH_PRE(port == 1 || port == 2) { return port == 2 ? source_port2 : source_port1; }
 
 } // namespace
 
@@ -46,7 +47,7 @@ std::vector<std::string> sparameter_channels(std::string_view sparameters) {
   return {"s11", "s21"};
 }
 
-std::vector<std::complex<double>> sparameters_of(VnaDatapoint const &point, std::span<ExcitedPort const> ports) {
+std::vector<std::complex<double>> sparameters_of(VnaDatapoint const &point, std::span<ExcitedPort const> const ports) {
   std::vector<std::complex<double>> values;
   for(ExcitedPort const &excited : ports) {
     auto const reference = receiver_value(point, excited.stage, port_mask(excited.port) | source_reference);
@@ -60,7 +61,7 @@ std::vector<std::complex<double>> sparameters_of(VnaDatapoint const &point, std:
 
 float to_dbm(float linear) { return static_cast<float>(20.0 * std::log10(static_cast<double>(linear))); }
 
-std::vector<double> mean_per_point(std::span<double const> sums, std::span<std::uint32_t const> counts) {
+std::vector<double> mean_per_point(std::span<double const> sums, std::span<std::uint32_t const> const counts) {
   std::vector<double> means;
   means.reserve(counts.size());
   for(std::size_t index = 0; index < counts.size(); ++index) {
@@ -84,7 +85,7 @@ std::vector<std::vector<std::complex<double>>> mean_complex(std::span<std::vecto
   return means;
 }
 
-void apply_trace_hold(std::string_view mode, std::span<double const> current, std::vector<float> &held) {
+void apply_trace_hold(std::string_view mode, std::span<double const> const current, std::vector<float> &held) {
   if(mode == "clear_write" || held.size() != current.size()) {
     held.assign(current.begin(), current.end()); // the first cycle fills the hold; clear_write overwrites every cycle
     return;
@@ -102,7 +103,7 @@ void apply_trace_hold(std::string_view mode, std::span<double const> current, st
   }
 }
 
-void average_levels(std::span<double const> current, std::int64_t sweeps, std::vector<float> &held) {
+void average_levels(std::span<double const> const current, std::int64_t sweeps, std::vector<float> &held) {
   if(sweeps <= 1 || held.size() != current.size()) {
     held.assign(current.begin(), current.end());
     return;
@@ -118,7 +119,7 @@ void average_levels(std::span<double const> current, std::int64_t sweeps, std::v
   }
 }
 
-void apply_trace_hold(std::string_view mode, std::span<std::complex<double> const> current, std::vector<std::complex<float>> &held) {
+void apply_trace_hold(std::string_view mode, std::span<std::complex<double> const> const current, std::vector<std::complex<float>> &held) {
   bool const fresh = mode == "clear_write" || held.size() != current.size();
   held.resize(current.size());
   for(std::size_t index = 0; index < held.size(); ++index) {

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "rfbench/measure/calibration.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "measure_internal.hpp"
 
@@ -52,8 +53,10 @@ std::optional<Place> locate(std::vector<double> const &grid, double frequency) {
 bool ascending(std::vector<double> const &grid) { return !grid.empty() && std::ranges::adjacent_find(grid, std::greater_equal{}) == grid.end(); }
 
 // Real and imaginary parts linear.
-template <std::size_t Width> std::array<Complex, Width> at(Coefficient const &coefficient, double frequency) {
-  Place const place = locate(coefficient.frequencies_hz, frequency).value_or(Place{}); // the caller checked the range
+template <std::size_t Width>
+std::array<Complex, Width> at(Coefficient const &coefficient, double frequency)
+    RFBENCH_PRE(coefficient.values.size() == coefficient.frequencies_hz.size() * Width && locate(coefficient.frequencies_hz, frequency).has_value()) {
+  Place const place = locate(coefficient.frequencies_hz, frequency).value_or(Place{});
   std::array<Complex, Width> out;
   for(auto index : iota(std::size_t{0}, Width)) {
     Complex const low = coefficient.values[(place.low * Width) + index];
@@ -64,7 +67,7 @@ template <std::size_t Width> std::array<Complex, Width> at(Coefficient const &co
 }
 
 // Magnitude and the phase taken the short way round, linear.
-Complex between(Complex const &low, Complex const &high, double weight) {
+Complex between(Complex const &low, Complex const &high, double weight) RFBENCH_PRE(weight >= 0 && weight <= 1) {
   if(weight == 0) {
     return low;
   }
@@ -135,7 +138,8 @@ std::optional<Transmission> transmission(OnePort const &driven, std::array<Compl
 
 using System = std::array<std::array<Complex, 2 * max_ports>, max_ports>; // row i: column i of A, then column i of B
 
-System system_of(std::span<Complex const> terms, std::size_t ports, std::span<Complex const> raw) {
+System system_of(std::span<Complex const> terms, std::size_t ports, std::span<Complex const> raw)
+    RFBENCH_PRE(ports <= max_ports && terms.size() == ((2 * ports) + 1) * ports && raw.size() >= ports * ports) {
   System system{};
   for(auto driven : iota(std::size_t{0}, ports)) {
     for(auto receiving : iota(std::size_t{0}, ports)) {
@@ -155,7 +159,8 @@ System system_of(std::span<Complex const> terms, std::size_t ports, std::span<Co
 }
 
 // S = B·A⁻¹, solved as Aᵀ·Sᵀ = Bᵀ; false when A is singular or the result is not finite.
-bool correct(std::span<Complex const> terms, std::size_t ports, std::span<Complex const> raw, std::span<Complex> out) {
+bool correct(std::span<Complex const> terms, std::size_t ports, std::span<Complex const> raw, std::span<Complex> out)
+    RFBENCH_PRE(out.size() >= ports * ports) {
   System system = system_of(terms, ports, raw);
   for(auto column : iota(std::size_t{0}, ports)) {
     std::size_t pivot = column;
@@ -348,6 +353,7 @@ std::expected<Calibration, std::string> Calibration::solve(CalibrationInput cons
   if(out.frequencies.empty()) {
     return std::unexpected("no sweep point lies inside the frequency range of the standards");
   }
+  RFBENCH_ASSERT(out.terms.size() == out.frequencies.size() * out.stride() && ascending(out.frequencies));
   return out;
 }
 

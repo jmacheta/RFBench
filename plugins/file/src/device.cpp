@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::file {
 
@@ -299,6 +300,7 @@ std::optional<std::vector<std::complex<float>>> FileDevice::read_samples(std::si
 
 void FileDevice::add_channels(Frame &frame, std::vector<std::complex<float>> samples) const {
   std::size_t const channels = recording.info.channels;
+  RFBENCH_ASSERT(channels > 0 && samples.size() % channels == 0);
   if(channels == 1) {
     frame.channels.push_back(Channel{.id = "rx[1]", .unit = "", .data = std::move(samples)});
     return;

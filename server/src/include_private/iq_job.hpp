@@ -17,6 +17,7 @@
 #include "rfbench/device/mutex.hpp"
 #include "rfbench/measure/iq_view.hpp"
 #include "rfbench/measure/spectrum.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::server {
 
@@ -36,7 +37,7 @@ public:
 
   explicit BlockQueue(std::size_t max_samples) : max_samples(max_samples) {}
 
-  void push(IqBlock block) {
+  void push(IqBlock block) RFBENCH_PRE(block.frame != nullptr && block.schema != nullptr) {
     {
       device::Lock const lock{mutex};
       std::size_t const count = samples_of(*block.frame);
@@ -59,6 +60,7 @@ public:
     }
     Popped popped{.block = std::move(waiting.front()), .lost = std::exchange(lost, false)};
     waiting.pop_front();
+    RFBENCH_ASSERT(samples >= samples_of(*popped.block.frame));
     samples -= samples_of(*popped.block.frame);
     return popped;
   }

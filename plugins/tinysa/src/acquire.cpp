@@ -1,3 +1,4 @@
+#include "rfbench/transport/contract.hpp"
 #include "tinysa_internal.hpp"
 
 #include <algorithm>
@@ -31,7 +32,7 @@ constexpr float level_divisor = 32.0F;
 constexpr float level_offset_dbm = 174.0F;
 
 // A point is an `x` and a little-endian uint16, value / 32 - 174 dBm.
-std::vector<float> levels_in(std::string_view block, std::int64_t points) {
+std::vector<float> levels_in(std::string_view block, std::int64_t points) RFBENCH_PRE(points > 0) {
   auto const count = std::min(static_cast<std::size_t>(points), block.size() / 3);
   std::vector<float> levels;
   levels.reserve(static_cast<std::size_t>(points));

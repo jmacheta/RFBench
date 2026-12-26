@@ -20,6 +20,7 @@
 #include "rfbench/device/clock.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/sim/sim_device.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::sim {
 
@@ -170,7 +171,7 @@ inline double from_dbm(double dbm, std::string_view unit) {
 }
 
 // -174 + 10 log10(RBW * ENBW) + 10 dB noise figure
-inline double noise_floor_dbm(double rbw_hz) { return -174.0 + 10.0 * std::log10(rbw_hz * enbw_ratio) + 10.0; }
+inline double noise_floor_dbm(double rbw_hz) RFBENCH_PRE(rbw_hz > 0) { return -174.0 + 10.0 * std::log10(rbw_hz * enbw_ratio) + 10.0; }
 
 inline SteadyTime::duration seconds_duration(double seconds) {
   return std::chrono::duration_cast<SteadyTime::duration>(std::chrono::duration<double>(seconds));
@@ -186,7 +187,8 @@ struct WindowPlan {
 
 // values.cpp
 double nearest_on_log_scale(double wanted, std::vector<double> const &allowed);
-[[nodiscard]] WindowPlan plan_window(device::Values const &changes, double current_start, double current_stop);
+[[nodiscard]] WindowPlan plan_window(device::Values const &changes, double current_start, double current_stop)
+    RFBENCH_PRE(current_start <= current_stop) RFBENCH_POST(plan : plan.start <= plan.stop);
 
 /** A band-pass filter at 2.45 GHz: S11, S21, S12, S22, referred to 50 Ω. */
 [[nodiscard]] std::array<std::complex<double>, 4> band_pass_s_parameters(double frequency_hz);
@@ -255,7 +257,7 @@ private:
 
   /** One channel per enabled trace, with the trace-mode hold applied. */
   void show_running_sweep(device::Sink &sink);
-  [[nodiscard]] device::Frame make_frame(Sweep const &sweep);
+  [[nodiscard]] device::Frame make_frame(Sweep const &sweep) RFBENCH_PRE(sweep.points > 1 && sweep.rbw_hz > 0 && sweep.start_hz <= sweep.stop_hz);
 
   /** False when disconnect_after was reached and acquire returns disconnected. */
   bool deliver_sweep(device::Sink &sink);
@@ -278,7 +280,7 @@ private:
   device::StopReason wait_until(SteadyTime deadline, device::Progress &progress);
 
   /** Real time, not scaled by speed; false when a stop came first. */
-  static bool sleep_real(std::chrono::nanoseconds span, device::Progress &progress);
+  static bool sleep_real(std::chrono::nanoseconds span, device::Progress &progress) RFBENCH_PRE(span.count() >= 0);
 
   [[nodiscard]] device::WriteResult apply_change(device::Id const &id, device::Value const &value, WindowPlan const &window);
 

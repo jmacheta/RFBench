@@ -28,7 +28,7 @@ constexpr double flat_carrier = 1.5;   // E|z|^4 / (E|z|^2)^2 of a constant enve
 
 // The least-squares solution of the normal equations `matrix` x = `right` (row major); Gauss with partial pivoting.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the matrix and its right side, at one call
-std::vector<double> solve(std::vector<double> matrix, std::vector<double> right) {
+std::vector<double> solve(std::vector<double> matrix, std::vector<double> right) RFBENCH_PRE(matrix.size() == right.size() * right.size()) {
   std::size_t const size = right.size();
   for(std::size_t column = 0; column < size; ++column) {
     std::size_t pivot = column;
@@ -69,11 +69,13 @@ struct Fit {
   std::vector<double> tones; // cosine and sine amplitude of each harmonic
   double omega = 0;          // rad per sample of the fundamental
 
-  [[nodiscard]] double amplitude(std::size_t harmonic) const { return std::hypot(tones[2 * harmonic], tones[(2 * harmonic) + 1]); }
+  [[nodiscard]] double amplitude(std::size_t harmonic) const RFBENCH_PRE((2 * harmonic) + 1 < tones.size()) {
+    return std::hypot(tones[2 * harmonic], tones[(2 * harmonic) + 1]);
+  }
 };
 
 // -1 … 1 across `count` samples
-double time_of(std::size_t index, std::size_t count) {
+double time_of(std::size_t index, std::size_t count) RFBENCH_PRE(index < count) {
   double const half = static_cast<double>(count) / 2;
   return (static_cast<double>(index) - (static_cast<double>(count - 1) / 2)) / half;
 }
@@ -101,7 +103,8 @@ void columns(std::size_t index, std::size_t count, double omega, std::size_t deg
 }
 
 // With `previous`, one more column moves its frequency by Gauss-Newton.
-Fit fit(std::vector<double> const &values, double omega, std::size_t degree, std::size_t harmonics, Fit const *previous = nullptr) {
+Fit fit(std::vector<double> const &values, double omega, std::size_t degree, std::size_t harmonics, Fit const *previous = nullptr)
+    RFBENCH_PRE(!values.empty() && (previous == nullptr || (harmonics >= 1 && previous->tones.size() >= 2))) {
   std::size_t const count = values.size();
   std::size_t const linear = degree + 1 + (2 * harmonics);
   std::size_t const size = linear + (previous != nullptr ? 1 : 0);
@@ -136,7 +139,7 @@ Fit fit(std::vector<double> const &values, double omega, std::size_t degree, std
 }
 
 // With `tones`, its harmonics go too.
-std::vector<double> without(std::vector<double> const &values, Fit const &model, bool tones) {
+std::vector<double> without(std::vector<double> const &values, Fit const &model, bool tones) RFBENCH_PRE(!model.poly.empty()) {
   std::size_t const degree = model.poly.size() - 1;
   std::size_t const harmonics = tones ? model.tones.size() / 2 : 0;
   std::vector<double> row(degree + 1 + (2 * harmonics));
@@ -159,7 +162,7 @@ struct Spectrum {
   double window_sum = 0;
 };
 
-Spectrum spectrum_of(std::vector<double> const &values, std::size_t factor) {
+Spectrum spectrum_of(std::vector<double> const &values, std::size_t factor) RFBENCH_PRE(!values.empty() && factor >= 1) {
   Spectrum out;
   out.size = 2;
   while(out.size < values.size() * factor) {
@@ -211,7 +214,7 @@ Tone strongest_tone(std::vector<double> const &values, std::size_t degree, doubl
 }
 
 // Second order, run forward and backward, -3 dB at `corner`: no phase shift, so the peaks stay.
-void butterworth(std::vector<double> &values, double corner, double rate, bool high) {
+void butterworth(std::vector<double> &values, double corner, double rate, bool high) RFBENCH_PRE(!values.empty() && corner > 0 && rate > 0) {
   double const two_passes = std::pow(std::numbers::sqrt2 - 1, 0.25); // one pass is -1.5 dB at the corner
   double const warped = std::tan(std::numbers::pi * std::min(corner / rate, 0.49)) * (high ? two_passes : 1 / two_passes);
   double const scale = 1 / (1 + (std::numbers::sqrt2 * warped) + (warped * warped));
@@ -250,7 +253,7 @@ void butterworth(std::vector<double> &values, double corner, double rate, bool h
 }
 
 // First order, warmed up on the capture's start run backwards.
-void deemphasize(std::vector<double> &values, double tau, double rate) {
+void deemphasize(std::vector<double> &values, double tau, double rate) RFBENCH_PRE(!values.empty() && tau > 0 && rate > 0) {
   double const step = 1 - std::exp(-1 / (rate * tau));
   std::size_t const warm = std::min(values.size() - 1, static_cast<std::size_t>(8 * tau * rate));
   double state = values[warm];
@@ -265,7 +268,7 @@ void deemphasize(std::vector<double> &values, double tau, double rate) {
 
 void add_warning(std::string &warning, std::string const &text) { warning += (warning.empty() ? "" : "; ") + text; }
 
-std::optional<double> &number(Demodulated &out, std::string_view name) {
+std::optional<double> &number(Demodulated &out, std::string_view name) RFBENCH_PRE(std::ranges::contains(demod_result_ids, name)) {
   return out.numbers[static_cast<std::size_t>(std::ranges::find(demod_result_ids, name) - demod_result_ids.begin())];
 }
 
@@ -277,7 +280,7 @@ struct Series {
   double mean_step = 0;          // rad per sample, weighted by the amplitudes: the mean frequency
 };
 
-Series series_of(std::span<std::complex<float> const> samples, double rate, Demod kind) {
+Series series_of(std::span<std::complex<float> const> samples, double rate, Demod kind) RFBENCH_PRE(samples.size() >= 2) {
   std::size_t const count = samples.size() - 1;
   Series out;
   out.values.resize(count);
@@ -359,7 +362,7 @@ std::span<double const> post_detection(std::vector<double> &signal, double rate,
   return std::span<double const>{signal}.subspan(before, signal.size() - before - after);
 }
 
-void add_swing(Demodulated &out, std::span<double const> settled) {
+void add_swing(Demodulated &out, std::span<double const> settled) RFBENCH_PRE(!settled.empty()) {
   auto const [low, high] = std::ranges::minmax_element(settled);
   double squares = 0;
   for(double const value : settled) {
@@ -379,7 +382,7 @@ double energy(std::vector<double> const &values) {
   return sum;
 }
 
-void add_distortion(Demodulated &out, std::vector<double> const &settled, double omega) {
+void add_distortion(Demodulated &out, std::vector<double> const &settled, double omega) RFBENCH_PRE(omega > 0) {
   auto const harmonics = std::clamp(static_cast<std::size_t>(std::numbers::pi * 0.98 / omega), std::size_t{1}, max_harmonics);
   Fit const all = fit(settled, omega, 0, harmonics);
   if(all.amplitude(0) <= 0) {

@@ -15,6 +15,7 @@
 #include "level_internal.hpp"
 #include "rfbench/measure/deembed.hpp"
 #include "rfbench/measure/spectrum.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -59,11 +60,11 @@ struct LevelRequest {
   bool check = false; // only whether the tone arrives: nothing is measured or saved
 };
 
-std::optional<double> loss_at(Table const &loss, double freq_hz) {
+std::optional<double> loss_at(Table const &loss, double freq_hz) RFBENCH_PRE(!loss.empty()) {
   return loss.size() == 1 ? std::optional<double>{loss.front().second} : measure::interpolate(loss, freq_hz, true);
 }
 
-double smallest_loss(Table const &loss) {
+double smallest_loss(Table const &loss) RFBENCH_PRE(!loss.empty()) {
   return std::ranges::min(loss, {}, [](auto const &point) { return point.second; }).second;
 }
 
@@ -187,7 +188,7 @@ struct Generator {
   }
 };
 
-std::pair<double, double> limits_of(device::Parameter const &parameter, double low, double high) {
+std::pair<double, double> limits_of(device::Parameter const &parameter, double low, double high) RFBENCH_PRE(low <= high) {
   if(!parameter.ranges.empty()) {
     low = std::ranges::min(parameter.ranges, {}, &device::Range::min).min;
     high = std::ranges::max(parameter.ranges, {}, &device::Range::max).max;

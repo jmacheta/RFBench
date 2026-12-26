@@ -1,6 +1,7 @@
 #include "sim_internal.hpp"
 
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +17,7 @@ using namespace rfbench::device;
 
 /** `allowed` ascends; a value that is not positive gives its first entry. */
 double nearest_on_log_scale(double wanted, std::vector<double> const &allowed) {
+  RFBENCH_ASSERT(!allowed.empty());
   double best = allowed.front();
   if(wanted > 0) {
     double best_distance = std::numeric_limits<double>::infinity();

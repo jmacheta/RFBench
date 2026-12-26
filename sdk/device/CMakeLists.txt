@@ -24,7 +24,6 @@ target_sources(
          src/include
          FILES
          src/include/rfbench/device/clock.hpp
-         src/include/rfbench/device/contract.hpp
          src/include/rfbench/device/device.hpp
          src/include/rfbench/device/helpers.hpp
          src/include/rfbench/device/json.hpp

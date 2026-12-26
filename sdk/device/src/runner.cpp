@@ -12,10 +12,10 @@
 #include <thread>
 #include <utility>
 
-#include "rfbench/device/contract.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/mutex.hpp"
 #include "rfbench/device/runner.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::device {
 namespace {
@@ -76,7 +76,9 @@ class DeviceRunner::Impl {
 public:
   Impl(std::shared_ptr<PluginLibrary> library, std::unique_ptr<Device> device, std::unique_ptr<Host> host, RunnerEvents &events, Clock const &clock,
        WatchdogTiming const &watchdog)
-      : library(std::move(library)), device(std::move(device)), host(std::move(host)), events(events), clock(clock), watchdog_timing(watchdog) {}
+      : library(std::move(library)), device(std::move(device)), host(std::move(host)), events(events), clock(clock), watchdog_timing(watchdog) {
+    RFBENCH_ASSERT(this->device != nullptr);
+  }
 
   Impl(Impl const &) = delete;
   Impl &operator=(Impl const &) = delete;
@@ -362,6 +364,7 @@ private:
         ++sequence;
       }
       heartbeat_locked();
+      RFBENCH_ASSERT(call_active); // a frame comes only out of acquire
       shared = std::make_shared<Frame const>(std::move(frame));
     }
     events.frame(std::move(shared));
@@ -403,6 +406,7 @@ private:
 
   void begin_call(OperationId operation) {
     Lock const lock{mutex};
+    RFBENCH_ASSERT(!call_active);
     running_op = operation;
     call_active = true;
     heartbeat_locked(); // the call start counts as the first heartbeat
@@ -410,6 +414,7 @@ private:
 
   void end_call() {
     Lock const lock{mutex};
+    RFBENCH_ASSERT(call_active);
     call_active = false;
     running_op = std::nullopt;
     cancel_op = std::nullopt;
@@ -452,6 +457,7 @@ private:
   }
 
   void execute(Command &command) {
+    RFBENCH_ASSERT(device != nullptr);
     if(command.cancelled) {
       complete_cancelled(command, "the runner cancelled");
       return;
@@ -591,6 +597,7 @@ private:
       acquire_now = false;
       acquire_last_stop = std::nullopt;
     }
+    RFBENCH_ASSERT(device != nullptr && !closed_emitted);
     AcquireSink sink{*this};
     begin_call(0);
     events.acquire_started();

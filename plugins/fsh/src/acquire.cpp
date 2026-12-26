@@ -1,4 +1,5 @@
 #include "fsh_internal.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -187,6 +188,7 @@ std::optional<Result<void>> FshDevice::wait_for_trigger(Sink &sink) {
 
 // `sweep_time_s` is the mode's copy; nullopt when the window elapsed.
 std::optional<Result<void>> FshDevice::wait_sweep_window(Sink &sink, double sweep_time_s) {
+  RFBENCH_ASSERT(sweep_time_s >= 0);
   auto const wait_s = sweep_time_s + sweep_margin_s;
   auto last_report = sweep_started;
   for(;;) {

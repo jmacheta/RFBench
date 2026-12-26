@@ -13,6 +13,7 @@
 #include "rfbench/device/helpers.hpp"
 
 #include "fft.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::soapy {
 
@@ -122,6 +123,7 @@ void WaveformSource::repeat(std::vector<std::complex<float>> samples) {
 }
 
 std::vector<std::complex<float>> comb_samples(Comb const &comb, double amplitude) {
+  RFBENCH_ASSERT(amplitude >= 0 && amplitude <= 1);
   std::vector<std::complex<float>> samples(comb.size);
   if(comb.size == 0 || comb.last < comb.first || comb.last >= comb.size) {
     return samples;
@@ -138,6 +140,7 @@ std::vector<std::complex<float>> comb_samples(Comb const &comb, double amplitude
   for(std::complex<float> const &sample : samples) {
     peak = std::max(peak, std::abs(sample));
   }
+  RFBENCH_ASSERT(peak > 0);
   float const scale = static_cast<float>(amplitude) / peak;
   for(std::complex<float> &sample : samples) {
     sample = std::conj(sample) * scale;

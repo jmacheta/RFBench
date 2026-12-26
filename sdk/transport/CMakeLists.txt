@@ -25,6 +25,7 @@ target_sources(
          src/include
          FILES
          src/include/rfbench/transport/announce.hpp
+         src/include/rfbench/transport/contract.hpp
          src/include/rfbench/transport/process.hpp
          src/include/rfbench/transport/scpi.hpp
          src/include/rfbench/transport/serial_port.hpp

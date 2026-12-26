@@ -7,8 +7,8 @@
 #include <optional>
 #include <vector>
 
-#include "rfbench/device/contract.hpp"
 #include "rfbench/measure/calibration.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // The standards of a mechanical calibration kit: the offset-line model with a terminating polynomial that kit data
 // sheets give, or a measured table. Pure functions, no I/O.

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "measure_internal.hpp"
 
@@ -200,6 +201,7 @@ std::vector<double> group_delay(device::Channel const &channel, std::vector<doub
       low = index >= points ? index - points : 0;
       high = std::min(count - 1, index + points);
     }
+    RFBENCH_ASSERT(low <= index && index <= high && high < count);
     double const freq_step = freqs[high] - freqs[low];
     out[index] = freq_step == 0.0 ? NAN : -((phase[high] - phase[low]) / (degrees_per_cycle * freq_step));
   }

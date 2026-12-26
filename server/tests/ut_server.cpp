@@ -4494,7 +4494,7 @@ TEST(BlockQueue, PastItsBoundTheWaitingBlocksAreDroppedAndTheNextPopSaysSo) {
     auto frame = std::make_shared<device::Frame>();
     frame->sequence = sequence;
     frame->channels.push_back(device::Channel{.id = "rx[1]", .unit = "", .data = std::vector<std::complex<float>>(100)});
-    return rfbench::server::IqBlock{.frame = std::move(frame), .schema = nullptr};
+    return rfbench::server::IqBlock{.frame = std::move(frame), .schema = std::make_shared<device::Schema>()};
   };
   rfbench::server::BlockQueue queue{250};
   std::stop_token const never;

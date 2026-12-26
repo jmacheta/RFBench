@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "measure_internal.hpp"
 
@@ -67,7 +68,7 @@ T2 inverse(T2 const &wave) {
   return {.t11 = wave.t22 / det, .t12 = -wave.t12 / det, .t21 = -wave.t21 / det, .t22 = wave.t11 / det};
 }
 
-bool covers(std::vector<FixturePoint> const &points, double freq) {
+bool covers(std::vector<FixturePoint> const &points, double freq) RFBENCH_PRE(!points.empty()) {
   return freq >= points.front().f * (1 - edge_tolerance) && freq <= points.back().f * (1 + edge_tolerance);
 }
 
@@ -93,7 +94,7 @@ std::array<Complex, 4> at(std::vector<FixturePoint> const &points, double freq) 
 }
 
 /** `s11` looks into the VNA side, `s22` into the DUT side. */
-S2 oriented(FixtureSpec const &fixture, double freq) {
+S2 oriented(FixtureSpec const &fixture, double freq) RFBENCH_PRE(fixture.vna_side == 1 || fixture.vna_side == 2) {
   auto const values = at(fixture.points, freq);
   S2 const file{.s11 = values[0], .s21 = values[1], .s12 = values[2], .s22 = values[3]};
   return fixture.vna_side == 1 ? file : S2{.s11 = file.s22, .s21 = file.s12, .s12 = file.s21, .s22 = file.s11};

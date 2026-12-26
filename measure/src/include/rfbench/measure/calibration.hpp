@@ -10,8 +10,8 @@
 #include <string>
 #include <vector>
 
-#include "rfbench/device/contract.hpp"
 #include "rfbench/device/device.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // VNA error correction from electronic standards: the SOL and SOLT error terms of a set of raw sweeps, the correction of
 // S-parameter frames with them, and the evaluation of the port detection. Pure functions, no I/O.

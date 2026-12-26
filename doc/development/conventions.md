@@ -77,7 +77,7 @@ Everything the core offers has a control in the web UI, and the UI offers nothin
 ## Contracts
 
 - What a caller must hold is a `RFBENCH_PRE`, what a function promises a `RFBENCH_POST`, an invariant inside one a
-  `RFBENCH_ASSERT` ([contract.hpp](../../sdk/device/src/include/rfbench/device/contract.hpp)): C++26 contracts with GCC;
+  `RFBENCH_ASSERT` ([contract.hpp](../../sdk/transport/src/include/rfbench/transport/contract.hpp)): C++26 contracts with GCC;
   with clang and MSVC, which have none, only the assert of a Debug build.
 - A Debug build ends at a broken contract. A Release build writes it to the standard error and goes on, because ending the
   server would leave a generator's output on.

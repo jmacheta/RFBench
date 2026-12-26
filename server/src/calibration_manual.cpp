@@ -10,6 +10,7 @@
 
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -188,6 +189,7 @@ Answer DeviceManager::Impl::manual_start(DeviceEntry &entry, Vna const &vna, jso
 }
 
 Answer DeviceManager::Impl::manual_measure(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, json const &params) {
+  RFBENCH_ASSERT(entry->manual != nullptr);
   auto const step = params.value("step", json());
   if(!step.is_string() || !std::ranges::contains(entry->manual->steps, step.get<std::string>(), &ManualStep::id)) {
     return refused("bad_request", "step is no step of the calibration");
@@ -206,6 +208,7 @@ Answer DeviceManager::Impl::manual_solve(DeviceEntry &entry) {
   if(!input.has_value()) {
     return refused("bad_request", input.error());
   }
+  RFBENCH_ASSERT(input->ports.size() == entry.manual->ports.size());
   if(auto const problem = unseen_port(*input); problem.has_value()) {
     return refused("device_error", *problem);
   }

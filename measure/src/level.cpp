@@ -9,6 +9,7 @@
 
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/level.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "measure_internal.hpp"
 
@@ -95,12 +96,14 @@ std::optional<double> interpolate(std::span<std::pair<double, double> const> poi
   if(where < points.front().first - slack || where > points.back().first + slack) {
     return std::nullopt;
   }
+  RFBENCH_ASSERT(points.front().first <= points.back().first);
   double const inside = std::clamp(where, points.front().first, points.back().first);
   auto const found = std::ranges::lower_bound(points, inside, {}, &std::pair<double, double>::first);
   if(found == points.begin() || found->first == inside) {
     return found->second;
   }
   auto const &left = *std::prev(found);
+  RFBENCH_ASSERT(left.first < found->first && (!logarithmic || left.first > 0));
   double const part =
       logarithmic ? std::log(inside / left.first) / std::log(found->first / left.first) : (inside - left.first) / (found->first - left.first);
   return left.second + ((found->second - left.second) * part);

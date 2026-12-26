@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include "iq_job.hpp"
+#include "rfbench/transport/contract.hpp"
 #include "server_internal.hpp"
 
 namespace rfbench::server {
@@ -106,6 +107,7 @@ void DeviceManager::Impl::deliver_computed(DeviceEntry &entry, IqJob const &job,
   if(!entry.ready()) {
     return;
   }
+  RFBENCH_ASSERT(computed != nullptr && entry.cache.spectrum_schema != nullptr);
   auto const frame = level_frame(entry, computed);
   entry.last_frames[frame->stream] = frame;
   Outgoing outgoing{.frame = frame, .schema = *entry.cache.spectrum_schema};

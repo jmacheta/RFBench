@@ -7,13 +7,13 @@
 #include <span>
 #include <vector>
 
-#include "rfbench/device/contract.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::soapy {
 
 enum class Window { rectangle, hann, blackman_harris };
 
-[[nodiscard]] std::vector<float> window_table(Window window, std::size_t count);
+[[nodiscard]] std::vector<float> window_table(Window window, std::size_t count) RFBENCH_PRE(count > 0);
 
 void apply_window(std::span<std::complex<float>> samples, std::span<float const> table) RFBENCH_PRE(samples.size() == table.size());
 

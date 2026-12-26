@@ -72,7 +72,7 @@ inline float angle_of(float imaginary, float real) {
 
 // The low-pass of the channel filter: a Kaiser-windowed sinc with unit gain at 0 Hz, padded to a multiple of `lanes`.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the pass edge, then the stop edge, as fractions of the rate
-std::vector<float> low_pass(double pass, double stop) {
+std::vector<float> low_pass(double pass, double stop) RFBENCH_PRE(pass > 0 && pass < stop && stop <= 0.5) {
   double const cutoff = (pass + stop) / 2;
   auto count = static_cast<std::size_t>(std::ceil((stop_band_db - 8) / (kaiser_slope * 2 * std::numbers::pi * (stop - pass)))) + 1;
   count |= 1U; // odd: the delay is a whole sample
@@ -122,7 +122,8 @@ inline float dot(float const *taps, float const *values, std::size_t count) {
 // NOLINTEND(readability-identifier-length, readability-magic-numbers)
 
 // out[n] = sum taps[k] values[n + k]. The taps are symmetric, so two samples share each product; the loops over the outputs vectorize.
-void filter_every_sample(std::vector<float> const &taps, float const *values, std::vector<float> &out) {
+void filter_every_sample(std::vector<float> const &taps, float const *values, std::vector<float> &out)
+    RFBENCH_PRE(!taps.empty() && taps.size() % lanes == 0) {
   auto const middle = static_cast<std::size_t>(std::ranges::max_element(taps) - taps.begin());
   float *const sums = out.data();
   std::size_t const count = out.size();
@@ -159,7 +160,7 @@ struct Envelope {
   };
   std::vector<Bucket> buckets;
 
-  void add(std::size_t index, float const *values, std::size_t count, std::uint32_t first) {
+  void add(std::size_t index, float const *values, std::size_t count, std::uint32_t first) RFBENCH_PRE(index < buckets.size() && count > 0) {
     Bucket &bucket = buckets[index];
     float low = bucket.low;
     float high = bucket.high;
@@ -324,6 +325,7 @@ struct IqView::State {
     period = std::max(need, static_cast<std::size_t>(rate / updates_per_second));
     buckets = outputs > max_time_points ? max_time_points / 2 : outputs;
     constellation_count = std::min(outputs, max_constellation_points);
+    RFBENCH_ASSERT(period >= need && buckets > 0 && buckets <= outputs && constellation_count > 0);
     turn_re.resize(chunk);
     turn_im.resize(chunk);
     for(std::size_t const index : iota(std::size_t{0}, chunk)) {
@@ -334,8 +336,7 @@ struct IqView::State {
     clear();
   }
 
-  // At most a chunk.
-  void mix(std::complex<float> const *samples, std::size_t count) {
+  void mix(std::complex<float> const *samples, std::size_t count) RFBENCH_PRE(count <= chunk && line_re.size() == line_im.size()) {
     std::size_t const held = line_re.size();
     line_re.resize(held + count);
     line_im.resize(held + count);
@@ -387,6 +388,7 @@ struct IqView::State {
     line_re.erase(line_re.begin(), line_re.begin() + static_cast<std::ptrdiff_t>(passed));
     line_im.erase(line_im.begin(), line_im.begin() + static_cast<std::ptrdiff_t>(passed));
     line_start -= passed;
+    RFBENCH_ASSERT(out_re.size() == out_im.size() && line_re.size() == line_im.size());
   }
 
   void reduce() {
@@ -454,6 +456,7 @@ struct IqView::State {
       if(constellation.size() == constellation_count || wanted >= first_point + count) {
         break;
       }
+      RFBENCH_ASSERT(wanted >= first_point);
       std::size_t const from = skip + wanted - first_point;
       constellation.emplace_back(filtered_re[from], filtered_im[from]);
     }

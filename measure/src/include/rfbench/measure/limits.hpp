@@ -10,6 +10,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/measure/formats.hpp"
 #include "rfbench/measure/markers.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // Limit lines: their rules and results.
 
@@ -126,7 +127,8 @@ struct LimitsReport {
  */
 [[nodiscard]] std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::Schema const &schema,
                                                           std::vector<LimitSpec> const &lines, std::vector<std::optional<std::size_t>> const &places,
-                                                          std::vector<Readout> const &markers, DelayAperture const &aperture = {});
+                                                          std::vector<Readout> const &markers, DelayAperture const &aperture = {})
+    RFBENCH_PRE(places.size() == lines.size());
 
 } // namespace rfbench::measure
 

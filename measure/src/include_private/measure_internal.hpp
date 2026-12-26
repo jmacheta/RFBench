@@ -14,10 +14,10 @@
 #include <variant>
 #include <vector>
 
-#include "rfbench/device/contract.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::measure {
 
@@ -233,6 +233,7 @@ inline std::vector<Peak> peaks_of(std::vector<double> const &levels) {
   std::size_t const count = levels.size();
   std::size_t first = 0;
   while(first < count) {
+    RFBENCH_ASSERT(!std::isnan(levels[first])); // -inf stands for no value
     std::size_t last = first;
     while(last + 1 < count && levels[last + 1] == levels[first]) {
       ++last;
@@ -254,7 +255,8 @@ inline std::vector<Peak> peaks_of(std::vector<double> const &levels) {
  * On each side the level falls `excursion` dB below it before it rises above it again or the trace ends; a side without points
  * does not count.
  */
-inline bool stands_out(std::vector<double> const &levels, Peak const &peak, double excursion) {
+inline bool stands_out(std::vector<double> const &levels, Peak const &peak, double excursion)
+    RFBENCH_PRE(peak.first <= peak.last && peak.last < levels.size() && excursion >= 0) {
   double const floor = peak.level - excursion;
   auto const falls = [&levels, &peak, floor](auto indices) {
     for(std::size_t const index : indices) {
@@ -323,24 +325,30 @@ struct Prepared {
   double x_min = 0;
   double x_max = 0;
   double noise_bandwidth = 1; // RBW · ENBW ratio, the width the power of one point is in
+
+  [[nodiscard]] bool consistent() const { return level.size() == x.size() && power.size() == x.size() && x_min <= x_max && noise_bandwidth > 0; }
 };
 
 /** The period, repetition frequency and duty cycle need two bursts in the window. */
-void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec);
+void run_burst(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec)
+    RFBENCH_PRE(prepared.consistent());
 
 /** A missing gate edge reads as the window's. */
-void run_gate(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec);
+void run_gate(MeasurementResult &out, Prepared const &prepared, MeasurementSpec const &spec) RFBENCH_PRE(prepared.consistent());
 
 /** m = (Vmax − Vmin) / (Vmax + Vmin) of the voltage envelope. */
-void run_am(MeasurementResult &out, Prepared const &prepared);
+void run_am(MeasurementResult &out, Prepared const &prepared) RFBENCH_PRE(prepared.consistent());
 
 /** A window of start and stop both 0 is the whole span. */
 void run_cable_loss(MeasurementResult &out, device::Frame const &frame, device::Channel const &channel, MeasurementSpec const &spec);
 
 // They need the RBW; the caller checked that it is there.
-void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec);
-void run_sem(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec);
-void run_spurious(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec, double excursion);
+void run_phase_noise(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, TraceMode mode, MeasurementSpec const &spec)
+    RFBENCH_PRE(prepared.consistent());
+void run_sem(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec)
+    RFBENCH_PRE(prepared.consistent());
+void run_spurious(MeasurementResult &out, Prepared const &prepared, Provenance const &prov, MeasurementSpec const &spec, double excursion)
+    RFBENCH_PRE(prepared.consistent());
 
 /** A marker on a memory is evaluated on that slot's frame, the others on the result's. */
 std::vector<Readout> evaluate_on_traces(Result const &result, std::vector<MarkerSpec> const &rules, device::Schema const &schema,

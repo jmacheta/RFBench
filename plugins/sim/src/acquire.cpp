@@ -1,3 +1,4 @@
+#include "rfbench/transport/contract.hpp"
 #include "sim_internal.hpp"
 
 #include <algorithm>
@@ -221,6 +222,7 @@ Frame SimDevice::make_frame(Sweep const &sweep) {
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters) channel_index and channel_count are the slot and the buffer size at the one call site; a slot type would be noise
 std::vector<double> SimDevice::processed_trace(Sweep const &sweep, std::size_t channel_index, std::size_t channel_count, std::vector<double> raw) {
+  RFBENCH_ASSERT(channel_index < channel_count && !raw.empty());
   if(sweep.trace_mode == "max_hold") {
     if(max_hold_dbm.size() < channel_count) {
       max_hold_dbm.resize(channel_count);
@@ -407,6 +409,7 @@ void SimDevice::show_running_sweep(Sink &sink) {
   if(!pending.frame.has_value()) {
     pending.frame = make_frame(pending);
   }
+  RFBENCH_ASSERT(pending.clock_duration_s > 0);
   Frame frame = *pending.frame;
   double const left = std::chrono::duration<double>(pending.end - clock.now()).count() / pending.clock_duration_s;
   frame.swept = static_cast<std::uint32_t>(std::clamp(1 - left, 0.0, 1.0) * static_cast<double>(pending.points));

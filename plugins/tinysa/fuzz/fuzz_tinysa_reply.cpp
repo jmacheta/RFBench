@@ -28,7 +28,7 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
     break;
   case 1:
     // the point count is the reply length, so the block length check meets counts that match and that do not
-    std::ignore = parse_scanraw(reply, reply.empty() ? 0 : static_cast<std::int64_t>(reply.size() % reply_points_modulus));
+    std::ignore = parse_scanraw(reply, static_cast<std::int64_t>(reply.size() % reply_points_modulus) + 1);
     break;
   case 2:
     std::ignore = parse_with_unit(reply);

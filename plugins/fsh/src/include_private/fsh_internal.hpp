@@ -24,6 +24,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/plugins/fsh/fsh_device.hpp"
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/scpi.hpp"
 #include "rfbench/transport/stream.hpp"
 
@@ -420,7 +421,7 @@ private:
 
   // schema.cpp
   [[nodiscard]] std::string match_selection(std::string_view label) const;
-  [[nodiscard]] std::vector<device::Choice> factor_choices(std::size_t slot) const;
+  [[nodiscard]] std::vector<device::Choice> factor_choices(std::size_t slot) const RFBENCH_PRE(slot < 2);
   [[nodiscard]] std::vector<std::string_view> unit_names() const;
   [[nodiscard]] std::vector<device::Id> readable_ids() const;
   [[nodiscard]] device::Value value_of(device::Id const &id) const;

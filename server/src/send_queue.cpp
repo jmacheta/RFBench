@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rfbench/server/device_manager.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -73,6 +74,7 @@ void SendQueue::push_text(nlohmann::json message) {
 }
 
 void SendQueue::push_frame(std::string const &device, device::Id const &stream, EncodedFrame frame, bool running) {
+  RFBENCH_ASSERT(frame != nullptr);
   device::Lock const lock{mutex};
   if(closed) {
     return;
@@ -95,6 +97,7 @@ void SendQueue::push_frame(std::string const &device, device::Id const &stream, 
   found->bytes += frame->size();
   found->frames.push_back(std::move(frame));
   while(found->frames.size() > 1 && (found->frames.size() > all_max_frames || found->bytes > all_max_bytes)) {
+    RFBENCH_ASSERT(found->bytes >= found->frames.front()->size());
     found->bytes -= found->frames.front()->size();
     found->frames.pop_front(); // the jump in the frames' sequence tells the client
   }
@@ -139,6 +142,7 @@ std::optional<Outgoing> SendQueue::pop(std::chrono::milliseconds timeout) {
     if(has_frame(one)) {
       EncodedFrame frame = std::move(one.frames.front());
       one.frames.pop_front();
+      RFBENCH_ASSERT(one.bytes >= frame->size() && (one.bytes > frame->size() || one.frames.empty()));
       one.bytes -= frame->size();
       turn = index + 1;
       return Outgoing{std::move(frame)};

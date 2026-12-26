@@ -91,7 +91,8 @@ std::optional<std::pair<double, double>> reference_shifts(LimitSpec const &line,
 
 bool scan_points(LimitResult &out, LimitSpec const &line, device::Channel const &channel, SFormat format,
                  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the x values and the levels are different axes; a wrapper type adds noise
-                 std::vector<double> const &coords, std::vector<double> const &levels, double shift_x, double shift_y) {
+                 std::vector<double> const &coords, std::vector<double> const &levels, double shift_x, double shift_y)
+    RFBENCH_PRE(coords.size() == data_points(channel)) {
   bool evaluated = false;
   bool failed = false;
   bool gap = false; // a point inside the line's x range without a value

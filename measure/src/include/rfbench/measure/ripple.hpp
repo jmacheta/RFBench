@@ -9,6 +9,7 @@
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/measure/formats.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // Ripple tables: their rules and results.
 
@@ -113,7 +114,8 @@ struct RippleReport {
  * @return the report, or nullopt when there are no tables
  */
 [[nodiscard]] std::optional<RippleReport> evaluate_ripple(device::Frame const &frame, std::vector<RippleTableSpec> const &tables,
-                                                          std::vector<std::optional<std::size_t>> const &places, DelayAperture const &aperture = {});
+                                                          std::vector<std::optional<std::size_t>> const &places, DelayAperture const &aperture = {})
+    RFBENCH_PRE(places.size() == tables.size());
 
 } // namespace rfbench::measure
 

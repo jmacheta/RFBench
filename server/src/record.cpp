@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rfbench/device/sigmf.hpp"
+#include "rfbench/transport/contract.hpp"
 #include "server_internal.hpp"
 
 namespace rfbench::server {
@@ -119,6 +120,7 @@ void DeviceManager::Impl::on_recording(DeviceEntry &entry, RecordStatus const &s
     if(status.active) {
       return;
     }
+    RFBENCH_ASSERT(entry.recording && entry.runner != nullptr);
     entry.recording = false;
     entry.runner->unwatch();
   }

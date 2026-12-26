@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "fft.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::soapy {
 
@@ -60,7 +61,8 @@ std::vector<float> detect_points(std::span<float const> bins, std::string const 
   out.reserve(points);
   for(std::size_t const index : iota(std::size_t{0}, points)) {
     std::size_t const first = index * bin_count / points;
-    std::size_t const last = (index + 1) * bin_count / points; // exclusive; the groups tile [0, bin_count) and none is empty
+    std::size_t const last = (index + 1) * bin_count / points; // exclusive
+    RFBENCH_ASSERT(first < last && last <= bin_count);
     auto const group = bins.subspan(first, last - first);
     if(detector == "neg_peak") {
       out.push_back(*std::ranges::min_element(group));
@@ -424,6 +426,7 @@ Result<void> SoapyDevice::sweep_step(std::size_t step, SweepPlan const &plan, Si
   // captured once more and the second capture stands.
   CropIndices const crop = crop_indices(lo_hz, sub_start, sub_stop);
   std::array<std::vector<float>, 2> magnitude;
+  RFBENCH_ASSERT(!bins.empty() && bins.size() <= magnitude.size());
   std::vector<float> levels;
   for(bool again = false;; again = true) {
     mark_stale(); // the previous LO and the retune; on the second capture, the blocks queued while the signal was lost
@@ -515,6 +518,7 @@ Frame SoapyDevice::make_running_trace_frame(double start, double stop, std::vect
   frame.complete = false;
   auto const count = std::get<Grid>(frame.x.points).count;
   frame.swept = static_cast<std::uint32_t>(measured * count / total);
+  RFBENCH_ASSERT(*frame.swept <= count);
   for(auto &channel : frame.channels) {
     std::ranges::fill(std::get<std::vector<float>>(channel.data) | std::views::drop(*frame.swept), unmeasured);
   }

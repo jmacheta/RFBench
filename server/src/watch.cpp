@@ -13,6 +13,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rfbench/transport/contract.hpp"
 #include "server_internal.hpp"
 
 namespace rfbench::server {
@@ -256,8 +257,8 @@ void DeviceManager::Impl::on_acquire_started(DeviceEntry &entry) {
 namespace {
 
 /** The points a running sweep has not reached show the sweep before it. */
-std::shared_ptr<device::Frame const> over_last(std::shared_ptr<device::Frame const> const &running,
-                                               std::shared_ptr<device::Frame const> const &last) {
+std::shared_ptr<device::Frame const> over_last(std::shared_ptr<device::Frame const> const &running, std::shared_ptr<device::Frame const> const &last)
+    RFBENCH_PRE(running != nullptr && running->swept.has_value() && !running->complete) {
   auto const fits = [](device::Channel const &one, device::Channel const &other) {
     return one.id == other.id && one.unit == other.unit && one.data.index() == other.data.index() &&
            std::visit([](auto const &data) { return data.size(); }, one.data) == std::visit([](auto const &data) { return data.size(); }, other.data);
@@ -271,7 +272,8 @@ std::shared_ptr<device::Frame const> over_last(std::shared_ptr<device::Frame con
     std::visit(
         [&](auto &data) {
           auto const &fresh = std::get<std::remove_cvref_t<decltype(data)>>(from.data);
-          std::ranges::copy(fresh | std::views::take(running->swept.value_or(0)), data.begin());
+          RFBENCH_ASSERT(fresh.size() == data.size() && *running->swept <= data.size());
+          std::ranges::copy(fresh | std::views::take(*running->swept), data.begin());
         },
         into.data);
   }
@@ -291,12 +293,14 @@ std::shared_ptr<device::Frame const> over_last(std::shared_ptr<device::Frame con
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   std::vector<std::shared_ptr<IqJob>> retired; // destroyed, and so joined, after the lock is released
   device::Lock const lock{mutex};
+  RFBENCH_ASSERT(entry.cache.has_schema); // the runner tells the schema before the first frame
   bool const running = raw->swept.has_value();
   auto const frame = level_frame(entry, calibrate_frame(entry, running ? over_last(raw, entry.last_raw[raw->stream]) : raw));
   if(!running) {
     entry.last_raw[raw->stream] = raw;
   }
   if(entry.recording && frame->stream == entry.recorder->stream()) {
+    RFBENCH_ASSERT(entry.recorder != nullptr);
     entry.recorder->push(frame, entry.cache.schema_of_iq); // the recording takes the stream whatever the clients watch
   }
   if(entry.calibrating != nullptr && entry.calibrating->corrected && !running && frame->stream == entry.calibrating->stream) {
@@ -320,6 +324,7 @@ void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::F
 }
 
 void DeviceManager::Impl::send_frame(DeviceEntry &entry, ClientId const &watcher, Outgoing &outgoing) {
+  RFBENCH_ASSERT(outgoing.frame != nullptr);
   device::Frame const &frame = *outgoing.frame;
   auto const client = clients.find(watcher);
   if(client == clients.end() || !client->second->queue->wants(entry.id, frame.stream)) {

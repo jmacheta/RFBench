@@ -14,6 +14,7 @@
 
 #include "json_internal.hpp"
 #include "rfbench/device/json.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::device {
 namespace {
@@ -228,7 +229,7 @@ std::uint64_t axis_count(Axis const &axis) {
       axis.points);
 }
 
-float read_float32_le(std::string_view bytes, std::size_t offset) {
+float read_float32_le(std::string_view bytes, std::size_t offset) RFBENCH_PRE(offset + float32_bytes <= bytes.size()) {
   std::uint32_t bits = 0;
   for(auto const byte : iota(0U, float32_bytes)) {
     bits |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[offset + byte])) << (byte * byte_bits);
@@ -569,6 +570,7 @@ std::string encode_frame(Frame const &frame, std::string_view device, nlohmann::
     return std::visit([](auto const &data) { return std::as_bytes(std::span{data}); }, channel.data);
   };
   std::string message;
+  RFBENCH_ASSERT(std::in_range<std::uint32_t>(text.size()));
   auto const length = static_cast<std::uint32_t>(text.size());
   std::size_t data_bytes = 0;
   for(auto const &channel : frame.channels) {

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "rfbench/device/device.hpp"
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/stream.hpp"
 
 // The tinySA Basic and Ultra: a spectrum analyzer behind a serial shell. The device itself is private to the plugin's
@@ -35,7 +36,7 @@ namespace rfbench::plugins::tinysa {
  *
  * @return one level per point, or the device error when no `{ … }` block of that length is there
  */
-[[nodiscard]] device::Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t points);
+[[nodiscard]] device::Result<std::vector<float>> parse_scanraw(std::string_view output, std::int64_t points) RFBENCH_PRE(points > 0);
 
 // Tuning of the waits of an open device; the defaults are the product's, tests shorten them.
 struct TinySaOptions {

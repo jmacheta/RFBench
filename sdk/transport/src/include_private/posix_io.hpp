@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/stream.hpp"
 
 namespace rfbench::transport::posix {
@@ -17,7 +18,8 @@ namespace rfbench::transport::posix {
 [[nodiscard]] Result<bool> wait_for(int descriptor, short events, std::chrono::milliseconds timeout);
 
 /** `pending` holds the bytes after the delimiter for the next call. The descriptor is non-blocking. */
-[[nodiscard]] Result<std::string> read_until(int descriptor, std::string &pending, std::string_view delimiter, std::chrono::milliseconds timeout);
+[[nodiscard]] Result<std::string> read_until(int descriptor, std::string &pending, std::string_view delimiter, std::chrono::milliseconds timeout)
+    RFBENCH_PRE(!delimiter.empty());
 
 } // namespace rfbench::transport::posix
 

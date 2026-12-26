@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "measure_internal.hpp"
 
@@ -29,7 +30,6 @@ constexpr double floor_share = 0.1;
 // points of L(f)
 constexpr double curve_per_decade = 20;
 
-// low <= high
 struct Extent {
   double low = 0;
   double high = 0;
@@ -74,7 +74,7 @@ std::optional<Carrier> carrier_of(Prepared const &prepared, std::optional<double
 }
 
 /** Of the point nearest the middle when none is in the extent. */
-std::optional<std::pair<double, std::size_t>> mean_power(Prepared const &prepared, Extent extent) {
+std::optional<std::pair<double, std::size_t>> mean_power(Prepared const &prepared, Extent extent) RFBENCH_PRE(extent.low <= extent.high) {
   double const middle = (extent.low + extent.high) / 2;
   if(middle < prepared.x_min || middle > prepared.x_max) {
     return std::nullopt;
@@ -117,7 +117,7 @@ struct PhaseNoise {
   }
 
   /** dBc/Hz */
-  [[nodiscard]] double dbc_per_hz(std::pair<double, std::size_t> const &mean) const {
+  [[nodiscard]] double dbc_per_hz(std::pair<double, std::size_t> const &mean) const RFBENCH_PRE(mean.second > 0 && bandwidth > 0) {
     double const own = single && mean.second > 1 ? 0.0 : correction;
     return (10.0 * std::log10(mean.first)) - (10.0 * std::log10(bandwidth)) + own - carrier.level;
   }
@@ -277,14 +277,14 @@ struct Integrated {
   }
 
   /** dB scale of the unit */
-  [[nodiscard]] double between(Extent extent) const {
+  [[nodiscard]] double between(Extent extent) const RFBENCH_PRE(extent.low <= extent.high) {
     auto const from = std::ranges::lower_bound(prepared->x, extent.low) - prepared->x.begin();
     auto const past = std::ranges::upper_bound(prepared->x, extent.high) - prepared->x.begin();
     return 10.0 * std::log10((running[static_cast<std::size_t>(past)] - running[static_cast<std::size_t>(from)]) * scale);
   }
 
   /** As read with a bandwidth of 0, else the power in the bandwidth around it. */
-  [[nodiscard]] double at(std::size_t point) const {
+  [[nodiscard]] double at(std::size_t point) const RFBENCH_PRE(point < prepared->x.size()) {
     double const x_value = prepared->x[point];
     return half > 0 ? between({.low = x_value - half, .high = x_value + half}) : prepared->level[point];
   }

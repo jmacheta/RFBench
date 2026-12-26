@@ -8,8 +8,8 @@
 #include <string_view>
 #include <vector>
 
-#include "rfbench/device/contract.hpp"
 #include "rfbench/device/device.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // The display formats of complex points and the group delay.
 

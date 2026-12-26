@@ -1,3 +1,4 @@
+#include "rfbench/transport/contract.hpp"
 #include "soapy_internal.hpp"
 
 #include <algorithm>
@@ -336,8 +337,7 @@ bool SoapyDevice::apply_derivation(Derivation const &derived, std::string &error
 }
 
 // The FFT bin indices of one crop: the indices whose centres lie inside [edge_start, edge_stop] for one LO, or the
-// single index nearest the start when the window holds no bin centre. The caller guarantees a positive rate and FFT
-// size.
+// single index nearest the start when the window holds no bin centre.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the three doubles are the LO and the window's two edges; every call names them
 CropIndices SoapyDevice::crop_indices(double lo_hz, double edge_start, double edge_stop) const {
   double const bin_hz = sample_rate / static_cast<double>(fft_size);

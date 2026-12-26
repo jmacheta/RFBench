@@ -1,4 +1,5 @@
 #include "rfbench/transport/scpi.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,7 +24,9 @@ constexpr std::array<std::string_view, 4> error_names{"a query error", "a device
 } // namespace
 
 Scpi::Scpi(std::unique_ptr<Stream> stream, ScpiDialect dialect, std::function<bool()> is_aborted)
-    : stream{std::move(stream)}, dialect{std::move(dialect)}, is_aborted{std::move(is_aborted)} {}
+    : stream{std::move(stream)}, dialect{std::move(dialect)}, is_aborted{std::move(is_aborted)} {
+  RFBENCH_ASSERT(this->stream != nullptr && this->is_aborted != nullptr && !this->dialect.terminator.empty());
+}
 
 Result<void> Scpi::write(std::string_view command) { return stream->write(std::string{command} + dialect.terminator); }
 
@@ -51,6 +54,7 @@ Result<std::string> Scpi::read_reply(std::chrono::milliseconds timeout) {
         std::max(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()), std::chrono::milliseconds{0});
     auto reply = stream->read_until(dialect.terminator, std::min(left, slice));
     if(reply.has_value()) {
+      RFBENCH_ASSERT(reply->ends_with(dialect.terminator));
       reply->resize(reply->size() - dialect.terminator.size());
       if(reply->ends_with('\r')) {
         reply->pop_back();

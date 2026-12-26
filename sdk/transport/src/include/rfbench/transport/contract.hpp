@@ -1,5 +1,5 @@
-#ifndef RFBENCH_DEVICE_CONTRACT_HPP
-#define RFBENCH_DEVICE_CONTRACT_HPP
+#ifndef RFBENCH_TRANSPORT_CONTRACT_HPP
+#define RFBENCH_TRANSPORT_CONTRACT_HPP
 
 // C++26 contracts for our own mistakes; what a user, a client, a file or an instrument sends is checked and refused instead.
 // A broken one ends a Debug build and is reported on stderr in a Release build. A compiler without contracts (clang, MSVC)

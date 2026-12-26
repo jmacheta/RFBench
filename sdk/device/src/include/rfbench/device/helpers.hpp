@@ -7,8 +7,8 @@
 #include <string>
 #include <string_view>
 
-#include "rfbench/device/contract.hpp"
 #include "rfbench/device/device.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // Lookups, value conversions, parameter builders and the check of a written value, for plugins and the core.
 

@@ -18,6 +18,7 @@
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/tinysa/tinysa_device.hpp"
+#include "rfbench/transport/contract.hpp"
 #include "rfbench/transport/stream.hpp"
 
 namespace rfbench::plugins::tinysa {
@@ -138,7 +139,8 @@ inline ModelInfo model_info(Model model) {
 }
 
 // `pixels`: RGB565 big endian.
-[[nodiscard]] device::Bytes png_of_rgb565(std::string_view pixels, std::uint32_t width, std::uint32_t height);
+[[nodiscard]] device::Bytes png_of_rgb565(std::string_view pixels, std::uint32_t width, std::uint32_t height)
+    RFBENCH_PRE(pixels.size() >= std::size_t{2} * width * height);
 
 [[nodiscard]] std::string_view trim(std::string_view text);
 [[nodiscard]] std::string first_line(std::string_view text);
@@ -149,10 +151,10 @@ inline ModelInfo model_info(Model model) {
 [[nodiscard]] std::optional<std::array<double, 3>> parse_window(std::string_view text);
 // As in `usage: level -76..-6`.
 [[nodiscard]] std::optional<std::pair<double, double>> parse_range(std::string_view text);
-[[nodiscard]] std::string format_hz(double frequency_hz);
+[[nodiscard]] std::string format_hz(double frequency_hz) RFBENCH_PRE(std::isfinite(frequency_hz));
 [[nodiscard]] std::string format_khz(double rbw_hz);
 // Trailing zeros cut, never `e` notation.
-[[nodiscard]] std::string format_plain(double value, int decimals = 6);
+[[nodiscard]] std::string format_plain(double value, int decimals = 6) RFBENCH_PRE(std::isfinite(value) && decimals >= 0 && decimals < 16);
 
 // Three lines `channel[n] : <power>`.
 [[nodiscard]] std::optional<std::array<double, 3>> parse_channels(std::string_view text);
@@ -259,7 +261,8 @@ private:
   device::Result<void> start_scan(device::Progress &progress);
   void record_duration(Scan const &finished);
   double estimate_s() const;
-  static device::Frame build_frame(Scan const &finished);
+  static device::Frame build_frame(Scan const &finished)
+      RFBENCH_PRE(finished.start_hz <= finished.stop_hz && std::cmp_less_equal(finished.levels.size(), finished.points));
   device::Result<bool> finish_running_scan(device::Sink &sink); // false: a stop ended the wait
   device::Result<void> poll_stopped_values(device::Sink &sink);
 

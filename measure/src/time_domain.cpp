@@ -12,6 +12,7 @@
 #include "pocketfft_hdronly.h"
 
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "measure_internal.hpp"
 
@@ -166,7 +167,7 @@ double gate_window(std::string_view shape, double time, double start, double sto
 }
 
 /** Quadratic, clamped to the grid's ends; `grid_t` ascends. */
-double interpolate(std::vector<double> const &grid_t, std::vector<double> const &grid_v, double time) {
+double interpolate(std::vector<double> const &grid_t, std::vector<double> const &grid_v, double time) RFBENCH_PRE(grid_t.size() == grid_v.size()) {
   std::size_t const count = grid_v.size();
   if(count == 0) {
     return 0.0;
@@ -211,7 +212,8 @@ std::vector<std::size_t> local_peaks(std::vector<double> const &mag) {
 std::vector<TimeDomainFault> dtf_faults(
     std::vector<double> const &mag, std::vector<double> const &grid_t, double t_lo,
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the trailing doubles are the search's two edges, the cable factor, the threshold, the resolution and the sidelobe level, each its own quantity; the check reports the pairs on this line
-    double t_hi, double velocity_factor, double threshold_lin, double resolution, double sidelobe_db) {
+    double t_hi, double velocity_factor, double threshold_lin, double resolution, double sidelobe_db)
+    RFBENCH_PRE(mag.size() == grid_t.size() && velocity_factor > 0 && resolution >= 0 && sidelobe_db <= 0) {
   std::size_t const count = mag.size();
   std::vector<std::size_t> const peaks = local_peaks(mag);
   // The first point's left neighbour is the last: a reflection with a delay below one bin is a candidate too.
@@ -250,6 +252,7 @@ std::vector<TimeDomainFault> dtf_faults(
   std::vector<TimeDomainFault> faults;
   for(std::size_t const index : kept) {
     // A fault between two bins sits at the parabola's vertex, not at the higher sample.
+    RFBENCH_ASSERT(index + 1 < count); // the search ends before the grid's last cells
     double const y_left = mag[(index + count - 1) % count];
     double const y_peak = mag[index];
     double const y_right = mag[index + 1];
@@ -328,6 +331,7 @@ Spectra bandpass_spectra(std::vector<std::complex<double>> const &samples, std::
     out.raw[index] = samples[index];
     sum += weight;
   }
+  RFBENCH_ASSERT(std::has_single_bit(out.grid_len) && count <= out.grid_len);
   out.norm = sum / static_cast<double>(out.grid_len);
   return out;
 }
@@ -358,12 +362,14 @@ Spectra lowpass_spectra(std::vector<std::complex<double>> const &samples, std::s
     out.windowed[out.grid_len - index] = std::conj(out.windowed[index]);
     out.raw[out.grid_len - index] = std::conj(out.raw[index]);
   }
+  RFBENCH_ASSERT(std::has_single_bit(out.grid_len) && 2 * count < out.grid_len);
   out.norm = (weights[0] + mirror_factor * (weight_sum - weights[0])) / static_cast<double>(out.grid_len);
   return out;
 }
 
 /** The un-normalised impulse response sums to the DC point, so the step settles at the reflection for every window. */
-void step_of(std::vector<std::complex<double>> const &time_response, std::size_t grid_len, std::vector<double> &out) {
+void step_of(std::vector<std::complex<double>> const &time_response, std::size_t grid_len, std::vector<double> &out)
+    RFBENCH_PRE(time_response.size() >= grid_len && out.size() >= grid_len) {
   double acc = 0.0;
   for(auto index : iota(std::size_t{0}, grid_len)) {
     acc += time_response[index].real();
@@ -373,7 +379,8 @@ void step_of(std::vector<std::complex<double>> const &time_response, std::size_t
 
 /** The gate acts on the unwindowed response, so no window distorts the S it replaces. */
 std::vector<std::complex<float>> gate_back(std::vector<std::complex<double>> const &raw, std::size_t grid_len, double delta_f,
-                                           TimeGateSpec const &gate, bool bandpass, std::size_t count) {
+                                           TimeGateSpec const &gate, bool bandpass, std::size_t count)
+    RFBENCH_PRE(raw.size() == grid_len && delta_f > 0 && gate.start < gate.stop && count < grid_len) {
   bool const notch = gate.type == "notch";
   double const alias_free = 1.0 / delta_f;
   // A second inverse FFT: the first one's response is windowed.
@@ -410,7 +417,8 @@ struct ChannelTransform {
 
 /** The display is the magnitude for a band-pass, the real response for a low-pass impulse, its cumulative sum for a step. */
 ChannelTransform transform_channel(std::vector<std::complex<float>> const &points_f, std::string const &channel_id, TimeDomainSpec const &spec,
-                                   std::size_t points, std::vector<double> const &time_grid, GridInfo const &grid) {
+                                   std::size_t points, std::vector<double> const &time_grid, GridInfo const &grid)
+    RFBENCH_PRE(time_grid.size() == points && grid.delta_f > 0) {
   ChannelTransform out;
   bool const bandpass = spec.mode == "bandpass";
   std::size_t const count = points_f.size();

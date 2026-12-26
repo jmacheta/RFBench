@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "measure_internal.hpp"
 
@@ -18,7 +19,8 @@ constexpr std::string_view zero_span_caveat = "the envelope is the level filtere
                                               " rise and fall faster than about 1/RBW are not resolved";
 
 /** Linear between the two points. */
-double power_crossing(Prepared const &prepared, std::size_t i_below, std::size_t i_above, double target) {
+double power_crossing(Prepared const &prepared, std::size_t i_below, std::size_t i_above, double target)
+    RFBENCH_PRE(i_below < prepared.power.size() && i_above < prepared.power.size()) {
   double const below = prepared.power[i_below];
   double const above = prepared.power[i_above];
   if(above == below) {
@@ -29,7 +31,8 @@ double power_crossing(Prepared const &prepared, std::size_t i_below, std::size_t
 }
 
 /** Scans down from `first` within the gap before the burst, and up otherwise; it never reaches an earlier burst. */
-std::optional<double> rise_ten_x(Prepared const &prepared, std::size_t first, std::size_t gap_start, std::size_t last, double t10) {
+std::optional<double> rise_ten_x(Prepared const &prepared, std::size_t first, std::size_t gap_start, std::size_t last, double t10)
+    RFBENCH_PRE(gap_start <= first && first <= last && last < prepared.power.size()) {
   if(prepared.power[first] < t10) {
     for(std::size_t i = first + 1; i <= last; ++i) {
       if(prepared.power[i] >= t10) {
@@ -192,6 +195,8 @@ ThresholdSplit split_at_threshold(Prepared const &prepared, double threshold_pow
   for(std::size_t const point : split.off_points) {
     split.off_sum += prepared.power[point];
   }
+  RFBENCH_ASSERT(split.complete.size() == split.complete_at.size() && split.complete.size() <= split.periods.size());
+  RFBENCH_ASSERT(split.periods.empty() == (split.on_count == 0));
   return split;
 }
 

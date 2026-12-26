@@ -21,6 +21,7 @@
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/measure/measure.hpp"
+#include "rfbench/transport/contract.hpp"
 
 #include "measure_internal.hpp"
 
@@ -105,9 +106,10 @@ void accumulate(TraceSpec const &spec, std::uint64_t count, std::size_t fresh, s
 }
 
 /** Difference or power sum of levels, ratio or sum of complex values. */
-void math_channel(device::Channel &channel, device::Channel const &target, bool sum) {
+void math_channel(device::Channel &channel, device::Channel const &target, bool sum) RFBENCH_PRE(is_complex(channel) == is_complex(target)) {
   if(auto *const points = std::get_if<std::vector<std::complex<float>>>(&channel.data); points != nullptr) {
-    auto const &others = std::get<std::vector<std::complex<float>>>(target.data); // the caller compared the kinds
+    auto const &others = std::get<std::vector<std::complex<float>>>(target.data);
+    RFBENCH_ASSERT(others.size() == points->size());
     for(auto [point, value] : enumerate(*points)) {
       auto const other = others[static_cast<std::size_t>(point)];
       value = sum ? value + other : value / other;
@@ -187,6 +189,7 @@ void smooth_channel(device::Channel &channel, double percent) {
     sum += static_cast<std::complex<double>>((*values)[point]);
   }
   for(auto index : iota(std::size_t{0}, values->size())) {
+    RFBENCH_ASSERT(low <= index && index <= high && high < values->size());
     auto const width = static_cast<double>(high - low + 1);
     out[index] = std::complex<float>{static_cast<float>(sum.real() / width), static_cast<float>(sum.imag() / width)};
     if(index + 1 < values->size()) {
@@ -446,6 +449,7 @@ bool Processor::deliver_traces(Result &result, Positions &positions, std::string
     delivered.push_back(std::move(channel));
     result.traces.push_back(std::move(entry));
   }
+  RFBENCH_ASSERT(delivered.size() == result.traces.size());
   if(!delivered.empty()) {
     for(auto [index, channel] : enumerate(frame.channels)) {
       if(!sourced[static_cast<std::size_t>(index)]) {
@@ -518,6 +522,7 @@ void Processor::apply_trace_math(Result &result, Positions const &positions, Mem
       continue;
     }
     std::size_t const position = delivered.value();
+    RFBENCH_ASSERT(position < result.traces.size());
     TraceResult &entry = result.traces[position];
     device::Channel &channel = mathed->channels[position];
     // result.frame still holds the channels before the math.
@@ -536,13 +541,15 @@ void Processor::apply_trace_math(Result &result, Positions const &positions, Mem
 
 std::optional<std::size_t> Processor::place_of(device::Frame const &frame, device::Id const &channel, std::uint8_t trace_no,
                                                Positions const &positions) const {
-  std::size_t const trace = trace_no - 1U; // check() refuses a trace_no outside the limit
+  std::size_t const trace = trace_no - 1U;
+  RFBENCH_ASSERT(trace < current.traces.size()); // check() refuses any other
   return read_channel(frame, channel, positions[trace], current.traces[trace].source);
 }
 
 void Processor::place_markers(Result &result, Positions const &positions, device::Schema const &schema, Memory const *memory) {
   // A marker that does not track is an x marker at its pin once its search found it.
   std::vector<MarkerSpec> rules = current.markers;
+  RFBENCH_ASSERT(pinned.size() == rules.size());
   for(auto [index, rule] : enumerate(rules)) {
     if(auto const &pin = pinned[static_cast<std::size_t>(index)]; pin.has_value()) {
       rule.kind = MarkerKind::x;

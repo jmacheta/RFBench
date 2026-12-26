@@ -26,6 +26,7 @@
 #include "generator.hpp"
 #include "rfbench/plugins/soapy/soapy_api.hpp"
 #include "rfbench/plugins/soapy/soapy_device.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::soapy {
 
@@ -265,9 +266,11 @@ private:
   [[nodiscard]] bool derive_rate(Derivation &derived, double guard, double rbw_rate) const;
   void derive_bandwidth(Derivation &derived) const;
   [[nodiscard]] bool derive_lo(Derivation &derived, double guard) const;
-  static void derive_fft_size(Derivation &derived, double enbw, double rbw);
+  static void derive_fft_size(Derivation &derived, double enbw, double rbw) RFBENCH_PRE(derived.rate > 0 && enbw > 0 && rbw > 0);
   [[nodiscard]] bool apply_derivation(Derivation const &derived, std::string &error_message);
-  [[nodiscard]] CropIndices crop_indices(double lo, double edge_start, double edge_stop) const;
+  [[nodiscard]] CropIndices crop_indices(double lo, double edge_start, double edge_stop) const
+      RFBENCH_PRE(sample_rate > 0 && fft_size > 0 && edge_start <= edge_stop)
+          RFBENCH_POST(out : out.first <= out.last && std::cmp_less(out.last, fft_size));
   [[nodiscard]] std::size_t frame_bin_count() const;
   [[nodiscard]] device::Result<void> apply_stream_settings();
   [[nodiscard]] device::Result<void> set_receive_bandwidth(std::size_t channel_index, double wanted);
@@ -277,10 +280,10 @@ private:
   [[nodiscard]] device::Result<void> setup_and_activate(bool activate);
   [[nodiscard]] device::Result<void> teardown_stream();
   // One entry per stream channel, the unused second one null.
-  [[nodiscard]] std::array<void *, 2> read_buffers(std::size_t offset = 0);
+  [[nodiscard]] std::array<void *, 2> read_buffers(std::size_t offset = 0) RFBENCH_PRE(offset < read_buffer.size());
   // The blocks before this stream time are dropped.
   void mark_stale();
-  void convert_cs16(std::size_t count);
+  void convert_cs16(std::size_t count) RFBENCH_PRE(count <= read_buffer.size() && 2 * count <= cs16_buffer.size());
   void prepare_trace();
   // For a driver that reports neither a stream time nor an overflow: samples were lost when the delivered stream time falls
   // behind the host's clock for good.
@@ -357,12 +360,13 @@ private:
   void report_changes(device::WriteReport &report, device::Values const &before, bool stream_changed);
   // One slot per stream channel.
   void clear_trace_hold();
-  void apply_trace_mode(std::vector<float> &values, std::size_t slot);
-  void average_frame(std::vector<float> &values, std::size_t slot);
-  [[nodiscard]] device::Frame make_iq_frame(std::size_t count, bool gap);
+  void apply_trace_mode(std::vector<float> &values, std::size_t slot) RFBENCH_PRE(slot < max_hold.size());
+  void average_frame(std::vector<float> &values, std::size_t slot) RFBENCH_PRE(slot < power_ring.size() && average_count > 0);
+  [[nodiscard]] device::Frame make_iq_frame(std::size_t count, bool gap) RFBENCH_PRE(count <= read_buffer.size());
   [[nodiscard]] device::Frame make_trace_frame(std::size_t count, bool gap);
   // In dBFS, fft-shifted.
-  [[nodiscard]] std::vector<float> trace_magnitude(std::size_t count, std::span<std::complex<float> const> samples);
+  [[nodiscard]] std::vector<float> trace_magnitude(std::size_t count, std::span<std::complex<float> const> samples)
+      RFBENCH_PRE(count <= samples.size() && count <= fft_buffer.size());
   [[nodiscard]] std::size_t zero_span_blocks() const;
   void accumulate_zero_span(device::Sink &sink, std::size_t count, bool gap);
   [[nodiscard]] device::Result<void> acquire_stepped(device::Sink &sink);
@@ -370,8 +374,8 @@ private:
   [[nodiscard]] device::Result<std::size_t> read_step_block(device::Sink &sink, bool &dropped);
   // close ends it with the cancellation, idle stops the hardware stream, pause keeps it running.
   [[nodiscard]] device::Result<void> finish_run(device::StopReason stop);
-  [[nodiscard]] SweepPlan sweep_plan() const;
-  [[nodiscard]] SweepStep step_of(SweepPlan const &plan, std::size_t step) const;
+  [[nodiscard]] SweepPlan sweep_plan() const RFBENCH_POST(plan : plan.n_steps > 0 && plan.start <= plan.stop);
+  [[nodiscard]] SweepStep step_of(SweepPlan const &plan, std::size_t step) const RFBENCH_PRE(step < plan.n_steps);
   [[nodiscard]] bool tracking() const { return generator != nullptr && generator->is_tracking(); }
   // The tracked tones are periodic in the block, so a tracking sweep takes no window.
   [[nodiscard]] Window effective_window() const { return tracking() ? Window::rectangle : window; }
@@ -392,7 +396,8 @@ private:
   // `dropped`: a stop ended the step.
   [[nodiscard]] device::Result<void> sweep_step(std::size_t step, SweepPlan const &plan, device::Sink &sink, std::vector<std::vector<float>> &bins,
                                                 bool &dropped);
-  [[nodiscard]] device::Frame make_running_trace_frame(double start, double stop, std::vector<std::vector<float>> bins);
+  [[nodiscard]] device::Frame make_running_trace_frame(double start, double stop, std::vector<std::vector<float>> bins)
+      RFBENCH_PRE(!bins.empty() && start <= stop);
   [[nodiscard]] device::Frame make_stepped_trace_frame(double start, double stop, std::vector<std::vector<float>> bins);
 
   std::unique_ptr<Soapy> sdr;

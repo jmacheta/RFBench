@@ -9,8 +9,8 @@
 #include <utility>
 #include <vector>
 
-#include "rfbench/device/contract.hpp"
 #include "rfbench/device/device.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // The level calibration of a receiver that reads dB relative to full scale: dBm = dBFS + K(f, gains). Pure functions,
 // no I/O.

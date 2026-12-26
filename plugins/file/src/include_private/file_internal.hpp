@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "rfbench/plugins/file/file_device.hpp"
+#include "rfbench/transport/contract.hpp"
 
 // Every method runs on the runner's one thread.
 
@@ -32,15 +33,16 @@ private:
   device::StopReason wait_until_due(device::Sink &sink) const;
   void report_position(device::Sink &sink);
   [[nodiscard]] device::Values all_values() const;
-  [[nodiscard]] std::size_t segment_of(std::uint64_t sample) const;
-  [[nodiscard]] std::uint64_t segment_end(std::size_t segment) const;
+  [[nodiscard]] std::size_t segment_of(std::uint64_t sample) const RFBENCH_POST(out : out < recording.info.captures.size());
+  [[nodiscard]] std::uint64_t segment_end(std::size_t segment) const RFBENCH_PRE(segment < recording.info.captures.size());
   // From the start of the file, lost samples not counted.
-  [[nodiscard]] double time_of(std::uint64_t sample) const;
+  [[nodiscard]] double time_of(std::uint64_t sample) const RFBENCH_PRE(sample <= recording.samples);
   [[nodiscard]] std::uint64_t sample_at(double seconds) const;
   // Returns the values that changed.
   [[nodiscard]] device::Values follow_segment();
   // Interleaved as in the file; full scale is 1.
-  [[nodiscard]] std::optional<std::vector<std::complex<float>>> read_samples(std::size_t count);
+  [[nodiscard]] std::optional<std::vector<std::complex<float>>> read_samples(std::size_t count)
+      RFBENCH_PRE(count > 0 && count <= recording.samples - position);
   void add_channels(device::Frame &frame, std::vector<std::complex<float>> samples) const;
   [[nodiscard]] std::vector<std::size_t> played() const;
 

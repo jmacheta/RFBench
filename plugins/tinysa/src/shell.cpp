@@ -48,7 +48,7 @@ std::optional<double> parse_number(std::string_view text) {
   text = trim(text);
   double value = 0;
   auto const [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
-  if(ec != std::errc{} || ptr == text.data()) {
+  if(ec != std::errc{} || ptr == text.data() || !std::isfinite(value)) {
     return std::nullopt;
   }
   return value;
@@ -130,6 +130,10 @@ std::optional<std::array<double, 3>> parse_window(std::string_view text) {
     }
     slot = *number;
     text = space == std::string_view::npos ? std::string_view{} : text.substr(space + 1);
+  }
+  constexpr double most_points = 65535;
+  if(values[0] > values[1] || values[2] < 1 || values[2] > most_points) {
+    return std::nullopt;
   }
   return values;
 }

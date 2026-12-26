@@ -12,6 +12,7 @@
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/sigmf.hpp"
+#include "rfbench/transport/contract.hpp"
 #include "write_file.hpp"
 
 namespace rfbench::server {
@@ -99,6 +100,7 @@ device::Result<std::unique_ptr<Recorder>> Recorder::start(Setup setup, RecorderO
 
 Recorder::Recorder(Setup recording, RecorderOptions bounds, Report on_report)
     : setup(std::move(recording)), options(std::move(bounds)), report(std::move(on_report)), first_rate(setup.rate) {
+  RFBENCH_ASSERT(setup.channels > 0 && setup.rate > 0 && (setup.limit.bytes > 0) != (setup.limit.seconds > 0) && report != nullptr);
   state.name = setup.name;
   state.limit = setup.limit;
 }
@@ -111,6 +113,7 @@ Recorder::~Recorder() {
 }
 
 void Recorder::push(std::shared_ptr<device::Frame const> frame, std::shared_ptr<device::Schema const> schema) {
+  RFBENCH_ASSERT(frame != nullptr && schema != nullptr);
   std::size_t const bytes = size_of(*frame);
   {
     device::Lock const lock{mutex};
@@ -150,6 +153,7 @@ void Recorder::run() {
       if(!queue.empty()) {
         block = std::move(queue.front());
         queue.pop_front();
+        RFBENCH_ASSERT(queued_bytes >= size_of(*block.frame));
         queued_bytes -= size_of(*block.frame);
       } else {
         reason = stop_reason;
@@ -219,6 +223,7 @@ std::string Recorder::write(Block const &block) {
   lost += missing;
 
   std::uint64_t const limit_samples = setup.limit.bytes / instant_bytes; // 0 when the limit is in seconds
+  RFBENCH_ASSERT(setup.limit.bytes == 0 || samples <= limit_samples);
   double const left = setup.limit.bytes > 0 ? static_cast<double>(limit_samples - samples) : std::round((setup.limit.seconds - seconds) * rate);
   auto const count = static_cast<std::size_t>(std::clamp(left, 0.0, static_cast<double>(samples_in.size())));
   if(count == 0) {

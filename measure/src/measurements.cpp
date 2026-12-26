@@ -64,17 +64,17 @@ bool covers(Prepared const &prepared, double edge_low, double edge_high) {
 }
 
 /** The first of a plateau. */
-std::size_t highest_of(Prepared const &prepared) {
+std::size_t highest_of(Prepared const &prepared) RFBENCH_PRE(!prepared.level.empty()) {
   auto const best = std::ranges::max_element(prepared.level);
   return static_cast<std::size_t>(best - prepared.level.begin());
 }
 
 bool in_span(Prepared const &prepared, double expected) { return expected >= prepared.x_min && expected <= prepared.x_max; }
 
-bool gap_at(Prepared const &prepared, std::size_t point) { return std::isnan(prepared.power[point]); }
+bool gap_at(Prepared const &prepared, std::size_t point) RFBENCH_PRE(point < prepared.power.size()) { return std::isnan(prepared.power[point]); }
 
 /** The point nearest to it when the window holds none; nullopt when no point there has a value. */
-std::optional<std::size_t> search_at(Prepared const &prepared, double expected, double window) {
+std::optional<std::size_t> search_at(Prepared const &prepared, double expected, double window) RFBENCH_PRE(!prepared.x.empty() && window >= 0) {
   std::optional<std::size_t> best;
   for(auto [index, frequency] : enumerate(prepared.x)) {
     auto const point = static_cast<std::size_t>(index);
@@ -94,7 +94,8 @@ std::optional<std::size_t> search_at(Prepared const &prepared, double expected, 
 }
 
 /** Linear between the two points. */
-double crossing(Prepared const &prepared, std::size_t above, std::size_t below, double threshold) {
+double crossing(Prepared const &prepared, std::size_t above, std::size_t below, double threshold)
+    RFBENCH_PRE(above < prepared.level.size() && below < prepared.level.size()) {
   double const high = prepared.level[above];
   double const low = prepared.level[below];
   if(!(high > threshold) || high == low) {

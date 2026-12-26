@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::rsa {
 
@@ -48,8 +49,9 @@ constexpr double zero_span_overhead_s = 0.5;
 constexpr double watt_to_dbm_offset = 30.0;
 constexpr double iq_power_divisor = 2.0 * iq_load_ohm; // W = (I^2 + Q^2) / (2 R) for peak-amplitude I and Q
 
-/** `group` holds interleaved I, Q samples, at least one pair. */
-float reduce_group(std::span<float const> group, v::SpectrumDetectors detector, v::SpectrumVerticalUnits unit) {
+// Interleaved I, Q samples.
+float reduce_group(std::span<float const> group, v::SpectrumDetectors detector, v::SpectrumVerticalUnits unit)
+    RFBENCH_PRE(group.size() >= 2 && group.size() % 2 == 0) {
   std::size_t const count = group.size() / 2;
   auto const watts = iota(std::size_t{0}, count) | std::views::transform([&](std::size_t sample) {
                        double const i_sample = group[2 * sample];
@@ -98,6 +100,7 @@ Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
     return Wait::ready; // every caller waits only for an acquisition it armed or found pending
   }
   Pending const &acquisition = *pending;
+  RFBENCH_ASSERT(acquisition.estimate_s >= 0);
   auto const entered = clock.now();
   auto last_report = entered;
   auto const expected_end =

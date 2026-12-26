@@ -20,6 +20,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/plugins/librevna/librevna_device.hpp"
 #include "rfbench/plugins/librevna/librevna_protocol.hpp"
+#include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::librevna {
 
@@ -180,7 +181,9 @@ struct HzRange {
   double low_hz;
   double high_hz;
 };
-[[nodiscard]] WindowPlan plan_window(device::Values const &changes, std::vector<bool> const &valid, HzRange held, HzRange allowed);
+[[nodiscard]] WindowPlan plan_window(device::Values const &changes, std::vector<bool> const &valid, HzRange held, HzRange allowed)
+    RFBENCH_PRE((valid.empty() || valid.size() == changes.size()) && held.low_hz <= held.high_hz && allowed.low_hz <= allowed.high_hz)
+        RFBENCH_POST(plan : plan.start_hz <= plan.stop_hz);
 
 inline device::Error stopped() { return device::Error{.code = device::Code::cancelled, .message = "librevna: stopped", .id = ""}; }
 inline device::Error device_error(std::string message, device::Id id = {}) {
