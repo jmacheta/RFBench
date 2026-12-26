@@ -18,6 +18,7 @@
 #ifndef _WIN32
 #include <csignal>
 #include <cstdlib>
+#include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -190,6 +191,7 @@ TEST(Host, EverythingThePluginSaysReachesTheCaller) {
   ASSERT_TRUE(values.has_value()) << values.error().message;
   EXPECT_EQ(listener.busy, (std::vector<std::string>{"reading", ""}));
   EXPECT_GT(listener.busy_left, 0ms);
+  EXPECT_LE(listener.busy_left, 1s);
   EXPECT_EQ(std::get<std::vector<double>>(values->at(1).second), (std::vector<double>{1.0, 2.0}));
 
   auto const report = (*device)->write({{"level", 5.0}}, listener);
@@ -456,7 +458,7 @@ TEST(Host, TwentyOpensAndClosesLeaveNoProcessOrDescriptor) {
 
 // The process AKilledServerTakesItsHostsWithIt starts: writes the ids of its hosts to the descriptor and kills itself.
 TEST(Host, DISABLED_AServerToKill) {
-  char const *const descriptor = std::getenv("RFBENCH_TEST_HOSTS_FD");
+  char const *const descriptor = std::getenv("RFBENCH_TEST_HOSTS_FD"); // NOLINT(concurrency-mt-unsafe): nothing sets the environment here
   ASSERT_NE(descriptor, nullptr);
   Listener listener;
   auto driver = hostile();
@@ -473,10 +475,12 @@ TEST(Host, DISABLED_AServerToKill) {
 TEST(Host, AKilledServerTakesItsHostsWithIt) {
   std::array<int, 2> ends{};
   ASSERT_EQ(::pipe(ends.data()), 0);
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): no other thread of the tests reads the environment
   ASSERT_EQ(::setenv("RFBENCH_TEST_HOSTS_FD", std::to_string(ends[1]).c_str(), 1), 0);
   pid_t const server = ::fork();
   if(server == 0) {
     // a forked copy lacks the thread that starts the hosts, so the program runs anew
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): execl's interface is variadic
     ::execl("/proc/self/exe", "ut_host", "--gtest_filter=Host.DISABLED_AServerToKill", "--gtest_also_run_disabled_tests", nullptr);
     ::_exit(1);
   }
@@ -528,7 +532,8 @@ TEST(Host, AHostThatBreaksTheProtocolIsStopped) {
 }
 
 TEST(Host, AChildInheritsNoOtherDescriptor) {
-  int const open_in_parent = ::dup(STDERR_FILENO); // no close-on-exec
+  // no close-on-exec, and above the channel's number
+  int const open_in_parent = ::fcntl(STDERR_FILENO, F_DUPFD, 10); // NOLINT(cppcoreguidelines-pro-type-vararg,hicpp-vararg): variadic
   ASSERT_GT(open_in_parent, 3);
   auto const before = children();
   // sleep takes the channel's number as one more time to sleep

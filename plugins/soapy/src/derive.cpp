@@ -39,6 +39,30 @@ std::optional<Bounds> bounds_of(SoapyRangeList const &list) {
   return bounds;
 }
 
+namespace {
+
+// Beyond the tuning range only what one capture holds is reached: no step can place its LO there.
+void narrow_span(Derivation &derived, std::optional<Bounds> const &tuning, double one_capture) {
+  double const room = tuning.has_value() ? 2 * std::min(derived.center - tuning->min, tuning->max - derived.center) : derived.span;
+  if(double const widest = std::max({0.0, one_capture, room}); derived.span > widest) {
+    derived.span = widest;
+    derived.span_coerced = true;
+  }
+}
+
+// The lowest rate of the ranges at or above the wanted one; 0 when there is none.
+double lowest_rate(SoapyRangeList const &ranges, double wanted) {
+  double lowest = 0;
+  for(SoapyRange const &range : ranges) {
+    if(range.max >= wanted && (lowest == 0 || std::max(range.min, wanted) < lowest)) {
+      lowest = std::max(range.min, wanted);
+    }
+  }
+  return lowest;
+}
+
+} // namespace
+
 // The derivation: the window, the LO outside it, the sample rate that holds the window in the usable band (or the step
 // rate when it is wider than one capture), the bandwidth that follows the rate and the FFT size the RBW sets within the
 // point cap.
@@ -80,15 +104,7 @@ Derivation SoapyDevice::derive_window(double center, double span, double rbw) co
 // one capture around the same center. False with the rejection when no range holds the window.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the guard and the RBW rate are named at the one call
 bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate) const {
-  // Beyond the tuning range only what one capture holds is reached: no step can place its LO there.
-  auto const narrow_to_reach = [&](double one_capture) {
-    auto const bounds = bounds_of(frequency_range);
-    double const room = bounds.has_value() ? 2 * std::min(derived.center - bounds->min, bounds->max - derived.center) : derived.span;
-    if(double const widest = std::max({0.0, one_capture, room}); derived.span > widest) {
-      derived.span = widest;
-      derived.span_coerced = true;
-    }
-  };
+  auto const narrow_to_reach = [&](double one_capture) { narrow_span(derived, bounds_of(frequency_range), one_capture); };
   auto const step_width = [&] { return (derived.rate * usable_band_fraction / 2) - lo_distance(derived.rate, guard); };
   auto rate_bounds = bounds_of(sample_rate_range);
   if(rate_bounds.has_value() && rate_limited_by_output()) {
@@ -122,7 +138,7 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
   }
   double const one_capture = rate_bounds.has_value() ? std::max(0.0, (rate_bounds->max * usable_band_fraction / 2) - guard) : derived.span;
   narrow_to_reach(one_capture);
-  if(derived.span > one_capture) {
+  if(rate_bounds.has_value() && derived.span > one_capture) {
     derived.stepped = true;
     derived.rate = rate_bounds->max;
     if(driver_key == "PlutoSDR") {
@@ -137,15 +153,7 @@ bool SoapyDevice::derive_rate(Derivation &derived, double guard, double rbw_rate
     derived.rate = f_min;
     return true;
   }
-  double const f_target = std::min(f_min, rate_bounds->max);
-  for(SoapyRange const &range : sample_rate_range) {
-    if(range.max >= f_target) {
-      double const candidate = std::max(range.min, f_target);
-      if(derived.rate == 0 || candidate < derived.rate) {
-        derived.rate = candidate;
-      }
-    }
-  }
+  derived.rate = lowest_rate(sample_rate_range, std::min(f_min, rate_bounds->max));
   if(derived.rate == 0) { // the device reports no usable range
     derived.rejection = "the window needs a sample rate above the device's range";
     return false;

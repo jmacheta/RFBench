@@ -338,7 +338,7 @@ private:
 
   // A schema the plugin announced and the runner did not read yet describes nothing.
   [[nodiscard]] bool schema_holds() {
-    std::scoped_lock const lock{mutex};
+    Lock const lock{mutex};
     return !schema_pending;
   }
 

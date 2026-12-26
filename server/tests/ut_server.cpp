@@ -1968,6 +1968,48 @@ TEST_F(Server, StopOnFailStopsTheContinuousRun) {
   EXPECT_TRUE(stopped);
 }
 
+TEST_F(Server, ADeviceStopsMeasuringWhenItsLastWatcherLeaves) {
+  using Leave = std::function<void(ClientId const &, std::string const &)>;
+  std::vector<std::pair<char const *, Leave>> const ways{
+      {"unwatch",
+       [this](ClientId const &client, std::string const &device) {
+         manager->request(client, request(170, "device.unwatch", {{"device", device}}));
+         ASSERT_TRUE(wait_answer(*manager, client, 170).has_value());
+       }},
+      {"close",
+       [this](ClientId const &client, std::string const &device) {
+         manager->request(client, request(170, "device.close", {{"device", device}}));
+         ASSERT_TRUE(wait_answer(*manager, client, 170).has_value());
+       }},
+      {"disconnect", [this](ClientId const &client, std::string const &) { manager->disconnect(client); }},
+  };
+  ClientId const keeper = hello(); // holds the device open without watching
+  std::string const device = open_device(keeper, "sim:analyzer?speed=1000");
+  ASSERT_FALSE(device.empty());
+  auto const any = [](nlohmann::json const &) { return true; };
+  for(auto const &[name, leave] : ways) {
+    SCOPED_TRACE(name);
+    ClientId const client = hello();
+    ASSERT_EQ(open_device(client, "sim:analyzer?speed=1000"), device);
+    watch(client, device);
+    ASSERT_TRUE(wait_frame(*manager, client, any).has_value());
+    leave(client, device);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50)); // the measurement that was running
+    auto const next_sequence = [&] {
+      ClientId const looker = hello();
+      watch(looker, device);
+      auto const frame = wait_frame(*manager, looker, any);
+      manager->disconnect(looker);
+      return frame.has_value() ? (*frame)["sequence"].get<std::int64_t>() : -1;
+    };
+    auto const before = next_sequence();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    auto const after = next_sequence();
+    EXPECT_GE(before, 0);
+    EXPECT_LT(after - before, 10);
+  }
+}
+
 TEST_F(Server, TwoClientsKeepTheirOwnLayer2Settings) {
   ClientId const first = hello();
   ClientId const second = hello();
