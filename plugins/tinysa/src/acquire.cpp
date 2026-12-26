@@ -26,13 +26,11 @@ std::chrono::steady_clock::duration seconds_duration(double seconds) {
   return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
 }
 
-} // namespace
-
 constexpr float level_divisor = 32.0F;
 constexpr float level_offset_dbm = 174.0F;
 
 // A point is an `x` and a little-endian uint16, value / 32 - 174 dBm.
-static std::vector<float> levels_in(std::string_view block, std::int64_t points) RFBENCH_PRE(points > 0) {
+std::vector<float> levels_in(std::string_view block, std::int64_t points) RFBENCH_PRE(points > 0) {
   auto const count = std::min(static_cast<std::size_t>(points), block.size() / 3);
   std::vector<float> levels;
   levels.reserve(static_cast<std::size_t>(points));
@@ -44,6 +42,8 @@ static std::vector<float> levels_in(std::string_view block, std::int64_t points)
   }
   return levels;
 }
+
+} // namespace
 
 // The block is located by its length, the `{` exactly points * 3 + 1 bytes before the last `}`: the flush of an aborted scan can
 // precede it.
@@ -126,15 +126,19 @@ Result<bool> TinySaDevice::read_scan(Progress &progress, Sink *sink) {
       chunk.remove_suffix(prompt.size());
     }
     scan.raw += chunk; // the prompt arrives after the whole block: the parse sees it complete
-    auto const levels = parse_scanraw(scan.raw, scan.points);
-    if(!levels.has_value()) {
-      scan.active = false; // the prompt arrived, the device answers again
-      clear_busy(progress);
-      return std::unexpected(levels.error());
-    }
-    scan.levels = *levels;
-    return true;
+    return parse_scan(progress);
   }
+}
+
+Result<bool> TinySaDevice::parse_scan(Progress &progress) {
+  auto levels = parse_scanraw(scan.raw, scan.points);
+  if(!levels.has_value()) {
+    scan.active = false; // the prompt arrived, the device answers again
+    clear_busy(progress);
+    return std::unexpected(levels.error());
+  }
+  scan.levels = std::move(*levels);
+  return true;
 }
 
 // The device prints each point as it measures it.

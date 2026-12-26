@@ -256,6 +256,7 @@ private:
   device::Result<void> refresh_modulations(device::Progress &);
 
   device::Result<bool> read_scan(device::Progress &progress, device::Sink *sink); // sink: null for a command, which waits for no trigger
+  device::Result<bool> parse_scan(device::Progress &progress);
   void show_running_scan(device::Sink &sink);
   void extend_overdue_scan(SteadyTime now, device::Progress &progress);
   device::Result<std::optional<device::Frame>> finish_scan(device::Progress &progress); // none when no scan

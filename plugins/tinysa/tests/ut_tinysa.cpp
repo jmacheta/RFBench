@@ -629,6 +629,7 @@ TEST(TinySa, ATinySaScanShowsThePointsItHasPrinted) {
   // 100 dB above -174 dBm and 101 dB: 3200 and 3232 of 1/32 dB; the third point has not come whole
   session.stream->arrived = std::string{"scanraw 88000000 108000000 450\r\n{x\x80\x0Cx\xA0\x0Cx\x80", 41};
   session.progress.pause_after_frames(1);
+  session.progress.close_after_checks(100);
   auto const acquired = session.device->acquire(session.progress);
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   auto const frames = session.progress.frames();
