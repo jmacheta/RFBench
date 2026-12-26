@@ -45,7 +45,7 @@ void grow_cycle(Cycle &cycle, std::size_t size) {
 
 // Nothing when the cycle takes no such point.
 std::optional<std::size_t> take_point(Cycle &cycle, std::uint16_t point_num, double frequency_or_us) {
-  if(cycle.passes >= cycle.settings.average_count) {
+  if(cycle.passes >= cycle.passes_wanted) {
     return std::nullopt; // the mean is over the cycle's passes; passes beyond it do not join
   }
   if(!std::cmp_less(point_num, cycle.points)) {
@@ -140,6 +140,7 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   cycle.last_progress = cycle.started;
   cycle.sequence = settings_sequence;
   cycle.settings = active();
+  cycle.passes_wanted = mode == Mode::vna ? std::max<std::int64_t>(cycle.settings.average_count, 1) : 1;
   cycle.provenance = provenance_now();
   cycle.channels = channels_of(mode, cycle.settings);
   // The firmware's zero-span rule: both edges and both excitations equal (FW VNA.cpp:217). In a power sweep the edges always are.
@@ -159,7 +160,7 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
 
 void LibreVnaDevice::report_progress(Cycle const &cycle, device::Sink &sink) {
   auto const points = static_cast<double>(cycle.points);
-  auto const averages = static_cast<double>(std::max<std::int64_t>(cycle.settings.average_count, 1));
+  auto const averages = static_cast<double>(cycle.passes_wanted);
   auto const fraction =
       std::clamp((static_cast<double>(cycle.passes) * points + static_cast<double>(cycle.next_point)) / (averages * points), 0.0, 1.0);
   sink.report(fraction, "sweeping");
@@ -173,7 +174,7 @@ void LibreVnaDevice::report_progress(Cycle const &cycle, device::Sink &sink) {
 Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
   while(pending.has_value()) {
     Cycle &cycle = pending.value(); // only this function drops it below, and returns when it does
-    if(cycle.passes >= cycle.settings.average_count) {
+    if(cycle.passes >= cycle.passes_wanted) {
       return true;
     }
     if(sink.stop_requested() != StopReason::none) {
@@ -287,7 +288,10 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
     std::vector<double> level_sums = cycle.level_sums;
     level_sums.resize(size, 0);
     auto const means = mean_per_point(level_sums, counts);
-    if(!partial) {
+    if(!partial && cycle.settings.trace_mode == "average") {
+      averaged_sweeps = trace_hold.size() == size ? std::min(averaged_sweeps + 1, cycle.settings.average_count) : 1;
+      average_levels(means, averaged_sweeps, trace_hold);
+    } else if(!partial) {
       apply_trace_hold(cycle.settings.trace_mode, means, trace_hold); // the hold lives on the linear levels
     }
     std::vector<float> levels;
@@ -297,7 +301,7 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
     }
     frame.channels.push_back(Channel{.id = "trace[1]", .unit = "dBm", .data = std::move(levels)});
     if(cycle.settings.port2_trace) {
-      // The plugin's hold modes apply to trace[1] only.
+      // The plugin's trace modes apply to trace[1] only.
       std::vector<double> level2_sums = cycle.level2_sums;
       level2_sums.resize(size, 0);
       auto const means2 = mean_per_point(level2_sums, counts);

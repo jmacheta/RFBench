@@ -135,9 +135,10 @@ when receiver correction is off; `overload` from the ADC status bit; `complete` 
   levels; frequency window and `generator.level` are inert. `sweep.fixed_power` sets the fixed-power bit only when the
   two levels are equal; `sweep.suppress_peaks` default on. `dwell_time` adds to the PLL settling; the firmware's own clamp
   runs on the previous values, so the plugin clamps.
-- **Averaging** is a mean of `average_count` passes per point (complex for S, linear power for levels), one frame per
-  cycle. **Trace mode**: max/min hold on linear level across cycles, `trace[1]` only in the analyzer, every S-parameter
-  channel by magnitude (keeping phase) in the network mode.
+- **Averaging**: a network sweep is the complex mean of `average_count` passes per point, one frame per cycle. The analyzer
+  sends every sweep; its trace mode `average` is the running mean of the power over `average_count` sweeps.
+- **Trace mode**: max/min hold across cycles, `trace[1]` only in the analyzer, every S-parameter channel by magnitude
+  (keeping phase) in the network mode.
 - Status: `pll_unlocked` = source or LO1 unlocked, ignored while that PLL's temperature is 0 °C (not read yet), `level_error` = unlevel, `adc_overload`.
 
 ## 2f. Packets per open, per write and per frame
@@ -191,7 +192,7 @@ settings packet and `SetIdle` (plus one `SetIdle` if a sweep had to be stopped).
 | `detector` | choice | `peak neg_peak normal sample average` | `spectrum.detector` |
 | `dft_window` | choice | `none kaiser hann flattop` | |
 | `signal_id`, `dft_mode`, `apply_receiver_correction`, `apply_source_correction` | bool | | |
-| `trace[1].mode`, `.average_count`, `trace[2].enabled` | | `trace[2]`: port 2, no hold | `spectrum.*` |
+| `trace[1].mode`, `.average_count` (default 10), `trace[2].enabled` | | `clear_write max_hold min_hold average`; `trace[2]`: port 2, clear/write | `spectrum.*` |
 | `generator.output`, `.level`, `.offset`, `.port` | tracking generator | `port1 port2` | `generator.*` |
 | stream `spectrum` | `trace[1]`, `trace[2]` | dBm | |
 | **generator** | | | |

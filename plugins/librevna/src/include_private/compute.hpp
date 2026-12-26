@@ -42,6 +42,9 @@ struct ExcitedPort {
 /** Across cycles, as in GUI trace.cpp:104; `held` is empty before the first cycle. */
 void apply_trace_hold(std::string_view mode, std::span<double const> current, std::vector<float> &held);
 
+/** Running mean of the power, the newest sweep with the weight 1/`sweeps`. */
+void average_levels(std::span<double const> current, std::int64_t sweeps, std::vector<float> &held);
+
 /** By magnitude; the held value keeps the phase it arrived with. */
 void apply_trace_hold(std::string_view mode, std::span<std::complex<double> const> current, std::vector<std::complex<float>> &held);
 

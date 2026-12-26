@@ -66,6 +66,10 @@ inline constexpr std::array<Option, 4> dft_windows{
     {{"none", "NONE", "", 0}, {"kaiser", "KAISER", "", 1}, {"hann", "HANN", "", 2}, {"flattop", "FLATTOP", "", 3}}};
 inline constexpr std::array<Option, 3> trace_modes{
     {{"clear_write", "Clear/write", "clear_write", 0}, {"max_hold", "Max hold", "max_hold", 0}, {"min_hold", "Min hold", "min_hold", 0}}};
+inline constexpr std::array<Option, 4> analyzer_trace_modes{{{"clear_write", "Clear/write", "clear_write", 0},
+                                                             {"max_hold", "Max hold", "max_hold", 0},
+                                                             {"min_hold", "Min hold", "min_hold", 0},
+                                                             {"average", "Average", "average", 0}}};
 
 [[nodiscard]] Option const *option_by_id(std::span<Option const> options, std::string_view id);
 
@@ -73,7 +77,7 @@ inline constexpr std::array<Option, 3> trace_modes{
 struct ModeSettings {
   double start_hz = 0;
   double stop_hz = 0;
-  std::int64_t average_count = 1;         // trace[1].average_count, both sweep modes
+  std::int64_t average_count = 1;         // trace[1].average_count: passes per frame of a network sweep, frames in the analyzer's mean
   std::int64_t points = 0;                // sweep.points, both sweep modes
   double if_bandwidth_hz = 0;             // network analyzer: if_bandwidth
   double stimulus_dbm = 0;                // network analyzer: generator.level, the stimulus of the sweep
@@ -117,8 +121,9 @@ struct Cycle {
   device::Values provenance;
   std::vector<std::string> channels;
   bool zero_span = false;
-  std::int64_t points = 0;                             // the points one pass carries
-  std::int64_t passes = 0;                             // the passes that arrived complete
+  std::int64_t points = 0; // the points one pass carries
+  std::int64_t passes = 0; // the passes that arrived complete
+  std::int64_t passes_wanted = 1;
   std::vector<std::vector<std::complex<double>>> sums; // [channel][point], the network analyzer
   std::vector<double> level_sums;                      // [point], the analyzer's linear levels
   std::vector<double> level2_sums;                     // [point], the analyzer's port 2 levels, trace[2]
@@ -146,6 +151,7 @@ struct Setting {
   std::span<Option const> choices{};                        // a choice when not empty
   device::Range (*range)(DeviceInfo const &info) = nullptr; // a number's limits; a write is clamped into them
   std::string_view only_in_sweep_type{};                    // in force only in this sweep.type
+  std::string_view only_in_trace_mode{};                    // in force only in this trace[1].mode
   std::string_view auto_of{};
   bool log_scale = false;
 };
@@ -326,6 +332,7 @@ private:
   std::uint64_t settings_sequence = 1;
   std::optional<Cycle> pending;
   std::vector<float> trace_hold;                                 // the analyzer's held linear levels, reset by a shapes_data write
+  std::int64_t averaged_sweeps = 0;                              // in trace_hold, counted up to the average count
   std::vector<std::vector<std::complex<float>>> sparameter_hold; // [channel][point], reset like trace_hold
 };
 

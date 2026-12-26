@@ -730,10 +730,15 @@
           "id": "min_hold",
           "label": "Min hold",
           "tag_value": "min_hold"
+        },
+        {
+          "id": "average",
+          "label": "Average",
+          "tag_value": "average"
         }
       ],
       "columns": [],
-      "description": "How the plugin holds the traces across sweeps.",
+      "description": "How the plugin holds the trace across sweeps.",
       "group": "",
       "id": "trace[1].mode",
       "label": "Trace mode",
@@ -747,10 +752,16 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "trace[1].mode",
+        "values": [
+          "average"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
-      "description": "Sweeps the plugin averages into one frame; one count for every trace.",
+      "description": "The sweeps the average mode averages.",
       "group": "",
       "id": "trace[1].average_count",
       "label": "Sweep count",

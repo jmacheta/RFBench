@@ -159,6 +159,14 @@ TEST(LibreVna, ATraceModeHoldsMaxAndMinAcrossCyclesAndClearsOnWrite) {
   EXPECT_FLOAT_EQ(kept.at(1), 0.9F);
 }
 
+TEST(LibreVna, APointNoSweepCarriedLeavesTheAverageAsItIs) {
+  double const nan = std::numeric_limits<double>::quiet_NaN();
+  std::vector<float> held;
+  average_levels(std::vector<double>{1.0, nan}, 1, held);
+  average_levels(std::vector<double>{nan, 0.5}, 2, held);
+  EXPECT_EQ(held, (std::vector<float>{1.0F, 0.5F}));
+}
+
 TEST(LibreVna, ASParameterTraceModeHoldsByMagnitude) {
   std::vector<std::complex<float>> held;
   apply_trace_hold("max_hold", std::vector<std::complex<double>>{{0.0, 0.5}, {0.5, 0.0}}, held);

@@ -28,6 +28,7 @@ constexpr std::int64_t vna_points = 501;
 constexpr double vna_stimulus_dbm = -40;
 constexpr double sa_start_hz = 950e6;
 constexpr double sa_stop_hz = 1050e6;
+constexpr std::int64_t sa_average_count = 10;
 constexpr double sa_rbw_hz = 10e3; // rbw.auto in zero span, where there is no span to follow
 
 // rbw.auto is the span over this. The device takes 2·span/RBW samples a sweep, six to eight times that with signal ID: a narrow RBW
@@ -208,20 +209,35 @@ constexpr std::array table{
             .member = &ModeSettings::port2_trace,
             .description = "The stream carries the port 2 level of the same results as trace[2].",
             .tag = "spectrum.trace_enabled"},
-    Setting{.modes = in_vna | in_sa,
+    Setting{.modes = in_vna,
             .id = "trace[1].mode",
             .label = "Trace mode",
             .member = &ModeSettings::trace_mode,
             .description = "How the plugin holds the traces across sweeps.",
             .tag = "spectrum.trace_mode",
             .choices = trace_modes},
-    Setting{.modes = in_vna | in_sa,
+    Setting{.modes = in_sa,
+            .id = "trace[1].mode",
+            .label = "Trace mode",
+            .member = &ModeSettings::trace_mode,
+            .description = "How the plugin holds the trace across sweeps.",
+            .tag = "spectrum.trace_mode",
+            .choices = analyzer_trace_modes},
+    Setting{.modes = in_vna,
             .id = "trace[1].average_count",
             .label = "Sweep count",
             .member = &ModeSettings::average_count,
             .description = "Sweeps the plugin averages into one frame; one count for every trace.",
             .tag = "spectrum.average_count",
             .range = average_range},
+    Setting{.modes = in_sa,
+            .id = "trace[1].average_count",
+            .label = "Sweep count",
+            .member = &ModeSettings::average_count,
+            .description = "The sweeps the average mode averages.",
+            .tag = "spectrum.average_count",
+            .range = average_range,
+            .only_in_trace_mode = "average"},
     Setting{.modes = in_gen,
             .id = "generator.frequency",
             .label = "Frequency",
@@ -365,7 +381,7 @@ void LibreVnaDevice::apply_defaults() {
                                                                   .sparameters = "forward"};
   settings.at(static_cast<std::size_t>(Mode::sa)) = ModeSettings{.start_hz = sa_start_hz,
                                                                  .stop_hz = sa_stop_hz,
-                                                                 .average_count = 1,
+                                                                 .average_count = sa_average_count,
                                                                  .points = analyzer_points,
                                                                  .rbw_hz = sa_rbw_hz,
                                                                  .detector = "peak",

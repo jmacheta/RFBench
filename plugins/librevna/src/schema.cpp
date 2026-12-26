@@ -155,6 +155,9 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     if(!setting.only_in_sweep_type.empty()) {
       parameter.applies_when = AppliesWhen{.id = "sweep.type", .values = {std::string{setting.only_in_sweep_type}}};
     }
+    if(!setting.only_in_trace_mode.empty()) {
+      parameter.applies_when = AppliesWhen{.id = "trace[1].mode", .values = {std::string{setting.only_in_trace_mode}}};
+    }
     parameter.auto_of = setting.auto_of;
     parameter.log_scale = setting.log_scale;
     add_in(setting.group, std::move(parameter));

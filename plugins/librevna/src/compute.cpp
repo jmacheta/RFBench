@@ -102,6 +102,22 @@ void apply_trace_hold(std::string_view mode, std::span<double const> current, st
   }
 }
 
+void average_levels(std::span<double const> current, std::int64_t sweeps, std::vector<float> &held) {
+  if(sweeps <= 1 || held.size() != current.size()) {
+    held.assign(current.begin(), current.end());
+    return;
+  }
+  for(std::size_t index = 0; index < held.size(); ++index) {
+    double const mean = static_cast<double>(held[index]) * static_cast<double>(held[index]);
+    double const power = current[index] * current[index];
+    if(std::isnan(mean)) {
+      held[index] = static_cast<float>(current[index]);
+    } else if(!std::isnan(power)) {
+      held[index] = static_cast<float>(std::sqrt(mean + ((power - mean) / static_cast<double>(sweeps))));
+    }
+  }
+}
+
 void apply_trace_hold(std::string_view mode, std::span<std::complex<double> const> current, std::vector<std::complex<float>> &held) {
   bool const fresh = mode == "clear_write" || held.size() != current.size();
   held.resize(current.size());

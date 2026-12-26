@@ -80,7 +80,16 @@ TEST(LibreVna, ALibreVnaNetworkAnalyzerCycleDeliversTheSFrame) {
   EXPECT_FALSE(std::get<bool>(read_one(session, "sweeping")));
 }
 
-TEST(LibreVna, ALibreVnaAverageCountMeansThePasses) {
+TEST(LibreVna, ANetworkSweepMeansThePassesOfItsCount) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}, {"trace[1].average_count", std::int64_t{2}}}, "the sweep");
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_EQ(session.fake->generated_points(), 22);
+}
+
+TEST(LibreVna, TheAnalyzersAverageModeMeansThePowerOfItsSweeps) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
   write_ok(session,
@@ -88,22 +97,19 @@ TEST(LibreVna, ALibreVnaAverageCountMeansThePasses) {
             {"sweep.center", 433.92e6},
             {"sweep.span", 2e6},
             {"rbw", 100e3},
-            {"trace[1].average_count", std::int64_t{2}},
-            {"generator.output", false}},
+            {"trace[1].mode", text("average")},
+            {"trace[1].average_count", std::int64_t{2}}},
            "the analyzer write");
-  session.fake->sa_level = 1.0F;
-  session.fake->second_pass_level = 0.5F;
-  session.sink.request_after_frames(1, StopReason::pause);
-  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
-  EXPECT_EQ(session.fake->generated_points(), 2002); // two passes of 1001 points
-  auto const frames = session.sink.received_frames();
-  ASSERT_EQ(frames.size(), 1U);
-  auto const *levels = std::get_if<std::vector<float>>(&frames.front().channels.front().data);
-  ASSERT_TRUE(levels != nullptr);
-  EXPECT_EQ(levels->size(), 1001U);
-  // (1.0 + 0.5) / 2 = 0.75, in dBm 20·log10(0.75)
-  EXPECT_NEAR(levels->front(), -2.49877F, 0.001F);
-  EXPECT_FALSE(session.fake->device_sweeping());
+  auto const sweep = [&](float level) {
+    session.fake->sa_level = level;
+    session.sink.request_after_frames(session.sink.received_frames().size() + 1, StopReason::pause);
+    EXPECT_TRUE(session.device->acquire(session.sink).has_value());
+    auto const frame = session.sink.received_frames().back();
+    return std::get<std::vector<float>>(frame.channels.front().data).front();
+  };
+  EXPECT_NEAR(sweep(1.0F), 0.0F, 0.001F);
+  EXPECT_NEAR(sweep(0.5F), -2.0412F, 0.001F); // (1 + 0.25) / 2 = 0.625
+  EXPECT_NEAR(sweep(0.5F), -3.5902F, 0.001F); // 0.625 + (0.25 − 0.625) / 2 = 0.4375
 }
 
 TEST(LibreVna, ALibreVnaSingleSweepDeliversOneFrame) {
