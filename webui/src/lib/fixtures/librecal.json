@@ -8,17 +8,55 @@
       "parent": ""
     },
     {
-      "id": "temperature",
-      "label": "Temperature",
+      "id": "coefficients",
+      "label": "Coefficients",
       "parent": ""
     },
     {
-      "id": "coefficients",
-      "label": "Coefficients",
+      "id": "temperature",
+      "label": "Temperature",
       "parent": ""
     }
   ],
   "parameters": [
+    {
+      "access": "read_write",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [
+        {
+          "id": "none",
+          "label": "None",
+          "tag_value": ""
+        },
+        {
+          "id": "open",
+          "label": "Open",
+          "tag_value": ""
+        },
+        {
+          "id": "short",
+          "label": "Short",
+          "tag_value": ""
+        },
+        {
+          "id": "load",
+          "label": "Load",
+          "tag_value": ""
+        }
+      ],
+      "columns": [],
+      "description": "Switches every port to one standard; no value while the ports differ.",
+      "group": "ports",
+      "id": "ports.standard",
+      "label": "All ports",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "choice",
+      "unit": ""
+    },
     {
       "access": "read_write",
       "allowed": [],
@@ -230,57 +268,6 @@
       "tag": "ecal.port_standard",
       "type": "choice",
       "unit": ""
-    },
-    {
-      "access": "read",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "The temperature of the standards.",
-      "group": "temperature",
-      "id": "temperature",
-      "label": "Temperature",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": false,
-      "tag": "",
-      "type": "real",
-      "unit": "°C"
-    },
-    {
-      "access": "read",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "The temperature has held its target for a minute; the coefficients are valid then.",
-      "group": "temperature",
-      "id": "temperature.stable",
-      "label": "Temperature stable",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": false,
-      "tag": "ecal.stable",
-      "type": "boolean",
-      "unit": ""
-    },
-    {
-      "access": "read",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "The power of the heater.",
-      "group": "temperature",
-      "id": "heater.power",
-      "label": "Heater power",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": false,
-      "tag": "",
-      "type": "real",
-      "unit": "W"
     },
     {
       "access": "read_write",
@@ -718,6 +705,60 @@
       "tag": "ecal.coefficients",
       "type": "table",
       "unit": ""
+    },
+    {
+      "access": "read",
+      "advanced": true,
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The temperature of the standards.",
+      "group": "temperature",
+      "id": "temperature",
+      "label": "Temperature",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "°C"
+    },
+    {
+      "access": "read",
+      "advanced": true,
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The temperature has held its target for a minute; the coefficients are valid then.",
+      "group": "temperature",
+      "id": "temperature.stable",
+      "label": "Temperature stable",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "ecal.stable",
+      "type": "boolean",
+      "unit": ""
+    },
+    {
+      "access": "read",
+      "advanced": true,
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "The power of the heater.",
+      "group": "temperature",
+      "id": "heater.power",
+      "label": "Heater power",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "",
+      "type": "real",
+      "unit": "W"
     }
   ],
   "streams": []

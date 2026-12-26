@@ -66,6 +66,7 @@ power and reports what changed. No parameter shapes data.
 
 | Id | Type, unit | Range / choices | Access | shapes_data | Tag | Read / set |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ports.standard` | choice: every port at once; no value while the ports differ or carry a through | `none`, `open`, `short`, `load` | read_write | no | | each port's |
 | `port[1..4].standard` | choice | `none`, `open`, `short`, `load`, `through<m>` for each other port | read_write | no | `ecal.port_standard` | `:PORT?` / `:PORT` |
 | `temperature` | real, °C | | read | no | | `:TEMP?` |
 | `temperature.stable` | boolean | | read | no | `ecal.stable` | `:TEMPerature:STABLE?` |

@@ -28,6 +28,8 @@ constexpr std::size_t max_ports = 4;                            // the port numb
 constexpr std::size_t max_file_size = 4U << 20U;                // bounds a reply that never ends
 constexpr std::array<int, 3> oldest_firmware{0, 2, 1};          // the first with the whole-file read
 
+constexpr std::string_view all_ports = "ports.standard";
+
 std::unexpected<Error> device_error(std::string message) {
   return std::unexpected(Error{.code = Code::device_error, .message = "librecal: " + std::move(message), .id = ""});
 }
@@ -217,6 +219,10 @@ Result<void> LibreCalDevice::refresh(Id const &id, Progress &progress) {
 }
 
 Value LibreCalDevice::value_of(Id const &id) const {
+  if(id == all_ports) {
+    bool const alike = std::ranges::all_of(standards, [&](std::string const &standard) { return standard == standards.front(); });
+    return alike && !standards.front().starts_with("through") ? Value{standards.front()} : Value{};
+  }
   if(auto const port = port_of(id); port.has_value()) {
     return Value{standards.at(*port - 1)};
   }
@@ -323,20 +329,23 @@ Result<WriteReport> LibreCalDevice::write(Values const &changes, Progress &progr
   WriteReport report;
   report.settings_sequence = 1; // no parameter shapes data
   auto const before = standards;
+  auto const all_before = value_of(Id{all_ports});
   std::vector<std::size_t> sent; // the results of the ports a command was sent for
   for(auto const &[id, value] : changes) {
     WriteResult result{.id = id, .outcome = Outcome::rejected, .value = {}, .message = ""};
     if(auto const reason = check_change(current_schema.parameters, id, value); reason.has_value()) {
       result.message = *reason;
-    } else if(auto const port = port_of(id); port.has_value()) {
-      auto const reply = ask(":PORT " + std::to_string(*port) + " " + argument_of(std::get<std::string>(value)), progress);
-      if(!reply.has_value()) {
-        return std::unexpected(reply.error());
-      }
-      if(reply->empty()) {
-        result.outcome = Outcome::applied;
-      } else {
-        result.message = "the device answered '" + *reply + "'";
+    } else if(auto const port = port_of(id); port.has_value() || id == all_ports) {
+      result.outcome = Outcome::applied;
+      for(auto const number : iota(port.value_or(1), port.value_or(standards.size()) + 1)) {
+        auto const reply = ask(":PORT " + std::to_string(number) + " " + argument_of(std::get<std::string>(value)), progress);
+        if(!reply.has_value()) {
+          return std::unexpected(reply.error());
+        }
+        if(!reply->empty()) {
+          result.outcome = Outcome::rejected;
+          result.message = "the device answered '" + *reply + "'";
+        }
       }
       sent.push_back(report.results.size());
     } else { // coefficients.set, which the device does not hold
@@ -370,12 +379,16 @@ Result<WriteReport> LibreCalDevice::write(Values const &changes, Progress &progr
       report.changed.emplace_back(id, value_of(id));
     }
   }
+  auto const written_all = std::ranges::contains(sent, all_ports, [&](std::size_t result) { return report.results.at(result).id; });
+  if(written_all || !same_value(value_of(Id{all_ports}), all_before)) {
+    report.changed.emplace_back(Id{all_ports}, value_of(Id{all_ports}));
+  }
   for(auto const index : sent) {
     auto &result = report.results.at(index);
     Value const now = value_of(result.id);
     auto const &requested = std::ranges::find(changes, result.id, &std::pair<Id, Value>::first)->second;
     result.value = now;
-    if(result.outcome == Outcome::applied && std::get<std::string>(now) != std::get<std::string>(requested)) {
+    if(result.outcome == Outcome::applied && !same_value(now, requested)) {
       result.outcome = Outcome::coerced;
     }
   }
@@ -389,11 +402,12 @@ Result<Values> LibreCalDevice::run(Id const &action, Values const & /*arguments*
 // The front buttons switch standards and the temperature moves. There are no frames.
 Result<void> LibreCalDevice::acquire(Sink &sink) {
   Values changed;
+  Value const all_before = value_of(Id{all_ports});
   for(Parameter const &entry : current_schema.parameters) {
     if(sink.stop_requested() != StopReason::none) {
       break;
     }
-    if(entry.type == Type::table || entry.id == "coefficients.set") {
+    if(entry.type == Type::table || entry.id == "coefficients.set" || entry.id == all_ports) {
       continue;
     }
     Value const before = value_of(entry.id);
@@ -407,6 +421,9 @@ Result<void> LibreCalDevice::acquire(Sink &sink) {
     if(!same_value(before, now)) {
       changed.emplace_back(entry.id, now);
     }
+  }
+  if(Value const now = value_of(Id{all_ports}); !same_value(all_before, now)) {
+    changed.emplace_back(Id{all_ports}, now);
   }
   if(!changed.empty()) {
     sink.changed(std::move(changed), 1);

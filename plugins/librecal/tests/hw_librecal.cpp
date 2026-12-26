@@ -138,7 +138,7 @@ TEST_F(LibreCalHardware, ALibreCalSwitchesEveryStandardAndThrough) {
 TEST_F(LibreCalHardware, ALibreCalThroughReportsBothPorts) {
   auto const report = device->write({{port_id(1), Value{std::string{"through2"}}}}, sink);
   ASSERT_TRUE(report.has_value()) << report.error().message;
-  EXPECT_EQ(report->changed.size(), 2U);
+  EXPECT_EQ(report->changed.size(), 3U);
 }
 
 TEST_F(LibreCalHardware, ALibreCalReadsAReflectionAndAThroughTable) {

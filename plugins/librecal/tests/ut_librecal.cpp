@@ -153,9 +153,10 @@ TEST(LibreCal, ALibreCalThroughReportsBothPorts) {
   auto const report = session.device->write({{"port[1].standard", Value{std::string{"through2"}}}}, session.sink);
   ASSERT_TRUE(report.has_value()) << report.error().message;
   EXPECT_EQ(report->results.front().outcome, Outcome::applied);
-  ASSERT_EQ(report->changed.size(), 2U);
+  ASSERT_EQ(report->changed.size(), 3U);
   EXPECT_EQ(report->changed[0].first, "port[1].standard");
   EXPECT_EQ(std::get<std::string>(report->changed[1].second), "through1");
+  EXPECT_EQ(report->changed[2].first, "ports.standard");
 }
 
 TEST(LibreCal, ALibreCalReadsACoefficientTableInHertzAndKeepsIt) {
@@ -224,6 +225,34 @@ TEST(LibreCal, ALibreCalSwitchUndoneByALaterEntryIsCoerced) {
   EXPECT_EQ(report->results[1].outcome, Outcome::applied);
 }
 
+TEST(LibreCal, AllPortsSwitchTogether) {
+  Session session{scripted({{":PORT 1 LOAD", ""},
+                            {":PORT 2 LOAD", ""},
+                            {":PORT 3 LOAD", ""},
+                            {":PORT 4 LOAD", ""},
+                            {":PORT? 1", "LOAD"},
+                            {":PORT? 2", "LOAD"},
+                            {":PORT? 3", "LOAD"},
+                            {":PORT? 4", "LOAD"},
+                            {":PORT 2 OPEN", ""},
+                            {":PORT? 1", "LOAD"},
+                            {":PORT? 2", "OPEN"},
+                            {":PORT? 3", "LOAD"},
+                            {":PORT? 4", "LOAD"}})};
+  ASSERT_NE(session.device, nullptr) << session.error;
+  EXPECT_EQ(session.device->schema().parameters.front().id, "ports.standard");
+  auto const all = session.device->write({{"ports.standard", Value{std::string{"load"}}}}, session.sink);
+  ASSERT_TRUE(all.has_value()) << all.error().message;
+  EXPECT_EQ(all->results.front().outcome, Outcome::applied);
+  EXPECT_EQ(std::get<std::string>(all->results.front().value), "load");
+  EXPECT_EQ(all->changed.size(), 5U);
+  auto const one = session.device->write({{"port[2].standard", Value{std::string{"open"}}}}, session.sink);
+  ASSERT_TRUE(one.has_value()) << one.error().message;
+  ASSERT_EQ(one->changed.size(), 2U);
+  EXPECT_EQ(one->changed[1].first, "ports.standard");
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(one->changed[1].second));
+}
+
 TEST(LibreCal, ALibreCalWriteItCannotDoSendsNothing) {
   Session session{scripted({})};
   ASSERT_NE(session.device, nullptr) << session.error;
@@ -251,10 +280,11 @@ TEST(LibreCal, ALibreCalAcquireReportsAStandardSwitchedAtTheFrontPanel) {
   ASSERT_NE(session.device, nullptr) << session.error;
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   ASSERT_EQ(session.sink.changes.size(), 1U);
-  ASSERT_EQ(session.sink.changes[0].size(), 3U);
+  ASSERT_EQ(session.sink.changes[0].size(), 4U);
   EXPECT_EQ(session.sink.changes[0][0].first, "port[2].standard");
   EXPECT_EQ(std::get<std::string>(session.sink.changes[0][0].second), "through4");
   EXPECT_EQ(session.sink.changes[0][2].first, "temperature.stable");
+  EXPECT_EQ(session.sink.changes[0][3].first, "ports.standard");
 }
 
 TEST(LibreCal, ALibreCalAcquireAskedToStopSendsNothing) {
