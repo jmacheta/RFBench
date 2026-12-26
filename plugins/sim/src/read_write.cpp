@@ -107,8 +107,8 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     report.results.push_back(std::move(result));
   }
 
-  if(window.coerced && !window.rejected) {
-    start_hz = window.start; // the collapsed window lands as one window; the entries above only reported it
+  if(std::ranges::any_of(report.results, [](WriteResult const &result) { return is_window_id(result.id) && result.outcome != Outcome::rejected; })) {
+    start_hz = window.start; // the entries of one write land as one window
     stop_hz = window.stop;
   }
   recompute_derived();

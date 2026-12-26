@@ -841,6 +841,16 @@ TEST_F(Sim, ASimNegativeSpanRejectsEveryWindowEntry) {
   EXPECT_DOUBLE_EQ(real_value(back.value().value()[1].second), 108e6);
 }
 
+TEST_F(Sim, ASimEdgeWrittenTwiceAboveTheStopLeavesNoInvertedWindow) {
+  auto write = post_write(*runner, {{Id{"sweep.start"}, Value{2e9}}, {Id{"sweep.start"}, Value{1e9}}});
+  ASSERT_TRUE(post_ok(write.finish(), "both edges"));
+  auto read = post_read(*runner, {Id{"sweep.start"}, Id{"sweep.stop"}});
+  auto const back = read.finish();
+  ASSERT_TRUE(post_ok(back, "read the window"));
+  EXPECT_DOUBLE_EQ(real_value(back.value().value()[0].second), 1e9);
+  EXPECT_DOUBLE_EQ(real_value(back.value().value()[1].second), 2e9);
+}
+
 TEST_F(Sim, ASimRefLevelAndDisplayRangeArePluginSideValues) {
   auto read = post_read(*runner, {Id{"ref_level"}, Id{"display.range"}});
   auto const defaults = read.finish();
